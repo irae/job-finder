@@ -16,6 +16,8 @@ if [ "$here" != "$main" ]; then
   link node_modules "$main/node_modules"
 fi
 if [ -n "$tracker" ] && [ "$here" != "$tracker" ]; then link .tracker "$tracker"; fi
+denylist=$HOME/.config/job-finder/denylist
+if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then git config tracker.denylist "$denylist"; fi
 if [ -n "$tracker" ]; then (cd "$tracker" && ./tracker install-hook >/dev/null); fi
 
 for d in "$main"/.workflow/*/; do
