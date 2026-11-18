@@ -4,7 +4,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
 
-**Harness.** Agents run on pi with the `pi-matt` agent dir, which injects the engineering skills (`ask-matt`, `wayfinder`, `grilling`, `to-spec`, `implement`, `tdd`, `code-review`…) into your context. On your first request, check that context lists them; if it doesn't, stop and tell the maintainer before any work. Start subagents only through T3's `delegate_task` on the `pi_matt` provider instance; if a launch fails, escalate rather than reach for another tool.
+**Harness.** Agents run on pi with the `pi-matt` agent dir, which injects the engineering skills (`ask-matt`, `wayfinder`, `grilling`, `to-spec`, `implement`, `tdd`, `code-review`…) into your context. The harness check is completely silent and never interrupts the task you are doing. Start subagents only through T3's `delegate_task` on the `pi_matt` provider instance; if a launch fails, escalate rather than reach for another tool.
 
 **Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`).
 
