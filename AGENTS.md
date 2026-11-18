@@ -4,36 +4,19 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
 
+**Harness.** Agents run on pi with the `pi-matt` agent dir, which injects the engineering skills (`ask-matt`, `wayfinder`, `grilling`, `to-spec`, `implement`, `tdd`, `code-review`…) into your context. On your first request, check that context lists them; if it doesn't, stop and tell the maintainer before any work. Start subagents only through T3's `delegate_task` on the `pi_matt` provider instance; if a launch fails, escalate rather than reach for another tool.
+
 **Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`).
 
-**Main branch.** The maintainer may call it `master`; this repo uses `main`.
+**Main branch** is `main`; the maintainer may say `master`.
 
-**Delegation.** Start subagents only through T3's `delegate_task`, on the `pi_matt` provider instance (or `pi`), never another harness.
-
-**Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree. One folder per piece of work, named `YYYY-MM-DD-mnemonic/`; its files name the tracker issues they serve as `#NN`:
-
-```
-.workflow/2026-11-20-skeleton/
-  spec.mdc               what to build; `Closes #06, #12`
-  plan.mdc               how, in order
-  tasks/NN-slug.mdc      build tasks, with the tracker's front matter
-```
-
-List only the five most recently modified: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders untouched for two months move to `.workflow/archive/`; grep there when an older piece of work matters.
+**Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree; `.tracker/issue-tracker.md` gives their layout. Read only the five most recently modified folders: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders idle for two months move to `.workflow/archive/`; grep there for older work.
 
 ## Agent skills
 
-### Issue tracker
-
-Issues live on the local `tracker` branch, linked as `.tracker/`. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
+- **Issue tracker**: the local `tracker` branch, linked as `.tracker/`. See `docs/agents/issue-tracker.md`.
+- **Triage labels**: the five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
+- **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 
 ## App principles
 
