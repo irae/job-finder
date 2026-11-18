@@ -15,6 +15,9 @@ if [ "$here" != "$main" ]; then
   link .workflow "$main/.workflow"
   link node_modules "$main/node_modules"
 fi
+if [ "$here" != "$main" ] && [ "$here" != "$tracker" ] && [ -f "$main/.env" ]; then
+  link .env "$main/.env"
+fi
 if [ -n "$tracker" ] && [ "$here" != "$tracker" ]; then link .tracker "$tracker"; fi
 denylist=$HOME/.config/job-finder/denylist
 if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then git config tracker.denylist "$denylist"; fi
