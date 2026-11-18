@@ -1,0 +1,51 @@
+# Job Finder
+
+Open-source core that triages job openings: it takes Jobs in through Intake and does everything after that (fetching Job Pages, Judgments, the Inbox). Vocabulary is in [GLOSSARY.md](GLOSSARY.md).
+
+**Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh`.
+
+**Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree. One folder per piece of work, named `YYYY-MM-DD-mnemonic/`; its files name the tracker issues they serve as `#NN`:
+
+```
+.workflow/2026-11-20-skeleton/
+  spec.mdc               what to build; `Closes #06, #12`
+  plan.mdc               how, in order
+  tasks/NN-slug.mdc      build tasks, with the tracker's front matter
+```
+
+List only the five most recently modified: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders untouched for two months move to `.workflow/archive/`; grep there when an older piece of work matters.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live on the local `tracker` branch, linked as `.tracker/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
+
+## App principles
+
+**Public by default.** Everything tracked in this repo is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's provider setup stay in the gitignored places below. Docs and code name models only through public provider ids that pi supports out of the box.
+
+**Sources are outside the app.** Finding job postings (crawling, manual search, paid plans, country-specific boards) is each user's own business. The app documents Intake and nothing about any particular Source. `private-sources/` is a gitignored folder where a user may keep their own Source projects; the app never imports from it.
+
+**Where things live:**
+
+| What | Where |
+|---|---|
+| Config | `~/.config/job-finder/config.json`, flat JSON |
+| App data: SQLite database, Profile attachments, any other file that doesn't fit SQLite | the data dir set in config (default `data/`, gitignored) |
+| Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the repo root (gitignored), also passed to every pi process |
+| Test fixtures | `test/fixtures/`, synthetic data only |
+
+**Config is trusted.** Agents write the config from the spec; the app loads it with no schema validation and lets a wrong value throw where it is used.
+
+**Models come from a priority list.** Config holds an ordered list of models per role; the app ships a default list. Each entry is resolved against `pi --list-models`: exact match first, then fuzzy. The first entry that resolves wins.
+
+**Patch over plan.** The schema starts small; migrations are numbered SQL files applied in order. When the schema turns out wrong, add a migration.
