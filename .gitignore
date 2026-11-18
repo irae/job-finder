@@ -5,3 +5,4 @@ node_modules
 private-sources/
 data/
 .env
+prototype/jev-smoke/out/
