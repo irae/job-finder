@@ -1,0 +1,7 @@
+# no trailing slash: in linked worktrees these are symlinks
+node_modules
+.workflow
+.tracker
+private-sources/
+data/
+.env
