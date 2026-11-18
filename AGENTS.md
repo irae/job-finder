@@ -2,7 +2,9 @@
 
 Open-source core that triages job openings: it takes Jobs in through Intake and does everything after that (fetching Job Pages, Judgments, the Inbox). Vocabulary is in [GLOSSARY.md](GLOSSARY.md).
 
-**Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh`.
+**Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
+
+**Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`).
 
 **Main branch.** The maintainer may call it `master`; this repo uses `main`.
 
