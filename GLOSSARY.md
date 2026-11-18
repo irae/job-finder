@@ -15,7 +15,7 @@ The app's API through which Sources submit Jobs, whenever and however often they
 _Avoid_: Import, ingest, upload
 
 **Job**:
-One opening, identified by its apply URL. The same apply URL submitted twice, by any Source, is the same Job.
+One opening, identified by its posting URL. The same posting URL submitted twice, by any Source, is the same Job.
 _Avoid_: Posting, listing, opening
 
 **Job Page**:
