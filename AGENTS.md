@@ -8,7 +8,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Worktrees.** Development work always happens in a new worktree, never in the primary checkout on `main`. If you are on `main` in the primary checkout, create a worktree first (via T3, or `git worktree add`) and work there.
 
-**Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`).
+**Session start.** If `.workflow` or `.env` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`). T3 runs that script on worktree create (`t3.json`). It links `.workflow`, `node_modules`, `.tracker`, and `.env` from the main checkout.
 
 **Main branch** is `main`; the maintainer may say `master`.
 
@@ -32,7 +32,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 |---|---|
 | Config | `~/.config/job-finder/config.json`, flat JSON |
 | App data: SQLite database, Profile attachments, any other file that doesn't fit SQLite | the data dir set in config (default `data/`, gitignored) |
-| Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the repo root (gitignored), also passed to every pi process |
+| Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the main checkout (gitignored). Other worktrees symlink it. Passed to every pi process |
 | Test fixtures | `test/fixtures/`, synthetic data only |
 
 **Config is trusted.** Agents write the config from the spec; the app loads it with no schema validation and lets a wrong value throw where it is used.
