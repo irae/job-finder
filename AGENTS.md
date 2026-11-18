@@ -4,6 +4,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh`.
 
+**Delegation.** Start subagents only through T3's `delegate_task`, on the `pi_matt` provider instance (or `pi`), never another harness.
+
 **Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree. One folder per piece of work, named `YYYY-MM-DD-mnemonic/`; its files name the tracker issues they serve as `#NN`:
 
 ```
