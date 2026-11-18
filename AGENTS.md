@@ -6,7 +6,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Harness.** Agents run on pi with the `pi-matt` agent dir, which injects the engineering skills (`ask-matt`, `wayfinder`, `grilling`, `to-spec`, `implement`, `tdd`, `code-review`…) into your context. The harness check is completely silent and never interrupts the task you are doing. Start subagents only through T3's `delegate_task` on the `pi_matt` provider instance; if a launch fails, escalate rather than reach for another tool.
 
-**Session start.** If `.workflow` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`).
+**Session start.** If `.workflow` or `.env` is missing from this worktree, run `scripts/setup-worktree.sh` (from a Source repo under `private-sources/`, `../../scripts/setup-worktree.sh`). T3 runs that script on worktree create (`t3.json`). It links `.workflow`, `node_modules`, `.tracker`, and `.env` from the main checkout.
 
 **Main branch** is `main`; the maintainer may say `master`.
 
@@ -30,7 +30,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 |---|---|
 | Config | `~/.config/job-finder/config.json`, flat JSON |
 | App data: SQLite database, Profile attachments, any other file that doesn't fit SQLite | the data dir set in config (default `data/`, gitignored) |
-| Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the repo root (gitignored), also passed to every pi process |
+| Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the main checkout (gitignored). Other worktrees symlink it. Passed to every pi process |
 | Test fixtures | `test/fixtures/`, synthetic data only |
 
 **Config is trusted.** Agents write the config from the spec; the app loads it with no schema validation and lets a wrong value throw where it is used.
