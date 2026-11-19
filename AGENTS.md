@@ -1,10 +1,10 @@
+**Environment check.** Before doing any work, verify that `grilling` is listed in your context. If it is missing and you were not told to skip the check, stop and tell the maintainer.
+
 # Job Finder
 
 Open-source core that triages job openings: it takes Jobs in through Intake and does everything after that (fetching Job Pages, Judgments, the Inbox). Vocabulary is in [GLOSSARY.md](GLOSSARY.md).
 
 **Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
-
-**Harness.** Agents run on pi with the `pi-matt` agent dir, which injects the engineering skills (`ask-matt`, `wayfinder`, `grilling`, `to-spec`, `implement`, `tdd`, `code-review`…) into your context. You cannot detect the agent dir, only the skills: on your first request, check that `grilling` (the signature skill) is listed in your context; if it isn't, stop and tell the maintainer before any work. If it is, assume the rest are there and do not mention the check. Start subagents only through `delegate_task` on the `pi_matt` provider instance; if a launch fails, escalate rather than reach for another tool.
 
 **Issue work.** Use two dedicated worktrees per issue: an app worktree on `<type>-<id>/<mnemonic>` from `main`, and a tracker worktree on `tracker-<id>/<mnemonic>` from and tracking `tracker`. Additional worktrees for parallel work require maintainer approval. Prepare both branches for review before merging either. A PR is not complete until both issue worktrees are cleaned up and removed. See `docs/agents/issue-tracker.md` for the review and merge workflow. Verify both worktrees and branches before editing or committing; work directly on `main` only when explicitly requested.
 
@@ -42,3 +42,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 **Models come from a priority list.** Config holds an ordered list of models per role; the app ships a default list. Each entry is resolved against `pi --list-models`: exact match first, then fuzzy. The first entry that resolves wins.
 
 **Patch over plan.** The schema starts small; migrations are numbered SQL files applied in order. When the schema turns out wrong, add a migration.
+
+## Coordinator actions
+
+- **Harness.** Launch agents with `pi-matt` by default. Use `delegate_task` with the `pi_matt` provider instance for subagents. If a launch fails, report the failure rather than switching tools or providers.
+- **Native Claude, Codex, Grok, or others.** If the maintainer explicitly requests one of these native harnesses, tell the agent in its launch prompt to skip the `grilling` check. List the skills to load, with paths if needed. Models running inside `pi-matt` do not get this exception.
+- **Thread worktrees.** When launching a thread in a new worktree, set `workspaceStrategy.type` to `worktree`. The launcher creates the worktree and checks out the branch before the thread starts. Don't pre-create the worktree or put checkout instructions in the prompt.
