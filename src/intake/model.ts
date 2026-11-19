@@ -21,8 +21,8 @@ export type IntakeResult =
 export function isJobSubmission(value: unknown): value is JobSubmission {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const job = value as Record<string, unknown>;
-  return typeof job.url === 'string' && URL.canParse(job.url)
-    && ['http:', 'https:'].includes(new URL(job.url).protocol)
+  return typeof job.url === 'string' && URL.canParse(job.url.trim())
+    && ['http:', 'https:'].includes(new URL(job.url.trim()).protocol)
     && (job.title === undefined || typeof job.title === 'string')
     && (job.company === undefined || typeof job.company === 'string');
 }

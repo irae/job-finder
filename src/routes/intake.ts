@@ -21,7 +21,8 @@ export function postIntake(store: JobStore) {
       catch (error) { return respond(400, { error: error instanceof Error ? error.message : 'Invalid batch' }); }
       const results = intake(batch, store);
       const success = results.some(result => ['created', 'updated', 'already known'].includes(result.status));
-      respond(success ? 200 : 400, { results });
+      const failed = results.some(result => result.status === 'failed-to-write');
+      respond(success ? 200 : failed ? 500 : 400, { results });
     } catch { respond(500, { error: 'Intake failed' }); }
   };
 }

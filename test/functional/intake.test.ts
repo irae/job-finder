@@ -14,6 +14,10 @@ t.test('a Source posts a fixture of Jobs', async t => {
   ] });
   const repeated = await inject(app.handler, { method: 'POST', url: '/intake', payload });
   t.same(repeated.json().results.map((result: { status: string }) => result.status), ['already known', 'already known']);
+  const whitespace = await inject(app.handler, { method: 'POST', url: '/intake', payload: {
+    source: 'example', jobs: [{ url: '  https://example.com/jobs/1  ', title: 'Engineer', company: 'Example' }],
+  } });
+  t.same(whitespace.json().results, [{ url: 'https://example.com/jobs/1', status: 'already known' }]);
   const mixed = await inject(app.handler, { method: 'POST', url: '/intake', payload: {
     source: 'example', jobs: [
       { url: 'https://example.com/jobs/1', title: 'Updated' },
@@ -30,4 +34,9 @@ t.test('a Source gets an error when no Job can be accepted', async t => {
   const response = await inject(app.handler, { method: 'POST', url: '/intake', payload: { source: 'example', jobs: [{ title: 'Missing URL' }] } });
   t.equal(response.statusCode, 400);
   t.same(response.json(), { results: [{ index: 0, status: 'rejected', error: 'Expected an HTTP(S) url and optional string title and company' }] });
+  const failed = await inject(app.handler, { method: 'POST', url: '/intake', payload: {
+    source: 'x'.repeat(300), jobs: [{ url: 'https://example.com/blocked' }, {}],
+  } });
+  t.equal(failed.statusCode, 500);
+  t.same(failed.json().results.map((result: { status: string }) => result.status), ['failed-to-write', 'rejected']);
 });
