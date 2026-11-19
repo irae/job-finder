@@ -1,0 +1,24 @@
+# Functional tests
+
+Functional tests use tap and `light-my-request` to exercise the app's HTTP handler without listening on a port. Use synthetic fixtures from `test/fixtures/`; tests never use shared app data.
+
+Create an app with `testApp(t)` from `test/functional/helpers.ts`. It creates an isolated temporary data directory and registers cleanup with the supplied tap test. Prefer one app per test file, attached to the root `t`, and share it between that file's tests. Tests may create additional apps when isolation is needed. Shared tests see each other's writes, so choose inputs accordingly.
+
+Use `fixture('jobs')` to read the raw JSON fixture for a request. Add fixture names to the helper as fixtures are introduced.
+
+```typescript
+import t from 'tap';
+import { inject } from 'light-my-request';
+import { fixture, testApp } from './helpers.ts';
+
+const app = testApp(t);
+
+t.test('accepts a batch', async t => {
+  const response = await inject(app.handler, {
+    method: 'POST', url: '/intake', payload: fixture('jobs'),
+  });
+  t.equal(response.statusCode, 200);
+});
+```
+
+Run the functional suite with `npm run test:functional`.

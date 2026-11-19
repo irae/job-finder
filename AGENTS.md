@@ -19,6 +19,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 - **Issue tracker**: the local `tracker` branch, linked as `.tracker/`. See `docs/agents/issue-tracker.md`.
 - **Triage labels**: the five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
+- **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
 
 ## App principles
 
