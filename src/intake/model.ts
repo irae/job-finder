@@ -10,7 +10,6 @@ export interface JobSubmission {
 export interface IntakeBatch {
   source: string;
   jobs: unknown[];
-  rawJobs: string[];
 }
 
 export type IntakeResult =

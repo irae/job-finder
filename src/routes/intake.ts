@@ -1,5 +1,4 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { parseBatch } from '../intake/parse.ts';
 import { intake } from '../intake/intake.ts';
 import type { JobStore } from '../store/jobs.ts';
 
@@ -16,10 +15,13 @@ export function postIntake(store: JobStore) {
         text += chunk;
         if (text.length > 10_000_000) return respond(413, { error: 'Batch too large' });
       }
-      let batch;
-      try { batch = parseBatch(text); }
-      catch (error) { return respond(400, { error: error instanceof Error ? error.message : 'Invalid batch' }); }
-      const results = intake(batch, store);
+      let body: unknown;
+      try { body = JSON.parse(text); }
+      catch { return respond(400, { error: 'Invalid JSON' }); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return respond(400, { error: 'Expected source and a non-empty jobs array' });
+      const { source, jobs } = body as Record<string, unknown>;
+      if (typeof source !== 'string' || !/^[a-z0-9-]+$/.test(source) || !Array.isArray(jobs) || jobs.length === 0) return respond(400, { error: 'Expected source and a non-empty jobs array' });
+      const results = intake({ source, jobs }, store);
       const success = results.some(result => ['created', 'updated', 'already known'].includes(result.status));
       const failed = results.some(result => result.status === 'failed-to-write');
       respond(success ? 200 : failed ? 500 : 400, { results });

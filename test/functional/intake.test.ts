@@ -31,6 +31,10 @@ t.test('a Source posts a fixture of Jobs', async t => {
 });
 
 t.test('a Source gets an error when no Job can be accepted', async t => {
+  for (const payload of ['{', '{"source":"Bad/Source","jobs":[{}]}', '{"source":"ok","jobs":[]}']) {
+    const invalid = await inject(app.handler, { method: 'POST', url: '/intake', payload });
+    t.equal(invalid.statusCode, 400);
+  }
   const response = await inject(app.handler, { method: 'POST', url: '/intake', payload: { source: 'example', jobs: [{ title: 'Missing URL' }] } });
   t.equal(response.statusCode, 400);
   t.same(response.json(), { results: [{ index: 0, status: 'rejected', error: 'Expected an HTTP(S) url and optional string title and company' }] });

@@ -6,7 +6,6 @@ import { createHash } from 'node:crypto';
 import { openDatabase } from '../../../src/store/database.ts';
 import { JobStore } from '../../../src/store/jobs.ts';
 import { intake } from '../../../src/intake/intake.ts';
-import { parseBatch } from '../../../src/intake/parse.ts';
 import type { DatabaseSync } from 'node:sqlite';
 
 let data: string;
@@ -21,8 +20,8 @@ afterEach(() => { db.close(); rmSync(data, { recursive: true, force: true }); })
 
 describe('Intake and Job persistence', () => {
   it('repeats only advance last seen; changed and mixed batches schedule only changed Jobs', () => {
-    const text = '{"source":"example","jobs":[ { "url": "https://example.com/1", "title": "One", "extra": 1 }, {"url":"https://example.com/2"} ]}';
-    const batch = parseBatch(text);
+    const text = '{"source":"example","jobs":[ { "url": "  https://example.com/1  ", "title": "One", "extra": 1 }, {"url":"https://example.com/2"} ]}';
+    const batch = JSON.parse(text);
     expect(intake(batch, store).map(r => r.status)).toEqual(['created', 'created']);
     db.exec("UPDATE jobs SET fetch_required = 0, judgment_required = 0, last_seen = '2000-01-01'");
     const before = db.prepare('SELECT * FROM jobs ORDER BY url').all();
@@ -34,11 +33,11 @@ describe('Intake and Job persistence', () => {
       expect({ ...after[i], last_seen: before[i].last_seen }).toEqual({ ...before[i] });
     }
     const contents = readdirSync(join(data, 'intake')).map(f => readFileSync(join(data, 'intake', f), 'utf8'));
-    expect(contents).toContain('{ "url": "https://example.com/1", "title": "One", "extra": 1 }');
-    const mixed = parseBatch(JSON.stringify({ source: 'other', jobs: [
+    expect(contents).toContain('{"url":"https://example.com/1","title":"One","extra":1}');
+    const mixed = { source: 'other', jobs: [
       { url: 'https://example.com/1', title: 'Updated', extra: 2 },
       { url: 'https://example.com/2' }, { title: 'No URL' }, { url: 'https://example.com/3' },
-    ] }));
+    ] };
     expect(intake(mixed, store).map(r => r.status)).toEqual(['updated', 'already known', 'rejected', 'created']);
     const rows = db.prepare('SELECT * FROM jobs ORDER BY url').all();
     expect(rows).toHaveLength(3);
@@ -67,7 +66,7 @@ describe('Intake and Job persistence', () => {
     const url = 'https://example.com/blocked';
     const hash = createHash('sha256').update(url).digest('hex');
     mkdirSync(join(data, 'intake', `${hash}-ok.json`));
-    const batch = parseBatch(JSON.stringify({ source: 'ok', jobs: [{ url }, { url: 'https://example.com/ok' }, {}] }));
+    const batch = { source: 'ok', jobs: [{ url }, { url: 'https://example.com/ok' }, {}] };
     const results = intake(batch, store);
     expect(results.map(r => r.status)).toEqual(['failed-to-write', 'created', 'rejected']);
     expect(results[0]).toHaveProperty('error');
