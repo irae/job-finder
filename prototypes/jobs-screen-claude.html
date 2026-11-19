@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- PROTOTYPE, throwaway. Question: what should the app shell and the Jobs/Inbox daily screen look like? One file, mock data, no backend. -->
+<!-- PROTOTYPE, throwaway. Question: what should the app shell, the Jobs/Inbox daily screen and the Job detail page look like? One file, mock data, no backend. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -35,6 +35,7 @@
   }
   a { color: inherit; }
   :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+  .main:focus { outline: none; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .ti { font-size: 1.1em; line-height: 1; vertical-align: -0.12em; }
 
@@ -161,6 +162,85 @@
   .jobs-table td.seen { white-space: nowrap; color: var(--ink-2); }
   .jobs-table th.seen-h { width: 1%; white-space: nowrap; }
 
+
+  /* JobDetail */
+  .crumb-link { color: var(--ink-3); font-weight: 400; text-decoration: none; }
+  .crumb-link:hover { color: var(--orange-ink); text-decoration: underline; }
+  .detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 0 4px; }
+  .detail-head .spacer { flex: 1; }
+  .btn-primary {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 13px; font-weight: 700;
+    background: var(--orange); color: #fff; border: 1px solid var(--orange-ink); text-decoration: none; white-space: nowrap;
+  }
+  .btn-primary:hover { background: var(--orange-ink); }
+  .posting-link { color: var(--orange-ink); text-decoration: none; white-space: nowrap; }
+  .posting-link:hover { text-decoration: underline; }
+  .archived-note { margin: 8px 0 0; padding: 6px 10px; background: var(--paper-2); border-left: 3px solid var(--ink-3); font-size: 13px; }
+  .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 24px; align-items: start; }
+  .detail-grid > .panel { margin-top: 22px; }
+  .highlight { padding: 14px 14px 12px; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px 20px; }
+  .final { border-right: 1px dashed var(--line); padding-right: 16px; }
+  .final .num { font-size: 40px; font-weight: 800; line-height: 1; }
+  .final .of { color: var(--ink-3); font-size: 13px; }
+  .final .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin-top: 6px; }
+  .final .badge { margin-top: 8px; }
+  .hl-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; }
+  .hl-cols h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; color: var(--ink-3); }
+  .hl-cols ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+  .hl-cols li { padding: 2px 0 2px 18px; position: relative; }
+  .hl-cols li::before { position: absolute; left: 0; font-weight: 800; }
+  .hl-good li::before { content: "+"; color: var(--green); }
+  .hl-warn li::before { content: "!"; color: var(--amber); }
+  .dims { grid-column: 1 / -1; border-top: 1px dashed var(--line); padding-top: 10px; }
+  .dims h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px; color: var(--ink-3); font-weight: 600; }
+  .dim-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .dim-table th, .dim-table td { padding: 5px 0; text-align: left; vertical-align: middle; font-weight: 400; }
+  .dim-table th { width: 38%; padding-right: 12px; }
+  .dim-table .val { width: 5ch; text-align: right; font-weight: 700; padding-left: 10px; }
+  .dim-table .band { width: 15ch; padding-left: 12px; font-size: 12px; white-space: nowrap; }
+  .band-yes { color: var(--green); }
+  .band-mid { color: var(--amber); }
+  .band-no { color: var(--red); }
+  .band-unknown { color: var(--ink-3); font-style: italic; }
+  .meter { position: relative; height: 8px; background: var(--paper-3); }
+  .meter::before, .meter::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--ink-3); opacity: .5; }
+  .meter::before { left: 30%; }
+  .meter::after { left: 70%; }
+  .meter > span { display: block; height: 100%; background: var(--ink-2); }
+  .meter.yes > span { background: var(--green); }
+  .meter.mid > span { background: #C08A10; }
+  .meter.no > span { background: var(--red); }
+  .meter.unknown { background: repeating-linear-gradient(45deg, var(--paper-3) 0 4px, var(--paper) 4px 8px); }
+  .dims-note { margin: 8px 0 0; font-size: 12px; color: var(--ink-3); }
+  .job-page { padding: 14px 16px 6px; font-size: 14px; line-height: 1.6; }
+  .job-page h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--orange-ink); margin: 14px 0 4px; }
+  .job-page h3:first-child { margin-top: 0; }
+  .job-page p, .job-page ul { margin: 0 0 8px; }
+  .job-page ul { padding-left: 20px; }
+  .job-page .source-note { font-size: 12px; color: var(--ink-3); border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 12px; }
+  .side-block { padding: 12px 14px; font-size: 13px; }
+  .side-block p { margin: 0 0 8px; }
+  .side-block dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+  .side-block dt { color: var(--ink-3); }
+  .side-block dd { margin: 0; overflow-wrap: anywhere; }
+  .history { list-style: none; margin: 0; padding: 0; }
+  .history li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px dotted var(--line); }
+  .history li:last-child { border-bottom: 0; }
+  .stale { font-size: 10px; text-transform: uppercase; border: 1px dashed var(--ink-3); padding: 0 4px; color: var(--ink-3); }
+
+  /* Toast: same treatment as the prototype switch, a template for app feedback */
+  .toast {
+    position: fixed; left: 50%; bottom: 66px; transform: translateX(-50%); z-index: 11;
+    display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 14px;
+    background: #1d1d1b; color: #f6f6ef; border-radius: 999px; box-shadow: 0 4px 18px rgba(0,0,0,.28);
+    font-size: 13px; max-width: calc(100vw - 24px);
+  }
+  .toast:empty { display: none; }
+  .toast .ti { color: #ffb37f; }
+  .toast .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .toast button { border: 0; border-radius: 999px; padding: 4px 12px; font: inherit; font-weight: 700; background: #f6f6ef; color: #1d1d1b; cursor: pointer; white-space: nowrap; }
+  .toast .x { background: transparent; color: #f6f6ef; padding: 4px 8px; font-weight: 400; }
+
   /* PrototypeSwitcher: deliberately not part of the design */
   .proto-switch {
     position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 10;
@@ -170,6 +250,7 @@
   }
   .proto-switch .label { color: #ffb37f; font-weight: 700; letter-spacing: .06em; white-space: nowrap; }
   .proto-switch button { border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; background: transparent; color: #f6f6ef; cursor: pointer; white-space: nowrap; }
+  .proto-switch .short { display: none; }
   .proto-switch button[aria-pressed="true"] { background: #f6f6ef; color: #1d1d1b; font-weight: 700; }
 
   @media (max-width: 860px) {
@@ -204,6 +285,22 @@
     .jobs-table td.seen { font-size: 12px; }
     .jobs-table td.seen::before { content: "Last seen "; color: var(--ink-3); }
     .proto-switch .label-long { display: none; }
+    .detail-grid { grid-template-columns: minmax(0, 1fr); }
+    .highlight { grid-template-columns: minmax(0, 1fr); }
+    .final { border-right: 0; padding-right: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+    .final .lbl, .final .badge { margin-top: 0; }
+    .hl-cols { grid-template-columns: minmax(0, 1fr); }
+    .dim-table th, .dim-table td { display: block; width: auto !important; padding: 0; text-align: left !important; }
+    .dim-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 6px 0; border-bottom: 1px dotted var(--line); }
+    .dim-table th { grid-column: 1 / -1; }
+    .dim-table td.bar { grid-column: 1 / -1; }
+    .dim-table td.val { padding-left: 0; }
+    .detail-head .spacer { display: none; }
+    .proto-switch .short { display: inline; }
+    .proto-switch .long { display: none; }
+    .proto-switch { padding-left: 10px; gap: 4px; }
+    .proto-switch button { padding: 5px 9px; }
+    .toast { bottom: 62px; }
   }
 </style>
 </head>
@@ -228,9 +325,12 @@
 
 <div class="proto-switch" role="group" aria-label="Prototype only: switch screen version" data-component="PrototypeSwitcher">
   <span class="label">PROTOTYPE<span class="label-long"> ONLY</span></span>
-  <button type="button" data-mode="future">Future Inbox</button>
-  <button type="button" data-mode="first">First release</button>
+  <button type="button" data-mode="future"><span class="long">Future Inbox</span><span class="short">Inbox</span></button>
+  <button type="button" data-mode="detail"><span class="long">Job detail</span><span class="short">Detail</span></button>
+  <button type="button" data-mode="first"><span class="long">First release</span><span class="short">First</span></button>
 </div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" data-component="AppToast"></div>
 
 <script>
 const JOBS = [
@@ -246,12 +346,37 @@ const JOBS = [
   { id: 10, title: "Principal Engineer", company: "Pebble Systems", url: "https://example.com/jobs/10", seen: "2026-11-09", score: 36, elig: "Review", reason: "Seniority uncertain", read: true, starred: false, archived: true },
 ];
 
+// Mock presentation derived from the shared data: Dimension values, role summaries and Job Page text.
+const MOCK = {
+  1: { fit: 9, remote: .91, auth: .88, open: .97, fresh: .95, focus: "Own product features end to end in a TypeScript web app.", stack: ["TypeScript", "Vue or React", "Node.js", "PostgreSQL"], where: "Fully remote. The company hires contractors in many countries through an employer of record." },
+  2: { fit: 9, remote: .84, auth: .79, open: .93, fresh: .90, focus: "Lead the design system and its accessibility work across several product teams.", stack: ["TypeScript", "Component libraries", "WCAG 2.2", "Design tokens"], where: "Remote across time zones. The page lists a four-hour overlap window." },
+  3: { fit: 8, remote: .82, auth: .74, open: .90, fresh: .86, focus: "Run the deploy pipeline and the cloud infrastructure for a small product team.", stack: ["Terraform", "Kubernetes", "CI pipelines", "Observability"], where: "Remote-first. Contractors are welcome." },
+  4: { fit: 8, remote: .52, auth: null, open: .88, fresh: .84, focus: "Build backend and frontend features for a scheduling product.", stack: ["TypeScript", "Go", "PostgreSQL"], where: "\"Remote, must be located in an approved region.\" The page does not list the regions." },
+  5: { fit: 7, remote: .78, auth: .72, open: .85, fresh: .80, focus: "Manage a team of six engineers and keep a small amount of hands-on work.", stack: ["People management", "Hiring", "Delivery planning"], where: "Fully remote. Hiring through a global payroll partner." },
+  6: { fit: 7, remote: .74, auth: .45, open: .82, fresh: .77, focus: "Ship full stack features with a strong voice in product decisions.", stack: ["TypeScript", "Python", "PostgreSQL"], where: "Remote. The page does not state compensation or how they hire abroad." },
+  7: { fit: 6, remote: .80, auth: .76, open: .79, fresh: .72, focus: "Build data pipelines and reporting models for an operations team.", stack: ["SQL", "dbt", "Python", "Airflow"], where: "Remote worldwide. The page does not name the hiring company." },
+  8: { fit: 6, remote: null, auth: .41, open: .75, fresh: null, focus: "Improve build tools, CI speed and internal developer tools.", stack: ["TypeScript", "Bazel or Nx", "CI systems"], where: "The page says \"flexible work\" and gives no location or remote terms." },
+  9: { fit: 5, remote: .12, auth: .20, open: .80, fresh: .70, focus: "Build payment APIs for a financial product.", stack: ["Java", "Kafka", "PostgreSQL"], where: "\"Remote within one named country only. Must have the right to work there.\"" },
+  10: { fit: 4, remote: .60, auth: .55, open: .40, fresh: .35, focus: "Set technical direction across several teams.", stack: ["Architecture", "Mentoring", "Distributed systems"], where: "Remote. The page is old and may no longer be accepting applications." },
+};
+
+const DIMS = [
+  { key: "fit", label: "Profile fit", score: true },
+  { key: "remote", label: "Hireable remotely from your country" },
+  { key: "auth", label: "No local work authorization required" },
+  { key: "open", label: "Still accepting applications" },
+  { key: "fresh", label: "Posting looks recent" },
+];
+
+const params = new URLSearchParams(location.search);
 const state = {
-  mode: new URLSearchParams(location.search).get("mode") === "first" ? "first" : "future",
+  mode: ["first", "detail"].includes(params.get("mode")) ? params.get("mode") : "future",
   view: "inbox",
   hideIneligible: false,
   expanded: new Set(),
   cursor: null,
+  detailId: Number(params.get("job")) || null,
+  backTo: "inbox",
 };
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -259,6 +384,9 @@ const fmtDate = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-US", {
 const icon = name => `<i class="ti ti-${name}" aria-hidden="true"></i>`;
 const company = j => j.company ? esc(j.company) : `<span class="missing">Company not given</span>`;
 const seen = j => j.seen ? `<time datetime="${j.seen}">${fmtDate(j.seen)}</time>` : `<span class="missing">Not recorded</span>`;
+const byId = id => JOBS.find(j => j.id === id);
+const badgeIcon = elig => ({ Eligible: "circle-check", Review: "help-circle", Ineligible: "circle-x" }[elig]);
+const badge = j => `<span class="badge badge-${j.elig.toLowerCase()}">${icon(badgeIcon(j.elig))}${j.elig}</span>`;
 
 const VIEWS = {
   inbox:    { label: "Inbox",    icon: "inbox",   filter: j => !j.archived },
@@ -267,11 +395,32 @@ const VIEWS = {
   archived: { label: "Archived", icon: "archive", filter: j => j.archived },
 };
 
-function dimensions(j) {
-  const fit = j.score / 100;
-  const remote = { Eligible: 0.9, Review: 0.5, Ineligible: 0.1 }[j.elig];
-  const visa = { Eligible: 0.6, Review: 0.4, Ineligible: 0.1 }[j.elig];
-  return [["Profile fit", fit], ["Hireable remotely", remote], ["Visa sponsorship likely", visa]];
+function dimValues(j) {
+  const m = MOCK[j.id];
+  return DIMS.map(d => {
+    const raw = m[d.key];
+    const p = raw == null ? null : d.score ? raw / 10 : raw;
+    const band = p == null ? "unknown" : p >= .7 ? "yes" : p <= .3 ? "no" : "mid";
+    const text = d.score ? (raw == null ? "?" : `${raw}/10`) : (raw == null ? "?" : raw.toFixed(2));
+    const bandText = { yes: "Likely yes", mid: "Uncertain", no: "Likely no", unknown: "Unknown: page is silent" }[band];
+    return { ...d, p, band, text, bandText };
+  });
+}
+
+function setUrl() {
+  const url = new URL(location.href);
+  url.searchParams.set("mode", state.mode);
+  if (state.mode === "detail" && state.detailId) url.searchParams.set("job", state.detailId); else url.searchParams.delete("job");
+  history.replaceState(null, "", url);
+}
+
+let toastTimer;
+function toast(iconName, msg, undo) {
+  const el = document.getElementById("toast");
+  clearTimeout(toastTimer);
+  el.innerHTML = `${icon(iconName)}<span class="msg">${msg}</span>${undo ? '<button type="button" data-toast="undo">Undo</button>' : ""}<button type="button" class="x" data-toast="close" aria-label="Dismiss">${icon("x")}<span class="sr-only">Dismiss</span></button>`;
+  el._undo = undo;
+  toastTimer = setTimeout(() => { el.innerHTML = ""; }, 6000);
 }
 
 function renderNav() {
@@ -285,7 +434,8 @@ function renderNav() {
   }
   const items = Object.entries(VIEWS).map(([key, v]) => {
     const n = JOBS.filter(v.filter).length;
-    return `<button type="button" class="nav-item" data-view="${key}" ${state.view === key ? 'aria-current="page"' : ""}>${icon(v.icon)}<span>${v.label}</span><span class="count">${n}</span></button>`;
+    const current = state.mode === "future" ? state.view === key : state.backTo === key;
+    return `<button type="button" class="nav-item" data-view="${key}" ${current ? 'aria-current="page"' : ""}>${icon(v.icon)}<span>${v.label}</span><span class="count">${n}</span></button>`;
   }).join("");
   nav.innerHTML = `<div class="nav-group"><p class="nav-title">Triage</p>${items}</div>
     <div class="nav-group nav-group-later"><p class="nav-title">Tuning</p>
@@ -304,6 +454,12 @@ function renderHeader() {
     summary.innerHTML = `${JOBS.length} Jobs from Intake · newest seen ${fmtDate(latest)}`;
     return;
   }
+  if (state.mode === "detail") {
+    const j = byId(state.detailId);
+    title.innerHTML = `<a class="crumb-link" href="?mode=future" data-back>${esc(VIEWS[state.backTo].label)}</a> <span class="crumb">/</span> ${esc(j.title)}`;
+    summary.innerHTML = `${company(j)} · Seen ${seen(j)} · <a class="posting-link" href="${esc(j.url)}" target="_blank" rel="noopener" data-act="open">${esc(j.url)} ${icon("external-link")}<span class="sr-only"> (opens original posting)</span></a>`;
+    return;
+  }
   const inbox = JOBS.filter(VIEWS.inbox.filter);
   const unread = inbox.filter(j => !j.read).length;
   const review = inbox.filter(j => j.elig === "Review").length;
@@ -311,10 +467,15 @@ function renderHeader() {
   summary.innerHTML = `<strong>${unread} unread</strong> of ${inbox.length} in Inbox · ${review} need an eligibility check · last Intake ${fmtDate("2026-11-18")}`;
 }
 
+function actions(j) {
+  return `<button type="button" class="act act-read" data-act="read" aria-pressed="${j.read}">${icon(j.read ? "mail" : "mail-opened")}<span>${j.read ? "Mark unread" : "Mark read"}</span></button>
+      <button type="button" class="act act-star" data-act="star" aria-pressed="${j.starred}">${icon(j.starred ? "star-filled" : "star")}<span>${j.starred ? "Starred" : "Star"}</span></button>
+      <button type="button" class="act act-archive" data-act="archive">${icon(j.archived ? "arrow-back-up" : "archive")}<span>${j.archived ? "Restore" : "Archive"}</span></button>`;
+}
+
 function jobRow(j, rank) {
   const open = state.expanded.has(j.id);
   const cls = ["job-row", j.read ? "" : "is-unread", j.elig === "Ineligible" ? "is-ineligible" : "", state.cursor === j.id ? "is-cursor" : ""].join(" ");
-  const badgeIcon = { Eligible: "circle-check", Review: "help-circle", Ineligible: "circle-x" }[j.elig];
   return `<li><article class="${cls}" data-id="${j.id}" data-component="JobRow" aria-labelledby="t${j.id}">
     <div class="rank" aria-hidden="true">${rank}.</div>
     <div class="score" title="Final Score ${j.score} of 100">
@@ -323,24 +484,21 @@ function jobRow(j, rank) {
       <div class="score-label" aria-hidden="true">score</div>
     </div>
     <div class="job-body">
-      <h3 class="job-title" id="t${j.id}">${j.read ? "" : '<span class="unread-dot" title="Unread"></span><span class="sr-only">Unread: </span>'}<a href="${esc(j.url)}" target="_blank" rel="noopener" data-act="open">${esc(j.title)}<span class="ext">${icon("external-link")}<span class="sr-only"> (opens posting)</span></span></a></h3>
+      <h3 class="job-title" id="t${j.id}">${j.read ? "" : '<span class="unread-dot" title="Unread"></span><span class="sr-only">Unread: </span>'}<a href="?mode=detail&amp;job=${j.id}" data-act="detail">${esc(j.title)}</a></h3>
       <div class="job-meta">
         <span>${company(j)}</span>
-        <span class="badge badge-${j.elig.toLowerCase()}">${icon(badgeIcon)}${j.elig}</span>
+        ${badge(j)}
         <span>Seen ${seen(j)}</span>
+        <a class="posting-link" href="${esc(j.url)}" target="_blank" rel="noopener" data-act="open">Posting ${icon("external-link")}<span class="sr-only"> (opens original posting)</span></a>
       </div>
       <p class="reason">${esc(j.reason)}</p>
       <button type="button" class="why-toggle" data-act="why" aria-expanded="${open}" aria-controls="j${j.id}">${open ? "Hide Judgment" : "Why this rank?"}</button>
-      <div class="judgment" id="j${j.id}" ${open ? "" : "hidden"} data-component="JudgmentDetail">
-        <dl>${dimensions(j).map(([k, v]) => `<dt>${k}</dt><dd><div class="dim-bar"><span style="width:${v * 100}%"></span></div></dd><dd class="dim-val">${v.toFixed(1)}</dd>`).join("")}</dl>
-        <p>Mock Judgment. Judge: mock · Job Page cached ${j.seen ? fmtDate(j.seen) : "(date not recorded)"}.</p>
+      <div class="judgment" id="j${j.id}" ${open ? "" : "hidden"} data-component="JudgmentPeek">
+        <dl>${dimValues(j).map(d => `<dt>${d.label}</dt><dd><div class="dim-bar"><span style="width:${(d.p ?? 0) * 100}%"></span></div></dd><dd class="dim-val">${d.text}</dd>`).join("")}</dl>
+        <p>Mock Judgment. <a href="?mode=detail&amp;job=${j.id}" data-act="detail">Open the full Judgment</a></p>
       </div>
     </div>
-    <div class="job-actions" data-component="TriageActions">
-      <button type="button" class="act act-read" data-act="read" aria-pressed="${j.read}">${icon(j.read ? "mail" : "mail-opened")}<span>${j.read ? "Mark unread" : "Mark read"}</span></button>
-      <button type="button" class="act act-star" data-act="star" aria-pressed="${j.starred}">${icon(j.starred ? "star-filled" : "star")}<span>${j.starred ? "Starred" : "Star"}</span></button>
-      <button type="button" class="act act-archive" data-act="archive">${icon(j.archived ? "arrow-back-up" : "archive")}<span>${j.archived ? "Restore" : "Archive"}</span></button>
-    </div>
+    <div class="job-actions" data-component="TriageActions">${actions(j)}</div>
   </article></li>`;
 }
 
@@ -362,7 +520,113 @@ function renderFuture() {
       <h2 class="panel-title" id="list-title">${esc(VIEWS[state.view].label.toLowerCase())} · ${list.length}</h2>
       ${list.length ? `<ol class="job-list">${list.map((j, i) => jobRow(j, i + 1)).join("")}</ol>` : `<p class="empty">${empty}</p>`}
     </section>
-    <p class="kbd-hint">Keys: <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>o</kbd> open posting · <kbd>r</kbd> read · <kbd>s</kbd> star · <kbd>e</kbd> archive</p>`;
+    <p class="kbd-hint">Keys: <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>Enter</kbd> open Job · <kbd>o</kbd> open posting · <kbd>r</kbd> read · <kbd>s</kbd> star · <kbd>e</kbd> archive</p>`;
+}
+
+function highlights(j, dims) {
+  const m = MOCK[j.id];
+  const good = [j.reason];
+  const warn = [];
+  for (const d of dims) {
+    if (d.score) continue;
+    if (d.band === "yes") good.push(d.label);
+    else if (d.band === "unknown") warn.push(`${d.label}: the page does not say`);
+    else warn.push(`${d.label}: ${d.bandText.toLowerCase()} (${d.text})`);
+  }
+  if (j.elig !== "Eligible") warn.unshift(j.reason);
+  if (j.elig !== "Eligible") good.shift();
+  if (!j.company) warn.push("Company name not given on the posting");
+  if (!j.seen) warn.push("Last seen date not recorded");
+  return { good: good.slice(0, 4), warn: warn.slice(0, 4), m };
+}
+
+function renderDetail() {
+  const j = byId(state.detailId);
+  const dims = dimValues(j);
+  const { good, warn, m } = highlights(j, dims);
+  const ctx = JOBS.filter(x => VIEWS[state.backTo].filter(x) || x.id === state.detailId).sort((a, b) => b.score - a.score);
+  const idx = ctx.findIndex(x => x.id === j.id);
+  const prev = ctx[idx - 1], next = ctx[idx + 1];
+  const cached = j.seen ? fmtDate(j.seen) : "date not recorded";
+  const co = j.company ? esc(j.company) : "The hiring company";
+  return `<div class="detail-head" data-component="JobDetailActions">
+      <a class="btn-primary" href="${esc(j.url)}" target="_blank" rel="noopener" data-act="open">${icon("external-link")}Open original posting</a>
+      ${actions(j)}
+      <span class="spacer"></span>
+      <button type="button" class="act" data-nav="prev" ${prev ? "" : "disabled"}>${icon("chevron-up")}<span>Previous</span></button>
+      <button type="button" class="act" data-nav="next" ${next ? "" : "disabled"}>${icon("chevron-down")}<span>Next</span></button>
+    </div>
+    ${j.archived ? `<p class="archived-note">This Job is Archived. It is kept and stays out of the Inbox. Use Restore to bring it back.</p>` : ""}
+    <section class="panel" aria-labelledby="hl-title" data-component="JudgmentHighlight" style="margin-top:22px">
+      <h2 class="panel-title" id="hl-title">why this job · current Judgment</h2>
+      <div class="highlight">
+        <div class="final">
+          <div><span class="num">${j.score}</span><span class="of"> /100</span></div>
+          <div class="lbl">Final Score</div>
+          ${badge(j)}
+        </div>
+        <div class="hl-cols">
+          <div class="hl-good"><h3>Interests you</h3><ul>${good.map(x => `<li>${esc(x)}</li>`).join("") || "<li>Nothing stands out</li>"}</ul></div>
+          <div class="hl-warn"><h3>Check before applying</h3><ul>${warn.map(x => `<li>${esc(x)}</li>`).join("") || "<li>No open questions</li>"}</ul></div>
+        </div>
+        <div class="dims" data-component="DimensionScores">
+          <h3>Dimensions</h3>
+          <table class="dim-table">
+            <caption class="sr-only">Dimension scores for this Job</caption>
+            <tbody>${dims.map(d => `<tr>
+              <th scope="row">${d.label}</th>
+              <td class="bar"><div class="meter ${d.band}" aria-hidden="true"><span style="width:${(d.p ?? 0) * 100}%"></span></div></td>
+              <td class="val">${d.text}</td>
+              <td class="band band-${d.band}">${d.bandText}</td>
+            </tr>`).join("")}</tbody>
+          </table>
+          <p class="dims-note">Profile fit is a 1–10 rating. The other Dimensions are probabilities. Ticks mark 0.3 and 0.7: between them the Judge is uncertain and a Tiebreaker may run.</p>
+        </div>
+      </div>
+    </section>
+    <div class="detail-grid">
+      <section class="panel" aria-labelledby="page-title-2" data-component="JobPage">
+        <h2 class="panel-title" id="page-title-2">job page · cached ${cached}</h2>
+        <article class="job-page">
+          <h3>About the role</h3>
+          <p>${co} is hiring a ${esc(j.title)}. ${esc(m.focus)}</p>
+          <h3>What you will do</h3>
+          <ul>
+            <li>${esc(m.focus)}</li>
+            <li>Work with product and design to plan and ship changes in small steps.</li>
+            <li>Review code, write short design notes and help teammates grow.</li>
+          </ul>
+          <h3>What we look for</h3>
+          <ul>${m.stack.map(s => `<li>${esc(s)}</li>`).join("")}<li>Clear written communication in English.</li></ul>
+          <h3>Location and hiring</h3>
+          <p>${esc(m.where)}</p>
+          <p class="source-note">Synthetic text. The app keeps its own copy of the Job Page, so Judgments never fetch it again. The original posting can change or disappear.</p>
+        </article>
+      </section>
+      <div>
+        <section class="panel" aria-labelledby="sum-title" data-component="RoleSummary">
+          <h2 class="panel-title" id="sum-title">role summary</h2>
+          <div class="side-block"><p>${esc(m.focus)} Day to day: ${esc(m.stack.slice(0, 3).join(", "))}.</p><p class="missing">Written by a summary model (mock).</p></div>
+        </section>
+        <section class="panel" aria-labelledby="facts-title" data-component="JobFacts" style="margin-top:22px">
+          <h2 class="panel-title" id="facts-title">job</h2>
+          <div class="side-block"><dl>
+            <dt>Company</dt><dd>${company(j)}</dd>
+            <dt>Last seen</dt><dd>${seen(j)}</dd>
+            <dt>Posting</dt><dd><a class="posting-link" href="${esc(j.url)}" target="_blank" rel="noopener" data-act="open">${esc(j.url.replace("https://", ""))}</a></dd>
+            <dt>State</dt><dd>${[j.read ? "Read" : "Unread", j.starred ? "Starred" : null, j.archived ? "Archived" : null].filter(Boolean).join(" · ")}</dd>
+          </dl></div>
+        </section>
+        <section class="panel" aria-labelledby="hist-title" data-component="JudgmentHistory" style="margin-top:22px">
+          <h2 class="panel-title" id="hist-title">judgment history</h2>
+          <div class="side-block"><ul class="history">
+            <li><span>Current Inputs</span><strong>${j.score}</strong></li>
+            <li><span>Earlier prompt <span class="stale">stale</span></span><span>${Math.max(0, j.score - 6)}</span></li>
+          </ul></div>
+        </section>
+      </div>
+    </div>
+    <p class="kbd-hint">Keys: <kbd>j</kbd>/<kbd>k</kbd> next/previous Job · <kbd>u</kbd> or <kbd>Esc</kbd> back · <kbd>o</kbd> open posting · <kbd>r</kbd> read · <kbd>s</kbd> star · <kbd>e</kbd> archive</p>`;
 }
 
 function renderFirst() {
@@ -382,32 +646,64 @@ function renderFirst() {
 }
 
 function render() {
+  if (state.mode === "detail" && !byId(state.detailId)) state.detailId = state.cursor ?? visibleJobs()[0]?.id ?? 1;
   document.body.dataset.mode = state.mode;
   document.querySelectorAll(".proto-switch button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === state.mode));
   renderNav();
   renderHeader();
-  document.getElementById("view").innerHTML = state.mode === "first" ? renderFirst() : renderFuture();
+  document.getElementById("view").innerHTML = { first: renderFirst, detail: renderDetail, future: renderFuture }[state.mode]();
+  setUrl();
+}
+
+function openDetail(id) {
+  state.detailId = id;
+  state.cursor = id;
+  byId(id).read = true;
+  state.backTo = state.view;
+  state.mode = "detail";
+  render();
+  window.scrollTo(0, 0);
+  document.getElementById("main").focus({ preventScroll: true });
+}
+
+function backToInbox() {
+  state.mode = "future";
+  state.view = state.backTo;
+  render();
+  document.querySelector(`.job-row[data-id="${state.cursor}"]`)?.scrollIntoView({ block: "center" });
 }
 
 function act(id, what) {
-  const j = JOBS.find(x => x.id === id);
+  const j = byId(id);
+  const name = `“${esc(j.title.length > 34 ? j.title.slice(0, 32) + "…" : j.title)}”`;
   if (what === "read") j.read = !j.read;
   if (what === "open") j.read = true;
-  if (what === "star") j.starred = !j.starred;
-  if (what === "archive") j.archived = !j.archived;
+  if (what === "star") {
+    j.starred = !j.starred;
+    toast(j.starred ? "star-filled" : "star", `${j.starred ? "Starred" : "Unstarred"} ${name}`);
+  }
+  if (what === "archive") {
+    j.archived = !j.archived;
+    toast(j.archived ? "archive" : "arrow-back-up", `${j.archived ? "Archived" : "Restored"} ${name}`, () => { j.archived = !j.archived; render(); });
+  }
   if (what === "why") state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id);
   state.cursor = id;
   render();
-  if (what !== "open") document.querySelector(`.job-row[data-id="${id}"] [data-act="${what}"]`)?.focus();
+  if (what !== "open") document.querySelector(`${state.mode === "detail" ? ".detail-head" : `.job-row[data-id="${id}"]`} [data-act="${what}"]`)?.focus();
 }
 
 document.addEventListener("click", e => {
+  const t = e.target.closest("[data-toast]");
+  if (t) {
+    const el = document.getElementById("toast");
+    if (t.dataset.toast === "undo" && el._undo) el._undo();
+    el.innerHTML = "";
+    return;
+  }
   const modeBtn = e.target.closest(".proto-switch button");
   if (modeBtn) {
+    if (modeBtn.dataset.mode === "detail" && state.mode !== "detail") { openDetail(state.detailId ?? state.cursor ?? visibleJobs()[0]?.id ?? 1); return; }
     state.mode = modeBtn.dataset.mode;
-    const url = new URL(location.href);
-    url.searchParams.set("mode", state.mode);
-    history.replaceState(null, "", url);
     render();
     return;
   }
@@ -415,22 +711,41 @@ document.addEventListener("click", e => {
     if (e.target.closest(".nav-item")) e.preventDefault();
     return;
   }
+  if (e.target.closest("[data-back]")) { e.preventDefault(); backToInbox(); return; }
   const viewBtn = e.target.closest("[data-view]");
-  if (viewBtn) { state.view = viewBtn.dataset.view; render(); return; }
+  if (viewBtn) { state.view = viewBtn.dataset.view; state.mode = "future"; render(); return; }
+  const nav = e.target.closest("[data-nav]");
+  if (nav) { moveDetail(nav.dataset.nav === "next" ? 1 : -1); return; }
   const a = e.target.closest("[data-act]");
-  if (a) {
-    const id = Number(a.closest(".job-row").dataset.id);
-    act(id, a.dataset.act);
-  }
+  if (!a) return;
+  const id = state.mode === "detail" ? state.detailId : Number(a.closest(".job-row").dataset.id);
+  if (a.dataset.act === "detail") { e.preventDefault(); openDetail(id); return; }
+  act(id, a.dataset.act);
 });
+
+function moveDetail(step) {
+  const ctx = JOBS.filter(x => VIEWS[state.backTo].filter(x) || x.id === state.detailId).sort((a, b) => b.score - a.score);
+  const next = ctx[ctx.findIndex(x => x.id === state.detailId) + step];
+  if (next) openDetail(next.id);
+}
 
 document.addEventListener("change", e => {
   if (e.target.id === "hide-inel") { state.hideIneligible = e.target.checked; render(); }
 });
 
 document.addEventListener("keydown", e => {
-  if (state.mode !== "future" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (state.mode === "first" || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.closest("input, textarea, [contenteditable]")) return;
+  if (state.mode === "detail") {
+    if (e.key === "j") moveDetail(1);
+    if (e.key === "k") moveDetail(-1);
+    if (e.key === "u" || e.key === "Escape") backToInbox();
+    if (e.key === "o") { window.open(byId(state.detailId).url, "_blank", "noopener"); act(state.detailId, "open"); }
+    if (e.key === "r") act(state.detailId, "read");
+    if (e.key === "s") act(state.detailId, "star");
+    if (e.key === "e") act(state.detailId, "archive");
+    return;
+  }
   const list = visibleJobs();
   const i = list.findIndex(j => j.id === state.cursor);
   if (e.key === "j" || e.key === "k") {
@@ -442,13 +757,14 @@ document.addEventListener("keydown", e => {
     return;
   }
   if (state.cursor == null) return;
-  if (e.key === "o") { const j = JOBS.find(x => x.id === state.cursor); window.open(j.url, "_blank", "noopener"); act(j.id, "open"); }
+  if (e.key === "Enter" && !e.target.closest("a, button")) { e.preventDefault(); openDetail(state.cursor); }
+  if (e.key === "o") { window.open(byId(state.cursor).url, "_blank", "noopener"); act(state.cursor, "open"); }
   if (e.key === "r") act(state.cursor, "read");
   if (e.key === "s") act(state.cursor, "star");
   if (e.key === "e") act(state.cursor, "archive");
 });
 
-render();
+if (state.mode === "detail") openDetail(state.detailId ?? 1); else render();
 </script>
 </body>
 </html>
