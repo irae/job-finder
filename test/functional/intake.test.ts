@@ -1,15 +1,11 @@
 import t from 'tap';
 import { inject } from 'light-my-request';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { createApp } from '../../src/app.ts';
+import { testApp, fixture } from './helpers.ts';
+
+const app = testApp(t);
 
 t.test('a Source posts a fixture of Jobs', async t => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
-  const app = createApp(dataDir);
-  t.teardown(() => { app.close(); rmSync(dataDir, { recursive: true, force: true }); });
-  const payload = readFileSync(new URL('../fixtures/jobs.json', import.meta.url), 'utf8');
+  const payload = fixture('jobs');
   const response = await inject(app.handler, { method: 'POST', url: '/intake', payload });
   t.equal(response.statusCode, 200);
   t.same(response.json(), { results: [
@@ -31,9 +27,6 @@ t.test('a Source posts a fixture of Jobs', async t => {
 });
 
 t.test('a Source gets an error when no Job can be accepted', async t => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
-  const app = createApp(dataDir);
-  t.teardown(() => { app.close(); rmSync(dataDir, { recursive: true, force: true }); });
   const response = await inject(app.handler, { method: 'POST', url: '/intake', payload: { source: 'example', jobs: [{ title: 'Missing URL' }] } });
   t.equal(response.statusCode, 400);
   t.same(response.json(), { results: [{ index: 0, status: 'rejected', error: 'Expected an HTTP(S) url and optional string title and company' }] });
