@@ -1,5 +1,6 @@
 # no trailing slash: in linked worktrees these are symlinks
 node_modules
+.tap
 .workflow
 .tracker
 private-sources/
