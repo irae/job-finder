@@ -3,5 +3,5 @@ node_modules
 .workflow
 .tracker
 private-sources/
-data/
+data
 .env
