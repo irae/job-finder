@@ -6,6 +6,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Job Finder · Jobs (prototype)</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/400.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/400-italic.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/ibm-plex-sans@5.3.0/600.css">
 <style>
   :root {
     --paper: #F6F6EF;
@@ -24,6 +27,7 @@
     --amber-wash: #F6EACB;
     --red: #9B2C1F;
     --red-wash: #F4DEDA;
+    --sans: "IBM Plex Sans", system-ui, "Segoe UI", Roboto, sans-serif;
     --mono: "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
   }
   * { box-sizing: border-box; }
@@ -175,34 +179,32 @@
   .btn-primary:hover { background: var(--orange-ink); }
   .posting-link { color: var(--orange-ink); text-decoration: none; white-space: nowrap; }
   .posting-link:hover { text-decoration: underline; }
-  .archived-note { margin: 8px 0 0; padding: 6px 10px; background: var(--paper-2); border-left: 3px solid var(--ink-3); font-size: 13px; }
+  .archived-note { font-family: var(--sans); margin: 8px 0 0; padding: 6px 10px; background: var(--paper-2); border-left: 3px solid var(--ink-3); font-size: 13px; }
   .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 24px; align-items: start; }
   .detail-grid > .panel { margin-top: 22px; }
-  .highlight { padding: 14px 14px 12px; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px 20px; }
-  .final { border-right: 1px dashed var(--line); padding-right: 16px; }
-  .final .num { font-size: 40px; font-weight: 800; line-height: 1; }
-  .final .of { color: var(--ink-3); font-size: 13px; }
-  .final .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); margin-top: 6px; }
-  .final .badge { margin-top: 8px; }
-  .hl-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; }
-  .hl-cols h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 4px; color: var(--ink-3); }
-  .hl-cols ul { list-style: none; margin: 0; padding: 0; font-size: 13px; }
-  .hl-cols li { padding: 2px 0 2px 18px; position: relative; }
-  .hl-cols li::before { position: absolute; left: 0; font-weight: 800; }
+  .highlight { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); font-family: var(--sans); }
+  .hl-left { padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .hl-right { padding: 12px 16px; border-left: 1px dashed var(--line); }
+  .final { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-family: var(--mono); }
+  .final .num { font-size: 30px; font-weight: 800; line-height: 1; }
+  .final .of { color: var(--ink-3); font-size: 12px; }
+  .final .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); }
+  .hl-left h3, .hl-right h3 { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 3px; color: var(--ink-3); font-weight: 600; }
+  .hl-left ul { list-style: none; margin: 0; padding: 0; font-size: 14px; line-height: 1.4; }
+  .hl-left li { padding: 1px 0 1px 16px; position: relative; }
+  .hl-left li::before { position: absolute; left: 0; font-weight: 700; font-family: var(--mono); }
   .hl-good li::before { content: "+"; color: var(--green); }
   .hl-warn li::before { content: "!"; color: var(--amber); }
-  .dims { grid-column: 1 / -1; border-top: 1px dashed var(--line); padding-top: 10px; }
-  .dims h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; margin: 0 0 6px; color: var(--ink-3); font-weight: 600; }
-  .dim-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .dim-table th, .dim-table td { padding: 5px 0; text-align: left; vertical-align: middle; font-weight: 400; }
-  .dim-table th { width: 38%; padding-right: 12px; }
-  .dim-table .val { width: 5ch; text-align: right; font-weight: 700; padding-left: 10px; }
-  .dim-table .band { width: 15ch; padding-left: 12px; font-size: 12px; white-space: nowrap; }
+  .dim-list { list-style: none; margin: 0; padding: 0; }
+  .dim { display: grid; grid-template-columns: minmax(0, 1fr) 64px 4.5ch 9ch; gap: 0 10px; align-items: center; padding: 3px 0; font-size: 13.5px; }
+  .dim .name { min-width: 0; }
+  .dim .val { font-family: var(--mono); font-size: 12px; font-weight: 700; text-align: right; }
+  .dim .band { font-size: 12px; white-space: nowrap; }
   .band-yes { color: var(--green); }
   .band-mid { color: var(--amber); }
   .band-no { color: var(--red); }
   .band-unknown { color: var(--ink-3); font-style: italic; }
-  .meter { position: relative; height: 8px; background: var(--paper-3); }
+  .meter { position: relative; height: 5px; background: var(--paper-3); }
   .meter::before, .meter::after { content: ""; position: absolute; top: -2px; bottom: -2px; width: 1px; background: var(--ink-3); opacity: .5; }
   .meter::before { left: 30%; }
   .meter::after { left: 70%; }
@@ -210,15 +212,15 @@
   .meter.yes > span { background: var(--green); }
   .meter.mid > span { background: #C08A10; }
   .meter.no > span { background: var(--red); }
-  .meter.unknown { background: repeating-linear-gradient(45deg, var(--paper-3) 0 4px, var(--paper) 4px 8px); }
-  .dims-note { margin: 8px 0 0; font-size: 12px; color: var(--ink-3); }
-  .job-page { padding: 14px 16px 6px; font-size: 14px; line-height: 1.6; }
-  .job-page h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--orange-ink); margin: 14px 0 4px; }
+  .meter.unknown { background: repeating-linear-gradient(45deg, var(--paper-3) 0 3px, var(--paper) 3px 6px); }
+  .dims-note { margin: 6px 0 0; font-size: 12px; line-height: 1.4; color: var(--ink-3); }
+  .job-page { padding: 16px 20px 8px; font-family: var(--sans); font-size: 16px; line-height: 1.6; max-width: 72ch; }
+  .job-page h3 { font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--orange-ink); margin: 18px 0 4px; }
   .job-page h3:first-child { margin-top: 0; }
   .job-page p, .job-page ul { margin: 0 0 8px; }
   .job-page ul { padding-left: 20px; }
-  .job-page .source-note { font-size: 12px; color: var(--ink-3); border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 12px; }
-  .side-block { padding: 12px 14px; font-size: 13px; }
+  .job-page .source-note { font-size: 13px; color: var(--ink-3); border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 12px; }
+  .side-block { padding: 12px 14px; font-family: var(--sans); font-size: 14px; line-height: 1.5; }
   .side-block p { margin: 0 0 8px; }
   .side-block dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
   .side-block dt { color: var(--ink-3); }
@@ -287,14 +289,14 @@
     .proto-switch .label-long { display: none; }
     .detail-grid { grid-template-columns: minmax(0, 1fr); }
     .highlight { grid-template-columns: minmax(0, 1fr); }
-    .final { border-right: 0; padding-right: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-    .final .lbl, .final .badge { margin-top: 0; }
-    .hl-cols { grid-template-columns: minmax(0, 1fr); }
-    .dim-table th, .dim-table td { display: block; width: auto !important; padding: 0; text-align: left !important; }
-    .dim-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; padding: 6px 0; border-bottom: 1px dotted var(--line); }
-    .dim-table th { grid-column: 1 / -1; }
-    .dim-table td.bar { grid-column: 1 / -1; }
-    .dim-table td.val { padding-left: 0; }
+    .hl-left, .hl-right { padding: 10px 12px; }
+    .hl-right { border-left: 0; border-top: 1px dashed var(--line); }
+    .dim { grid-template-columns: minmax(0, 1fr) 4.5ch 9ch; grid-template-areas: "name val band" "bar bar bar"; gap: 2px 8px; padding: 4px 0; }
+    .dim .name { grid-area: name; }
+    .dim .val { grid-area: val; }
+    .dim .band { grid-area: band; }
+    .dim .meter { grid-area: bar; }
+    .job-page { padding: 14px 14px 6px; }
     .detail-head .spacer { display: none; }
     .proto-switch .short { display: inline; }
     .proto-switch .long { display: none; }
@@ -402,7 +404,7 @@ function dimValues(j) {
     const p = raw == null ? null : d.score ? raw / 10 : raw;
     const band = p == null ? "unknown" : p >= .7 ? "yes" : p <= .3 ? "no" : "mid";
     const text = d.score ? (raw == null ? "?" : `${raw}/10`) : (raw == null ? "?" : raw.toFixed(2));
-    const bandText = { yes: "Likely yes", mid: "Uncertain", no: "Likely no", unknown: "Unknown: page is silent" }[band];
+    const bandText = { yes: "Likely yes", mid: "Uncertain", no: "Likely no", unknown: "Unknown" }[band];
     return { ...d, p, band, text, bandText };
   });
 }
@@ -560,27 +562,24 @@ function renderDetail() {
     <section class="panel" aria-labelledby="hl-title" data-component="JudgmentHighlight" style="margin-top:22px">
       <h2 class="panel-title" id="hl-title">why this job · current Judgment</h2>
       <div class="highlight">
-        <div class="final">
-          <div><span class="num">${j.score}</span><span class="of"> /100</span></div>
-          <div class="lbl">Final Score</div>
-          ${badge(j)}
-        </div>
-        <div class="hl-cols">
+        <div class="hl-left">
+          <div class="final">
+            <span><span class="num">${j.score}</span><span class="of"> /100</span></span>
+            <span class="lbl">Final Score</span>
+            ${badge(j)}
+          </div>
           <div class="hl-good"><h3>Interests you</h3><ul>${good.map(x => `<li>${esc(x)}</li>`).join("") || "<li>Nothing stands out</li>"}</ul></div>
           <div class="hl-warn"><h3>Check before applying</h3><ul>${warn.map(x => `<li>${esc(x)}</li>`).join("") || "<li>No open questions</li>"}</ul></div>
         </div>
-        <div class="dims" data-component="DimensionScores">
-          <h3>Dimensions</h3>
-          <table class="dim-table">
-            <caption class="sr-only">Dimension scores for this Job</caption>
-            <tbody>${dims.map(d => `<tr>
-              <th scope="row">${d.label}</th>
-              <td class="bar"><div class="meter ${d.band}" aria-hidden="true"><span style="width:${(d.p ?? 0) * 100}%"></span></div></td>
-              <td class="val">${d.text}</td>
-              <td class="band band-${d.band}">${d.bandText}</td>
-            </tr>`).join("")}</tbody>
-          </table>
-          <p class="dims-note">Profile fit is a 1–10 rating. The other Dimensions are probabilities. Ticks mark 0.3 and 0.7: between them the Judge is uncertain and a Tiebreaker may run.</p>
+        <div class="hl-right" data-component="DimensionScores">
+          <h3 id="dims-title">Dimensions</h3>
+          <ul class="dim-list" aria-labelledby="dims-title">${dims.map(d => `<li class="dim">
+            <span class="name">${d.label}</span>
+            <div class="meter ${d.band}" aria-hidden="true"><span style="width:${(d.p ?? 0) * 100}%"></span></div>
+            <span class="val">${d.text}</span>
+            <span class="band band-${d.band}">${d.bandText}</span>
+          </li>`).join("")}</ul>
+          <p class="dims-note">Profile fit is rated 1–10; the rest are probabilities. Between the 0.3 and 0.7 ticks the Judge is uncertain and a Tiebreaker may run. Unknown means the Job Page does not say.</p>
         </div>
       </div>
     </section>
