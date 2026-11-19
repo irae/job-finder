@@ -3,3 +3,7 @@ export interface Job {
   title: string | null;
   company: string | null;
 }
+
+export interface ListedJob extends Job {
+  lastSeen: string;
+}

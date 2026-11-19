@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
-import type { Job } from '../jobs/job.ts';
+import type { Job, ListedJob } from '../jobs/job.ts';
 
 export class JobStore {
   private rawDir: string;
@@ -13,6 +13,12 @@ export class JobStore {
     this.db = db;
     this.rawDir = join(dataDir, 'intake');
     mkdirSync(this.rawDir, { recursive: true });
+  }
+
+  list(): ListedJob[] {
+    return this.db.prepare(
+      'SELECT url, title, company, last_seen AS lastSeen FROM jobs ORDER BY last_seen DESC, url',
+    ).all() as unknown as ListedJob[];
   }
 
   save(source: string, job: JobSubmission, raw: string): IntakeResult {

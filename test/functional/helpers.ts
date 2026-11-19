@@ -11,7 +11,7 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }) {
       try { app.close(); }
       finally { rmSync(dataDir, { recursive: true, force: true }); }
     });
-    return app;
+    return { ...app, dataDir };
   } catch (error) {
     rmSync(dataDir, { recursive: true, force: true });
     throw error;

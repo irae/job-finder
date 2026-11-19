@@ -1,5 +1,6 @@
 import Router from 'find-my-way';
 import { postIntake } from './routes/intake.ts';
+import { getJobs } from './routes/jobs.ts';
 import type { JobStore } from './store/jobs.ts';
 
 export function createRouter(store: JobStore) {
@@ -10,5 +11,6 @@ export function createRouter(store: JobStore) {
     },
   });
   router.on('POST', '/intake', postIntake(store));
+  router.on('GET', '/jobs', getJobs(store));
   return router;
 }
