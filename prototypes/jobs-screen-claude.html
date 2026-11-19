@@ -1,0 +1,454 @@
+<!doctype html>
+<!-- PROTOTYPE, throwaway. Question: what should the app shell and the Jobs/Inbox daily screen look like? One file, mock data, no backend. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Finder · Jobs (prototype)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
+<style>
+  :root {
+    --paper: #F6F6EF;
+    --paper-2: #EDEDE3;
+    --paper-3: #E2E2D6;
+    --line: #CFCFC2;
+    --ink: #333333;
+    --ink-2: #555550;
+    --ink-3: #6E6E66;
+    --orange: #FF6600;
+    --orange-ink: #B84700;
+    --orange-wash: #FFE9D9;
+    --green: #2F6B1F;
+    --green-wash: #E3EED9;
+    --amber: #7A5200;
+    --amber-wash: #F6EACB;
+    --red: #9B2C1F;
+    --red-wash: #F4DEDA;
+    --mono: "JetBrains Mono", "JetBrainsMono Nerd Font", ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font: 14px/1.45 var(--mono);
+  }
+  a { color: inherit; }
+  :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ti { font-size: 1.1em; line-height: 1; vertical-align: -0.12em; }
+
+  .app { display: grid; grid-template-columns: 220px minmax(0, 1fr); min-height: 100vh; }
+
+  /* AppSidebar */
+  .app-sidebar {
+    padding: 16px 12px 80px;
+    display: flex; flex-direction: column; gap: 20px;
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; padding: 0 6px; text-decoration: none; }
+  .brand-mark {
+    width: 22px; height: 22px; display: inline-grid; place-items: center;
+    background: var(--orange); color: #fff; font-weight: 800; font-size: 13px;
+  }
+  .nav-group { display: flex; flex-direction: column; gap: 2px; }
+  .nav-group + .nav-group { margin-top: 18px; }
+  .nav-title {
+    font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3);
+    padding: 0 6px 4px; margin: 0; font-weight: 600;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 6px; border: 0; background: none; font: inherit; color: var(--ink);
+    text-align: left; cursor: pointer; text-decoration: none; border-left: 2px solid transparent;
+  }
+  .nav-item:hover { background: var(--paper-2); }
+  .nav-item[aria-current="page"] { border-left-color: var(--orange); background: var(--orange-wash); color: var(--orange-ink); font-weight: 700; }
+  .nav-item .count { margin-left: auto; font-size: 12px; color: var(--ink-3); font-weight: 400; }
+  .nav-item[aria-current="page"] .count { color: var(--orange-ink); }
+  .nav-item[aria-disabled="true"] { color: var(--ink-3); cursor: default; }
+  .nav-item[aria-disabled="true"]:hover { background: none; }
+  .later-tag { margin-left: auto; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; border: 1px dashed var(--line); padding: 0 4px; color: var(--ink-3); }
+  .sidebar-foot { margin-top: auto; font-size: 12px; color: var(--ink-3); padding: 0 6px; }
+
+  /* Main */
+  .main { min-width: 0; padding: 20px 28px 96px; border-left: 1px solid var(--orange); }
+  .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; border-bottom: 1px solid var(--line); padding-bottom: 14px; }
+  .page-header h1 { font-size: 20px; margin: 0; }
+  .page-header h1 .crumb { color: var(--ink-3); font-weight: 400; }
+  .page-summary { margin: 4px 0 0; color: var(--ink-2); font-size: 13px; }
+  .page-summary strong { color: var(--orange-ink); }
+
+  .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; }
+  .check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); cursor: pointer; }
+  .check input { accent-color: var(--orange); }
+  .sort-note { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+
+  /* Panel: terminal-style boxed section with inset title */
+  .panel { border: 1px solid var(--orange); position: relative; padding-top: 6px; margin-top: 10px; }
+  .panel-title {
+    position: absolute; top: -9px; left: 10px; margin: 0; padding: 0 6px;
+    background: var(--paper); font-size: 12px; font-weight: 600; color: var(--orange-ink); line-height: 16px;
+  }
+
+  /* JobList / JobRow (Future Inbox) */
+  .job-list { list-style: none; margin: 0; padding: 0; }
+  .job-row {
+    display: grid;
+    grid-template-columns: 34px 64px minmax(0, 1fr) auto;
+    grid-template-areas: "rank score body actions";
+    gap: 4px 14px; align-items: start;
+    padding: 12px 12px; border-bottom: 1px solid var(--paper-3);
+  }
+  .job-list > li:last-child .job-row { border-bottom: 0; }
+  .job-row:hover, .job-row.is-cursor { background: var(--paper-2); }
+  .job-row.is-cursor { box-shadow: inset 3px 0 0 var(--orange); }
+  .job-row.is-ineligible .job-body, .job-row.is-ineligible .score { opacity: .62; }
+  .rank { grid-area: rank; color: var(--ink-3); font-size: 13px; text-align: right; padding-top: 1px; }
+  .score { grid-area: score; }
+  .score-num { font-size: 18px; font-weight: 700; line-height: 1; }
+  .score-bar { height: 4px; background: var(--paper-3); margin-top: 6px; }
+  .score-bar > span { display: block; height: 100%; background: var(--orange); }
+  .score-label { font-size: 10px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .05em; margin-top: 3px; }
+  .job-body { grid-area: body; min-width: 0; }
+  .job-title { margin: 0; font-size: 15px; font-weight: 400; overflow-wrap: anywhere; }
+  .job-row.is-unread .job-title { font-weight: 700; }
+  .unread-dot { display: inline-block; width: 8px; height: 8px; background: var(--orange); border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .job-title a { text-decoration: none; }
+  .job-title a:hover { text-decoration: underline; text-decoration-color: var(--orange); }
+  .job-title .ext { color: var(--ink-3); font-size: 12px; margin-left: 4px; }
+  .job-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 3px; font-size: 12px; color: var(--ink-2); }
+  .missing { color: var(--ink-3); font-style: italic; }
+  .badge { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; border: 1px solid currentColor; }
+  .badge-eligible { color: var(--green); background: var(--green-wash); }
+  .badge-review { color: var(--amber); background: var(--amber-wash); }
+  .badge-ineligible { color: var(--red); background: var(--red-wash); }
+  .reason { margin: 6px 0 0; font-size: 13px; color: var(--ink); }
+  .reason::before { content: "› "; color: var(--orange); font-weight: 700; }
+  .why-toggle { margin-top: 4px; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; color: var(--orange-ink); cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .judgment { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--line); background: var(--paper); font-size: 12px; max-width: 560px; }
+  .judgment dl { display: grid; grid-template-columns: max-content minmax(0, 1fr) 3ch; gap: 4px 10px; margin: 0; align-items: center; }
+  .judgment dt { color: var(--ink-2); }
+  .judgment dd { margin: 0; }
+  .dim-bar { height: 6px; background: var(--paper-3); }
+  .dim-bar > span { display: block; height: 100%; background: var(--ink-2); }
+  .judgment .dim-val { text-align: right; color: var(--ink-2); }
+  .judgment p { margin: 8px 0 0; color: var(--ink-3); }
+
+  .job-actions { grid-area: actions; display: flex; gap: 4px; }
+  .act {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: 1px solid var(--line); background: var(--paper); color: var(--ink);
+    font: inherit; font-size: 12px; padding: 3px 7px; cursor: pointer; white-space: nowrap;
+  }
+  .act:hover { border-color: var(--ink); }
+  .act[aria-pressed="true"].act-star { color: var(--orange-ink); border-color: var(--orange); background: var(--orange-wash); }
+
+  .empty { padding: 28px 16px; text-align: center; color: var(--ink-3); }
+  .kbd-hint { margin-top: 14px; font-size: 12px; color: var(--ink-3); }
+  kbd { font: inherit; border: 1px solid var(--line); border-bottom-width: 2px; padding: 0 4px; background: var(--paper-2); color: var(--ink-2); }
+
+  /* JobsTable (First release) */
+  .jobs-table { width: 100%; border-collapse: collapse; }
+  .jobs-table th, .jobs-table td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--paper-3); vertical-align: top; }
+  .jobs-table thead th { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); font-weight: 600; border-bottom: 1px solid var(--line); }
+  .jobs-table tbody tr:last-child td { border-bottom: 0; }
+  .jobs-table tbody tr:hover { background: var(--paper-2); }
+  .jobs-table td.title { overflow-wrap: anywhere; }
+  .jobs-table td.title a { text-decoration: none; }
+  .jobs-table td.title a:hover { text-decoration: underline; text-decoration-color: var(--orange); }
+  .jobs-table .url { display: block; font-size: 12px; color: var(--ink-3); }
+  .jobs-table td.seen { white-space: nowrap; color: var(--ink-2); }
+  .jobs-table th.seen-h { width: 1%; white-space: nowrap; }
+
+  /* PrototypeSwitcher: deliberately not part of the design */
+  .proto-switch {
+    position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 10;
+    display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px;
+    background: #1d1d1b; color: #f6f6ef; border-radius: 999px; box-shadow: 0 4px 18px rgba(0,0,0,.28);
+    font-size: 12px; max-width: calc(100vw - 16px);
+  }
+  .proto-switch .label { color: #ffb37f; font-weight: 700; letter-spacing: .06em; white-space: nowrap; }
+  .proto-switch button { border: 0; border-radius: 999px; padding: 5px 12px; font: inherit; background: transparent; color: #f6f6ef; cursor: pointer; white-space: nowrap; }
+  .proto-switch button[aria-pressed="true"] { background: #f6f6ef; color: #1d1d1b; font-weight: 700; }
+
+  @media (max-width: 860px) {
+    .app { grid-template-columns: minmax(0, 1fr); }
+    .app-sidebar {
+      position: sticky; top: 0; z-index: 5; height: auto; flex-direction: row; align-items: center;
+      gap: 6px; padding: 8px 10px; border-right: 0; border-bottom: 1px solid var(--orange);
+      background: var(--paper); overflow-x: auto;
+    }
+    .brand-text, .nav-title, .sidebar-foot, .nav-group-later { display: none; }
+    .nav-group { flex-direction: row; gap: 2px; margin: 0; }
+    .nav-item { width: auto; white-space: nowrap; border-left: 0; border-bottom: 2px solid transparent; padding: 4px 8px; }
+    .nav-item[aria-current="page"] { border-bottom-color: var(--orange); }
+    .main { padding: 14px 12px 96px; border-left: 0; }
+    .nav-item .count { display: none; }
+    .nav-item { gap: 4px; padding: 4px 5px; font-size: 13px; }
+    .sort-note { margin-left: 0; width: 100%; }
+    .job-row {
+      grid-template-columns: 52px minmax(0, 1fr);
+      grid-template-areas: "score body" "score actions";
+      padding: 12px 10px;
+    }
+    .rank { display: none; }
+    .job-actions { flex-wrap: wrap; }
+    .kbd-hint { display: none; }
+    .jobs-table thead { display: none; }
+    .jobs-table, .jobs-table tbody, .jobs-table tr, .jobs-table td { display: block; width: 100%; }
+    .jobs-table tr { padding: 10px 12px; border-bottom: 1px solid var(--paper-3); }
+    .jobs-table tbody tr:last-child { border-bottom: 0; }
+    .jobs-table td { padding: 0; border: 0; }
+    .jobs-table td.company { font-size: 13px; color: var(--ink-2); margin-top: 2px; }
+    .jobs-table td.seen { font-size: 12px; }
+    .jobs-table td.seen::before { content: "Last seen "; color: var(--ink-3); }
+    .proto-switch .label-long { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="app-sidebar" data-component="AppSidebar" aria-label="App navigation">
+    <a class="brand" href="#" aria-label="Job Finder home"><span class="brand-mark" aria-hidden="true">J</span><span class="brand-text">job-finder</span></a>
+    <nav id="nav" aria-label="Main"></nav>
+    <div class="sidebar-foot" id="sidebar-foot"></div>
+  </aside>
+
+  <main class="main" id="main" tabindex="-1">
+    <header class="page-header" data-component="PageHeader">
+      <div>
+        <h1 id="page-title"></h1>
+        <p class="page-summary" id="page-summary"></p>
+      </div>
+    </header>
+    <div id="view"></div>
+  </main>
+</div>
+
+<div class="proto-switch" role="group" aria-label="Prototype only: switch screen version" data-component="PrototypeSwitcher">
+  <span class="label">PROTOTYPE<span class="label-long"> ONLY</span></span>
+  <button type="button" data-mode="future">Future Inbox</button>
+  <button type="button" data-mode="first">First release</button>
+</div>
+
+<script>
+const JOBS = [
+  { id: 1, title: "Senior Product Engineer", company: "Northstar Works", url: "https://example.com/jobs/1", seen: "2026-11-18", score: 94, elig: "Eligible", reason: "Strong TypeScript and product ownership", read: false, starred: true, archived: false },
+  { id: 2, title: "Staff Frontend Engineer, Design Systems and Accessibility for Distributed Product Teams", company: "Lantern Labs", url: "https://example.com/jobs/2", seen: "2026-11-17", score: 89, elig: "Eligible", reason: "Design systems match; leadership experience", read: false, starred: false, archived: false },
+  { id: 3, title: "Platform Engineer", company: "Moss & Co", url: "https://example.com/jobs/3", seen: "2026-11-16", score: 81, elig: "Eligible", reason: "Infrastructure experience aligns", read: true, starred: false, archived: false },
+  { id: 4, title: "Senior Software Engineer", company: "Harbor Field", url: "https://example.com/jobs/4", seen: "2026-11-15", score: 76, elig: "Review", reason: "Location requirement needs review", read: false, starred: false, archived: false },
+  { id: 5, title: "Engineering Manager", company: "Copperline", url: "https://example.com/jobs/5", seen: "2026-11-14", score: 68, elig: "Eligible", reason: "Leadership fit; less hands-on", read: true, starred: true, archived: false },
+  { id: 6, title: "Product-minded Full Stack Developer", company: "Juniper Studio", url: "https://example.com/jobs/6", seen: "2026-11-13", score: 64, elig: "Review", reason: "Compensation not specified", read: false, starred: false, archived: false },
+  { id: 7, title: "Data Engineer", company: null, url: "https://example.com/jobs/7", seen: "2026-11-12", score: 58, elig: "Eligible", reason: "Relevant SQL; domain differs", read: true, starred: false, archived: false },
+  { id: 8, title: "Software Engineer, Developer Experience", company: "Blue Finch", url: "https://example.com/jobs/8", seen: null, score: 53, elig: "Review", reason: "Work arrangement unclear", read: false, starred: false, archived: false },
+  { id: 9, title: "Backend Engineer", company: "Atlas Grove", url: "https://example.com/jobs/9", seen: "2026-11-10", score: 42, elig: "Ineligible", reason: "Required location does not match", read: true, starred: false, archived: false },
+  { id: 10, title: "Principal Engineer", company: "Pebble Systems", url: "https://example.com/jobs/10", seen: "2026-11-09", score: 36, elig: "Review", reason: "Seniority uncertain", read: true, starred: false, archived: true },
+];
+
+const state = {
+  mode: new URLSearchParams(location.search).get("mode") === "first" ? "first" : "future",
+  view: "inbox",
+  hideIneligible: false,
+  expanded: new Set(),
+  cursor: null,
+};
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = iso => new Date(iso + "T00:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+const icon = name => `<i class="ti ti-${name}" aria-hidden="true"></i>`;
+const company = j => j.company ? esc(j.company) : `<span class="missing">Company not given</span>`;
+const seen = j => j.seen ? `<time datetime="${j.seen}">${fmtDate(j.seen)}</time>` : `<span class="missing">Not recorded</span>`;
+
+const VIEWS = {
+  inbox:    { label: "Inbox",    icon: "inbox",   filter: j => !j.archived },
+  unread:   { label: "Unread",   icon: "mail",    filter: j => !j.archived && !j.read },
+  starred:  { label: "Starred",  icon: "star",    filter: j => !j.archived && j.starred },
+  archived: { label: "Archived", icon: "archive", filter: j => j.archived },
+};
+
+function dimensions(j) {
+  const fit = j.score / 100;
+  const remote = { Eligible: 0.9, Review: 0.5, Ineligible: 0.1 }[j.elig];
+  const visa = { Eligible: 0.6, Review: 0.4, Ineligible: 0.1 }[j.elig];
+  return [["Profile fit", fit], ["Hireable remotely", remote], ["Visa sponsorship likely", visa]];
+}
+
+function renderNav() {
+  const nav = document.getElementById("nav");
+  const foot = document.getElementById("sidebar-foot");
+  if (state.mode === "first") {
+    nav.innerHTML = `<div class="nav-group"><p class="nav-title">Work</p>
+      <a class="nav-item" href="#" aria-current="page">${icon("list")}<span>Jobs</span><span class="count">${JOBS.length}</span></a></div>`;
+    foot.textContent = "First release";
+    return;
+  }
+  const items = Object.entries(VIEWS).map(([key, v]) => {
+    const n = JOBS.filter(v.filter).length;
+    return `<button type="button" class="nav-item" data-view="${key}" ${state.view === key ? 'aria-current="page"' : ""}>${icon(v.icon)}<span>${v.label}</span><span class="count">${n}</span></button>`;
+  }).join("");
+  nav.innerHTML = `<div class="nav-group"><p class="nav-title">Triage</p>${items}</div>
+    <div class="nav-group nav-group-later"><p class="nav-title">Tuning</p>
+      <span class="nav-item" aria-disabled="true">${icon("user")}<span>Profile</span><span class="later-tag">later</span></span>
+      <span class="nav-item" aria-disabled="true">${icon("flask")}<span>Dry Runs</span><span class="later-tag">later</span></span>
+    </div>`;
+  foot.textContent = "Mock data · Judge: mock";
+}
+
+function renderHeader() {
+  const title = document.getElementById("page-title");
+  const summary = document.getElementById("page-summary");
+  if (state.mode === "first") {
+    const latest = JOBS.map(j => j.seen).filter(Boolean).sort().at(-1);
+    title.textContent = "Jobs";
+    summary.innerHTML = `${JOBS.length} Jobs from Intake · newest seen ${fmtDate(latest)}`;
+    return;
+  }
+  const inbox = JOBS.filter(VIEWS.inbox.filter);
+  const unread = inbox.filter(j => !j.read).length;
+  const review = inbox.filter(j => j.elig === "Review").length;
+  title.innerHTML = `${esc(VIEWS[state.view].label)}`;
+  summary.innerHTML = `<strong>${unread} unread</strong> of ${inbox.length} in Inbox · ${review} need an eligibility check · last Intake ${fmtDate("2026-11-18")}`;
+}
+
+function jobRow(j, rank) {
+  const open = state.expanded.has(j.id);
+  const cls = ["job-row", j.read ? "" : "is-unread", j.elig === "Ineligible" ? "is-ineligible" : "", state.cursor === j.id ? "is-cursor" : ""].join(" ");
+  const badgeIcon = { Eligible: "circle-check", Review: "help-circle", Ineligible: "circle-x" }[j.elig];
+  return `<li><article class="${cls}" data-id="${j.id}" data-component="JobRow" aria-labelledby="t${j.id}">
+    <div class="rank" aria-hidden="true">${rank}.</div>
+    <div class="score" title="Final Score ${j.score} of 100">
+      <div class="score-num"><span class="sr-only">Final Score </span>${j.score}</div>
+      <div class="score-bar" aria-hidden="true"><span style="width:${j.score}%"></span></div>
+      <div class="score-label" aria-hidden="true">score</div>
+    </div>
+    <div class="job-body">
+      <h3 class="job-title" id="t${j.id}">${j.read ? "" : '<span class="unread-dot" title="Unread"></span><span class="sr-only">Unread: </span>'}<a href="${esc(j.url)}" target="_blank" rel="noopener" data-act="open">${esc(j.title)}<span class="ext">${icon("external-link")}<span class="sr-only"> (opens posting)</span></span></a></h3>
+      <div class="job-meta">
+        <span>${company(j)}</span>
+        <span class="badge badge-${j.elig.toLowerCase()}">${icon(badgeIcon)}${j.elig}</span>
+        <span>Seen ${seen(j)}</span>
+      </div>
+      <p class="reason">${esc(j.reason)}</p>
+      <button type="button" class="why-toggle" data-act="why" aria-expanded="${open}" aria-controls="j${j.id}">${open ? "Hide Judgment" : "Why this rank?"}</button>
+      <div class="judgment" id="j${j.id}" ${open ? "" : "hidden"} data-component="JudgmentDetail">
+        <dl>${dimensions(j).map(([k, v]) => `<dt>${k}</dt><dd><div class="dim-bar"><span style="width:${v * 100}%"></span></div></dd><dd class="dim-val">${v.toFixed(1)}</dd>`).join("")}</dl>
+        <p>Mock Judgment. Judge: mock · Job Page cached ${j.seen ? fmtDate(j.seen) : "(date not recorded)"}.</p>
+      </div>
+    </div>
+    <div class="job-actions" data-component="TriageActions">
+      <button type="button" class="act act-read" data-act="read" aria-pressed="${j.read}">${icon(j.read ? "mail" : "mail-opened")}<span>${j.read ? "Mark unread" : "Mark read"}</span></button>
+      <button type="button" class="act act-star" data-act="star" aria-pressed="${j.starred}">${icon(j.starred ? "star-filled" : "star")}<span>${j.starred ? "Starred" : "Star"}</span></button>
+      <button type="button" class="act act-archive" data-act="archive">${icon(j.archived ? "arrow-back-up" : "archive")}<span>${j.archived ? "Restore" : "Archive"}</span></button>
+    </div>
+  </article></li>`;
+}
+
+function visibleJobs() {
+  return JOBS.filter(VIEWS[state.view].filter)
+    .filter(j => !(state.hideIneligible && j.elig === "Ineligible"))
+    .sort((a, b) => b.score - a.score);
+}
+
+function renderFuture() {
+  const list = visibleJobs();
+  if (!list.some(j => j.id === state.cursor)) state.cursor = list[0]?.id ?? null;
+  const empty = { inbox: "Inbox is empty. New Jobs appear after Intake and a Judgment.", unread: "Nothing unread. You are caught up.", starred: "No Starred Jobs. Star a Job to come back to it.", archived: "Nothing Archived." }[state.view];
+  return `<div class="toolbar" data-component="InboxToolbar">
+      <label class="check"><input type="checkbox" id="hide-inel" ${state.hideIneligible ? "checked" : ""}> Hide Ineligible</label>
+      <span class="sort-note">${icon("sort-descending")} Ranked by Final Score</span>
+    </div>
+    <section class="panel" aria-labelledby="list-title" data-component="JobList">
+      <h2 class="panel-title" id="list-title">${esc(VIEWS[state.view].label.toLowerCase())} · ${list.length}</h2>
+      ${list.length ? `<ol class="job-list">${list.map((j, i) => jobRow(j, i + 1)).join("")}</ol>` : `<p class="empty">${empty}</p>`}
+    </section>
+    <p class="kbd-hint">Keys: <kbd>j</kbd>/<kbd>k</kbd> move · <kbd>o</kbd> open posting · <kbd>r</kbd> read · <kbd>s</kbd> star · <kbd>e</kbd> archive</p>`;
+}
+
+function renderFirst() {
+  const rows = [...JOBS].sort((a, b) => (b.seen ?? "").localeCompare(a.seen ?? "")).map(j => `<tr>
+      <td class="title"><a href="${esc(j.url)}" target="_blank" rel="noopener">${esc(j.title)}</a><span class="url">${esc(j.url)}</span></td>
+      <td class="company">${company(j)}</td>
+      <td class="seen">${seen(j)}</td>
+    </tr>`).join("");
+  return `<section class="panel" aria-labelledby="list-title" data-component="JobsTable" style="margin-top:22px">
+      <h2 class="panel-title" id="list-title">all jobs · ${JOBS.length} · newest seen first</h2>
+      <table class="jobs-table">
+        <caption class="sr-only">All Jobs submitted through Intake</caption>
+        <thead><tr><th scope="col">Title and posting link</th><th scope="col">Company</th><th scope="col" class="seen-h">Last seen</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </section>`;
+}
+
+function render() {
+  document.body.dataset.mode = state.mode;
+  document.querySelectorAll(".proto-switch button").forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === state.mode));
+  renderNav();
+  renderHeader();
+  document.getElementById("view").innerHTML = state.mode === "first" ? renderFirst() : renderFuture();
+}
+
+function act(id, what) {
+  const j = JOBS.find(x => x.id === id);
+  if (what === "read") j.read = !j.read;
+  if (what === "open") j.read = true;
+  if (what === "star") j.starred = !j.starred;
+  if (what === "archive") j.archived = !j.archived;
+  if (what === "why") state.expanded.has(id) ? state.expanded.delete(id) : state.expanded.add(id);
+  state.cursor = id;
+  render();
+  if (what !== "open") document.querySelector(`.job-row[data-id="${id}"] [data-act="${what}"]`)?.focus();
+}
+
+document.addEventListener("click", e => {
+  const modeBtn = e.target.closest(".proto-switch button");
+  if (modeBtn) {
+    state.mode = modeBtn.dataset.mode;
+    const url = new URL(location.href);
+    url.searchParams.set("mode", state.mode);
+    history.replaceState(null, "", url);
+    render();
+    return;
+  }
+  if (state.mode === "first") {
+    if (e.target.closest(".nav-item")) e.preventDefault();
+    return;
+  }
+  const viewBtn = e.target.closest("[data-view]");
+  if (viewBtn) { state.view = viewBtn.dataset.view; render(); return; }
+  const a = e.target.closest("[data-act]");
+  if (a) {
+    const id = Number(a.closest(".job-row").dataset.id);
+    act(id, a.dataset.act);
+  }
+});
+
+document.addEventListener("change", e => {
+  if (e.target.id === "hide-inel") { state.hideIneligible = e.target.checked; render(); }
+});
+
+document.addEventListener("keydown", e => {
+  if (state.mode !== "future" || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest("input, textarea, [contenteditable]")) return;
+  const list = visibleJobs();
+  const i = list.findIndex(j => j.id === state.cursor);
+  if (e.key === "j" || e.key === "k") {
+    const next = list[Math.max(0, Math.min(list.length - 1, i + (e.key === "j" ? 1 : -1)))];
+    if (!next) return;
+    state.cursor = next.id;
+    render();
+    document.querySelector(`.job-row[data-id="${next.id}"]`)?.scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (state.cursor == null) return;
+  if (e.key === "o") { const j = JOBS.find(x => x.id === state.cursor); window.open(j.url, "_blank", "noopener"); act(j.id, "open"); }
+  if (e.key === "r") act(state.cursor, "read");
+  if (e.key === "s") act(state.cursor, "star");
+  if (e.key === "e") act(state.cursor, "archive");
+});
+
+render();
+</script>
+</body>
+</html>
