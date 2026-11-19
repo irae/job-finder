@@ -1,0 +1,7 @@
+{
+  "source": "example",
+  "jobs": [
+    { "url": "https://example.com/jobs/1", "title": "Engineer", "company": "Example" },
+    { "url": "https://example.com/jobs/2", "remote": true }
+  ]
+}

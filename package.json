@@ -1,0 +1,25 @@
+{
+  "name": "job-finder",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "npm run test:unit && npm run test:functional",
+    "test:unit": "vitest run test/unit",
+    "test:functional": "tap --disable-coverage test/functional/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "light-my-request": "^6.8.1",
+    "tap": "^21.8.1",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.1"
+  },
+  "dependencies": {
+    "find-my-way": "^9.10.2"
+  }
+}

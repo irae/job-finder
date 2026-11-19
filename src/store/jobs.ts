@@ -1,0 +1,41 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { DatabaseSync } from 'node:sqlite';
+import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
+import type { Job } from '../jobs/job.ts';
+
+export class JobStore {
+  private rawDir: string;
+  private db: DatabaseSync;
+
+  constructor(db: DatabaseSync, dataDir: string) {
+    this.db = db;
+    this.rawDir = join(dataDir, 'intake');
+    mkdirSync(this.rawDir, { recursive: true });
+  }
+
+  save(source: string, job: JobSubmission, raw: string): IntakeResult {
+    const path = join(this.rawDir, `${createHash('sha256').update(job.url).digest('hex')}-${source}.json`);
+    const temp = `${path}.${randomUUID()}.tmp`;
+    try {
+      const previous = this.db.prepare('SELECT url, title, company, data FROM jobs WHERE url = ?').get(job.url) as (Job & { data: string }) | undefined;
+      const data = canonical(job);
+      const status = !previous ? 'created' : previous.data === data ? 'already known' : 'updated';
+      const now = new Date().toISOString();
+      writeFileSync(temp, raw);
+      this.db.exec('BEGIN');
+      try {
+        if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen) VALUES (?,?,?,?,?,?)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
+        else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ?, fetch_required = 1, judgment_required = 1 WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
+        else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
+        renameSync(temp, path);
+        this.db.exec('COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      return { url: job.url, status };
+    } catch (error) {
+      try { rmSync(temp, { force: true }); } catch {}
+      return { url: job.url, status: 'failed-to-write', error: error instanceof Error ? error.message : 'Write failed' };
+    }
+  }
+}
