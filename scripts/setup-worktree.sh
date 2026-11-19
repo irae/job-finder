@@ -10,11 +10,12 @@ link() {
   if [ ! -e "$here/$1" ] && [ ! -L "$here/$1" ]; then ln -s "$2" "$here/$1"; fi
 }
 
-mkdir -p "$main/.workflow/archive" "$main/node_modules" "$main/data"
+mkdir -p "$main/.workflow/archive" "$main/node_modules" "$main/data" "$main/artifacts"
 if [ "$here" != "$main" ]; then
   link .workflow "$main/.workflow"
   link node_modules "$main/node_modules"
   link data "$main/data"
+  link artifacts "$main/artifacts"
 fi
 if [ "$here" != "$main" ] && [ "$here" != "$tracker" ] && [ -f "$main/.env" ]; then
   link .env "$main/.env"
