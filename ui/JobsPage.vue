@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import type { ListedJob } from '../src/jobs/job.ts';
+import AppLayout from './AppLayout.vue';
+import PageHeader from './PageHeader.vue';
 
 type JobsState =
   | { status: 'loading' }
@@ -14,7 +16,7 @@ const seenTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeS
 async function loadJobs() {
   state.value = { status: 'loading' };
   try {
-    const response = await fetch('/jobs');
+    const response = await fetch('/api/jobs');
     if (!response.ok) throw new Error('Could not load Jobs');
     const { jobs } = await response.json() as { jobs: ListedJob[] };
     if (!Array.isArray(jobs)) throw new Error('Expected a Jobs collection');
@@ -28,36 +30,15 @@ onMounted(loadJobs);
 </script>
 
 <template>
-  <div class="shell">
-    <header class="sidebar">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true">J</span>
-        <span class="brand-name">job-finder</span>
-      </div>
-      <nav aria-label="Work">
-        <p class="nav-label">Work</p>
-        <a class="nav-item" aria-current="page" href="/">
-          <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor">
-            <path d="M2 4h1m2 0h9M2 8h1m2 0h9M2 12h1m2 0h9" />
-          </svg>
-          Jobs
-          <span v-if="state.status === 'ready'" class="nav-count" aria-hidden="true">{{ state.jobs.length }}</span>
-        </a>
-      </nav>
-    </header>
-
-    <main class="main">
-      <header class="page-header">
-        <h1>Jobs</h1>
-        <p class="summary">
-          <template v-if="state.status === 'ready'">
-            {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }} from Intake<template v-if="state.jobs.length">
-              · newest seen <time :datetime="state.jobs[0].lastSeen">{{ seenDate.format(new Date(state.jobs[0].lastSeen)) }}</time>
-            </template>
-          </template>
-          <template v-else>Jobs received through Intake</template>
-        </p>
-      </header>
+  <AppLayout :count="state.status === 'ready' ? state.jobs.length : undefined">
+    <PageHeader title="Jobs">
+      <template v-if="state.status === 'ready'">
+        {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }} from Intake<template v-if="state.jobs.length">
+          · newest seen <time :datetime="state.jobs[0].lastSeen">{{ seenDate.format(new Date(state.jobs[0].lastSeen)) }}</time>
+        </template>
+      </template>
+      <template v-else>Jobs received through Intake</template>
+    </PageHeader>
 
       <section class="panel" aria-labelledby="list-title">
         <h2 id="list-title" class="panel-title">
@@ -99,6 +80,5 @@ onMounted(loadJobs);
           </tbody>
         </table>
       </section>
-    </main>
-  </div>
+  </AppLayout>
 </template>

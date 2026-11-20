@@ -8,7 +8,7 @@ export default defineConfig({
     host: '127.0.0.1',
     strictPort: true,
     proxy: {
-      '^/jobs(?:\\?|$)': `http://127.0.0.1:${loadConfig().port}`,
+      '/api/': `http://127.0.0.1:${loadConfig().port}`,
     },
   },
 });
