@@ -1,40 +1,43 @@
-import { createServer as createHttpServer } from 'node:http';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { createServer, type ViteDevServer } from 'vite';
 
-const backend = createHttpServer((req, res) => {
-  res.writeHead(req.url === '/api/jobs?test=1' ? 200 : 404, { 'content-type': 'application/json' });
-  res.end(JSON.stringify({ path: req.url }));
-});
+const temp = mkdtempSync(join(tmpdir(), 'job-finder-vite-'));
 let vite: ViteDevServer;
 let base: string;
-let previousPort: string | undefined;
 
 beforeAll(async () => {
-  await new Promise<void>(resolve => backend.listen(0, '127.0.0.1', resolve));
-  previousPort = process.env.JOB_FINDER_PORT;
-  process.env.JOB_FINDER_PORT = String((backend.address() as AddressInfo).port);
-  vite = await createServer({ configFile: 'ui/vite.config.ts', root: 'ui', server: { port: 0, strictPort: false } });
+  vi.stubEnv('JOB_FINDER_DATA_DIR', join(temp, 'data'));
+  vi.stubEnv('JOB_FINDER_PORT', '0');
+  vite = await createServer({ root: 'ui', cacheDir: join(temp, 'vite-cache') });
   await vite.listen();
   base = `http://127.0.0.1:${(vite.httpServer!.address() as AddressInfo).port}`;
 });
 
 afterAll(async () => {
-  await vite?.close();
-  await new Promise<void>((resolve, reject) => backend.close(error => error ? reject(error) : resolve()));
-  if (previousPort === undefined) delete process.env.JOB_FINDER_PORT;
-  else process.env.JOB_FINDER_PORT = previousPort;
+  try { await vite?.close(); }
+  finally {
+    vi.unstubAllEnvs();
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
 
-test('proxies API paths unchanged, including unknown paths', async () => {
+test('serves Intake and Jobs on the same listener as the Vue page', async () => {
+  const intake = await fetch(`${base}/api/intake`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: readFileSync(new URL('../fixtures/jobs.json', import.meta.url), 'utf8'),
+  });
+  expect(intake.status).toBe(200);
   const jobs = await fetch(`${base}/api/jobs?test=1`);
   expect(jobs.status).toBe(200);
-  expect(await jobs.json()).toEqual({ path: '/api/jobs?test=1' });
+  expect((await jobs.json()).jobs).toHaveLength(2);
   const missing = await fetch(`${base}/api/unknown`, { headers: { accept: 'text/html' } });
   expect(missing.status).toBe(404);
   expect(missing.headers.get('content-type')).toContain('application/json');
-  expect(await missing.json()).toEqual({ path: '/api/unknown' });
+  expect(await missing.json()).toEqual({ error: 'Not found' });
 });
 
 test('serves the SPA for page URLs', async () => {

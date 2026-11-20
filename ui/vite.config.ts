@@ -1,14 +1,25 @@
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
+import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
+const { dataDir, port } = loadConfig();
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), {
+    name: 'job-finder-http',
+    configureServer(server) {
+      const app = createApp(dataDir);
+      server.httpServer?.once('close', app.close);
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/api/')) app.handler(req, res);
+        else next();
+      });
+    },
+  }],
   server: {
     host: '127.0.0.1',
+    port,
     strictPort: true,
-    proxy: {
-      '/api/': `http://127.0.0.1:${loadConfig().port}`,
-    },
   },
 });
