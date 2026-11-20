@@ -1,1 +1,155 @@
-.jpt-root { margin-top: 22px; }
+.jpt-root {
+  display: grid;
+  grid-template-columns: minmax(160px, 208px) minmax(0, 1fr) minmax(252px, 306px);
+  gap: 18px;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+
+.jpt-library, .jpt-editor, .jpt-proof { min-width: 0; scroll-margin-top: 64px; }
+.jpt-jumps { display: none; }
+.jpt-new { margin: 8px 12px 10px; }
+.jpt-list, .jpt-questions { list-style: none; padding: 0; margin: 0; }
+.jpt-entry {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  border: 0;
+  border-top: 1px solid var(--row-line);
+  border-left: 3px solid transparent;
+  padding: 9px 9px 9px 10px;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.jpt-entry:hover, .jpt-question-toggle:hover { background: var(--row-hover); }
+.jpt-entry[aria-current] { background: var(--orange-wash); border-left-color: var(--orange); }
+.jpt-entry > :not(.jpt-tag), .jpt-rowtext { min-width: 0; }
+.jpt-entry > span, .jpt-entry > small { font-size: 11px; color: var(--muted); }
+.jpt-entry > .jpt-tag { color: var(--orange-ink); }
+.jpt-tag {
+  display: inline-block;
+  justify-self: start;
+  width: fit-content;
+  border: 1px solid var(--line);
+  padding: 1px 5px;
+  background: var(--paper);
+  color: var(--orange-ink);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.jpt-archives { border-top: 1px solid var(--line); padding: 8px 0; }
+.jpt-archives > .jpt-summary { margin-inline: 12px; }
+.jpt-archives > .jpt-list { margin-top: 8px; }
+.jpt-inbox, .jpt-proof-body { border-top: 1px solid var(--line); }
+.jpt-inbox, .jpt-proof-top, .jpt-proof-body { padding: 11px 12px; display: grid; gap: 8px; }
+.jpt-dochead, .jpt-block { padding: 12px 14px; display: grid; gap: 8px; }
+.jpt-block { border-top: 1px solid var(--line); }
+.jpt-bar, .jpt-actions, .jpt-inserts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.jpt-bar { justify-content: space-between; }
+.jpt-status, .jpt-count, .jpt-kind { font-size: 11px; color: var(--quiet); }
+.jpt-button, .jpt-pill {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  color: var(--ink);
+  background: var(--paper);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.jpt-button:hover:not(:disabled), .jpt-pill:hover { border-color: var(--orange-ink); color: var(--orange-ink); }
+.jpt-button:disabled { opacity: .57; cursor: not-allowed; }
+.jpt-primary { background: var(--orange-ink); color: white; border-color: var(--orange-ink); font-weight: 700; }
+.jpt-primary:hover:not(:disabled) { background: #803300; color: white; }
+.jpt-label { display: block; font-size: 12px; font-weight: 700; min-width: 0; }
+.jpt-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 3px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  padding: 5px 8px;
+  font: inherit;
+  font-weight: 400;
+  color: var(--ink);
+  background: #fbfbf5;
+}
+.jpt-input:where(textarea) { resize: vertical; }
+.jpt-name { font-size: 17px; font-weight: 700; }
+.jpt-note { max-width: 75ch; margin: 0; color: var(--muted); font-size: 11px; font-weight: 400; }
+.jpt-message, .jpt-verdict { margin: 0; padding: 5px 7px; border-left: 2px solid var(--orange); background: var(--orange-wash); font-size: 11px; }
+.jpt-heading { margin: 0; font-size: 14px; }
+.jpt-pill { display: inline-block; border-color: var(--orange-ink); color: var(--orange-ink); background: var(--orange-wash); padding: 0 6px; line-height: 1.5; }
+.jpt-source, .jpt-state {
+  margin: 0;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: #fbfbf5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.jpt-source { min-height: 130px; }
+.jpt-marked > .jpt-pill { cursor: default; }
+.jpt-questions { border-top: 1px solid var(--row-line); }
+.jpt-question { border-bottom: 1px solid var(--row-line); }
+.jpt-question-toggle {
+  display: grid;
+  grid-template-columns: 27px minmax(0, 1fr) 18px;
+  align-items: start;
+  gap: 7px;
+  width: 100%;
+  border: 0;
+  padding: 7px 5px;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.jpt-question-toggle[aria-expanded="true"] { background: var(--orange-wash); }
+.jpt-number, .jpt-disclosure { color: var(--orange-ink); }
+.jpt-number { font-size: 12px; }
+.jpt-rowtext { display: grid; gap: 1px; font-size: 12px; }
+.jpt-question-body { padding: 9px 8px; }
+.jpt-fields { min-width: 0; margin: 0 0 8px; padding: 0; border: 0; display: grid; gap: 8px; }
+.jpt-criterion { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: end; }
+.jpt-option { display: grid; gap: 5px; border-bottom: 1px dashed var(--line); padding-bottom: 8px; }
+.jpt-check { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; }
+.jpt-checkinput { margin: 2px 0 0; }
+.jpt-checkinput, .jpt-range { accent-color: var(--orange-ink); }
+.jpt-range { display: block; width: 100%; margin: 3px 0; }
+.jpt-fit { justify-self: start; }
+.jpt-remove { margin-left: auto; }
+.jpt-errors { margin: 0; padding-left: 16px; color: var(--orange-ink); font-size: 11px; }
+.jpt-answer { padding: 6px 0; border-top: 1px dotted var(--line); }
+.jpt-answers, .jpt-outcome { margin: 0; }
+.jpt-answer-title { font-size: 11px; color: var(--muted); }
+.jpt-answer-value { margin: 2px 0 0; font-weight: 700; font-size: 12px; }
+.jpt-answer-value > .jpt-tag { background: var(--orange-wash); font-weight: 400; }
+.jpt-summary { color: var(--orange-ink); cursor: pointer; font-size: 12px; }
+.jpt-state { margin-block: 6px; }
+.jpt-empty { padding: 10px 12px; border-top: 1px solid var(--line); }
+
+@media (max-width: 1120px) {
+  .jpt-root { grid-template-columns: minmax(158px, 200px) minmax(0, 1fr); }
+  .jpt-proof { grid-column: 2; margin-top: 3px; }
+  .jpt-jumps { display: flex; grid-column: 1 / -1; gap: 14px; margin-top: 10px; }
+  .jpt-jumps > a { color: var(--orange-ink); font-size: 12px; text-underline-offset: 3px; }
+  .jpt-library, .jpt-editor { margin-top: 0; }
+}
+
+@media (max-width: 610px) {
+  .jpt-root { grid-template-columns: minmax(0, 1fr); }
+  .jpt-proof { grid-column: 1; }
+  .jpt-entry, .jpt-question-toggle { min-height: 44px; }
+  .jpt-button, .jpt-summary, .jpt-input { min-height: 34px; }
+  .jpt-summary { align-content: center; }
+  .jpt-dochead, .jpt-block { padding-inline: 10px; }
+}
