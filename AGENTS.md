@@ -10,6 +10,10 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Session start.** If `data` is not a symlink in the task worktree, run `scripts/setup-worktree.sh` there.
 
+**Development.** Use an isolated `JOB_FINDER_DATA_DIR` with synthetic data for development and automated tests, including subagent runs. Set it explicitly when starting the app for testing: the worktree’s `data/` points to shared data.
+
+**App review.** After verification, stop the test servers you started. Leave one localhost app instance running on an available custom port (`JOB_FINDER_PORT`), reading the configured real database rather than test data or a snapshot. Verify the review URL in a browser and share it with the maintainer. Ask before connecting if startup would migrate or otherwise modify live records; keep write checks on synthetic data.
+
 **Main branch** is `main`; the maintainer may say `master`.
 
 **Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree; `.tracker/issue-tracker.md` gives their layout. Read only the five most recently modified folders: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders idle for two months move to `.workflow/archive/`; grep there for older work.
