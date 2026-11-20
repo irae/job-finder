@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import type { JobDetail } from '../src/jobs/job.ts';
+import AppLayout from './AppLayout.vue';
+import PageHeader from './PageHeader.vue';
+
+type DetailState =
+  | { status: 'loading' | 'missing' | 'error' }
+  | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null };
+
+const state = ref<DetailState>({ status: 'loading' });
+const url = new URLSearchParams(window.location.search).get('url');
+const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}`;
+
+async function loadJob() {
+  if (!url) { state.value = { status: 'missing' }; return; }
+  state.value = { status: 'loading' };
+  try {
+    const response = await fetch(`/api/job?url=${encodeURIComponent(url)}`);
+    if (response.status === 404) { state.value = { status: 'missing' }; return; }
+    if (!response.ok) throw new Error('Could not load Job');
+    const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null };
+    state.value = { status: 'ready', ...detail };
+  } catch {
+    state.value = { status: 'error' };
+  }
+}
+
+onMounted(loadJob);
+</script>
+
+<template>
+  <AppLayout>
+    <a class="back-link" href="/jobs">‹ Back to Jobs</a>
+    <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'" />
+    <p v-if="state.status === 'loading'" role="status">Loading Job…</p>
+    <p v-else-if="state.status === 'missing'" role="status">Job not found. Return to Jobs to choose another.</p>
+    <div v-else-if="state.status === 'error'">
+      <p role="alert">Couldn’t load Job. Make sure the Job Finder server is running, then try again.</p>
+      <button class="retry" type="button" @click="loadJob">Try again</button>
+    </div>
+    <template v-else-if="state.status === 'ready'">
+      <div class="detail-actions">
+        <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <div class="detail-navigation" aria-label="Job navigation">
+          <a v-if="state.previous" :href="detailLink(state.previous)">Previous</a><span v-else aria-disabled="true">Previous</span>
+          <a v-if="state.next" :href="detailLink(state.next)">Next</a><span v-else aria-disabled="true">Next</span>
+        </div>
+      </div>
+      <div class="detail-grid">
+        <section class="panel detail-description" aria-labelledby="description-title">
+          <h2 id="description-title" class="panel-title">description</h2>
+          <p v-if="state.job.description" class="description-text">{{ state.job.description }}</p>
+          <p v-else class="missing">No description was submitted for this Job.</p>
+        </section>
+        <section class="panel detail-facts" aria-labelledby="facts-title">
+          <h2 id="facts-title" class="panel-title">job</h2>
+          <dl>
+            <template v-if="state.job.company?.trim()"><dt>Company</dt><dd>{{ state.job.company }}</dd></template>
+            <template v-if="state.job.postedAt"><dt>Date posted</dt><dd><time :datetime="state.job.postedAt">{{ date.format(new Date(state.job.postedAt)) }}</time></dd></template>
+            <dt>Last seen</dt><dd><time :datetime="state.job.lastSeen">{{ date.format(new Date(state.job.lastSeen)) }}</time></dd>
+            <template v-if="state.job.locations.length"><dt>Location</dt><dd>{{ state.job.locations.join(', ') }}</dd></template>
+            <template v-if="state.job.remote !== null"><dt>Remote</dt><dd>{{ state.job.remote ? 'Yes' : 'No' }}</dd></template>
+            <template v-if="state.job.salary"><dt>Salary</dt><dd>{{ [state.job.salary.min, state.job.salary.max].filter(n => n !== null).map(n => n!.toLocaleString()).join('–') }} {{ state.job.salary.currency }}<template v-if="state.job.salary.period"> / {{ state.job.salary.period }}</template><template v-if="state.job.salary.estimated"> (estimated)</template></dd></template>
+            <template v-if="state.job.minYearsExp !== null || state.job.maxYearsExp !== null"><dt>Experience</dt><dd><template v-if="state.job.minYearsExp !== null">{{ state.job.minYearsExp }} minimum</template><template v-if="state.job.minYearsExp !== null && state.job.maxYearsExp !== null">, </template><template v-if="state.job.maxYearsExp !== null">{{ state.job.maxYearsExp }} maximum</template> years</dd></template>
+          </dl>
+        </section>
+      </div>
+    </template>
+  </AppLayout>
+</template>

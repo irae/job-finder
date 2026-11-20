@@ -62,10 +62,9 @@ onMounted(loadJobs);
           <tbody role="rowgroup">
             <tr v-for="job in state.jobs" :key="job.url" role="row">
               <td class="job-title" role="cell">
-                <a class="posting-link" :href="job.url" target="_blank" rel="noreferrer">
-                  <span :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</span>
-                  <span class="posting-url">{{ job.url }}</span>
-                  <span class="visually-hidden"> (opens in a new tab)</span>
+                <a class="detail-link" :href="`/job?url=${encodeURIComponent(job.url)}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</a>
+                <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer">
+                  {{ job.url }}<span class="visually-hidden"> (opens in a new tab)</span>
                 </a>
               </td>
               <td class="company" role="cell">

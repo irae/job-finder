@@ -164,6 +164,9 @@ body { margin: 0; }
 .company-heading { width: 16%; }
 .posted-heading { width: 1%; white-space: nowrap; }
 
+.detail-link { color: inherit; text-underline-offset: 2px; }
+.detail-link:hover { color: var(--orange-ink); }
+
 .posting-link {
   display: block;
   color: inherit;
@@ -217,7 +220,28 @@ body { margin: 0; }
 
 .retry:hover { background: var(--paper); }
 
+.back-link { display: inline-block; margin-bottom: 12px; color: var(--orange-ink); }
+.detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 16px; }
+.detail-primary, .detail-navigation a, .detail-navigation span {
+  display: inline-block; padding: 7px 10px; border: 1px solid var(--orange-ink);
+  color: var(--orange-ink); text-decoration: none;
+}
+.detail-primary { color: white; background: var(--orange-ink); font-weight: 700; }
+.detail-primary:hover { background: #803300; }
+.detail-navigation { display: flex; gap: 8px; margin-left: auto; }
+.detail-navigation a:hover { background: var(--orange-wash); }
+.detail-navigation span { border-color: var(--line); color: var(--quiet); }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+.detail-description, .detail-facts { padding: 18px 16px; overflow-wrap: anywhere; }
+.detail-description p { margin: 0; }
+.description-text { white-space: pre-wrap; line-height: 1.65; }
+.detail-facts dl { margin: 0; }
+.detail-facts dt { color: var(--quiet); font-size: 12px; }
+.detail-facts dd { margin: 2px 0 14px; }
+.detail-facts dd:last-child { margin-bottom: 0; }
+
 @media (max-width: 860px) {
+  .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .shell {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto 1fr;

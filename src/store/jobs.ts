@@ -3,7 +3,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
-import type { Job, ListedJob } from '../jobs/job.ts';
+import type { Job, JobDetail, ListedJob } from '../jobs/job.ts';
 
 export class JobStore {
   private rawDir: string;
@@ -29,6 +29,32 @@ export class JobStore {
       FROM submitted
       ORDER BY postedAt DESC, url`,
     ).all() as unknown as ListedJob[];
+  }
+
+  detail(url: string): { job: JobDetail; previous: string | null; next: string | null } | null {
+    const jobs = this.list();
+    const index = jobs.findIndex(job => job.url === url);
+    if (index === -1) return null;
+    const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
+    const data = JSON.parse(row.data) as Record<string, unknown>;
+    const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
+    const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+    const salary = data.salary && typeof data.salary === 'object' && !Array.isArray(data.salary)
+      ? data.salary as Record<string, unknown> : {};
+    const min = number(salary.min);
+    const max = number(salary.max);
+    const locations = Array.isArray(data.locations) ? data.locations.map(string).filter((value): value is string => value !== null) : [];
+    if (string(data.location)) locations.unshift(string(data.location)!);
+    return {
+      job: {
+        ...jobs[index]!, description: string(data.description), locations,
+        remote: typeof data.remote === 'boolean' ? data.remote : null,
+        salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
+        minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
+      },
+      previous: jobs[index - 1]?.url ?? null,
+      next: jobs[index + 1]?.url ?? null,
+    };
   }
 
   save(source: string, job: JobSubmission, raw: string): IntakeResult {
