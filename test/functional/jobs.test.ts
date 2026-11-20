@@ -54,7 +54,7 @@ t.test('GET /api/job projects stored fields and follows list order', async t => 
   const isolated = testApp(t);
   const urls = ['https://example.com/a?x=1&y=2', 'https://example.com/b', 'https://example.com/c', 'https://example.com/d'];
   await inject(isolated.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [
-    { url: urls[0], title: 'Engineer', company: 'Example', postedAt: '2026-01-01', description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Remote region', 42], remote: false, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true, secret: 'hidden' }, minYearsExp: 0, maxYearsExp: 5, secret: 'hidden' },
+    { url: urls[0], title: 'Engineer', company: 'Example', postedAt: '2026-01-01', description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Region', 42], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true, secret: 'hidden' }, minYearsExp: 0, maxYearsExp: 5, secret: 'hidden' },
     { url: urls[1], postedAt: '2026-01-01', description: { html: 'ignored' }, locations: [false, {}], remote: 'yes', salary: { min: '100', estimated: true }, minYearsExp: '3' }, { url: urls[2] }, { url: urls[3] },
   ] } });
   const lookup = (url: string) => inject(isolated.handler, { method: 'GET', url: `/api/job?url=${encodeURIComponent(url)}` });
@@ -62,10 +62,10 @@ t.test('GET /api/job projects stored fields and follows list order', async t => 
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');
-  t.same(first.json(), { job: { ...list[0], description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Remote region'], remote: false, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: urls[1] });
+  t.same(first.json(), { job: { ...list[0], description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: urls[1] });
   for (let i = 1; i < urls.length; i++) {
     const result = (await lookup(urls[i]!)).json();
-    t.same(result, { job: { ...list[i], description: null, locations: [], remote: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: urls[i - 1], next: urls[i + 1] ?? null });
+    t.same(result, { job: { ...list[i], description: null, locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: urls[i - 1], next: urls[i + 1] ?? null });
   }
   t.equal((await lookup('https://example.com/missing')).statusCode, 404);
   t.same((await inject(isolated.handler, { method: 'GET', url: '/api/job' })).json(), { error: 'Job not found' });

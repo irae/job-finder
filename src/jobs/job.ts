@@ -13,6 +13,7 @@ export interface JobDetail extends ListedJob {
   description: string | null;
   locations: string[];
   remote: boolean | null;
+  hybrid: boolean | null;
   salary: { min: number | null; max: number | null; currency: string | null; period: string | null; estimated: boolean } | null;
   minYearsExp: number | null;
   maxYearsExp: number | null;

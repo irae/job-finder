@@ -13,6 +13,27 @@ const url = new URLSearchParams(window.location.search).get('url');
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}`;
 
+function locationFact(job: JobDetail) {
+  const arrangement = job.hybrid ? 'Hybrid' : job.remote ? 'Remote' : null;
+  return [arrangement, job.locations.join(', ')].filter(Boolean).join(' — ')
+    || (job.remote === false ? 'Not remote' : '');
+}
+
+function salaryFact(salary: NonNullable<JobDetail['salary']>) {
+  const { min, max, currency, period, estimated } = salary;
+  const amount = min !== null && max !== null
+    ? `${min.toLocaleString()}–${max.toLocaleString()}`
+    : min !== null ? `From ${min.toLocaleString()}` : `Up to ${max?.toLocaleString()}`;
+  return amount + (currency ? ` ${currency}` : '') + (period ? ` per ${period}` : '') + (estimated ? ' (estimated)' : '');
+}
+
+function experienceFact(job: JobDetail) {
+  const { minYearsExp: min, maxYearsExp: max } = job;
+  if (min !== null && max !== null) return `${min}–${max} years`;
+  if (min !== null) return `${min}+ years`;
+  return max !== null ? `Up to ${max} years` : '';
+}
+
 async function loadJob() {
   if (!url) { state.value = { status: 'missing' }; return; }
   state.value = { status: 'loading' };
@@ -43,10 +64,10 @@ onMounted(loadJob);
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
         <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
-        <div class="detail-navigation" aria-label="Job navigation">
+        <nav class="detail-navigation" aria-label="Job navigation">
           <a v-if="state.previous" :href="detailLink(state.previous)">Previous</a><span v-else aria-disabled="true">Previous</span>
           <a v-if="state.next" :href="detailLink(state.next)">Next</a><span v-else aria-disabled="true">Next</span>
-        </div>
+        </nav>
       </div>
       <div class="detail-grid">
         <section class="panel detail-description" aria-labelledby="description-title">
@@ -60,10 +81,9 @@ onMounted(loadJob);
             <template v-if="state.job.company?.trim()"><dt>Company</dt><dd>{{ state.job.company }}</dd></template>
             <template v-if="state.job.postedAt"><dt>Date posted</dt><dd><time :datetime="state.job.postedAt">{{ date.format(new Date(state.job.postedAt)) }}</time></dd></template>
             <dt>Last seen</dt><dd><time :datetime="state.job.lastSeen">{{ date.format(new Date(state.job.lastSeen)) }}</time></dd>
-            <template v-if="state.job.locations.length"><dt>Location</dt><dd>{{ state.job.locations.join(', ') }}</dd></template>
-            <template v-if="state.job.remote !== null"><dt>Remote</dt><dd>{{ state.job.remote ? 'Yes' : 'No' }}</dd></template>
-            <template v-if="state.job.salary"><dt>Salary</dt><dd>{{ [state.job.salary.min, state.job.salary.max].filter(n => n !== null).map(n => n!.toLocaleString()).join('–') }} {{ state.job.salary.currency }}<template v-if="state.job.salary.period"> / {{ state.job.salary.period }}</template><template v-if="state.job.salary.estimated"> (estimated)</template></dd></template>
-            <template v-if="state.job.minYearsExp !== null || state.job.maxYearsExp !== null"><dt>Experience</dt><dd><template v-if="state.job.minYearsExp !== null">{{ state.job.minYearsExp }} minimum</template><template v-if="state.job.minYearsExp !== null && state.job.maxYearsExp !== null">, </template><template v-if="state.job.maxYearsExp !== null">{{ state.job.maxYearsExp }} maximum</template> years</dd></template>
+            <template v-if="locationFact(state.job)"><dt>Location</dt><dd>{{ locationFact(state.job) }}</dd></template>
+            <template v-if="state.job.salary"><dt>Salary</dt><dd>{{ salaryFact(state.job.salary) }}</dd></template>
+            <template v-if="experienceFact(state.job)"><dt>Experience</dt><dd>{{ experienceFact(state.job) }}</dd></template>
           </dl>
         </section>
       </div>

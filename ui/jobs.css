@@ -220,6 +220,7 @@ body { margin: 0; }
 
 .retry:hover { background: var(--paper); }
 
+.back-link + .page-header h1 { overflow-wrap: anywhere; }
 .back-link { display: inline-block; margin-bottom: 12px; color: var(--orange-ink); }
 .detail-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-top: 16px; }
 .detail-primary, .detail-navigation a, .detail-navigation span {

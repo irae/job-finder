@@ -49,6 +49,7 @@ export class JobStore {
       job: {
         ...jobs[index]!, description: string(data.description), locations,
         remote: typeof data.remote === 'boolean' ? data.remote : null,
+        hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
         salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
         minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
       },
