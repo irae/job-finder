@@ -162,7 +162,7 @@ body { margin: 0; }
 .jobs-table td { overflow-wrap: anywhere; }
 
 .company-heading { width: 16%; }
-.seen-heading { width: 1%; white-space: nowrap; }
+.posted-heading { width: 1%; white-space: nowrap; }
 
 .posting-link {
   display: block;
@@ -188,12 +188,12 @@ body { margin: 0; }
   font-style: italic;
 }
 
-.seen {
+.posted {
   color: var(--muted);
   white-space: nowrap;
 }
 
-.seen-label { display: none; }
+.posted-label { display: none; }
 
 .panel-message {
   max-width: 72ch;
@@ -276,12 +276,12 @@ body { margin: 0; }
     font-size: 13px;
   }
 
-  .seen {
+  .posted {
     font-size: 12px;
     white-space: normal;
   }
 
-  .seen-label {
+  .posted-label {
     display: inline;
     color: var(--quiet);
   }

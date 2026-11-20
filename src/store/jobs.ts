@@ -17,7 +17,17 @@ export class JobStore {
 
   list(): ListedJob[] {
     return this.db.prepare(
-      'SELECT url, title, company, last_seen AS lastSeen FROM jobs ORDER BY last_seen DESC, url',
+      `WITH submitted AS (
+        SELECT url, title, company, last_seen,
+          CASE WHEN json_type(data, '$.postedAt') = 'text'
+            THEN json_extract(data, '$.postedAt') END AS posted
+        FROM jobs
+      )
+      SELECT url, title, company, last_seen AS lastSeen,
+        CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
+          THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
+      FROM submitted
+      ORDER BY postedAt DESC, url`,
     ).all() as unknown as ListedJob[];
   }
 

@@ -6,4 +6,5 @@ export interface Job {
 
 export interface ListedJob extends Job {
   lastSeen: string;
+  postedAt: string | null;
 }

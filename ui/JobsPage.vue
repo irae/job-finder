@@ -10,8 +10,7 @@ type JobsState =
   | { status: 'ready'; jobs: ListedJob[] };
 
 const state = ref<JobsState>({ status: 'loading' });
-const seenDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
-const seenTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const postedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 async function loadJobs() {
   state.value = { status: 'loading' };
@@ -33,8 +32,8 @@ onMounted(loadJobs);
   <AppLayout :count="state.status === 'ready' ? state.jobs.length : undefined">
     <PageHeader title="Jobs">
       <template v-if="state.status === 'ready'">
-        {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }} from Intake<template v-if="state.jobs.length">
-          · newest seen <time :datetime="state.jobs[0].lastSeen">{{ seenDate.format(new Date(state.jobs[0].lastSeen)) }}</time>
+        {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }} from Intake<template v-if="state.jobs[0]?.postedAt">
+          · newest posted <time :datetime="state.jobs[0].postedAt">{{ postedDate.format(new Date(state.jobs[0].postedAt)) }}</time>
         </template>
       </template>
       <template v-else>Jobs received through Intake</template>
@@ -42,7 +41,7 @@ onMounted(loadJobs);
 
       <section class="panel" aria-labelledby="list-title">
         <h2 id="list-title" class="panel-title">
-          all jobs<template v-if="state.status === 'ready' && state.jobs.length"> · {{ state.jobs.length }} · newest seen first</template>
+          all jobs<template v-if="state.status === 'ready' && state.jobs.length"> · {{ state.jobs.length }} · newest posted first</template>
         </h2>
         <p v-if="state.status === 'loading'" class="panel-message" role="status">Loading Jobs…</p>
         <div v-else-if="state.status === 'error'" class="panel-message">
@@ -57,7 +56,7 @@ onMounted(loadJobs);
             <tr role="row">
               <th role="columnheader" scope="col">Title and posting link</th>
               <th role="columnheader" scope="col" class="company-heading">Company</th>
-              <th role="columnheader" scope="col" class="seen-heading" aria-sort="descending">Last seen</th>
+              <th role="columnheader" scope="col" class="posted-heading" aria-sort="descending">Date posted</th>
             </tr>
           </thead>
           <tbody role="rowgroup">
@@ -72,9 +71,10 @@ onMounted(loadJobs);
               <td class="company" role="cell">
                 <span :class="{ missing: !job.company?.trim() }">{{ job.company?.trim() || 'Company not given' }}</span>
               </td>
-              <td class="seen" role="cell">
-                <span class="seen-label" aria-hidden="true">Last seen </span>
-                <time :datetime="job.lastSeen" :title="seenTime.format(new Date(job.lastSeen))">{{ seenDate.format(new Date(job.lastSeen)) }}</time>
+              <td class="posted" role="cell">
+                <span class="posted-label" aria-hidden="true">Date posted </span>
+                <time v-if="job.postedAt" :datetime="job.postedAt">{{ postedDate.format(new Date(job.postedAt)) }}</time>
+                <span v-else class="missing">Not provided</span>
               </td>
             </tr>
           </tbody>

@@ -14,34 +14,37 @@ t.test('GET /api/jobs returns an empty collection before Intake', async t => {
   t.same(response.json(), { jobs: [] });
 });
 
-t.test('GET /api/jobs projects Jobs from Intake in last-seen order', async t => {
+t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t => {
   const older = 'https://example.com/jobs/a';
   const newer = 'https://example.com/jobs/z';
-  const seenFirst = '2026-01-03T12:00:00.000Z';
-  const seenLast = '2026-01-04T12:00:00.000Z';
+  const seen = '2026-01-04T12:00:00.000Z';
+  const seenLater = '2026-01-05T12:00:00.000Z';
+  const unknownDates = [undefined, 'not a date', '2026-02-31T00:00:00Z', 2461042]
+    .map((postedAt, i) => ({ url: `https://example.com/jobs/unknown-${i}`, postedAt }));
   const response = await inject(app.handler, {
     method: 'POST', url: '/api/intake', payload: {
       source: 'example',
       jobs: [
-        { url: older, title: 'Engineer', company: 'Example', remote: true },
-        { url: newer },
+        { url: older, title: 'Engineer', company: 'Example', remote: true, postedAt: '2026-01-03' },
+        { url: newer, postedAt: '2026-01-02T22:00:00-05:00' },
+        ...unknownDates,
       ],
     },
   });
   t.equal(response.statusCode, 200);
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   try {
-    const setSeen = db.prepare('UPDATE jobs SET first_seen = ?, last_seen = ? WHERE url = ?');
-    setSeen.run('2026-01-02T12:00:00.000Z', seenFirst, older);
-    setSeen.run('2026-01-01T12:00:00.000Z', seenLast, newer);
+    db.prepare('UPDATE jobs SET first_seen = ?, last_seen = ?').run(seen, seen);
+    db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(seenLater, older);
     const before = db.prepare('SELECT * FROM jobs').all();
 
     const response = await getJobs();
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { jobs: [
-      { url: newer, title: null, company: null, lastSeen: seenLast },
-      { url: older, title: 'Engineer', company: 'Example', lastSeen: seenFirst },
+      { url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z' },
+      { url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z' },
+      ...unknownDates.map(({ url }) => ({ url, title: null, company: null, lastSeen: seen, postedAt: null })),
     ] });
     t.same(db.prepare('SELECT * FROM jobs').all(), before);
   } finally { db.close(); }
