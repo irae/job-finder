@@ -37,7 +37,7 @@ A Job in the Inbox whose full description the person has not opened and has not 
 _Avoid_: New, unseen
 
 **Starred**:
-A Job the person flagged to come back to.
+A Job the person flagged to come back to, with a star toggle on each Inbox row. Starred Jobs are also the samples the person previews a Prompt on.
 _Avoid_: Saved, favorite
 
 **Archived**:
