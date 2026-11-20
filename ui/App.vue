@@ -3,7 +3,6 @@ import JobsPage from './JobsPage.vue';
 import JobDetailPage from './JobDetailPage.vue';
 import JudgmentClaude from './prototypes/JudgmentClaude.vue';
 import JudgmentCodex from './prototypes/JudgmentCodex.vue';
-import JudgmentGrok from './prototypes/JudgmentGrok.vue';
 import JudgmentTaste from './prototypes/JudgmentTaste.vue';
 
 if (window.location.pathname === '/') {
@@ -19,14 +18,12 @@ const proto = window.location.pathname.replace(/\/$/, '');
   <JobDetailPage v-else-if="isJob" />
   <JudgmentClaude v-else-if="proto === '/prototype/judgment/claude'" />
   <JudgmentCodex v-else-if="proto === '/prototype/judgment/codex'" />
-  <JudgmentGrok v-else-if="proto === '/prototype/judgment/grok'" />
   <JudgmentTaste v-else-if="proto === '/prototype/judgment/taste'" />
   <main v-else-if="proto === '/prototype/judgment'">
     <h1>Judgment prototypes (#08)</h1>
     <ul>
       <li><a href="/prototype/judgment/claude">Claude</a></li>
       <li><a href="/prototype/judgment/codex">Codex</a></li>
-      <li><a href="/prototype/judgment/grok">Grok</a></li>
       <li><a href="/prototype/judgment/taste">pi-taste</a></li>
     </ul>
   </main>
