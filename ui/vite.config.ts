@@ -1,5 +1,6 @@
 import vue from '@vitejs/plugin-vue';
 import { defineConfig } from 'vite';
+import { localWatchIgnores } from '../scripts/watch-ignores.ts';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
@@ -21,5 +22,6 @@ export default defineConfig({
     host: '127.0.0.1',
     port,
     strictPort: true,
+    watch: { ignored: [localWatchIgnores] },
   },
 });

@@ -6,9 +6,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
 
-**Issue work.** Use two dedicated worktrees per issue: an app worktree on `<type>-<id>/<mnemonic>` from `main`, and a tracker worktree on `tracker-<id>/<mnemonic>` from and tracking `tracker`. Additional worktrees for parallel work require maintainer approval. Prepare both branches for review before merging either. A PR is not complete until both issue worktrees are cleaned up and removed. See `docs/agents/issue-tracker.md` for the review and merge workflow. Verify both worktrees and branches before editing or committing; work directly on `main` only when explicitly requested.
+**Issue work.** Use two dedicated worktrees per issue: an app worktree on `<type>-<id>/<mnemonic>` from `main`, and its nested `.tracker/` worktree on `tracker-<id>/<mnemonic>` from and tracking `tracker`. Additional worktrees for parallel work require maintainer approval. Prepare both branches for review before merging either. A PR is not complete until both issue worktrees are cleaned up and removed. See `docs/agents/issue-tracker.md` for the review and merge workflow. Verify both worktrees and branches before editing or committing; work directly on `main` only when explicitly requested.
 
-**Session start.** If `data` is not a symlink in the task worktree, run `scripts/setup-worktree.sh` there.
+**Session start.** In an app task worktree, run `scripts/setup-worktree.sh` if `data` is not a symlink or `.tracker/` is missing or still a symlink.
 
 **Development.** Use an isolated `JOB_FINDER_DATA_DIR` with synthetic data for development and automated tests, including subagent runs. Set it explicitly when starting the app for testing: the worktree’s `data/` points to shared data.
 
@@ -20,7 +20,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 ## Agent skills
 
-- **Issue tracker**: the local `tracker` branch, linked as `.tracker/`. See `docs/agents/issue-tracker.md`.
+- **Issue tracker**: the nested `.tracker/` worktree. Read the tracker guide before editing or removing a worktree. See `docs/agents/issue-tracker.md`.
 - **Triage labels**: the five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
