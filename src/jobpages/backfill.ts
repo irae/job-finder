@@ -33,6 +33,7 @@ export async function backfillJobPages({ pages, log, fetchPage = jobPageFetcher(
         pages.defer(url, result.status, until, at.toISOString());
         deferrals.push({ url, refreshAfter: until });
       } else {
+        // Any HTTP response except 429 is saved, including 404 and other error statuses; only rate limits defer.
         pages.save(url, { via: result.via, status: result.status, finalUrl: result.finalUrl, contentType: result.contentType, body: result.body, fetchedAt: at.toISOString() });
         if (result.status >= 400) httpErrors.push({ url, status: result.status });
         else saved.push(url);
