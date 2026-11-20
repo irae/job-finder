@@ -5,5 +5,5 @@ const { dataDir, port } = loadConfig();
 const app = createApp(dataDir);
 app.server.listen(port, '127.0.0.1', () => {
   const address = app.server.address();
-  if (address && typeof address !== 'string') console.log(`Intake listening at http://127.0.0.1:${address.port}/intake`);
+  if (address && typeof address !== 'string') console.log(`Intake listening at http://127.0.0.1:${address.port}/api/intake`);
 });

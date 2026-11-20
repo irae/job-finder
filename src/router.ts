@@ -10,7 +10,7 @@ export function createRouter(store: JobStore) {
       res.end(JSON.stringify({ error: 'Not found' }));
     },
   });
-  router.on('POST', '/intake', postIntake(store));
-  router.on('GET', '/jobs', getJobs(store));
+  router.on('POST', '/api/intake', postIntake(store));
+  router.on('GET', '/api/jobs', getJobs(store));
   return router;
 }
