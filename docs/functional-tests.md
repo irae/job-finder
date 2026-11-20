@@ -15,7 +15,7 @@ const app = testApp(t);
 
 t.test('accepts a batch', async t => {
   const response = await inject(app.handler, {
-    method: 'POST', url: '/intake', payload: fixture('jobs'),
+    method: 'POST', url: '/api/intake', payload: fixture('jobs'),
   });
   t.equal(response.statusCode, 200);
 });
