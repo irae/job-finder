@@ -28,6 +28,7 @@ export function createRouter(
   router.on('PUT', '/api/prompts/:id', judgment.save);
   router.on('GET', '/api/judgment/samples', judgment.samples);
   router.on('POST', '/api/judgment/preview', judgment.preview);
+  router.on('POST', '/api/judgment/preview/answer', judgment.previewAnswer);
   router.on('POST', '/api/judgment/batch', judgment.batch);
   router.on('GET', '/api/judgment/inbox', judgment.inbox);
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));

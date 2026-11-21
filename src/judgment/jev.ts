@@ -40,7 +40,9 @@ export function readJevResponse(value: unknown, questions: JevInput['questions']
     if (!isObject(answer) || !matches(question, answer)) return null;
     answers[Number(id)] = answer;
   }
-  return { model: value.model, answers };
+  const usage = isObject(value.usage) ? value.usage : {};
+  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return { model: value.model, answers, inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens) };
 }
 
 function matches(question: JevQuestion, answer: Record<string, unknown>): answer is Answer {
