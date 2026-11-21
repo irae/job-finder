@@ -62,20 +62,16 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       return store.savePrompt(prompt);
     }),
     samples: json(() => samples().map(({ id, title, company }) => ({ id, title, company }))),
-    previewJobs: json(() => store.previewJobs()),
     preview: json(async req => {
       const body = await readJson(req);
-      if (!isObject(body) || !(isId(body.jobId) && body.jobUrl === undefined ||
-          body.jobId === undefined && typeof body.jobUrl === 'string' && body.jobUrl.trim())) {
-        throw new RequestError(400, 'Expected a Prompt and either a sample ID or a live Job URL');
+      if (!isObject(body) || !isId(body.jobId) || body.jobUrl !== undefined) {
+        throw new RequestError(400, 'Expected a Prompt and a preview Job ID');
       }
       const prompt = parsePrompt(body.prompt);
       if (!prompt) throw new RequestError(400, 'Invalid Prompt');
-      const page = typeof body.jobUrl === 'string'
-        ? store.previewPage(body.jobUrl)
-        : samples().find(sample => sample.id === body.jobId)?.page ?? null;
-      if (page === null) throw new RequestError(404, 'Job not found');
-      return evaluate(jev, prepare(prompt, page, store.profile([prompt])));
+      const job = samples().find(sample => sample.id === body.jobId);
+      if (!job) throw new RequestError(404, 'Preview Job not found');
+      return evaluate(jev, prepare(prompt, job.page, store.profile([prompt])));
     }),
     batch: json(async () => {
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');

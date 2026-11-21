@@ -42,7 +42,7 @@ t.test('saves, reopens, archives, and restores a whole draft with server timesta
   t.equal((await save({ ...prompt, questions: [prompt.questions[0], prompt.questions[0]] })).statusCode, 400);
 });
 
-t.test('previews unsaved mixed questions using saved sample or live cached evidence and the configured Profile, and checks returned answer IDs and types', async t => {
+t.test('previews unsaved mixed questions using sample evidence and the configured Profile, and checks returned answer IDs and types', async t => {
   const calls: JevInput[] = [];
   const answers = {
     7001: { type: 'noul', noul: 0.7 },
@@ -93,20 +93,14 @@ t.test('previews unsaved mixed questions using saved sample or live cached evide
   t.equal((await preview({ jobId: 999 })).statusCode, 404);
   const jobUrl = 'https://example.com/live';
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
-  t.match((await inject(app.handler, '/api/judgment/jobs')).json(), [{ url: jobUrl, ready: false }]);
-  t.same((await preview({ jobUrl })).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await inject(app.handler, '/api/judgment/samples')).json(), samples);
+  t.equal((await preview({ jobUrl })).statusCode, 400);
   t.equal(calls.length, 1);
-  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
-  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(jobUrl, 'http', 200, jobUrl, 'text/plain', Buffer.from('Cached live posting'), '2026-01-01');
-  db.close();
-  t.match((await inject(app.handler, '/api/judgment/jobs')).json(), [{ url: jobUrl, ready: true }]);
-  t.match((await preview({ jobUrl })).json(), { status: 'Answered' });
-  t.equal(calls[1].state, 'Cached live posting then Configured test Profile <Job> and Cached live posting');
   broken = true;
   t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
   unlinkSync(profileFile);
   t.same((await preview()).json(), { status: 'Skipped', reason: 'Missing Profile content.' });
-  t.equal(calls.length, 3);
+  t.equal(calls.length, 2);
   t.same((await inject(app.handler, '/api/prompts')).json(), []);
 });
 

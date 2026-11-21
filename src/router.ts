@@ -26,7 +26,6 @@ export function createRouter(
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
   router.on('GET', '/api/judgment/samples', judgment.samples);
-  router.on('GET', '/api/judgment/jobs', judgment.previewJobs);
   router.on('POST', '/api/judgment/preview', judgment.preview);
   router.on('POST', '/api/judgment/batch', judgment.batch);
   router.on('GET', '/api/judgment/inbox', judgment.inbox);

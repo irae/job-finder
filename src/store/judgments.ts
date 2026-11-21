@@ -51,18 +51,6 @@ export class JudgmentStore {
       .map(job => job.url);
   }
 
-  previewJobs() {
-    return this.db.prepare(`SELECT jobs.url, jobs.title, jobs.company,
-      CASE WHEN job_pages.status BETWEEN 200 AND 299 AND length(job_pages.body) > 0 THEN 1 ELSE 0 END AS ready
-      FROM jobs LEFT JOIN job_pages USING(url) ORDER BY jobs.last_seen DESC, jobs.url`).all()
-      .map(({ url, title, company, ready }) => ({ url, title, company, ready: !!ready }));
-  }
-
-  previewPage(url: string) {
-    if (!this.db.prepare('SELECT 1 FROM jobs WHERE url = ?').get(url)) return null;
-    return this.pageReader()(url);
-  }
-
   private pageReader() {
     const query = this.db.prepare('SELECT body FROM job_pages WHERE url = ? AND status BETWEEN 200 AND 299');
     return (url: string) => {
