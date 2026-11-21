@@ -46,9 +46,9 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { jobs: [
-      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false },
-      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false },
-      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false })),
+      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, judgments: [] },
+      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, judgments: [] },
+      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, judgments: [] })),
     ] });
     t.same(db.prepare('SELECT * FROM jobs').all(), before);
   } finally { db.close(); }
@@ -62,7 +62,7 @@ t.test('GET /api/job projects stored fields and follows list order', async t => 
     { url: urls[1], postedAt: '2026-01-01', description: { html: 'ignored' }, locations: [false, {}], remote: 'yes', salary: { min: '100', estimated: true }, minYearsExp: '3' }, { url: urls[2] }, { url: urls[3] },
   ] } });
   const lookup = (url: string) => inject(isolated.handler, { method: 'GET', url: `/api/job?id=${encodeJobId(url)}` });
-  const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs' })).json().jobs;
+  const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs' })).json().jobs.map(({ judgments, ...row }: { judgments: unknown }) => row);
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');

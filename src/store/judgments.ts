@@ -164,4 +164,9 @@ export class JudgmentStore {
   forJob(url: string) {
     return this.judge()(url).judgments;
   }
+
+  forJobs(urls: string[]) {
+    const judge = this.judge();
+    return new Map(urls.map(url => [url, judge(url).judgments]));
+  }
 }
