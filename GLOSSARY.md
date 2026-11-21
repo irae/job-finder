@@ -101,7 +101,7 @@ A Prompt the Inbox reads, switched on with Use in Inbox. Several can be in use a
 _Avoid_: Active, enabled
 
 **Judgment**:
-The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time. For each Prompt in use a Job is Not fetched, Invalid, Not judged, Stale or Answered.
+The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time. For each Prompt in use a Job is Not fetched, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
 _Avoid_: Score, evaluation, rating
 
 **Input**:
