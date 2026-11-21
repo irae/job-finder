@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import AnswerList from './AnswerList.vue';
@@ -68,8 +68,6 @@ const notice = ref('');
 const libraryDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const longDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 const questionElements = new Map<number, HTMLButtonElement>();
-
-const signature = (prompt: Prompt) => JSON.stringify([prompt.context, jevQuestions(prompt)]);
 
 const previewPrompts = computed(() => previewAll.value
   ? enabledPrompts.value.map(prompt => prompt.id === draft.value.id ? draft.value : prompt)
@@ -247,41 +245,49 @@ function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : 'Informational';
 }
 
-type Preview = { jobUrl: string; groups: { prompt: Prompt; outcome: Outcome }[] };
-const previews = ref<Record<string, Preview>>({});
-const previewKey = computed(() => previewAll.value ? 'enabled' : String(selectedId.value));
+const previewKey = computed(() => JSON.stringify([jobUrl.value, previewPrompts.value.map(prompt =>
+  [prompt.id, prompt.context, jevQuestions(prompt), promptIssues(prompt)])]));
+const savedPreview = ref<{ key: string; outcomes: Record<number, Outcome | null> }>();
+const lastRun = ref<{ key: string; outcomes: Record<number, Outcome> }>();
+
+watch([previewKey, running, batching], async ([key, isRunning, isBatching], _, onCleanup) => {
+  const url = jobUrl.value;
+  if (url === undefined || isRunning || isBatching) return;
+  let current = true;
+  onCleanup(() => { current = false; });
+  const outcomes = await Promise.all(previewPrompts.value.map(async prompt => {
+    const outcome = await request<Outcome | null>('/api/judgment/preview/answer', 'POST', { prompt, jobUrl: url }).catch(() => null);
+    return [prompt.id, outcome] as const;
+  }));
+  if (current) savedPreview.value = { key, outcomes: Object.fromEntries(outcomes) };
+});
 
 async function runPreview() {
   const url = jobUrl.value;
   if (running.value || url === undefined) return;
   running.value = true;
   const key = previewKey.value;
-  const groups: Preview['groups'] = [];
+  const outcomes: Record<number, Outcome> = {};
   try {
     for (const prompt of previewPrompts.value.map(copy)) {
-      let outcome: Outcome;
       try {
-        outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, jobUrl: url });
+        const outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, jobUrl: url });
+        if (outcome.status !== 'Answered') outcomes[prompt.id] = outcome;
       } catch (error) {
-        outcome = { status: 'Failed', reason: error instanceof Error ? error.message : 'Could not run preview.' };
+        outcomes[prompt.id] = { status: 'Failed', reason: error instanceof Error ? error.message : 'Could not run preview.' };
       }
-      groups.push({ prompt, outcome });
     }
-    previews.value[key] = { jobUrl: url, groups };
+    lastRun.value = { key, outcomes };
   } finally {
     running.value = false;
   }
 }
 
-const currentPreview = computed(() => previews.value[previewKey.value]);
-const previewGroups = computed(() => currentPreview.value?.groups.map(group => {
-  const sample = currentPreview.value;
-  const prompt = previewPrompts.value.find(prompt => prompt.id === group.prompt.id);
-  const stale = !prompt || sample.jobUrl !== jobUrl.value || signature(group.prompt) !== signature(prompt);
-  return { ...group, title: prompt?.title || group.prompt.title, stale, rows: stale || group.outcome.status !== 'Answered' ? [] : answerRows(group.outcome.answers, prompt) };
-}) ?? []);
-const previewMembershipChanged = computed(() => currentPreview.value && previewAll.value
-  && previewPrompts.value.some(prompt => !currentPreview.value.groups.some(group => group.prompt.id === prompt.id)));
+const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
+  const outcome = (savedPreview.value?.key === previewKey.value ? savedPreview.value.outcomes[prompt.id] : null)
+    ?? (lastRun.value?.key === previewKey.value ? lastRun.value.outcomes[prompt.id] : null);
+  return outcome ? [{ prompt, outcome, rows: outcome.status === 'Answered' ? answerRows(outcome.answers, prompt) : [] }] : [];
+}));
 
 </script>
 
@@ -469,16 +475,14 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
               <ul class="jpx2-issues-list"><li v-for="issue in previewIssues" :key="issue">{{ issue }}</li></ul>
             </div>
             <p v-if="!previewPrompts.length" class="jpx2-help">{{ previewAll ? 'Enable a saved Prompt with Use in Inbox.' : 'Restore this Prompt to run it again.' }}</p>
-            <div v-if="currentPreview" class="jpx2-result" aria-live="polite">
+            <div v-if="previewGroups.length" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">
                 <strong>Preview results</strong>
-                <span class="jpx2-meta">{{ jobs.find(job => job.url === currentPreview.jobUrl)?.title }}</span>
+                <span class="jpx2-meta">{{ jobs.find(job => job.url === jobUrl)?.title }}</span>
               </div>
-              <p v-if="previewMembershipChanged" class="jpx2-help">Run again to include newly enabled Prompts.</p>
               <section v-for="group in previewGroups" :key="group.prompt.id" class="jpx2-result-group">
-                <h3 class="jpx2-group-title">{{ group.title || 'Untitled Prompt' }}</h3>
-                <p v-if="group.stale" class="jpx2-help jpx2-rule-note">Outdated preview. Run again for current results.</p>
-                <p v-else-if="group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }}</p>
+                <h3 class="jpx2-group-title">{{ group.prompt.title || 'Untitled Prompt' }}</h3>
+                <p v-if="group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }}</p>
                 <AnswerList v-else :rows="group.rows" />
                 <template v-if="group.outcome.status === 'Answered'">
                   <details class="jpx2-expanded">
@@ -492,7 +496,7 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
                 </template>
               </section>
             </div>
-            <p v-else class="jpx2-help">Running a preview sends the sample and your questions to JEV. It does not change the Inbox.</p>
+            <p v-else class="jpx2-help">A preview sends the sample and your questions to JEV if there is no matching answer. It does not change the Inbox.</p>
           </section>
 
           <section class="jpx2-frame jpx2-panel" aria-labelledby="jpx2-batch-heading">

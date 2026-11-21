@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
-import { evaluate, prepare } from '../judgment/evaluate.ts';
 import type { Jev } from '../judgment/jev.ts';
 import { isObject, parsePrompt } from '../judgment/prompt.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
@@ -16,6 +15,18 @@ function sampleJobs(): JudgmentSample[] {
 
 export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => JudgmentSample[] = sampleJobs) {
   let running = false;
+  async function previewInput(req: IncomingMessage) {
+    const body = await readJson(req);
+    if (!isObject(body) || typeof body.jobUrl !== 'string') throw new RequestError(400, 'Expected a Prompt and a preview Job URL');
+    const prompt = parsePrompt(body.prompt);
+    if (!prompt) throw new RequestError(400, 'Invalid Prompt');
+    const starred = store.starred();
+    const page = starred.length
+      ? starred.some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
+      : samples().find(sample => sample.url === body.jobUrl)?.page;
+    if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
+    return { target: { url: body.jobUrl, prompt }, page };
+  }
   return {
     prompts: json(() => store.prompts()),
     save: json(async (req, params: { id?: string }) => {
@@ -33,15 +44,12 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
         : { source: 'examples', jobs: samples().map(({ url, title, company }) => ({ url, title, company })) };
     }),
     preview: json(async req => {
-      const body = await readJson(req);
-      if (!isObject(body) || typeof body.jobUrl !== 'string') throw new RequestError(400, 'Expected a Prompt and a preview Job URL');
-      const prompt = parsePrompt(body.prompt);
-      if (!prompt) throw new RequestError(400, 'Invalid Prompt');
-      const page = store.starred().length
-        ? store.starred().some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
-        : samples().find(sample => sample.url === body.jobUrl)?.page;
-      if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
-      return evaluate(jev, prepare(prompt, page, store.profile([prompt])));
+      const { target, page } = await previewInput(req);
+      return store.runPreview(target, page, jev);
+    }),
+    previewAnswer: json(async req => {
+      const { target, page } = await previewInput(req);
+      return store.previewAnswer(target, page);
     }),
     batch: json(async () => {
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');

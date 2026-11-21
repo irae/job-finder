@@ -112,7 +112,9 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   t.equal((await preview(jobUrl)).statusCode, 404);
   t.equal(calls.length, 1);
   broken = true;
-  t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
+  t.same((await preview()).json(), response.json());
+  t.same((await preview(sample, { ...draft, context: `Changed ${draft.context}` })).json(),
+    { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
   unlinkSync(profileFile);
   t.same((await preview()).json(), { status: 'Skipped', reason: 'Missing Profile content.' });
   t.equal(calls.length, 2);

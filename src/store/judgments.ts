@@ -2,15 +2,19 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { jobDescriptionReader } from './description.ts';
-import { evaluate, inputDigest, prepare, type Outcome } from '../judgment/evaluate.ts';
-import type { Jev } from '../judgment/jev.ts';
+import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
+import type { Jev, JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 
-export type SavedOutcome = Exclude<Outcome, { status: 'Answered' }> | Pick<Extract<Outcome, { status: 'Answered' }>, 'status' | 'model' | 'answers'>;
+export type SavedOutcome = Exclude<Outcome, { status: 'Answered' }> | SavedAnswer;
+type JudgmentRow = { id: number; input_digest: string | null; outcome: string; evaluated_at: string };
+type RecordedJudgment = { judgmentId: number; outcome: Outcome };
+type JudgmentTarget = { url: string; prompt: PromptDraft };
 
 export class JudgmentStore {
   private db: DatabaseSync;
   private profilePath: string;
+  private pending = new Map<string, Promise<RecordedJudgment>>();
 
   constructor(db: DatabaseSync, dataDir: string, profilePath = 'profile/profile-draft.md') {
     this.db = db;
@@ -70,25 +74,69 @@ export class JudgmentStore {
     return (url: string) => read(url)?.text ?? '';
   }
 
+  private answeredStatement(scope: 'history' | 'inbox') {
+    return this.db.prepare(`SELECT id, input_digest, outcome, evaluated_at FROM judgments
+      WHERE url = ? AND prompt_id = ? AND input_digest = ? AND json_extract(outcome, '$.status') = 'Answered'
+      ${scope === 'inbox' ? 'AND in_inbox = 1' : ''} ORDER BY id DESC LIMIT 1`);
+  }
+
+  async runPreview(target: JudgmentTarget, description: string, jev: Jev): Promise<Outcome> {
+    const input = prepare(target.prompt, description, this.profile([target.prompt]));
+    return (await this.record(target, input, jev)).outcome;
+  }
+
+  previewAnswer(target: JudgmentTarget, description: string) {
+    const input = prepare(target.prompt, description, this.profile([target.prompt]));
+    if ('reason' in input) return null;
+    return this.savedAnswer(target, input, inputDigest(target.prompt, input))?.outcome ?? null;
+  }
+
+  private savedAnswer({ url, prompt }: JudgmentTarget, input: JevInput, digest: string): RecordedJudgment | null {
+    const row = this.answeredStatement('history').get(url, prompt.id, digest) as JudgmentRow | undefined;
+    return row ? { judgmentId: row.id, outcome: { ...input, ...JSON.parse(row.outcome) as SavedAnswer } } : null;
+  }
+
+  private saveJudgment({ url, prompt }: JudgmentTarget, digest: string | null, outcome: SavedOutcome,
+    inputTokens: number | null = null, outputTokens: number | null = null) {
+    return Number(this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, input_tokens, output_tokens)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(url, prompt.id, JSON.stringify(prompt), digest,
+      JSON.stringify(outcome), new Date().toISOString(), inputTokens, outputTokens).lastInsertRowid);
+  }
+
+  private async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev): Promise<RecordedJudgment> {
+    if ('reason' in input) {
+      const outcome = { status: 'Skipped', reason: input.reason } as const;
+      return { judgmentId: this.saveJudgment(target, null, outcome), outcome };
+    }
+    const digest = inputDigest(target.prompt, input);
+    const cached = this.savedAnswer(target, input, digest);
+    if (cached) return cached;
+
+    const key = JSON.stringify([target.url, target.prompt.id, digest]);
+    const pending = this.pending.get(key);
+    if (pending) return pending;
+    const evaluation = evaluate(jev, input).then(result => {
+      if (!('answer' in result)) return { judgmentId: this.saveJudgment(target, digest, result), outcome: result };
+      const { answer, inputTokens, outputTokens } = result;
+      return { judgmentId: this.saveJudgment(target, digest, answer, inputTokens, outputTokens), outcome: { ...input, ...answer } };
+    }).finally(() => this.pending.delete(key));
+    this.pending.set(key, evaluation);
+    return evaluation;
+  }
+
   async run(jev: Jev) {
     const prompts = this.enabled();
     const jobs = this.jobs();
     if (!prompts.length) return { jobs: jobs.length, prompts: 0, results: [] };
     const readDescription = this.descriptionReader();
     const profile = this.profile(prompts);
-    const save = this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at)
-      VALUES (?, ?, ?, ?, ?, ?)`);
     const results: { url: string; promptId: number; status: Outcome['status']; reason?: string }[] = [];
-    const definitions = prompts.map(prompt => ({ prompt, definition: JSON.stringify(prompt) }));
+    const adopt = this.db.prepare('UPDATE judgments SET in_inbox = 1 WHERE id = ? AND in_inbox = 0');
     for (const url of jobs) {
       const description = readDescription(url);
-      for (const { prompt, definition } of definitions) {
-        const input = prepare(prompt, description, profile);
-        const result = await evaluate(jev, input);
-        const outcome: SavedOutcome = result.status === 'Answered'
-          ? { status: result.status, model: result.model, answers: result.answers } : result;
-        const digest = 'reason' in input ? null : inputDigest(prompt, input);
-        save.run(url, prompt.id, definition, digest, JSON.stringify(outcome), new Date().toISOString());
+      for (const prompt of prompts) {
+        const { judgmentId, outcome } = await this.record({ url, prompt }, prepare(prompt, description, profile), jev);
+        adopt.run(judgmentId);
         results.push({ url, promptId: prompt.id, status: outcome.status, ...('reason' in outcome ? { reason: outcome.reason } : {}) });
       }
     }
@@ -98,17 +146,20 @@ export class JudgmentStore {
   private judge() {
     const prompts = this.enabled();
     const profile = this.profile(prompts);
-    const latest = this.db.prepare(`SELECT input_digest, outcome, evaluated_at FROM judgments
-      WHERE url = ? AND prompt_id = ? ORDER BY id DESC LIMIT 1`);
+    const latest = this.db.prepare(`SELECT id, input_digest, outcome, evaluated_at FROM judgments
+      WHERE url = ? AND prompt_id = ? AND in_inbox = 1 ORDER BY id DESC LIMIT 1`);
+    const answered = this.answeredStatement('inbox');
     const readDescription = this.descriptionReader();
     return (url: string) => {
       const dealBreakers: { promptId: number; questionId: number }[] = [];
       let description: string | undefined;
       const groups = prompts.map(prompt => {
-        const saved = latest.get(url, prompt.id) as { input_digest: string | null; outcome: string; evaluated_at: string } | undefined;
-        if (!saved) return { prompt, state: 'missing' as const, outcome: null, evaluatedAt: null };
+        const latestAdopted = latest.get(url, prompt.id) as JudgmentRow | undefined;
+        if (!latestAdopted) return { prompt, state: 'missing' as const, outcome: null, evaluatedAt: null };
         const input = prepare(prompt, description ??= readDescription(url), profile);
         const digest = 'reason' in input ? null : inputDigest(prompt, input);
+        const matchingAnswer = digest === null ? undefined : answered.get(url, prompt.id, digest) as JudgmentRow | undefined;
+        const saved = matchingAnswer ?? latestAdopted;
         const stored = JSON.parse(saved.outcome) as SavedOutcome;
         const stale = digest !== saved.input_digest || ('reason' in input && (stored.status !== 'Skipped' || stored.reason !== input.reason));
         const outcome = stale ? null : stored;
