@@ -1,17 +1,22 @@
 import { createHash } from 'node:crypto';
 import { JEV_MODEL, JevError, readJevResponse, type Jev, type JevInput } from './jev.ts';
 import { jevQuestions, promptIssue, type Answer, type PromptDraft } from './prompt.ts';
+import type { JobDescription } from '../store/description.ts';
 
 export type SavedAnswer = { status: 'Answered'; answers: Record<number, Answer>; model: string };
-export type Outcome = { status: 'Skipped' | 'Failed'; reason: string } | (SavedAnswer & JevInput);
+export type Unanswered = { status: 'Not fetched' | 'Invalid' | 'Not judged' | 'Failed'; reason: string };
+export type Outcome = Unanswered | (SavedAnswer & JevInput);
 
-export function prepare(prompt: PromptDraft, description: string, profile: string): JevInput | { reason: string } {
+export function prepare(prompt: PromptDraft, description: JobDescription, profile: string): JevInput | Unanswered {
+  if (description.state) {
+    return { status: description.state, reason: description.state === 'Invalid'
+      ? 'The Job Page has no usable description.' : 'The Job Page has not been fetched yet.' };
+  }
   const issue = promptIssue(prompt);
-  if (issue) return { reason: issue };
-  if (!description.trim()) return { reason: 'Job has no description.' };
-  if (prompt.context.includes('<Profile>') && !profile.trim()) return { reason: 'Missing Profile content.' };
+  if (issue) return { status: 'Not judged', reason: issue };
+  if (prompt.context.includes('<Profile>') && !profile.trim()) return { status: 'Not judged', reason: 'Missing Profile content.' };
   return {
-    state: prompt.context.replace(/<Job>|<Profile>/g, pill => pill === '<Job>' ? description : profile),
+    state: prompt.context.replace(/<Job>|<Profile>/g, pill => pill === '<Job>' ? description.text : profile),
     questions: jevQuestions(prompt),
   };
 }
@@ -20,7 +25,7 @@ export function inputDigest(prompt: PromptDraft, input: JevInput) {
   return createHash('sha256').update(JSON.stringify([JEV_MODEL, prompt.context, input])).digest('hex');
 }
 
-type Evaluation = Exclude<Outcome, { status: 'Answered' }>
+type Evaluation = { status: 'Failed'; reason: string }
   | { answer: SavedAnswer; inputTokens: number | null; outputTokens: number | null };
 
 export async function evaluate(jev: Jev, input: JevInput): Promise<Evaluation> {

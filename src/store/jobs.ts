@@ -55,7 +55,7 @@ export class JobStore {
     if (string(data.location)) locations.unshift(string(data.location)!);
     return {
       job: {
-        ...jobs[index]!, description: description?.text ?? null, descriptionMarkdown: description?.markdown ?? false, locations,
+        ...jobs[index]!, description: description!.text, state: description!.state, locations,
         remote: typeof data.remote === 'boolean' ? data.remote : null,
         hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
         salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,

@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { Jev } from '../judgment/jev.ts';
-import { isObject, parsePrompt } from '../judgment/prompt.ts';
+import { isObject, parsePrompt, promptIssues } from '../judgment/prompt.ts';
+import type { JobDescription } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { json as route, readJson, RequestError } from './http.ts';
 
@@ -21,10 +22,11 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
     const prompt = parsePrompt(body.prompt);
     if (!prompt) throw new RequestError(400, 'Invalid Prompt');
     const starred = store.starred();
-    const page = starred.length
+    const sample = starred.length ? undefined : samples().find(sample => sample.url === body.jobUrl)?.page;
+    const page: JobDescription | null | undefined = starred.length
       ? starred.some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
-      : samples().find(sample => sample.url === body.jobUrl)?.page;
-    if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
+      : sample === undefined ? undefined : sample.trim() ? { state: null, text: sample } : { state: 'Invalid', text: null };
+    if (!page) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
     return { target: { url: body.jobUrl, prompt }, page };
   }
   return {
@@ -34,6 +36,8 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       if (!prompt || String(prompt.id) !== params.id || !prompt.title.trim()) {
         throw new RequestError(400, 'Expected a Prompt with a matching numeric ID and a title');
       }
+      const issues = prompt.enabled && !prompt.archived ? promptIssues(prompt) : [];
+      if (issues.length) throw new RequestError(400, `Fix these issues before using this Prompt in the Inbox: ${issues.join(' ')}`);
       const saved = store.savePrompt(prompt);
       if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
       return saved;
@@ -57,6 +61,5 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       try { return await store.run(jev); }
       finally { running = false; }
     }),
-    inbox: json(() => ({ jobs: store.inbox() })),
   };
 }
