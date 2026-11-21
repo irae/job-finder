@@ -15,7 +15,7 @@ The app posts JSON to `https://api.typesafe.ai/v1/systemone` with bearer auth fr
 | JEV type | App interpretation |
 | --- | --- |
 | `noul` | Yes/No probability. Apply the Prompt's threshold locally; an explicit rule can make a No a deal breaker. Silence in the posting is not evidence of eligibility. |
-| `score` | Rating on ordered levels. The score and nearest level are informational. |
+| `score` | Rating on ordered levels. The normalized score contributes to the Final Score used for ranking. |
 | `choice` | Selected option and probabilities. The app does not use it to hide Jobs. |
 
 The app checks the response's model, answer IDs and types. Invalid Jobs (no good description), missing required Profile content and invalid Prompts make no call. Nonblank text is **not** proof that the posting is genuine, open, or complete. #25 found examples such as scam advisories and template errors. There is no JEV description-validation step; JEV Preflight (#31) is parked.
@@ -25,7 +25,7 @@ The app checks the response's model, answer IDs and types. Invalid Jobs (no good
 `judgments` in SQLite keeps only answers. A row records the Job URL, Prompt ID, Prompt definition snapshot, input digest, answers, model, token usage when JEV reports it, and evaluation time; not the rendered description or Profile.
 
 - **Reuse key** `(Job URL, Prompt ID, input_digest)`. The digest is SHA-256 of `[requested model, context template, prepared state and questions]`; it changes with the description, the included Profile, the JEV-facing questions or the model. Thresholds and deal-breaker flags are applied locally on read, so editing them needs no call. A Preview or Run with a matching row makes no call and adds no row.
-- **Preview and Run write the same rows.** Preview judges the saved Prompt only; the server ignores drafts. Example Job URLs are saved too, but are not Jobs, so lists never show them.
+- **Preview and Run write the same rows.** Preview judges the saved Prompt only; the server rejects drafts in the request. Example Job URLs are saved too, but are not Jobs, so lists never show them.
 - **Nothing else is saved.** A failed JEV call (HTTP error, timeout, invalid answers) is shown loudly in the UI, logged to the server console, and retried by the next Preview or Run. There is no JEV rate-limit handling yet (#32).
 - **Prompt and Profile problems are not Job states.** An invalid Prompt, or a Prompt using `<Profile>` with no Profile content, makes no call; the Preview or Run reports the reason once and the Jobs stay Not judged.
 - **Reading state per Job and Prompt in use**: Not fetched or Invalid come from the Job Page; otherwise the newest row for the current digest is Answered, else the newest row with another digest is Stale (answers dimmed, still counted for the Final Score and completeness), else Not judged. Not judged and Stale answers never hide a Job.
