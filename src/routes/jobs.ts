@@ -4,11 +4,9 @@ import type { JudgmentStore } from '../store/judgments.ts';
 import { isObject } from '../judgment/prompt.ts';
 import { json, readJson, RequestError } from './http.ts';
 
-function inboxJobs(store: JobStore, judgments: JudgmentStore, params: URLSearchParams) {
-  const jobs = store.list();
-  if (params.get('hideDealBreakers') !== 'true') return jobs;
-  const hidden = new Set(judgments.inbox().filter(job => job.dealBreakers.length > 0).map(job => job.url));
-  return jobs.filter(job => !hidden.has(job.url));
+function hiddenUrls(judgments: JudgmentStore, params: URLSearchParams) {
+  if (params.get('hideDealBreakers') !== 'true') return new Set<string>();
+  return new Set(judgments.inbox().filter(job => job.dealBreakers.length > 0).map(job => job.url));
 }
 
 export function getJobDetail(store: JobStore, judgments: JudgmentStore) {
@@ -20,9 +18,10 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore) {
     try {
       const params = new URL(req.url ?? '', 'http://localhost').searchParams;
       const url = params.get('url');
-      const detail = url ? store.detail(url, inboxJobs(store, judgments, params)) : null;
+      const hidden = hiddenUrls(judgments, params);
+      const detail = url ? store.detail(url, hidden) : null;
       if (!detail) return respond(404, { error: 'Job not found' });
-      respond(200, detail);
+      respond(200, { ...detail, judgments: judgments.forJob(detail.job.url) });
     } catch {
       respond(500, { error: 'Could not load Job' });
     }
@@ -37,7 +36,8 @@ export function getJobs(store: JobStore, judgments: JudgmentStore) {
     };
     try {
       const params = new URL(req.url ?? '', 'http://localhost').searchParams;
-      respond(200, { jobs: inboxJobs(store, judgments, params) });
+      const hidden = hiddenUrls(judgments, params);
+      respond(200, { jobs: store.list().filter(job => !hidden.has(job.url)) });
     } catch {
       respond(500, { error: 'Could not load Jobs' });
     }

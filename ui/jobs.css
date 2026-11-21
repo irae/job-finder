@@ -259,6 +259,7 @@ body { margin: 0; }
 .detail-navigation span { border-color: var(--line); color: var(--quiet); }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .detail-description, .detail-facts { padding: 18px 16px; overflow-wrap: anywhere; }
+.detail-judgments { margin-top: 24px; padding: 18px 16px; }
 .detail-description p { margin: 0; }
 .description-text { white-space: pre-wrap; line-height: 1.65; }
 .detail-facts dl { margin: 0; }

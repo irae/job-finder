@@ -5,7 +5,7 @@ import { evaluate, inputDigest, prepare, type Outcome } from '../judgment/evalua
 import type { Jev } from '../judgment/jev.ts';
 import { isDealBreaker, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 
-type SavedOutcome = Exclude<Outcome, { status: 'Answered' }> | Pick<Extract<Outcome, { status: 'Answered' }>, 'status' | 'model' | 'answers'>;
+export type SavedOutcome = Exclude<Outcome, { status: 'Answered' }> | Pick<Extract<Outcome, { status: 'Answered' }>, 'status' | 'model' | 'answers'>;
 
 export class JudgmentStore {
   private db: DatabaseSync;
@@ -97,19 +97,18 @@ export class JudgmentStore {
     return { jobs: jobs.length, prompts: prompts.length, results };
   }
 
-  inbox() {
+  private judge() {
     const prompts = this.enabled();
-    if (!prompts.length) return [];
     const profile = this.profile(prompts);
-    const latest = this.db.prepare(`SELECT input_digest, outcome FROM judgments
+    const latest = this.db.prepare(`SELECT input_digest, outcome, evaluated_at FROM judgments
       WHERE url = ? AND prompt_id = ? ORDER BY id DESC LIMIT 1`);
     const readPage = this.pageReader();
-    return this.jobs().map(url => {
+    return (url: string) => {
       const dealBreakers: { promptId: number; questionId: number }[] = [];
       let page: string | undefined;
       const groups = prompts.map(prompt => {
-        const saved = latest.get(url, prompt.id) as { input_digest: string | null; outcome: string } | undefined;
-        if (!saved) return { promptId: prompt.id, stale: false, outcome: null };
+        const saved = latest.get(url, prompt.id) as { input_digest: string | null; outcome: string; evaluated_at: string } | undefined;
+        if (!saved) return { prompt, state: 'missing' as const, outcome: null, evaluatedAt: null };
         const input = prepare(prompt, page ??= readPage(url), profile);
         const digest = 'reason' in input ? null : inputDigest(prompt, input);
         const stored = JSON.parse(saved.outcome) as SavedOutcome;
@@ -120,9 +119,21 @@ export class JudgmentStore {
             if (isDealBreaker(question, outcome.answers[question.id])) dealBreakers.push({ promptId: prompt.id, questionId: question.id });
           }
         }
-        return { promptId: prompt.id, stale, outcome };
+        return { prompt, state: stale ? 'stale' as const : 'current' as const, outcome, evaluatedAt: saved.evaluated_at };
       });
       return { url, groups, dealBreakers };
+    };
+  }
+
+  inbox() {
+    const judge = this.judge();
+    return this.jobs().map(url => {
+      const { groups, dealBreakers } = judge(url);
+      return { url, groups: groups.map(({ prompt, ...group }) => ({ promptId: prompt.id, ...group })), dealBreakers };
     });
+  }
+
+  forJob(url: string) {
+    return this.judge()(url).groups;
   }
 }

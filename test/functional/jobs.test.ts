@@ -65,10 +65,10 @@ t.test('GET /api/job projects stored fields and follows list order', async t => 
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');
-  t.same(first.json(), { job: { ...list[0], description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: urls[1] });
+  t.same(first.json(), { job: { ...list[0], description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: urls[1], hidden: false, judgments: [] });
   for (let i = 1; i < urls.length; i++) {
     const result = (await lookup(urls[i]!)).json();
-    t.same(result, { job: { ...list[i], description: null, locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: urls[i - 1], next: urls[i + 1] ?? null });
+    t.same(result, { job: { ...list[i], description: null, locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: urls[i - 1], next: urls[i + 1] ?? null, hidden: false, judgments: [] });
   }
   t.equal((await lookup('https://example.com/missing')).statusCode, 404);
   t.same((await inject(isolated.handler, { method: 'GET', url: '/api/job' })).json(), { error: 'Job not found' });

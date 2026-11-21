@@ -35,9 +35,11 @@ export class JobStore {
     return this.db.prepare('UPDATE jobs SET starred = ? WHERE url = ?').run(starred ? 1 : 0, url).changes > 0;
   }
 
-  detail(url: string, jobs = this.list()): { job: JobDetail; previous: string | null; next: string | null } | null {
+  detail(url: string, hidden = new Set<string>()): { job: JobDetail; previous: string | null; next: string | null; hidden: boolean } | null {
+    const jobs = this.list();
     const index = jobs.findIndex(job => job.url === url);
     if (index === -1) return null;
+    const shown = (job: ListedJob) => !hidden.has(job.url);
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
     const data = JSON.parse(row.data) as Record<string, unknown>;
     const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
@@ -56,8 +58,9 @@ export class JobStore {
         salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
         minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
       },
-      previous: jobs[index - 1]?.url ?? null,
-      next: jobs[index + 1]?.url ?? null,
+      previous: jobs.slice(0, index).reverse().find(shown)?.url ?? null,
+      next: jobs.slice(index + 1).find(shown)?.url ?? null,
+      hidden: hidden.has(url),
     };
   }
 

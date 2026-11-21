@@ -153,7 +153,7 @@ t.test('stores manual outcomes, continues after failures, and filters only fresh
   t.equal((await urls()).length, 4);
   await save({ ...prompt, context: 'Changed <Job>' });
   t.equal((await urls()).length, 4);
-  t.match((await inject(app.handler, '/api/judgment/inbox')).json().jobs.find((job: typeof below) => job!.url === below!.url).groups, [{ promptId: prompt.id, stale: true, outcome: null }]);
+  t.match((await inject(app.handler, '/api/judgment/inbox')).json().jobs.find((job: typeof below) => job!.url === below!.url).groups, [{ promptId: prompt.id, state: 'stale', outcome: null }]);
   await save({ ...prompt, enabled: false });
   t.equal((await urls()).length, 4);
   await save(prompt);
@@ -202,4 +202,55 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and s
   t.equal((await picker()).source, 'examples');
   t.equal((await preview(ok!)).statusCode, 404);
   t.match((await preview('https://example.com/example')).json(), { status: 'Answered', state: 'example body' });
+});
+
+t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reports each saved answer state', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, { jev: async ({ state }) => {
+    calls.push(state);
+    if (state === 'failure') throw new Error('private outbound error');
+    return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: state === 'below' ? 0.69 : 0.7 } } };
+  } });
+  const labels = ['a-equal', 'b-below', 'c-failure', 'd-missing', 'e-new'];
+  const urls = labels.map(label => `https://example.com/${label}`);
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: urls.slice(0, 4).map((url, i) => ({ url, postedAt: `2026-01-0${6 - i}` })) } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const [i, label] of labels.entries()) {
+    if (label === 'd-missing' || label === 'e-new') continue;
+    const body = label.split('-')[1];
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(urls[i], 'http', 200, urls[i], 'text/plain', Buffer.from(body!), '2026-01-01');
+  }
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
+  const detail = async (index: number, filtered = true) =>
+    (await inject(app.handler, `/api/job?url=${encodeURIComponent(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
+  t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['missing']);
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
+  t.equal(calls.length, 3);
+
+  const hidden = await detail(1);
+  t.equal(hidden.hidden, true);
+  t.equal(hidden.job.url, urls[1]);
+  t.equal(hidden.previous, urls[0]);
+  t.equal(hidden.next, urls[2]);
+  t.equal((await detail(1, false)).hidden, false);
+  t.match(await detail(2), { previous: urls[0], next: urls[3], hidden: false });
+  t.match(await detail(0), { previous: null, next: urls[2] });
+  t.equal((await inject(app.handler, `/api/job?hideDealBreakers=true&url=${encodeURIComponent('https://example.com/unknown')}`)).statusCode, 404);
+
+  const state = async (index: number) => (await detail(index)).judgments[0];
+  t.match(await state(0), { state: 'current', outcome: { status: 'Answered', model: 'jev-test', answers: { 7001: { noul: 0.7 } } }, prompt: { id: prompt.id } });
+  t.match(await state(1), { state: 'current', outcome: { status: 'Answered', answers: { 7001: { noul: 0.69 } } } });
+  t.match(await state(2), { state: 'current', outcome: { status: 'Failed', reason: 'Could not complete the JEV request.' } });
+  t.match(await state(3), { state: 'current', outcome: { status: 'Skipped', reason: 'Missing cached Job Page.' } });
+  t.match(await state(4), { state: 'missing', outcome: null, evaluatedAt: null });
+
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: withThreshold(0.69) });
+  t.match(await state(1), { state: 'current', outcome: { answers: { 7001: { noul: 0.69 } } }, prompt: { questions: [{ threshold: 0.69 }] } });
+  t.equal((await detail(1)).hidden, false);
+  t.equal(calls.length, 3);
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, context: 'Changed <Job>' } });
+  t.match(await state(1), { state: 'stale', outcome: null });
+  t.equal(calls.length, 3);
 });
