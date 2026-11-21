@@ -4,7 +4,7 @@ import { onMounted, ref } from 'vue';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 
-type ProfileState = { files: string[]; selected: string | null; content: string | null };
+import type { ProfileState } from '../src/store/profile.ts';
 
 const profile = ref<ProfileState | null>(null);
 const failure = ref('');

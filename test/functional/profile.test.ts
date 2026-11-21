@@ -1,6 +1,5 @@
 import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { createApp } from '../../src/app.ts';
@@ -33,9 +32,10 @@ t.test('lists .md files recursively, newest first, and selects the newest on fir
   t.same((await get(app)).json(), {
     files: ['draft.md', 'resume.md', 'old/profile1.md'], selected: 'draft.md', content: 'Draft',
   });
-  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
-  t.teardown(() => db.close());
-  t.same(db.prepare("SELECT value FROM system_settings WHERE key = 'selectedProfile'").get(), { value: 'draft.md' });
+  write(app.dataDir, 'newer.md', 'Newer', 4000);
+  const reopened = createApp(app.dataDir);
+  t.teardown(reopened.close);
+  t.equal((await get(reopened)).json().selected, 'draft.md');
 });
 
 t.test('select switches the Profile and survives a restart', async t => {
@@ -48,7 +48,10 @@ t.test('select switches the Profile and survives a restart', async t => {
   t.same((await get(app)).json().selected, 'old/profile1.md');
   const reopened = createApp(app.dataDir);
   t.teardown(reopened.close);
+  write(app.dataDir, 'old/profile1.md', 'Edited outside the app', 3000);
   t.same((await get(reopened)).json().content, 'Old');
+  t.same((await get(reopened)).json().content, 'Old');
+  t.same((await select(reopened, 'old/profile1.md')).json().content, 'Edited outside the app');
 });
 
 t.test('select rejects paths outside the Profile folder, missing files and non-Markdown files', async t => {
@@ -82,7 +85,7 @@ t.test('switching the Profile changes the Judgment input digest', async t => {
   const states: string[] = [];
   const app = testApp(t, {
     jev: async input => { states.push(input.state); return { model: 'm', answers: { 1: { type: 'noul', noul: 0.9 } } }; },
-    judgmentSamples: () => [{ title: 'S', company: 'C', page: 'Page', url: 'https://example.com/s' }],
+    exampleJobs: () => [{ title: 'S', company: 'C', page: 'Page', url: 'https://example.com/s' }],
   });
   write(app.dataDir, 'one.md', 'First', 1000);
   write(app.dataDir, 'two.md', 'Second', 2000);
@@ -92,6 +95,11 @@ t.test('switching the Profile changes the Judgment input digest', async t => {
   await preview();
   await preview();
   t.same(states, ['Page vs First']);
+  write(app.dataDir, 'one.md', 'External edit', 3000);
+  t.equal((await get(app)).json().content, 'First');
+  await preview();
+  t.same(states, ['Page vs First']);
+  write(app.dataDir, 'one.md', 'First', 1000);
   await select(app, 'two.md');
   await preview();
   t.same(states, ['Page vs First', 'Page vs Second']);

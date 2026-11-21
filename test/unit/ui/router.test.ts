@@ -42,12 +42,12 @@ test('unknown paths, including the old Jobs routes, show Page not found with an 
 
 
 test('detail is reached from the list, Next and Previous stay in the view, Back returns to it', async () => {
-  const calls = stubFetch({ '/api/jobs': { jobs }, '/api/job?id=': () => detail(0) });
+  const calls = stubFetch({ '/api/jobs': { jobs }, [`/api/jobs/${jobs[0]!.id}?`]: () => detail(0) });
   const { wrapper, router } = await mountApp('/starred');
   await wrapper.findAll('a.detail-link')[0]!.trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe(`/starred/${jobs[0]!.id}`);
-  expect(calls.find(call => call.url.startsWith('/api/job?'))!.url).toBe(`/api/job?id=${jobs[0]!.id}&view=starred&sort=rating`);
+  expect(calls.find(call => call.url.startsWith(`/api/jobs/${jobs[0]!.id}?`))!.url).toBe(`/api/jobs/${jobs[0]!.id}?view=starred&sort=rating`);
   expect(wrapper.find('h1').text()).toBe('Job 1');
 
   const links = wrapper.findAll('.detail-navigation a');
@@ -71,4 +71,41 @@ test('the sidebar marks the current view', async () => {
   const { wrapper } = await mountApp(`/unread/${jobs[0]!.id}`);
   const current = wrapper.findAll('nav a').filter(link => link.attributes('aria-current') === 'page');
   expect(current.map(link => link.text())).toEqual(['Unread']);
+});
+
+
+test('cross-view detail navigation with the same Job ignores the late old view response', async () => {
+  const id = jobs[0]!.id;
+  let finish!: (value: unknown) => void;
+  stubFetch({
+    '/api/jobs/counts': {},
+    [`/api/jobs/${id}?view=inbox`]: () => new Promise(resolve => { finish = resolve; }),
+    [`/api/jobs/${id}?view=starred`]: { ...detail(0), previous: jobs[2]!.id, next: null },
+  });
+  const { wrapper, router } = await mountApp(`/inbox/${id}`);
+  expect(wrapper.text()).toContain('Loading Job');
+  await router.push(`/starred/${id}`);
+  await flushPromises();
+  const previous = () => wrapper.find('.detail-navigation a').attributes('href');
+  expect(previous()).toBe(`/starred/${jobs[2]!.id}`);
+  finish({ ...detail(0), hidden: true });
+  await flushPromises();
+  expect(previous()).toBe(`/starred/${jobs[2]!.id}`);
+  expect(wrapper.text()).not.toContain('Opened directly');
+});
+
+test('a late list response cannot replace the active view', async () => {
+  let finish!: (value: unknown) => void;
+  stubFetch({
+    '/api/jobs/counts': {},
+    '/api/jobs?view=inbox': () => new Promise(resolve => { finish = resolve; }),
+    '/api/jobs?view=starred': { jobs: [jobs[1]] },
+  });
+  const { wrapper, router } = await mountApp('/inbox');
+  await router.push('/starred');
+  await flushPromises();
+  expect(wrapper.find('a.detail-link').text()).toBe('Job 2');
+  finish({ jobs: [jobs[0]] });
+  await flushPromises();
+  expect(wrapper.find('a.detail-link').text()).toBe('Job 2');
 });

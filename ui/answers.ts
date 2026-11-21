@@ -22,20 +22,23 @@ export function resultText(result: Result, detail: string | null) {
 }
 
 export function judgmentLines(judgments: PromptJudgment[]) {
-  return judgments.flatMap(({ prompt, state, answer }) => prompt.questions.map(question => {
+  return judgments.flatMap(({ prompt, state, answer, staleRatings }) => prompt.questions.map(question => {
     const key = `${prompt.id}:${question.id}`;
     const raw = answer?.answers[question.id];
     if (!answer) return { key, question, state, text: state, dealBreaker: false, normalized: null };
     if (!raw || raw.type !== question.kind) return { key, question, state, text: 'not asked in this version', dealBreaker: false, normalized: null };
-    const row = answerRow(question, raw);
+    const { result, detail, dealBreaker } = answerRow(question, raw);
+    if (result.kind === 'score' && staleRatings && Object.hasOwn(staleRatings, question.id)) {
+      result.normalized = staleRatings[question.id]!;
+    }
     return {
-      key, question, state, text: resultText(row.result, row.detail), dealBreaker: state === 'Answered' && row.dealBreaker,
-      normalized: row.result.kind === 'score' ? row.result.normalized : null,
+      key, question, state, text: resultText(result, detail), dealBreaker: state === 'Answered' && dealBreaker,
+      normalized: result.kind === 'score' ? result.normalized : null,
     };
   }));
 }
 
-export function judgmentSummary(judgments: PromptJudgment[]) {
+export function judgmentSummary(judgments: Pick<PromptJudgment, 'state'>[]) {
   const states = ['Answered', 'Stale', 'Not judged', 'Not fetched', 'Invalid'] as const;
   return states.flatMap(state => {
     const count = judgments.filter(judgment => judgment.state === state).length;

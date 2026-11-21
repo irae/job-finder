@@ -52,7 +52,7 @@ test('AnswerList shows each answer, its detail and the deal breaker flag', () =>
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Sample', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -88,7 +88,7 @@ const second = { ...prompt, id: 8, title: 'Seniority', questions: [
 const third = { ...prompt, id: 9, title: 'Fresh', questions: [{ ...question, id: 5, instructions: 'Is it new?' }] };
 
 test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale answers dimmed', async () => {
-  stubFetch({ '/api/job?id=': detail({}, [
+  stubFetch({ '/api/jobs/': detail({}, [
     { prompt, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.1 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
     { prompt: second, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
     { prompt: third, state: 'Not judged', answer: null, evaluatedAt: null },
@@ -115,7 +115,7 @@ test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale
 
 test('JobDetailPage says in one line when a Job is Not fetched or Invalid', async () => {
   for (const [state, text] of [['Not fetched', 'Not fetched · '], ['Invalid', 'Invalid · ']] as const) {
-    stubFetch({ '/api/job?id=': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
+    stubFetch({ '/api/jobs/': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
     const { wrapper } = await mountApp('/starred/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
     expect(wrapper.find('.judgment-lines').exists()).toBe(false);
     expect(wrapper.find('.judgment-unusable').text()).toContain(text);
@@ -128,7 +128,7 @@ test('JudgmentPage shows why the server refused Use in Inbox and leaves the swit
   stubFetch({
     '/api/prompts/7': new Response(JSON.stringify({ error: 'Fix these issues before using this Prompt in the Inbox: Insert the Job pill.' }), { status: 400 }),
     '/api/prompts': [unused],
-    '/api/judgment/samples': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   const toggle = wrapper.find('input[role="switch"]');
@@ -136,13 +136,13 @@ test('JudgmentPage shows why the server refused Use in Inbox and leaves the swit
   await flushPromises();
   expect(wrapper.find('.jpx2-notice').text()).toBe('Fix these issues before using this Prompt in the Inbox: Insert the Job pill.');
   expect((toggle.element as HTMLInputElement).checked).toBe(false);
-  expect(wrapper.text()).toContain('No Prompts enabled in the Inbox');
+  expect(wrapper.text()).toContain('No Prompts in use in the Inbox');
 });
 
 test('JudgmentPage shows a failed JEV call loudly', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Sample', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -155,7 +155,7 @@ test('JudgmentPage shows a failed JEV call loudly', async () => {
 test('JudgmentPage previews a saved Prompt by id and waits for Save when the draft has changes', async () => {
   const calls = stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Sample', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -223,4 +223,19 @@ test('ProfilePage keeps the current Profile and reports a refused selection', as
   await flushPromises();
   expect(wrapper.text()).toContain('Choose a Markdown file in the Profile folder');
   expect(wrapper.find('.profile-path').text()).toBe('new.md');
+});
+
+
+test('Preview shows a stale picker error without claiming that JEV ran', async () => {
+  stubFetch({
+    '/api/prompts': [prompt],
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ url: 'https://example.com/a', title: 'Job', company: 'Example' }] },
+    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
+    '/api/judgment/preview': new Response(JSON.stringify({ error: 'Preview Job not found. Reload to see the current choices.' }), { status: 404 }),
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.find('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('[role="alert"]').text()).toContain('Preview Job not found');
+  expect(wrapper.text()).not.toContain('JEV call failed');
 });

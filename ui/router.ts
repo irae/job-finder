@@ -5,7 +5,7 @@ import JudgmentPage from './JudgmentPage.vue';
 import NotFoundPage from './NotFoundPage.vue';
 import ProfilePage from './ProfilePage.vue';
 
-export const views = ['inbox', 'unread', 'starred', 'archived'] as const;
+import { views } from '../src/jobs/job.ts';
 
 export function createAppRouter(history: RouterHistory = createWebHistory()) {
   return createRouter({

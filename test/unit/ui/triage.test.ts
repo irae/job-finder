@@ -38,47 +38,47 @@ test('Archive takes the Job out of the list and an Undo toast puts it back', asy
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs?view=inbox': () => ({ jobs: archived ? [] : [job()] }),
-    '/api/job/flags': (init?: RequestInit) => { archived = JSON.parse(init!.body as string).archived; return { id, starred: false, read: false, archived }; },
+    [`/api/jobs/${id}/flags`]: (init?: RequestInit) => { archived = JSON.parse(init!.body as string).archived; return { id, starred: false, read: false, archived }; },
   });
   const { wrapper } = await mountApp('/inbox');
   await wrapper.find('button[aria-label="Archive Engineer"]').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, archived: true } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { archived: true } }]);
   expect(wrapper.findAll('a.detail-link')).toHaveLength(0);
   expect(wrapper.find('.toast').text()).toContain('Archived Engineer');
   await wrapper.find('.toast button.undo').trigger('click');
   await flushPromises();
-  expect(puts(calls).at(-1)).toEqual({ url: '/api/job/flags', body: { id, archived: false } });
+  expect(puts(calls).at(-1)).toEqual({ url: `/api/jobs/${id}/flags`, body: { archived: false } });
   expect(wrapper.findAll('a.detail-link').map(link => link.text())).toEqual(['Engineer']);
   expect(wrapper.find('.toast').exists()).toBe(false);
 });
 
-test('Restore brings an Archived Job back as Starred, and Undo archives it again with its earlier star', async () => {
+test('Restore and Undo preserve the star of an unstarred Job', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs?view=archived': { jobs: [job({ archived: true, starred: false })] },
-    '/api/job/flags': (init?: RequestInit) => ({ id, starred: false, read: false, archived: false, ...JSON.parse(init!.body as string) }),
+    [`/api/jobs/${id}/flags`]: (init?: RequestInit) => ({ id, starred: false, read: false, archived: false, ...JSON.parse(init!.body as string) }),
   });
   const { wrapper } = await mountApp('/archived');
   await wrapper.find('button[aria-label="Restore Engineer"]').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, archived: false, starred: true } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { archived: false } }]);
   expect(wrapper.find('.toast').text()).toContain('Restored Engineer');
   await wrapper.find('.toast button.undo').trigger('click');
   await flushPromises();
-  expect(puts(calls).at(-1)).toEqual({ url: '/api/job/flags', body: { id, archived: true, starred: false } });
+  expect(puts(calls).at(-1)).toEqual({ url: `/api/jobs/${id}/flags`, body: { archived: true } });
 });
 
 test('Starring and unstarring write the flag; an Invalid Job refused with 409 shows why', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs?view=inbox': { jobs: [job()] },
-    '/api/job/flags': new Response(JSON.stringify({ error: 'An Invalid Job cannot be Starred' }), { status: 409 }),
+    [`/api/jobs/${id}/flags`]: new Response(JSON.stringify({ error: 'An Invalid Job cannot be Starred' }), { status: 409 }),
   });
   const { wrapper } = await mountApp('/inbox');
   await wrapper.find('button[aria-label="Star Engineer"]').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, starred: true } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { starred: true } }]);
   expect(wrapper.find('[role="alert"]').text()).toContain('An Invalid Job cannot be Starred');
   expect(wrapper.find('button[aria-label="Star Engineer"]').attributes('aria-pressed')).toBe('false');
 });
@@ -87,7 +87,7 @@ test('an unread Job is marked in the list, and Mark read and Mark unread write R
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs?view=inbox': { jobs: [job(), job({ read: true, url: `${url}2`, id: encodeJobId(`${url}2`), title: 'Other' })] },
-    '/api/job/flags': (init?: RequestInit) => ({ id, starred: false, archived: false, read: JSON.parse(init!.body as string).read }),
+    [`/api/jobs/${id}/flags`]: (init?: RequestInit) => ({ id, starred: false, archived: false, read: JSON.parse(init!.body as string).read }),
   });
   const { wrapper } = await mountApp('/inbox');
   const rows = wrapper.findAll('tbody tr');
@@ -95,7 +95,7 @@ test('an unread Job is marked in the list, and Mark read and Mark unread write R
   expect(rows[1]!.classes()).not.toContain('is-unread');
   await rows[0]!.find('button.read-toggle').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, read: true } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: true } }]);
   expect(rows[1]!.find('button.read-toggle').text()).toBe('Mark unread');
 });
 
@@ -103,57 +103,57 @@ test('opening the posting from the list marks the Job Read', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs?view=unread': { jobs: [job()] },
-    '/api/job/flags': { id, starred: false, archived: false, read: true },
+    [`/api/jobs/${id}/flags`]: { id, starred: false, archived: false, read: true },
   });
   const { wrapper } = await mountApp('/unread');
   await wrapper.find('a.posting-link').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, read: true } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: true } }]);
 });
 
 test('opening the detail page marks an unread Job Read once, and the view reaches the API', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
-    '/api/job?id=': detail(),
-    '/api/job/flags': { id, starred: false, archived: false, read: true },
+    [`/api/jobs/${id}?`]: detail(),
+    [`/api/jobs/${id}/flags`]: { id, starred: false, archived: false, read: true },
   });
   const { wrapper } = await mountApp(`/starred/${id}`);
-  expect(calls.find(call => call.url.startsWith('/api/job?'))!.url).toBe(`/api/job?id=${id}&view=starred&sort=rating`);
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, read: true } }]);
+  expect(calls.find(call => call.url.startsWith(`/api/jobs/${id}?`))!.url).toBe(`/api/jobs/${id}?view=starred&sort=rating`);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: true } }]);
   expect(wrapper.find('button.read-toggle').text()).toBe('Mark unread');
 });
 
 test('opening the detail page of a Read Job writes nothing, and Mark unread keeps it unread there', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
-    '/api/job?id=': detail({ read: true }),
-    '/api/job/flags': { id, starred: false, archived: false, read: false },
+    [`/api/jobs/${id}?`]: detail({ read: true }),
+    [`/api/jobs/${id}/flags`]: { id, starred: false, archived: false, read: false },
   });
   const { wrapper } = await mountApp(`/inbox/${id}`);
   expect(puts(calls)).toEqual([]);
   await wrapper.find('button.read-toggle').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, read: false } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: false } }]);
   expect(wrapper.find('button.read-toggle').text()).toBe('Mark read');
 });
 
 test('opening the posting from the detail page marks it Read', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
-    '/api/job?id=': detail({ read: true }),
-    '/api/job/flags': { id, starred: false, archived: false, read: true },
+    [`/api/jobs/${id}?`]: detail({ read: true }),
+    [`/api/jobs/${id}/flags`]: { id, starred: false, archived: false, read: true },
   });
   const { wrapper } = await mountApp(`/inbox/${id}`);
   await wrapper.find('a.detail-primary').trigger('click');
   await flushPromises();
-  expect(puts(calls)).toEqual([{ url: '/api/job/flags', body: { id, read: true } }]);
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: true } }]);
 });
 
 test('the detail page stars, archives and restores with an Undo toast', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
-    '/api/job?id=': detail({ read: true }),
-    '/api/job/flags': (init?: RequestInit) => ({ id, starred: false, read: true, archived: false, ...JSON.parse(init!.body as string) }),
+    [`/api/jobs/${id}?`]: detail({ read: true }),
+    [`/api/jobs/${id}/flags`]: (init?: RequestInit) => ({ id, starred: false, read: true, archived: false, ...JSON.parse(init!.body as string) }),
   });
   const { wrapper } = await mountApp(`/inbox/${id}`);
   await wrapper.find('button[aria-label="Star Engineer"]').trigger('click');
@@ -166,7 +166,7 @@ test('the detail page stars, archives and restores with an Undo toast', async ()
   await wrapper.find('.toast button.undo').trigger('click');
   await flushPromises();
   expect(puts(calls).map(call => call.body)).toEqual([
-    { id, starred: true }, { id, archived: true }, { id, archived: false },
+    { starred: true }, { archived: true }, { archived: false },
   ]);
   expect(wrapper.find('button[aria-label="Archive Engineer"]').exists()).toBe(true);
 });

@@ -22,9 +22,9 @@ const job = (n: number, judgments: object[], flags: object = {}) => ({
 test('Starred rows list one compact line per Question across Prompts, without Prompt headings', async () => {
   stubFetch({
     '/api/jobs/counts': {},
-    '/api/jobs?view=starred': { jobs: [job(1, [
-      { prompt, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.1 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
-      { prompt: second, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
+    '/api/jobs?view=starred': { prompts: [prompt, second], jobs: [job(1, [
+      { promptId: prompt.id, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.1 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
+      { promptId: second.id, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
     ])] },
   });
   const { wrapper } = await mountApp('/starred');
@@ -44,7 +44,7 @@ test('Starred rows list one compact line per Question across Prompts, without Pr
 test('Starred rows say Not judged, Not fetched or Invalid on each Question line', async () => {
   stubFetch({
     '/api/jobs/counts': {},
-    '/api/jobs?view=starred': { jobs: ['Not judged', 'Not fetched', 'Invalid'].map((state, i) => job(i, [{ prompt, state, answer: null, evaluatedAt: null }])) },
+    '/api/jobs?view=starred': { prompts: [prompt], jobs: ['Not judged', 'Not fetched', 'Invalid'].map((state, i) => job(i, [{ promptId: prompt.id, state, answer: null, evaluatedAt: null }])) },
   });
   const { wrapper } = await mountApp('/starred');
   const lines = wrapper.findAll('.jobs-table tbody tr').map(row => row.find('.judgment-lines li').text());
@@ -55,14 +55,14 @@ test('Starred rows say Not judged, Not fetched or Invalid on each Question line'
 
 test('other views show one short summary per row instead of Question lines', async () => {
   const judgments = [
-    { prompt, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
-    { prompt: second, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
-    { prompt: { ...second, id: 9 }, state: 'Not judged', answer: null, evaluatedAt: null },
+    { promptId: prompt.id, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
+    { promptId: second.id, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
+    { promptId: 9, state: 'Not judged', answer: null, evaluatedAt: null },
   ];
   stubFetch({
     '/api/jobs/counts': {},
     '/api/jobs?view=inbox': { jobs: [
-      job(1, judgments), job(2, [{ prompt, state: 'Not fetched', answer: null, evaluatedAt: null }]), job(3, []),
+      job(1, judgments), job(2, [{ promptId: prompt.id, state: 'Not fetched', answer: null, evaluatedAt: null }]), job(3, []),
     ] },
   });
   const { wrapper } = await mountApp('/inbox');

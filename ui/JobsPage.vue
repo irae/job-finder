@@ -1,19 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { ListedJob as BaseJob } from '../src/jobs/job.ts';
-import type { PromptJudgment } from '../src/store/judgments.ts';
+import type { Prompt } from '../src/judgment/prompt.ts';
+import type { CompactJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, judgmentSummary } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import JudgmentLines from './JudgmentLines.vue';
 import PageHeader from './PageHeader.vue';
 import { archive, changes, restore, saveViewSettings, setFlags, settingsQuery, sorts, viewSettings } from './triage.ts';
 
-type ListedJob = BaseJob & { judgments: PromptJudgment[] };
+type ListedJob = BaseJob & { judgments: CompactJudgment[] };
 type JobsState =
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'ready'; jobs: ListedJob[] };
+  | { status: 'ready'; jobs: ListedJob[]; prompts: Prompt[] };
 
 const state = ref<JobsState>({ status: 'loading' });
 const route = useRoute();
@@ -43,22 +44,34 @@ const newestPosted = computed(() => state.value.status === 'ready'
   ? state.value.jobs.reduce<string | null>((newest, job) => job.postedAt && (!newest || job.postedAt > newest) ? job.postedAt : newest, null) : null);
 const postedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
+let request = 0;
 async function loadJobs(silent = false) {
+  const current = ++request;
   if (!silent || state.value.status !== 'ready') state.value = { status: 'loading' };
   try {
     const response = await fetch(`/api/jobs?${filterQuery()}`);
     if (!response.ok) throw new Error('Could not load Jobs');
-    const { jobs } = await response.json() as { jobs: ListedJob[] };
+    const { jobs, prompts = [] } = await response.json() as { jobs: ListedJob[]; prompts?: Prompt[] };
     if (!Array.isArray(jobs)) throw new Error('Expected a Jobs collection');
-    state.value = { status: 'ready', jobs };
+    if (current === request) state.value = { status: 'ready', jobs, prompts };
   } catch {
-    state.value = { status: 'error' };
+    if (current === request) state.value = { status: 'error' };
   }
 }
 
 onMounted(() => loadJobs());
 watch(view, () => { settings.value = viewSettings(view.value); void loadJobs(); });
 watch(changes, () => loadJobs(true));
+onUnmounted(() => { request++; });
+
+function lines(job: ListedJob) {
+  if (state.value.status !== 'ready') return [];
+  const byId = new Map(job.judgments.map(judgment => [judgment.promptId, judgment]));
+  return judgmentLines(state.value.prompts.flatMap(prompt => {
+    const judgment = byId.get(prompt.id);
+    return judgment ? [{ ...judgment, prompt }] : [];
+  }));
+}
 </script>
 
 <template>
@@ -90,7 +103,9 @@ watch(changes, () => loadJobs(true));
           <button class="retry" type="button" @click="loadJobs()">Try again</button>
         </div>
         <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-          <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs.</p>
+          <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
+          <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
+          <p v-else-if="view === 'archived'"><strong>No Archived Jobs yet.</strong> Archive a Job to see it here.</p>
           <p v-else><strong>No Jobs yet.</strong> Jobs will appear here after they’re submitted through Intake. Reload this page to check for new Jobs.</p>
         </div>
         <table v-else class="jobs-table" role="table" aria-labelledby="list-title">
@@ -117,7 +132,7 @@ watch(changes, () => loadJobs(true));
                   <button v-if="job.archived" type="button" :aria-label="`Restore ${job.title?.trim() || job.url}`" @click="act(() => restore(job))">Restore</button>
                   <button v-else type="button" :aria-label="`Archive ${job.title?.trim() || job.url}`" @click="act(() => archive(job))">Archive</button>
                 </span>
-                <JudgmentLines v-if="view === 'starred'" :lines="judgmentLines(job.judgments)" />
+                <JudgmentLines v-if="view === 'starred'" :lines="lines(job)" />
                 <span v-else-if="judgmentSummary(job.judgments)" class="judgment-summary">{{ judgmentSummary(job.judgments) }}</span>
               </td>
               <td class="company" role="cell">

@@ -6,7 +6,7 @@ import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft, Question } from '../../src/judgment/prompt.ts';
-import { testApp } from './helpers.ts';
+import { setJobFlags, testApp } from './helpers.ts';
 
 const levels = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
 const rating = (id: number, count: number): Question =>
@@ -43,9 +43,10 @@ const pages: Record<string, [number, string] | null> = {
 const posted: Record<string, string> = { top: '2026-01-02', mid: '2026-01-05', low: '2026-01-03', stale: '2026-01-01' };
 await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: Object.keys(pages).map(name => ({ url: url(name), title: name, postedAt: posted[name] })) } });
 for (const [name, page] of Object.entries(pages)) {
+  if (name === 'invalid') await setJobFlags(app, url(name), { starred: true });
   if (page) db.prepare(`INSERT INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), page[0], url(name), page[1]);
 }
-const write = (name: string, flags: object) => inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(url(name)), ...flags } });
+const write = (name: string, flags: object) => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url(name))}/flags`, payload: { ...flags } });
 for (const prompt of [fit, pay]) await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
 for (const name of ['top', 'mid', 'low', 'stale', 'failing']) {
   await write(name, { starred: true });
@@ -60,7 +61,7 @@ for (const [name, seen, judged] of [['top', '2026-02-01', '2026-03-01'], ['mid',
 }
 db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-03T00:00:00.000Z' WHERE url = ? AND prompt_id = 1`).run(url('stale'));
 db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-05T00:00:00.000Z' WHERE url = ? AND prompt_id = 2`).run(url('stale'));
-db.prepare('UPDATE jobs SET starred = 1 WHERE url IN (?, ?, ?)').run(url('top'), url('failing'), url('invalid'));
+for (const name of ['top', 'failing']) await setJobFlags(app, url(name), { starred: true });
 await write('shelved', { archived: true });
 await write('low', { archived: true });
 
@@ -91,7 +92,7 @@ t.test('a Final Score keeps only usable Ratings and is null without one', async 
   local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector')`).run(target, target);
   const onlyOneLevel = { ...pay, questions: [rating(22, 1)] };
   await inject(isolated.handler, { method: 'PUT', url: '/api/prompts/2', payload: onlyOneLevel });
-  local.prepare('UPDATE jobs SET starred = 1').run();
+  await setJobFlags(isolated, target, { starred: true });
   await inject(isolated.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: target, promptId: 'all' } });
   t.match((await jobs('view=inbox', isolated))[0], { title: 'only', finalScore: null, incomplete: false });
 });
@@ -139,7 +140,7 @@ t.test('counts use each view\'s own toggles', async t => {
 });
 
 t.test('detail Next and Previous follow the view\'s toggles and sort', async t => {
-  const detail = async (name: string, query: string) => (await inject(app.handler, `/api/job?id=${encodeJobId(url(name))}&${query}`)).json();
+  const detail = async (name: string, query: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}?${query}`)).json();
   t.match(await detail('stale', 'view=inbox'), { previous: encodeJobId(url('top')), next: encodeJobId(url('mid')), hidden: false, job: { finalScore: 75, finalScoreStale: true } });
   t.match(await detail('mid', 'view=inbox'), { next: null });
   t.match(await detail('mid', 'view=inbox&incomplete=true'), { next: encodeJobId(url('failing')) });
@@ -161,4 +162,32 @@ t.test('SHOW_ALL_JOBS_IN_ARCHIVE=1 lists every Job in Archived with its state, i
   t.match(listed.find(job => job.title === 'unfetched'), { state: 'Not fetched' });
   t.equal((await inject(debug.handler, '/api/jobs/counts')).json().archived, 8);
   t.same(await titles('view=archived'), ['low']);
+});
+
+
+t.test('Rating sorts by the unrounded score and keeps the original scale when answers become Stale', async t => {
+  const isolated = testApp(t, { jev });
+  const jobsToRank = [{ name: 'a-lower', value: 3.99 }, { name: 'b-higher', value: 4 }];
+  await inject(isolated.handler, {
+    method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: jobsToRank.map(({ name }) => ({ url: url(name), title: name })) },
+  });
+  const db = new DatabaseSync(join(isolated.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const { name, value } of jobsToRank) {
+    db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
+      .run(url(name), url(name), `pay=${value}`);
+    await setJobFlags(isolated, url(name), { starred: true });
+  }
+  const save = (levels: number) => inject(isolated.handler, {
+    method: 'PUT', url: '/api/prompts/2', payload: { ...pay, questions: [rating(21, levels)] },
+  });
+  t.equal((await save(5)).statusCode, 200);
+  t.match((await inject(isolated.handler, { method: 'POST', url: '/api/judgment/run', payload: {} })).json(), { answered: 2 });
+  for (const levels of [5, 3, 1]) {
+    t.equal((await save(levels)).statusCode, 200);
+    const result = await jobs('view=inbox', isolated);
+    t.same(result.map(job => [job.title, job.finalScore, job.finalScoreStale]), [
+      ['b-higher', 100, levels !== 5], ['a-lower', 100, levels !== 5],
+    ]);
+  }
 });

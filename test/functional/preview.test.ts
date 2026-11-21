@@ -1,0 +1,57 @@
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { setJobFlags, testApp } from './helpers.ts';
+
+const jobUrl = 'https://example.com/preview';
+const example = 'https://example.com/example';
+const prompt = {
+  id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true,
+  questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+
+for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']) {
+  t.test(`${endpoint} enforces saved Prompts and the current picker scope`, async t => {
+    let calls = 0;
+    const app = testApp(t, {
+      exampleJobs: () => [{ url: example, title: 'Example Job', company: 'Example', page: 'Evidence' }],
+      jev: async () => { calls++; return { model: 'test', answers: { 1: { type: 'noul', noul: 0.8 } } }; },
+    });
+    const post = (payload: object) => inject(app.handler, { method: 'POST', url: endpoint, payload });
+    const ask = (jobUrl: string, promptId: number | 'all' = prompt.id) => post({ jobUrl, promptId });
+    const save = (payload: typeof prompt) => inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload });
+
+    t.equal((await ask(example)).statusCode, 404);
+    t.equal((await ask(example, 'all')).statusCode, 400);
+    t.equal((await post({ jobUrl: example, prompt })).statusCode, 400);
+    t.equal((await post({ jobUrl: example, promptId: 1, prompt })).statusCode, 400);
+    t.equal((await save({ ...prompt, archived: true })).statusCode, 200);
+    t.match((await ask(example)).json(), { error: /Archived Prompts/ });
+    t.equal((await ask(example)).statusCode, 400);
+    const restored = await save({ ...prompt, questions: [] });
+    t.equal(restored.statusCode, 200);
+    t.match(restored.json(), { archived: false, enabled: false, questions: prompt.questions });
+    t.equal((await ask(example, 'all')).statusCode, 400);
+    t.equal((await save(prompt)).statusCode, 200);
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl }] } });
+    t.equal((await ask(jobUrl)).statusCode, 404);
+    await setJobFlags(app, jobUrl, { starred: true });
+    t.equal((await ask(example)).statusCode, 404);
+    const missingPage = await ask(jobUrl);
+    t.equal(missingPage.statusCode, 200);
+    t.same(missingPage.json().results, [{ promptId: 1, outcome: endpoint.endsWith('/answer') ? null : {
+      status: 'Not fetched', reason: 'The Job Page has not been fetched yet.',
+    } }]);
+    await setJobFlags(app, jobUrl, { archived: true });
+    t.equal((await ask(jobUrl)).statusCode, 404);
+    t.equal(calls, 0);
+    const fallback = await ask(example, 'all');
+    t.equal(fallback.statusCode, 200);
+    if (endpoint.endsWith('/answer')) {
+      t.same(fallback.json().results, [{ promptId: 1, outcome: null }]);
+      t.equal(calls, 0);
+    } else {
+      t.match(fallback.json().results, [{ promptId: 1, outcome: { status: 'Answered' } }]);
+      t.equal(calls, 1);
+    }
+  });
+}

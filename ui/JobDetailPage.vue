@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it';
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { JobDetail } from '../src/jobs/job.ts';
+import type { Flags, JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import JudgmentLines from './JudgmentLines.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, restore, setFlags, settingsQuery, viewSettings, type Flags } from './triage.ts';
+import { archive, restore, setFlags, settingsQuery, viewSettings } from './triage.ts';
 
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
@@ -55,22 +55,27 @@ async function act(action: () => Promise<void>) {
 const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
 const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
 
+let request = 0;
 async function loadJob() {
+  const current = ++request;
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/job?id=${jobId.value}&view=${view.value}${settingsQuery(viewSettings(view.value))}`);
+    const response = await fetch(`/api/jobs/${jobId.value}?view=${view.value}${settingsQuery(viewSettings(view.value))}`);
+    if (current !== request) return;
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
     const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
+    if (current !== request) return;
     state.value = { status: 'ready', ...detail };
     if (!detail.job.read) await setJobFlags({ read: true });
   } catch {
-    state.value = { status: 'error' };
+    if (current === request) state.value = { status: 'error' };
   }
 }
 
 onMounted(loadJob);
-watch(jobId, loadJob);
+watch([jobId, view], loadJob);
+onUnmounted(() => { request++; });
 </script>
 
 <template>

@@ -8,9 +8,9 @@ export function stubFetch(handlers: Record<string, unknown | ((init?: RequestIni
   const calls: { url: string; init?: RequestInit }[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     calls.push({ url, init });
-    const key = Object.keys(handlers).find(known => url === known) ?? Object.keys(handlers).find(known => url.startsWith(known));
+    const key = Object.keys(handlers).find(known => url === known) ?? Object.keys(handlers).filter(known => url.startsWith(known)).sort((a, b) => b.length - a.length)[0];
     if (!key) return new Response(JSON.stringify({ error: 'Not found' }), { status: 404 });
-    const body = typeof handlers[key] === 'function' ? (handlers[key] as (init?: RequestInit) => unknown)(init) : handlers[key];
+    const body = await (typeof handlers[key] === 'function' ? (handlers[key] as (init?: RequestInit) => unknown)(init) : handlers[key]);
     if (body instanceof Response) return body;
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
   }));

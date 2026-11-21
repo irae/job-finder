@@ -19,7 +19,9 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating, an
   expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&sort=rating');
   expect((first.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('rating');
   await first.wrapper.find('input.hide-deal-breakers').setValue(true);
+  await flushPromises();
   await first.wrapper.find('input.show-incomplete').setValue(true);
+  await flushPromises();
   await first.wrapper.find('select.jobs-sort').setValue('lastSeen');
   await flushPromises();
   expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen');
@@ -75,12 +77,12 @@ test('the debug Archived list labels Jobs that are not Archived', async () => {
 test('detail asks for the view\'s saved toggles and sort, and shows the Final Score in its Judgment', async () => {
   localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: true, sort: 'posted' }));
   const shown = job('a', { finalScore: 73, finalScoreStale: true });
-  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/job?id=': {
+  const calls = stubFetch({ '/api/jobs/counts': {}, [`/api/jobs/${shown.id}?`]: {
     job: { ...shown, description: 'Text', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null },
     previous: null, next: job('b').id, hidden: false, judgments: [],
   } });
   const { wrapper } = await mountApp(`/starred/${shown.id}`);
-  expect(lastCall(calls, '/api/job?')).toBe(`/api/job?id=${shown.id}&view=starred&incomplete=true&sort=posted`);
+  expect(lastCall(calls, '/api/jobs/')).toBe(`/api/jobs/${shown.id}?view=starred&incomplete=true&sort=posted`);
   expect(wrapper.find('.detail-navigation a').attributes('href')).toBe(`/starred/${job('b').id}`);
   const score = wrapper.find('.detail-judgment .final-score');
   expect(score.text()).toContain('73');

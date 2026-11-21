@@ -6,15 +6,15 @@ import type { JobDescription } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { json as route, readJson, RequestError } from './http.ts';
 
-export type JudgmentSample = { title: string; company: string; page: string; url: string };
+export type ExampleJob = { title: string; company: string; page: string; url: string };
 
 const json = <T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) => route(handler, 'Judgment request failed');
 
-function sampleJobs(): JudgmentSample[] {
+function readExampleJobs(): ExampleJob[] {
   return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
 }
 
-export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => JudgmentSample[] = sampleJobs) {
+export function judgmentRoutes(store: JudgmentStore, jev: Jev, examples: () => ExampleJob[] = readExampleJobs) {
   let running = false;
   async function previewInput(req: IncomingMessage) {
     const body = await readJson(req);
@@ -26,14 +26,14 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
     }
     const prompts = body.promptId === 'all' ? store.inUse() : store.prompts().filter(prompt => prompt.id === body.promptId);
     if (!prompts.length) {
-      throw new RequestError(body.promptId === 'all' ? 400 : 404, body.promptId === 'all' ? 'No Prompts are in use. Enable a saved Prompt with Use in Inbox.' : 'Prompt not found. Save it first.');
+      throw new RequestError(body.promptId === 'all' ? 400 : 404, body.promptId === 'all' ? 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt.' : 'Prompt not found. Save it first.');
     }
     if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
     const starred = store.starred();
-    const sample = starred.length ? undefined : samples().find(sample => sample.url === body.jobUrl)?.page;
+    const example = starred.length ? undefined : examples().find(example => example.url === body.jobUrl)?.page;
     const page: JobDescription | null | undefined = starred.length
       ? starred.some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
-      : sample === undefined ? undefined : sample.trim() ? { state: null, text: sample } : { state: 'Invalid', text: null };
+      : example === undefined ? undefined : example.trim() ? { state: null, text: example } : { state: 'Invalid', text: null };
     if (!page) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
     return { url: body.jobUrl, prompts, page };
   }
@@ -44,16 +44,17 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       if (!prompt || String(prompt.id) !== params.id || !prompt.title.trim()) {
         throw new RequestError(400, 'Expected a Prompt with a matching numeric ID and a title');
       }
-      const issues = prompt.enabled && !prompt.archived ? promptIssues(prompt) : [];
+      const restoring = store.prompts().some(existing => existing.id === prompt.id && existing.archived);
+      const issues = prompt.enabled && !prompt.archived && !restoring ? promptIssues(prompt) : [];
       if (issues.length) throw new RequestError(400, `Fix these issues before using this Prompt in the Inbox: ${issues.join(' ')}`);
       const saved = store.savePrompt(prompt);
       if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
       return saved;
     }),
-    samples: json(() => {
+    previewJobs: json(() => {
       const starred = store.starred();
       return starred.length ? { source: 'starred', jobs: starred }
-        : { source: 'examples', jobs: samples().map(({ url, title, company }) => ({ url, title, company })) };
+        : { source: 'examples', jobs: examples().map(({ url, title, company }) => ({ url, title, company })) };
     }),
     preview: json(async req => {
       const { url, prompts, page } = await previewInput(req);
@@ -65,7 +66,7 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       const { url, prompts, page } = await previewInput(req);
       return { results: prompts.map(prompt => ({ promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, page) })) };
     }),
-    batch: json(async req => {
+    run: json(async req => {
       const body = await readJson(req);
       if (!isObject(body) || Object.keys(body).length) throw new RequestError(400, 'A Run takes no Job list. It judges every Starred Job.');
       if (!store.starred().length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');

@@ -5,11 +5,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
 import { jobDescriptionReader } from './description.ts';
-import type { Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
-
-export const views = ['inbox', 'unread', 'starred', 'archived'] as const;
-export type View = typeof views[number];
-export type Flags = { starred: boolean; read: boolean; archived: boolean };
+import type { Flags, Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
 
 export class JobStore {
   private rawDir: string;
@@ -49,9 +45,8 @@ export class JobStore {
     return next;
   }
 
-  detail(url: string): Omit<JobDetail, Exclude<keyof ListedJob, keyof StoredJob>> | null {
-    const job = this.list().find(job => job.url === url);
-    if (!job) return null;
+  detail(job: ListedJob): JobDetail {
+    const { url } = job;
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
     const description = jobDescriptionReader(this.db)(url);
     const data = JSON.parse(row.data) as Record<string, unknown>;

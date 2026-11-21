@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import { onMounted } from 'vue';
 import { useRoute } from 'vue-router';
+import { views } from '../src/jobs/job.ts';
 import { counts, refreshCounts } from './triage.ts';
 
 const route = useRoute();
-const views = [
-  ['inbox', 'Inbox'], ['unread', 'Unread'], ['starred', 'Starred'], ['archived', 'Archived'],
-] as const;
+
 
 onMounted(refreshCounts);
 </script>
@@ -20,9 +19,9 @@ onMounted(refreshCounts);
     <nav aria-label="Work">
       <div class="nav-group">
         <p class="nav-label">Triage</p>
-        <RouterLink v-for="[view, label] in views" :key="view" class="nav-item" :to="`/${view}`"
+        <RouterLink v-for="view in views" :key="view" class="nav-item" :to="`/${view}`"
           :aria-current="route.meta.view === view ? 'page' : undefined">
-          {{ label }}
+          {{ view[0]!.toUpperCase() + view.slice(1) }}
           <span v-if="counts && counts[view] !== undefined" class="nav-count">{{ counts[view] }}</span>
         </RouterLink>
       </div>

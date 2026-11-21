@@ -1,6 +1,6 @@
 import { ref } from 'vue';
 
-export type Flags = { starred: boolean; read: boolean; archived: boolean };
+import { views, type Flags } from '../src/jobs/job.ts';
 export type TriageJob = Flags & { id: string; url: string; title: string | null };
 
 export const counts = ref<Record<string, number> | null>(null);
@@ -10,7 +10,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 export const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' } as const;
 export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sort: keyof typeof sorts };
-const views = ['inbox', 'unread', 'starred', 'archived'];
+
 
 export function viewSettings(view: string): ViewSettings {
   const saved = JSON.parse(localStorage.getItem(`jobs-${view}`) ?? '{}') as Partial<ViewSettings>;
@@ -26,21 +26,24 @@ export function settingsQuery({ hideDealBreakers, incomplete, sort }: ViewSettin
   return `${hideDealBreakers ? '&hideDealBreakers=true' : ''}${incomplete ? '&incomplete=true' : ''}&sort=${sort}`;
 }
 
+let countsRequest = 0;
 export async function refreshCounts() {
+  const current = ++countsRequest;
   const query = (['hideDealBreakers', 'incomplete'] as const)
     .map(toggle => [toggle, views.filter(view => viewSettings(view)[toggle]).join(',')])
     .filter(([, on]) => on).map(([toggle, on]) => `${toggle}=${on}`).join('&');
   try {
     const response = await fetch(`/api/jobs/counts${query ? `?${query}` : ''}`);
-    if (response.ok) counts.value = await response.json();
+    const next = response.ok ? await response.json() : null;
+    if (current === countsRequest) counts.value = next;
   } catch {
-    counts.value = null;
+    if (current === countsRequest) counts.value = null;
   }
 }
 
 export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
-  const response = await fetch('/api/job/flags', {
-    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: job.id, ...flags }),
+  const response = await fetch(`/api/jobs/${job.id}/flags`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(flags),
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: string } | null;
@@ -72,7 +75,7 @@ export async function archive(job: TriageJob) {
 }
 
 export async function restore(job: TriageJob) {
-  const before = { archived: job.archived, starred: job.starred };
-  await setFlags(job, { archived: false, starred: true });
+  const before = { archived: job.archived };
+  await setFlags(job, { archived: false });
   showToast(`Restored ${name(job)}`, () => setFlags(job, before));
 }

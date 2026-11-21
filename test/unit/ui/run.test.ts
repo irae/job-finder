@@ -26,9 +26,9 @@ test('the Judgment page offers Run on all Starred Jobs only, and its confirm dia
   vi.stubGlobal('confirm', confirm);
   const calls = stubFetch({
     '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior'), prompt(9, 'Unused', false)],
-    '/api/judgment/samples': starred,
+    '/api/judgment/preview-jobs': starred,
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/batch': report,
+    '/api/judgment/run': report,
   });
   const { wrapper } = await mountApp('/judgment');
   expect(wrapper.text()).not.toContain('Run on all Jobs');
@@ -37,13 +37,13 @@ test('the Judgment page offers Run on all Starred Jobs only, and its confirm dia
   expect(confirm).toHaveBeenCalledOnce();
   expect(String(confirm.mock.calls[0]![0])).toContain('2 Starred Jobs');
   expect(String(confirm.mock.calls[0]![0])).toContain('2 Prompts');
-  expect(calls.some(call => call.url === '/api/judgment/batch')).toBe(false);
+  expect(calls.some(call => call.url === '/api/judgment/run')).toBe(false);
 });
 
 test('the Run is disabled while no Job is Starred', async () => {
   stubFetch({
     '/api/prompts': [prompt(7, 'Remote')],
-    '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/e', title: 'E', company: 'Co' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/e', title: 'E', company: 'Co' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -55,14 +55,14 @@ test('a confirmed Run sends no Job list and reports every count, each failure re
   vi.stubGlobal('confirm', vi.fn(() => true));
   const calls = stubFetch({
     '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior')],
-    '/api/judgment/samples': starred,
+    '/api/judgment/preview-jobs': starred,
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/batch': report,
+    '/api/judgment/run': report,
   });
   const { wrapper } = await mountApp('/judgment');
   await runButton(wrapper).trigger('click');
   await flushPromises();
-  const post = calls.find(call => call.url === '/api/judgment/batch')!;
+  const post = calls.find(call => call.url === '/api/judgment/run')!;
   expect(post.init!.method).toBe('POST');
   expect(JSON.parse(post.init!.body as string)).toEqual({});
   const status = wrapper.find('.run-report [role="status"]').text();
@@ -79,9 +79,9 @@ test('a refused Run shows the server message as an alert', async () => {
   vi.stubGlobal('confirm', vi.fn(() => true));
   stubFetch({
     '/api/prompts': [prompt(7, 'Remote')],
-    '/api/judgment/samples': starred,
+    '/api/judgment/preview-jobs': starred,
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/batch': new Response(JSON.stringify({ error: 'A Judgment run is already in progress' }), { status: 409 }),
+    '/api/judgment/run': new Response(JSON.stringify({ error: 'A Judgment run is already in progress' }), { status: 409 }),
   });
   const { wrapper } = await mountApp('/judgment');
   await runButton(wrapper).trigger('click');

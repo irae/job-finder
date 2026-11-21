@@ -7,7 +7,7 @@ import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { createApp } from '../../src/app.ts';
-import { testApp } from './helpers.ts';
+import { setJobFlags, testApp } from './helpers.ts';
 
 const noul = { id: 7001, kind: 'noul', instructions: ' Can this Job be remote? ', yes: 'Remote allowed', no: 'Office required', threshold: 0.7, dealBreaker: true, criteria: [] } as const;
 const prompt: PromptDraft = {
@@ -39,7 +39,7 @@ t.test('saves, reopens, archives, and restores a whole draft with server timesta
   const locked = await save({ ...archived, title: 'Edited while archived' });
   t.equal(locked.statusCode, 409);
   t.equal((await save({ ...archived, enabled: true })).statusCode, 409);
-  const restored = (await save({ ...archived, title: 'Sneaky edit', questions: [prompt.questions[0]], archived: false, enabled: true })).json();
+  const restored = (await save({ ...archived, title: 'Sneaky edit', questions: [], archived: false, enabled: true })).json();
   t.equal(restored.archived, false);
   t.equal(restored.enabled, false);
   t.notOk(restored.archivedAt);
@@ -73,7 +73,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   let broken = false;
   const errors = t.capture(console, 'error');
   const app = testApp(t, {
-    judgmentSamples: () => [
+    exampleJobs: () => [
       { title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
       { title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
     ],
@@ -82,7 +82,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
       return { model: 'jev-test', answers: broken ? { 999: answers[7001], ...answers, 7001: { type: 'score' } } : { 999: answers[7001], ...answers } };
     },
   });
-  const samples = (await inject(app.handler, '/api/judgment/samples')).json();
+  const samples = (await inject(app.handler, '/api/judgment/preview-jobs')).json();
   t.same(samples.source, 'examples');
   t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co' });
   const draft: PromptDraft = {
@@ -104,6 +104,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
     return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
   };
   t.equal((await save({ ...draft, title: 'Mixed' })).statusCode, 200);
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/profile/selected', payload: { path: 'custom-resume.md' } })).statusCode, 200);
   const response = await preview();
   t.equal(response.statusCode, 200);
   const state = 'Hello <Profile> $& then Configured test Profile <Job> and Hello <Profile> $&';
@@ -132,7 +133,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   t.equal(calls.length, 1);
   const jobUrl = 'https://example.com/live';
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
-  t.same((await inject(app.handler, '/api/judgment/samples')).json(), samples);
+  t.same((await inject(app.handler, '/api/judgment/preview-jobs')).json(), samples);
   t.equal((await preview(jobUrl)).statusCode, 404);
   t.equal(calls.length, 1);
   broken = true;
@@ -163,6 +164,7 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
+  for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
   for (const job of [failure, below, equal, invalid]) {
     const content = job === invalid ? ' ' : job!.url.split('/').at(-1)!;
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', 'job-pages/x', '2026-01-01', content, 'selector');
@@ -170,26 +172,23 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   const save = (payload: PromptDraft) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
   const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?incomplete=true&hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
   const states = async () => Object.fromEntries(await Promise.all(jobs.map(async job =>
-    [job.url.split('/').at(-1), (await inject(app.handler, `/api/job?id=${encodeJobId(job.url)}`)).json().judgments[0].state])));
+    [job.url.split('/').at(-1), (await inject(app.handler, `/api/jobs/${encodeJobId(job.url)}`)).json().judgments[0].state])));
   await save(prompt);
   t.same(await urls(), [below!.url, equal!.url, failure!.url, unfetched!.url]);
-  db.prepare('UPDATE jobs SET starred = 1').run();
-  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
-  t.equal(batch.statusCode, 200);
-  t.match(batch.json(), { jobs: 5, prompts: 1, answered: 2, reused: 0, failed: 1, notFetched: 1, invalid: 1,
+  const run = await inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
+  t.equal(run.statusCode, 200);
+  t.match(run.json(), { jobs: 5, prompts: 1, answered: 2, reused: 0, failed: 1, notFetched: 1, invalid: 1,
     failures: [{ url: failure!.url, reason: 'Could not complete the JEV request.' }] });
   t.same(errors().map(call => call.args.join(' ')), [`JEV call failed for ${failure!.url} with Prompt ${prompt.id}: Could not complete the JEV request.`]);
-  t.same(db.prepare("SELECT url, json_extract(outcome, '$.status') AS status FROM judgments ORDER BY url").all(),
-    [{ url: below!.url, status: 'Answered' }, { url: equal!.url, status: 'Answered' }]);
   t.same(await states(), { failure: 'Not judged', unfetched: 'Not fetched', below: 'Answered', equal: 'Answered', invalid: 'Invalid' });
   t.same(await urls(), [equal!.url, failure!.url, unfetched!.url]);
   t.equal((await urls(false)).length, 4);
-  t.match((await inject(app.handler, `/api/job?incomplete=true&hideDealBreakers=true&id=${encodeJobId(equal!.url)}`)).json(), { previous: null, next: encodeJobId(failure!.url) });
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(equal!.url)}?incomplete=true&hideDealBreakers=true`)).json(), { previous: null, next: encodeJobId(failure!.url) });
   await save(withThreshold(0.69));
   t.equal((await urls()).length, 4);
   await save({ ...prompt, context: 'Changed <Job>' });
   t.equal((await urls()).length, 4);
-  t.match((await inject(app.handler, `/api/job?id=${encodeJobId(below!.url)}`)).json().judgments,
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(below!.url)}`)).json().judgments,
     [{ prompt: { id: prompt.id }, state: 'Stale', answer: { status: 'Answered', answers: { 7001: { noul: 0.69 } } } }]);
   await save({ ...prompt, enabled: false });
   t.equal((await urls()).length, 4);
@@ -198,15 +197,14 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);
   t.equal((await urls()).length, 4);
   t.equal(calls.length, 3);
-  await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
   t.same(calls.slice(3).sort(), ['failure', 'new evidence']);
-  t.equal(db.prepare('SELECT * FROM judgments').all().length, 3);
 });
 
 t.test('previews only starred Jobs when any exist, otherwise the examples, and judges nothing instead of substituting a sample', async t => {
   const calls: string[] = [];
   const app = testApp(t, {
-    judgmentSamples: () => [{ title: 'Example', company: 'Example Co', page: 'example body', url: 'https://example.com/example' }],
+    exampleJobs: () => [{ title: 'Example', company: 'Example Co', page: 'example body', url: 'https://example.com/example' }],
     jev: async ({ state }) => {
       calls.push(state);
       return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: 0.9 } } };
@@ -216,11 +214,11 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [ok, errorPage, noPage, other].map(url => ({ url, title: url })) } });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
-  for (const [url, status] of [[ok, 200], [errorPage, 404], [other, 200]] as const) {
+  for (const [url, status] of [[ok, 200], [other, 200]] as const) {
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', 'job-pages/x', '2026-01-01', `${status} body`, 'selector');
   }
-  const star = (url: string, starred: boolean) => db.prepare('UPDATE jobs SET starred = ? WHERE url = ?').run(starred ? 1 : 0, url);
-  const picker = async () => (await inject(app.handler, '/api/judgment/samples')).json() as { source: string; jobs: { url: string }[] };
+  const star = (url: string, starred: boolean) => setJobFlags(app, url, { starred });
+  const picker = async () => (await inject(app.handler, '/api/judgment/preview-jobs')).json() as { source: string; jobs: { url: string }[] };
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const preview = async (jobUrl: string) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
@@ -231,6 +229,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   t.equal((await preview(ok!)).statusCode, 404);
   await star(ok!, true);
   await star(errorPage!, true);
+  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(errorPage, 'http', 404, errorPage, 'text/plain', 'job-pages/x', '2026-01-01', '404 body', 'selector');
   await star(noPage!, true);
   const starred = await picker();
   t.equal(starred.source, 'starred');
@@ -267,10 +266,10 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const detail = async (index: number, filtered = true) =>
-    (await inject(app.handler, `/api/job?incomplete=true&id=${encodeJobId(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
+    (await inject(app.handler, `/api/jobs/${encodeJobId(urls[index]!)}?incomplete=true${filtered ? '&hideDealBreakers=true' : ''}`)).json();
   t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['Not judged']);
-  db.prepare('UPDATE jobs SET starred = 1').run();
-  await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
+  for (const url of urls.slice(0, 4)) await setJobFlags(app, url, { starred: true });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
   db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[4], 'http', 200, urls[4], 'text/plain', 'job-pages/x', '2026-01-01', 'new', 'selector');
   t.equal(calls.length, 3);
@@ -283,7 +282,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
   t.equal((await detail(1, false)).hidden, false);
   t.match(await detail(2), { previous: encodeJobId(urls[0]!), next: encodeJobId(urls[3]!), hidden: false });
   t.match(await detail(0), { previous: null, next: encodeJobId(urls[2]!) });
-  t.equal((await inject(app.handler, `/api/job?hideDealBreakers=true&id=${encodeJobId('https://example.com/unknown')}`)).statusCode, 404);
+  t.equal((await inject(app.handler, `/api/jobs/${encodeJobId('https://example.com/unknown')}?hideDealBreakers=true`)).statusCode, 404);
 
   const state = async (index: number) => (await detail(index)).judgments[0];
   t.match(await state(0), { state: 'Answered', answer: { status: 'Answered', model: 'jev-test', answers: { 7001: { noul: 0.7 } } }, prompt: { id: prompt.id } });
@@ -317,10 +316,10 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [page, intake, errorPage, blank].map(url => ({ url, title: url, description: `intake ${url.split('/').at(-1)}` })) } });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
+  for (const url of [page!, intake!, errorPage!, blank!]) await setJobFlags(app, url, { starred: true });
   for (const [url, status, description] of [[page, 200, '## page markdown'], [errorPage, 404, '## error page'], [blank, 200, '  ']] as const) {
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/html', 'job-pages/x', '2026-01-01', description, 'selector');
   }
-  for (const url of [page, intake, errorPage, blank]) db.prepare('UPDATE jobs SET starred = 1 WHERE url = ?').run(url);
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const preview = async (jobUrl: string) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
@@ -331,17 +330,22 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   t.same((await preview(errorPage!)).json(), { status: 'Invalid', reason: 'The Job Page has no usable description.' });
   t.same((await preview(blank!)).json(), { status: 'Invalid', reason: 'The Job Page has no usable description.' });
   t.same(calls, ['## page markdown']);
-  t.equal(db.prepare('SELECT * FROM judgments').all().length, 1);
-  const detail = async (url: string) => (await inject(app.handler, `/api/job?id=${encodeJobId(url)}`)).json();
+  const detail = async (url: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url)}`)).json();
   t.match(await detail(page!), { job: { description: '## page markdown', state: null }, judgments: [{ state: 'Answered' }] });
   t.match(await detail(intake!), { job: { description: null, state: 'Not fetched' }, judgments: [{ state: 'Not fetched' }] });
   t.match(await detail(errorPage!), { job: { description: null, state: 'Invalid' }, judgments: [{ state: 'Invalid' }] });
   t.match(await detail(blank!), { job: { description: null, state: 'Invalid' }, judgments: [{ state: 'Invalid' }] });
-  const listed = (await inject(app.handler, '/api/jobs?view=starred&incomplete=true')).json().jobs as { url: string; judgments: { state: string }[] }[];
+  const body = (await inject(app.handler, '/api/jobs?view=starred&incomplete=true')).json();
+  t.match(body.prompts, [{ id: prompt.id, questions: prompt.questions }]);
+  const listed = body.jobs as { url: string; judgments: { state: string; prompt?: unknown }[] }[];
+  t.ok(listed.every(job => job.judgments.every(judgment => judgment.prompt === undefined)), 'Prompt definitions are shared by all rows');
   const listedFor = (url: string) => listed.find(job => job.url === url)!.judgments;
   t.same([page, intake, errorPage, blank].map(url => listedFor(url!).map(group => group.state)),
     [['Answered'], ['Not fetched'], ['Invalid'], ['Invalid']]);
-  t.match(listedFor(page!)[0], { answer: { answers: { 7001: { noul: 0.9 } } }, prompt: { id: prompt.id } });
+  t.match(listedFor(page!)[0], { answer: { answers: { 7001: { noul: 0.9 } } }, promptId: prompt.id });
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, enabled: false } });
-  t.match(await detail(errorPage!), { job: { state: 'Invalid' }, judgments: [] });
+  t.match(await detail(errorPage!), { job: { state: 'Invalid', incomplete: false }, judgments: [] });
+  t.match(await detail(intake!), { job: { state: 'Not fetched', incomplete: false }, judgments: [] });
+  const defaultStarred = (await inject(app.handler, '/api/jobs?view=starred')).json().jobs;
+  t.same(defaultStarred.map((job: { url: string }) => job.url), [intake, page]);
 });

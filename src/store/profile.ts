@@ -12,6 +12,7 @@ export class ProfileStore {
   constructor(db: DatabaseSync, dataDir: string) {
     this.db = db;
     this.root = join(dataDir, 'profile');
+    this.cached = this.resolve(this.files());
   }
 
   files(): string[] {
@@ -31,19 +32,21 @@ export class ProfileStore {
   }
 
   selected(): { path: string; content: string } | null {
-    return this.cached ??= this.resolve(this.files());
+    return this.cached;
   }
 
   refresh(): ProfileState {
     const files = this.files();
-    this.cached = this.resolve(files);
+    if (!this.cached || !files.includes(this.cached.path)) this.cached = this.resolve(files);
     return { files, selected: this.cached?.path ?? null, content: this.cached?.content ?? null };
   }
 
   select(path: unknown): ProfileState | null {
-    if (typeof path !== 'string' || !this.files().includes(path)) return null;
+    const files = this.files();
+    if (typeof path !== 'string' || !files.includes(path)) return null;
+    this.cached = { path, content: readFileSync(join(this.root, path), 'utf8') };
     this.save(path);
-    return this.refresh();
+    return { files, selected: path, content: this.cached.content };
   }
 
   private resolve(files: string[]) {
