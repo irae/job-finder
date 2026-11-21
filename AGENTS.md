@@ -6,7 +6,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
 
-**Session start.** Run `scripts/setup-worktree.sh` and follow what it prints. When your task names an issue, add the issue's branch: `<type>-<id>/<mnemonic>`.
+**Session start.** Run `scripts/setup-worktree.sh` and follow what it prints. When your task names an issue or a ticket, add its branch: `scripts/setup-worktree.sh <type>-<id>/<mnemonic>`, or `scripts/setup-worktree.sh <type>-<id>.<NN>/<mnemonic>` for a ticket.
 
 **Coordinators, spec-managers and implementers.**
 - A **coordinator** plans, grills, reviews and launches agents on the `main` checkout, and commits there freely.
