@@ -82,7 +82,7 @@ A Yes / No Question whose no hides the Job when Hide deal breakers is on. Jobs w
 _Avoid_: Knockout, filter
 
 **In use**:
-A Prompt the Inbox reads, switched on with Use in Inbox. Several can be in use at once, each costing one JEV call per Job.
+A Prompt the Inbox reads, switched on with Use in Inbox. Several can be in use at once. A run asks JEV only when there is no matching answer for the Prompt and Job.
 _Avoid_: Active, enabled
 
 **Judgment**:
@@ -97,7 +97,7 @@ _Avoid_: Config, settings
 A Judgment made against an Input version that is no longer current. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
 
 **Preview**:
-Running one Prompt, or every Prompt in use, on a single Job to inspect each answer before a full run. Nothing is kept and the Inbox does not change.
+Running one Prompt, or every Prompt in use, on a single Job to inspect each answer before a full run. A Preview is kept, but its answers affect the Inbox only after a full run adopts them for matching Inputs.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
