@@ -34,7 +34,9 @@ export function getJobs(store: JobStore, judgments: JudgmentStore) {
   return json(req => {
     const params = query(req);
     const hidden = hiddenUrls(judgments, params);
-    return { jobs: store.list(viewParam(params)).filter(job => !hidden.has(job.url)) };
+    const jobs = store.list(viewParam(params)).filter(job => !hidden.has(job.url));
+    const judgmentsByUrl = judgments.forJobs(jobs.map(job => job.url));
+    return { jobs: jobs.map(job => ({ ...job, judgments: judgmentsByUrl.get(job.url)! })) };
   }, 'Could not load Jobs');
 }
 

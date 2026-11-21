@@ -5,7 +5,7 @@ import { encodeJobId } from '../../../ui/job-id.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
 const jobs = ['https://example.com/a?x=1', 'https://example.com/ü/b', 'https://example.com/c'].map((url, i) => ({
-  id: encodeJobId(url), url, title: `Job ${i + 1}`, company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z', postedAt: null, starred: false, read: true, archived: false,
+  id: encodeJobId(url), url, title: `Job ${i + 1}`, company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z', postedAt: null, starred: false, read: true, archived: false, judgments: [],
 }));
 const detail = (index: number) => ({
   job: { ...jobs[index]!, description: 'Text', state: null, locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null },

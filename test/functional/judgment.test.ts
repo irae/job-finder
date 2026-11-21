@@ -339,6 +339,11 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   t.match(await detail(intake!), { job: { description: null, state: 'Not fetched' }, judgments: [{ state: 'Not fetched' }] });
   t.match(await detail(errorPage!), { job: { description: null, state: 'Invalid' }, judgments: [{ state: 'Invalid' }] });
   t.match(await detail(blank!), { job: { description: null, state: 'Invalid' }, judgments: [{ state: 'Invalid' }] });
+  const listed = (await inject(app.handler, '/api/jobs?view=starred')).json().jobs as { url: string; judgments: { state: string }[] }[];
+  const listedFor = (url: string) => listed.find(job => job.url === url)!.judgments;
+  t.same([page, intake, errorPage, blank].map(url => listedFor(url!).map(group => group.state)),
+    [['Answered'], ['Not fetched'], ['Invalid'], ['Invalid']]);
+  t.match(listedFor(page!)[0], { answer: { answers: { 7001: { noul: 0.9 } } }, prompt: { id: prompt.id } });
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, enabled: false } });
   t.match(await detail(errorPage!), { job: { state: 'Invalid' }, judgments: [] });
 });

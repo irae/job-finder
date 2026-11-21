@@ -6,6 +6,7 @@ import type { JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines } from './answers.ts';
 import AppLayout from './AppLayout.vue';
+import JudgmentLines from './JudgmentLines.vue';
 import PageHeader from './PageHeader.vue';
 import { archive, restore, setFlags, type Flags } from './triage.ts';
 
@@ -107,15 +108,7 @@ watch(jobId, loadJob);
         <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
-        <ol v-else class="judgment-lines">
-          <li v-for="line in judgmentLines(state.judgments)" :key="line.key" :class="{ 'is-stale': line.state === 'Stale', 'is-unjudged': line.state === 'Not judged' }">
-            <span class="judgment-question">{{ line.question.instructions }}</span>
-            <strong class="judgment-answer">{{ line.text }}</strong>
-            <meter v-if="line.normalized !== null" min="0" max="1" :value="line.normalized" :aria-label="line.question.instructions"></meter>
-            <span v-if="line.state === 'Stale'" class="stale">Stale</span>
-            <span v-if="line.dealBreaker" class="judgment-flag">Deal breaker</span>
-          </li>
-        </ol>
+        <JudgmentLines v-else :lines="judgmentLines(state.judgments)" />
       </section>
       <div class="detail-grid">
         <section class="panel detail-description" aria-labelledby="description-title">
