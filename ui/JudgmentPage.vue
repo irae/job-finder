@@ -149,7 +149,7 @@ async function persist(prompt: Prompt, message: string, draftBefore?: Prompt) {
       const base = draftBefore ?? prompt;
       const changed = Object.fromEntries(Object.entries(current).filter(([key, value]) =>
         JSON.stringify(value) !== JSON.stringify(base[key as keyof Prompt])));
-      drafts.value[saved.id] = { ...saved, ...changed };
+      drafts.value[saved.id] = { ...copy(saved), ...changed };
     }
     notice.value = message;
   } catch (error) {

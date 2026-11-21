@@ -80,6 +80,27 @@ test('JudgmentPage saves a Question Display name and keeps the full Question in 
   expect(JSON.parse(put.init!.body as string).questions[0].displayName).toBe('Remote');
 });
 
+test('JudgmentPage enables Save Prompt for a Question edit alone, also after an earlier save, and saves it', async () => {
+  const calls = stubFetch({
+    '/api/prompts/7': (init?: RequestInit) => JSON.parse(init!.body as string),
+    '/api/prompts': [prompt],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  const saveButton = () => wrapper.findAll('button').find(button => button.text() === 'Save Prompt')!;
+  await wrapper.find('input[role="switch"]').setValue(false);
+  await flushPromises();
+  for (const instructions of ['Is it fully remote?', 'Is it remote worldwide?']) {
+    expect((saveButton().element as HTMLButtonElement).disabled).toBe(true);
+    if (wrapper.find('.jpx2-question-open').attributes('aria-expanded') !== 'true') await wrapper.find('.jpx2-question-open').trigger('click');
+    await wrapper.find('#jpx2-instructions-1').setValue(instructions);
+    expect((saveButton().element as HTMLButtonElement).disabled).toBe(false);
+    await saveButton().trigger('click');
+    await flushPromises();
+    expect(JSON.parse(calls.filter(call => call.url === '/api/prompts/7').at(-1)!.init!.body as string).questions[0].instructions).toBe(instructions);
+  }
+});
+
 test('JudgmentPage says when the Prompt library cannot load', async () => {
   stubFetch({});
   const router = createAppRouter(createMemoryHistory());
