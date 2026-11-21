@@ -45,7 +45,7 @@ export class JudgmentStore {
     return saved;
   }
 
-  private enabled() { return this.prompts().filter(prompt => prompt.enabled && !prompt.archived); }
+  inUse() { return this.prompts().filter(prompt => prompt.enabled && !prompt.archived); }
 
   profile(prompts: PromptDraft[]) {
     if (!prompts.some(prompt => prompt.context.includes('<Profile>'))) return '';
@@ -115,7 +115,7 @@ export class JudgmentStore {
   }
 
   async run(jev: Jev) {
-    const prompts = this.enabled();
+    const prompts = this.inUse();
     const jobs = this.jobs();
     if (!prompts.length) return { jobs: jobs.length, prompts: 0, results: [] };
     const readDescription = jobDescriptionReader(this.db);
@@ -132,7 +132,7 @@ export class JudgmentStore {
   }
 
   private judge() {
-    const prompts = this.enabled();
+    const prompts = this.inUse();
     const profile = this.profile(prompts);
     const latest = this.db.prepare(`SELECT outcome, evaluated_at FROM judgments
       WHERE url = ? AND prompt_id = ? ORDER BY id DESC LIMIT 1`);
