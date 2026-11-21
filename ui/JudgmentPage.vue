@@ -1,34 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue';
+import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import type { Outcome } from '../src/judgment/evaluate.ts';
+import AnswerList from './AnswerList.vue';
+import { answerRows } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import './judgment.css';
 
-type Kind = 'noul' | 'score' | 'choice';
-type Criterion = { id: number; name: string; description: string };
-type Question = {
-  id: number; kind: Kind; instructions: string; yes: string; no: string;
-  dealBreaker: boolean; threshold: number; criteria: Criterion[];
-};
-type Prompt = {
-  id: number; title: string; summary: string; context: string; questions: Question[];
-  created: string; edited: string; archived: boolean; enabled: boolean;
-};
-type JevQuestion =
-  | { type: 'noul'; instructions: string; criteria?: { true: string; false: string } }
-  | { type: 'score'; instructions: string; criteria: string[] }
-  | { type: 'choice'; instructions: string; criteria: Record<string, string | null> };
-type Answer =
-  | { type: 'noul'; noul: number }
-  | { type: 'score'; score: number; legend: Record<number, string>; probabilities: Record<number, number>; confidence: number }
-  | { type: 'choice'; choice: string; probabilities: Record<string, number>; confidence: number };
-type Result =
-  | { kind: 'noul'; yes: boolean }
-  | { kind: 'score'; label: string; normalized: number | null }
-  | { kind: 'choice'; option: string };
-type Outcome =
-  | { status: 'Skipped' | 'Failed'; reason: string }
-  | { status: 'Answered'; state: string; questions: Record<number, JevQuestion>; answers: Record<number, Answer>; model: string };
+type Kind = Question['kind'];
 
 const kinds: Record<Kind, string> = { noul: 'Yes / No', score: 'Rating', choice: 'Single choice' };
 const nextId = () => crypto.getRandomValues(new Uint32Array(2)).reduce((id, part) => id * 2097152 + (part & 0x1fffff), 0) + 1;
@@ -88,48 +68,7 @@ const libraryDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeri
 const longDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 const questionElements = new Map<number, HTMLButtonElement>();
 
-function payload(question: Question): JevQuestion {
-  const instructions = question.instructions.trim();
-  if (question.kind === 'noul') {
-    const criteria = { true: question.yes.trim(), false: question.no.trim() };
-    return criteria.true || criteria.false ? { type: 'noul', instructions, criteria } : { type: 'noul', instructions };
-  }
-  if (question.kind === 'score') return { type: 'score', instructions, criteria: question.criteria.map(level => level.name.trim()) };
-  return {
-    type: 'choice',
-    instructions,
-    criteria: Object.fromEntries(question.criteria.map(option => [option.name.trim(), option.description.trim() || null])),
-  };
-}
-
-function signature(prompt: Prompt) {
-  return JSON.stringify([prompt.context, prompt.questions.map(question => [question.id, payload(question)])]);
-}
-
-function questionIssue(question: Question) {
-  if (!question.instructions.trim()) return 'Add instructions.';
-  if (question.kind === 'noul') return '';
-  const names = question.criteria.map(c => c.name.trim());
-  if (question.kind === 'score' && (!names.length || names.length > 10 || names.some(name => !name))) {
-    return 'Describe 1–10 levels.';
-  }
-  if (question.kind === 'choice') {
-    if (!names.length || names.length > 255 || names.some(name => !name)) return 'Name 1–255 options.';
-    if (new Set(names).size !== names.length) return 'Give each option a unique name.';
-  }
-  return '';
-}
-
-function promptIssues(prompt: Prompt) {
-  return [
-    !prompt.context.includes('<Job>') ? 'Insert the Job pill.' : '',
-    !prompt.questions.length ? 'Add a question.' : '',
-    ...prompt.questions.map((question, index) => {
-      const issue = questionIssue(question);
-      return issue ? `Question ${index + 1} · ${issue}` : '';
-    }),
-  ].filter(Boolean);
-}
+const signature = (prompt: Prompt) => JSON.stringify([prompt.context, jevQuestions(prompt)]);
 
 const previewPrompts = computed(() => previewAll.value
   ? enabledPrompts.value.map(prompt => prompt.id === draft.value.id ? draft.value : prompt)
@@ -306,36 +245,6 @@ function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : 'Informational';
 }
 
-function resolve(answer: Answer, question: Question): Result {
-  if (answer.type === 'noul') return { kind: 'noul', yes: answer.noul >= question.threshold };
-  if (answer.type === 'choice') return { kind: 'choice', option: answer.choice };
-  const lastIndex = question.criteria.length - 1;
-  return {
-    kind: 'score',
-    label: answer.legend[Math.round(answer.score)],
-    normalized: lastIndex ? answer.score / lastIndex : null,
-  };
-}
-
-function answerRows(outcome: Outcome | undefined, prompt: Prompt) {
-  if (outcome?.status !== 'Answered') return [];
-  return prompt.questions.flatMap(question => {
-    const raw = outcome.answers[question.id];
-    if (!raw) return [];
-    const result = resolve(raw, question);
-    const dealBreaker = result.kind === 'noul' && !result.yes && question.dealBreaker;
-    const detail = raw.type === 'noul' ? raw.noul.toFixed(2)
-      : raw.type === 'choice' ? raw.probabilities[raw.choice].toFixed(2) : null;
-    return [{ question, result, dealBreaker, detail }];
-  });
-}
-
-function resultText(result: Result, detail: string | null) {
-  if (result.kind === 'noul') return `${result.yes ? 'yes' : 'no'} · ${detail}`;
-  if (result.kind === 'choice') return `${result.option} · ${detail}`;
-  return `${result.label} · ${result.normalized?.toFixed(2) ?? 'Single level'}`;
-}
-
 type Preview = { jobId: number; groups: { prompt: Prompt; outcome: Outcome }[] };
 const previews = ref<Record<string, Preview>>({});
 const previewKey = computed(() => previewAll.value ? 'enabled' : String(selectedId.value));
@@ -367,7 +276,7 @@ const previewGroups = computed(() => currentPreview.value?.groups.map(group => {
   const sample = currentPreview.value;
   const prompt = previewPrompts.value.find(prompt => prompt.id === group.prompt.id);
   const stale = !prompt || sample.jobId !== jobId.value || signature(group.prompt) !== signature(prompt);
-  return { ...group, title: prompt?.title || group.prompt.title, stale, rows: stale ? [] : answerRows(group.outcome, prompt) };
+  return { ...group, title: prompt?.title || group.prompt.title, stale, rows: stale || group.outcome.status !== 'Answered' ? [] : answerRows(group.outcome.answers, prompt) };
 }) ?? []);
 const previewMembershipChanged = computed(() => currentPreview.value && previewAll.value
   && previewPrompts.value.some(prompt => !currentPreview.value.groups.some(group => group.prompt.id === prompt.id)));
@@ -568,18 +477,7 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
                 <h3 class="jpx2-group-title">{{ group.title || 'Untitled Prompt' }}</h3>
                 <p v-if="group.stale" class="jpx2-help jpx2-rule-note">Outdated preview. Run again for current results.</p>
                 <p v-else-if="group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }}</p>
-                <ol v-else class="jpx2-answer-list">
-                  <li v-for="(row, index) in group.rows" :key="row.question.id" class="jpx2-answer">
-                    <span class="jpx2-ordinal">{{ String(index + 1).padStart(2, '0') }}</span>
-                    <span class="jpx2-answer-copy">
-                      <span class="jpx2-answer-label">{{ row.question.instructions }}</span>
-                      <strong>{{ resultText(row.result, row.detail) }}</strong>
-                      <meter v-if="row.result.kind === 'score' && row.result.normalized !== null" class="jpx2-meter"
-                        min="0" max="1" :value="row.result.normalized" :aria-label="row.question.instructions"></meter>
-                      <span v-if="row.dealBreaker" class="jpx2-flag">Deal breaker</span>
-                    </span>
-                  </li>
-                </ol>
+                <AnswerList v-else :rows="group.rows" />
                 <template v-if="group.outcome.status === 'Answered'">
                   <details class="jpx2-expanded">
                     <summary class="jpx2-disclosure">Expanded context</summary>

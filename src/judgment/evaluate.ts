@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { JEV_MODEL, JevError, readJevResponse, type Answer, type Jev, type JevInput } from './jev.ts';
-import { jevQuestion, promptIssue, type PromptDraft } from './prompt.ts';
+import { JEV_MODEL, JevError, readJevResponse, type Jev, type JevInput } from './jev.ts';
+import { jevQuestions, promptIssue, type Answer, type PromptDraft } from './prompt.ts';
 
 export type Outcome =
   | { status: 'Skipped' | 'Failed'; reason: string }
@@ -13,7 +13,7 @@ export function prepare(prompt: PromptDraft, page: string, profile: string): Jev
   if (prompt.context.includes('<Profile>') && !profile.trim()) return { reason: 'Missing Profile content.' };
   return {
     state: prompt.context.replace(/<Job>|<Profile>/g, pill => pill === '<Job>' ? page : profile),
-    questions: Object.fromEntries(prompt.questions.map(question => [question.id, jevQuestion(question)])),
+    questions: jevQuestions(prompt),
   };
 }
 

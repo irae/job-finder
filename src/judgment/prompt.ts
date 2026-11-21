@@ -1,5 +1,5 @@
-type Criterion = { id: number; name: string; description: string };
-type Question = {
+export type Criterion = { id: number; name: string; description: string };
+export type Question = {
   id: number; kind: 'noul' | 'score' | 'choice'; instructions: string; yes: string; no: string;
   dealBreaker: boolean; threshold: number; criteria: Criterion[];
 };
@@ -8,6 +8,10 @@ export type PromptDraft = {
   archived: boolean; enabled: boolean;
 };
 export type Prompt = PromptDraft & { created: string; edited: string; archivedAt?: string };
+export type Answer =
+  | { type: 'noul'; noul: number }
+  | { type: 'score'; score: number; legend: Record<number, string>; probabilities: Record<number, number>; confidence: number }
+  | { type: 'choice'; choice: string; probabilities: Record<string, number>; confidence: number };
 export type JevQuestion =
   | { type: 'noul'; instructions: string; criteria?: { true: string; false: string } }
   | { type: 'score'; instructions: string; criteria: string[] }
@@ -53,22 +57,49 @@ export function parsePrompt(value: unknown): PromptDraft | null {
   return { id, title, summary, context, questions, archived, enabled };
 }
 
-export function promptIssue(prompt: PromptDraft) {
-  if (!prompt.context.includes('<Job>')) return 'Insert the Job pill.';
-  if (!prompt.questions.length) return 'Add a question.';
-  for (const [index, question] of prompt.questions.entries()) {
-    const prefix = `Question ${index + 1} · `;
-    if (!question.instructions.trim()) return prefix + 'Add instructions.';
-    if (question.kind === 'noul') continue;
-    const names = question.criteria.map(item => item.name.trim());
-    const limit = question.kind === 'score' ? 10 : 255;
-    if (!names.length || names.length > limit || names.some(name => !name)) {
-      return prefix + (question.kind === 'score' ? 'Describe 1–10 levels.' : 'Name 1–255 options.');
-    }
-    if (question.kind === 'choice' && new Set(names).size !== names.length) return prefix + 'Give each option a unique name.';
+export function questionIssue(question: Question) {
+  if (!question.instructions.trim()) return 'Add instructions.';
+  if (question.kind === 'noul') return '';
+  const names = question.criteria.map(item => item.name.trim());
+  const limit = question.kind === 'score' ? 10 : 255;
+  if (!names.length || names.length > limit || names.some(name => !name)) {
+    return question.kind === 'score' ? 'Describe 1–10 levels.' : 'Name 1–255 options.';
   }
+  if (question.kind === 'choice' && new Set(names).size !== names.length) return 'Give each option a unique name.';
   return '';
 }
+
+export function promptIssues(prompt: PromptDraft) {
+  return [
+    !prompt.context.includes('<Job>') ? 'Insert the Job pill.' : '',
+    !prompt.questions.length ? 'Add a question.' : '',
+    ...prompt.questions.map((question, index) => {
+      const issue = questionIssue(question);
+      return issue ? `Question ${index + 1} · ${issue}` : '';
+    }),
+  ].filter(Boolean);
+}
+
+export const promptIssue = (prompt: PromptDraft) => promptIssues(prompt)[0] ?? '';
+
+export function jevQuestions(prompt: PromptDraft) {
+  return Object.fromEntries(prompt.questions.map(question => [question.id, jevQuestion(question)]));
+}
+
+export type Result =
+  | { kind: 'noul'; yes: boolean }
+  | { kind: 'score'; label: string; normalized: number | null }
+  | { kind: 'choice'; option: string };
+
+export function resolveAnswer(answer: Answer, question: Question): Result {
+  if (answer.type === 'noul') return { kind: 'noul', yes: answer.noul >= question.threshold };
+  if (answer.type === 'choice') return { kind: 'choice', option: answer.choice };
+  const lastIndex = question.criteria.length - 1;
+  return { kind: 'score', label: answer.legend[Math.round(answer.score)]!, normalized: lastIndex ? answer.score / lastIndex : null };
+}
+
+export const isDealBreaker = (question: Question, answer: Answer | undefined) =>
+  question.kind === 'noul' && question.dealBreaker && answer?.type === 'noul' && answer.noul < question.threshold;
 
 export function jevQuestion(question: Question): JevQuestion {
   const instructions = question.instructions.trim();

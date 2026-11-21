@@ -1,9 +1,5 @@
-import { isObject, isProbability, type JevQuestion } from './prompt.ts';
+import { isObject, isProbability, type Answer, type JevQuestion } from './prompt.ts';
 
-export type Answer =
-  | { type: 'noul'; noul: number }
-  | { type: 'score'; score: number; legend: Record<number, string>; probabilities: Record<number, number>; confidence: number }
-  | { type: 'choice'; choice: string; probabilities: Record<string, number>; confidence: number };
 export type JevInput = { state: string; questions: Record<number, JevQuestion> };
 export type Jev = (input: JevInput) => Promise<unknown>;
 
