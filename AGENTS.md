@@ -10,9 +10,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Session start.** If `data` is not a symlink in the task worktree, run `scripts/setup-worktree.sh` there.
 
-**Development.** Use an isolated `JOB_FINDER_DATA_DIR` with synthetic data for development and automated tests, including subagent runs. Set it explicitly when starting the app for testing: the worktree’s `data/` points to shared data.
+**Development and testing.** Prefer a private copy of production data for local testing, including subagent runs; use synthetic data when a copy is unavailable or a targeted fixture is more useful. Set `JOB_FINDER_DATA_DIR` explicitly to the isolated copy or fixture directory before starting the app for testing: the worktree’s `data/` points to shared data. Keep production copies out of git; use synthetic data for committed fixtures.
 
-**App review.** After verification, stop the test servers you started. Leave one localhost app instance running on an available custom port (`JOB_FINDER_PORT`), reading the configured real database rather than test data or a snapshot. Verify the review URL in a browser and share it with the maintainer. Ask before connecting if startup would migrate or otherwise modify live records; keep write checks on synthetic data.
+**App review.** After verification, stop the test servers you started. Leave one localhost app instance running on an available custom port (`JOB_FINDER_PORT`), reading the configured real database rather than test data or a snapshot. Verify the review URL in a browser and share it with the maintainer. Ask before connecting if startup would migrate or otherwise modify live records; run write checks only on isolated test data.
 
 **Main branch** is `main`; the maintainer may say `master`.
 
@@ -24,6 +24,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 - **Triage labels**: the five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
+- **JEV**: read [docs/jev.md](docs/jev.md) only when planning or carrying out JEV-related work.
 
 ## App principles
 
