@@ -37,7 +37,7 @@ export class JudgmentStore {
 
   private enabled() { return this.prompts().filter(prompt => prompt.enabled && !prompt.archived); }
 
-  private profile(prompts: Prompt[]) {
+  profile(prompts: PromptDraft[]) {
     if (!prompts.some(prompt => prompt.context.includes('<Profile>'))) return '';
     try { return readFileSync(join(this.dataDir, 'profile', 'profile-draft.md'), 'utf8'); }
     catch (error) {
@@ -49,6 +49,18 @@ export class JudgmentStore {
   private jobs() {
     return (this.db.prepare('SELECT url FROM jobs ORDER BY first_seen, url').all() as { url: string }[])
       .map(job => job.url);
+  }
+
+  previewJobs() {
+    return this.db.prepare(`SELECT jobs.url, jobs.title, jobs.company,
+      CASE WHEN job_pages.status BETWEEN 200 AND 299 AND length(job_pages.body) > 0 THEN 1 ELSE 0 END AS ready
+      FROM jobs LEFT JOIN job_pages USING(url) ORDER BY jobs.last_seen DESC, jobs.url`).all()
+      .map(({ url, title, company, ready }) => ({ url, title, company, ready: !!ready }));
+  }
+
+  previewPage(url: string) {
+    if (!this.db.prepare('SELECT 1 FROM jobs WHERE url = ?').get(url)) return null;
+    return this.pageReader()(url);
   }
 
   private pageReader() {

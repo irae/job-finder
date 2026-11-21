@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
@@ -41,7 +42,7 @@ t.test('saves, reopens, archives, and restores a whole draft with server timesta
   t.equal((await save({ ...prompt, questions: [prompt.questions[0], prompt.questions[0]] })).statusCode, 400);
 });
 
-t.test('previews unsaved mixed questions using only sample evidence, and checks returned answer IDs and types', async t => {
+t.test('previews unsaved mixed questions using saved sample or live cached evidence and the configured Profile, and checks returned answer IDs and types', async t => {
   const calls: JevInput[] = [];
   const answers = {
     7001: { type: 'noul', noul: 0.7 },
@@ -68,12 +69,16 @@ t.test('previews unsaved mixed questions using only sample evidence, and checks 
       { ...noul, kind: 'choice', id: 7003, instructions: 'Team?', criteria: [{ id: 601, name: 'UI', description: '' }, { id: 602, name: 'Platform', description: ' Tooling ' }] },
     ],
   };
-  const preview = (jobId = 1, hasProfile = true, source = draft) => inject(app.handler, {
-    method: 'POST', url: '/api/judgment/preview', payload: { jobId, hasProfile, prompt: source },
+  const profileDir = join(app.dataDir, 'profile');
+  const profileFile = join(profileDir, 'profile-draft.md');
+  mkdirSync(profileDir);
+  writeFileSync(profileFile, 'Configured test Profile <Job>');
+  const preview = (target: { jobId: number } | { jobUrl: string } = { jobId: 1 }, source = draft) => inject(app.handler, {
+    method: 'POST', url: '/api/judgment/preview', payload: { ...target, prompt: source },
   });
   const response = await preview();
   t.equal(response.statusCode, 200);
-  const state = 'Hello <Profile> $& then Synthetic Profile: builds Vue component libraries and reviews accessibility. Prefers remote work. and Hello <Profile> $&';
+  const state = 'Hello <Profile> $& then Configured test Profile <Job> and Hello <Profile> $&';
   const questions = {
     7001: { type: 'noul', instructions: 'Can this Job be remote?', criteria: { true: 'Remote allowed', false: 'Office required' } },
     7002: { type: 'score', instructions: 'Match?', criteria: ['Low', 'High'] },
@@ -81,13 +86,25 @@ t.test('previews unsaved mixed questions using only sample evidence, and checks 
   };
   t.same(calls, [{ state, questions }]);
   t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
-  t.same((await preview(2)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
-  t.same((await preview(1, false)).json(), { status: 'Skipped', reason: 'Missing Profile content.' });
-  t.same((await preview(1, true, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
-  t.equal((await preview(999)).statusCode, 404);
+  t.same((await preview({ jobId: 2 })).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview({ jobId: 1 }, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
+  t.equal((await preview({ jobId: 999 })).statusCode, 404);
+  const jobUrl = 'https://example.com/live';
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
+  t.match((await inject(app.handler, '/api/judgment/jobs')).json(), [{ url: jobUrl, ready: false }]);
+  t.same((await preview({ jobUrl })).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
   t.equal(calls.length, 1);
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(jobUrl, 'http', 200, jobUrl, 'text/plain', Buffer.from('Cached live posting'), '2026-01-01');
+  db.close();
+  t.match((await inject(app.handler, '/api/judgment/jobs')).json(), [{ url: jobUrl, ready: true }]);
+  t.match((await preview({ jobUrl })).json(), { status: 'Answered' });
+  t.equal(calls[1].state, 'Cached live posting then Configured test Profile <Job> and Cached live posting');
   broken = true;
   t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
+  unlinkSync(profileFile);
+  t.same((await preview()).json(), { status: 'Skipped', reason: 'Missing Profile content.' });
+  t.equal(calls.length, 3);
   t.same((await inject(app.handler, '/api/prompts')).json(), []);
 });
 

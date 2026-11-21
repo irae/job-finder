@@ -45,7 +45,13 @@ function blankPrompt(): Prompt {
 
 const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
-const jobs = ref<{ id: number; title: string; company: string }[]>([]);
+type PreviewJob = { title: string | null; company: string | null };
+const samples = ref<(PreviewJob & { id: number })[]>([]);
+const liveJobs = ref<(PreviewJob & { url: string; ready: boolean })[]>([]);
+const source = ref<'live' | 'samples'>('live');
+const jobs = computed(() => source.value === 'live'
+  ? liveJobs.value.map(job => ({ ...job, key: job.url }))
+  : samples.value.map(job => ({ ...job, key: String(job.id), ready: true })));
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -55,8 +61,10 @@ const unsavedPrompt = computed(() => Object.values(drafts.value).find(draft => !
 const library = computed(() => unsavedPrompt.value ? [...prompts.value, unsavedPrompt.value] : prompts.value);
 const enabledPrompts = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
 const previewAll = ref(false);
-const jobId = ref<number>();
-const hasProfile = ref(true);
+const jobKey = ref('');
+function selectFirstJob() {
+  jobKey.value = jobs.value.find(job => job.ready)?.key ?? jobs.value[0]?.key ?? '';
+}
 const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
@@ -165,9 +173,10 @@ async function request<T>(url: string, method = 'GET', data?: unknown): Promise<
 onMounted(async () => {
   loading.value = true;
   notice.value = '';
-  const [library, samples] = await Promise.allSettled([
+  const [library, sampleList, liveList] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
-    request<typeof jobs.value>('/api/judgment/samples'),
+    request<typeof samples.value>('/api/judgment/samples'),
+    request<typeof liveJobs.value>('/api/judgment/jobs'),
   ]);
   if (library.status === 'fulfilled') {
     prompts.value = library.value;
@@ -176,10 +185,12 @@ onMounted(async () => {
       openPrompt(library.value[0]);
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
-  if (samples.status === 'fulfilled') {
-    jobs.value = samples.value;
-    jobId.value = samples.value[0]?.id;
-  } else notice.value ||= 'Could not load sample Jobs. Reload to try again.';
+  if (sampleList.status === 'fulfilled') samples.value = sampleList.value;
+  else notice.value ||= 'Could not load saved samples.';
+  if (liveList.status === 'fulfilled') liveJobs.value = liveList.value;
+  else notice.value ||= 'Could not load live Jobs. Reload to try again.';
+  if (!liveJobs.value.length) source.value = 'samples';
+  selectFirstJob();
   loading.value = false;
 });
 
@@ -337,28 +348,29 @@ function resultText(result: Result, detail: string | null) {
   return `${result.label} · ${result.normalized?.toFixed(2) ?? 'Single level'}`;
 }
 
-type Preview = { jobId: number; hasProfile: boolean; groups: { prompt: Prompt; outcome: Outcome }[] };
+type Preview = { jobKey: string; source: typeof source.value; title: string | null; groups: { prompt: Prompt; outcome: Outcome }[] };
 const previews = ref<Record<string, Preview>>({});
 const previewKey = computed(() => previewAll.value ? 'enabled' : String(selectedId.value));
 
 async function runPreview() {
-  const id = jobId.value;
-  if (running.value || id === undefined) return;
+  const job = jobs.value.find(job => job.key === jobKey.value);
+  if (running.value || !job?.ready) return;
+  const jobSource = source.value;
+  const target = jobSource === 'live' ? { jobUrl: job.key } : { jobId: Number(job.key) };
   running.value = true;
   const key = previewKey.value;
-  const includeProfile = hasProfile.value;
   const groups: Preview['groups'] = [];
   try {
     for (const prompt of previewPrompts.value.map(copy)) {
       let outcome: Outcome;
       try {
-        outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, jobId: id, hasProfile: includeProfile });
+        outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, ...target });
       } catch (error) {
         outcome = { status: 'Failed', reason: error instanceof Error ? error.message : 'Could not run preview.' };
       }
       groups.push({ prompt, outcome });
     }
-    previews.value[key] = { jobId: id, hasProfile: includeProfile, groups };
+    previews.value[key] = { jobKey: job.key, source: jobSource, title: job.title, groups };
   } finally {
     running.value = false;
   }
@@ -368,8 +380,8 @@ const currentPreview = computed(() => previews.value[previewKey.value]);
 const previewGroups = computed(() => currentPreview.value?.groups.map(group => {
   const sample = currentPreview.value;
   const prompt = previewPrompts.value.find(prompt => prompt.id === group.prompt.id);
-  const stale = !prompt || sample.jobId !== jobId.value || signature(group.prompt) !== signature(prompt)
-    || (group.prompt.context.includes('<Profile>') && sample.hasProfile !== hasProfile.value);
+  const stale = !prompt || sample.jobKey !== jobKey.value || sample.source !== source.value
+    || signature(group.prompt) !== signature(prompt);
   return { ...group, title: prompt?.title || group.prompt.title, stale, rows: stale ? [] : answerRows(group.outcome, prompt) };
 }) ?? []);
 const previewMembershipChanged = computed(() => currentPreview.value && previewAll.value
@@ -543,20 +555,25 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
         <div class="jpx2-review">
           <section id="jpx2-station" class="jpx2-frame jpx2-panel jpx2-station" aria-labelledby="jpx2-preview-heading" tabindex="-1">
             <h2 id="jpx2-preview-heading" class="jpx2-panel-title">try on one job</h2>
-            <div class="jpx2-field">
-              <label for="jpx2-job" class="jpx2-label">Sample Job</label>
-              <select id="jpx2-job" v-model.number="jobId" class="jpx2-input" aria-describedby="jpx2-job-note">
-                <option v-for="job in jobs" :key="job.id" :value="job.id">{{ job.title }} / {{ job.company }}</option>
+            <label class="jpx2-field">
+              <span class="jpx2-label">Job source</span>
+              <select v-model="source" class="jpx2-input" @change="selectFirstJob">
+                <option value="live">Live Jobs</option>
+                <option value="samples">Saved public samples</option>
               </select>
-              <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobs.length ? "Preview uses saved sample text, not a live fetch." : "No sample Jobs available." }}</p>
+            </label>
+            <div class="jpx2-field">
+              <label for="jpx2-job" class="jpx2-label">Job</label>
+              <select id="jpx2-job" v-model="jobKey" class="jpx2-input" aria-describedby="jpx2-job-note">
+                <option v-for="job in jobs" :key="job.key" :value="job.key" :disabled="!job.ready">{{ job.title || 'Untitled Job' }}{{ job.company ? ' / ' + job.company : '' }}{{ job.ready ? '' : ' — no successful cached page' }}</option>
+              </select>
+              <p id="jpx2-job-note" class="jpx2-picker-note">{{ !jobs.length ? 'No Jobs available.' : source === 'live' ? 'Only Jobs with a successful cached page can run.' : 'Uses saved public posting text.' }}</p>
             </div>
             <label class="jpx2-check">
               <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all enabled Prompts
             </label>
-            <label v-if="previewNeedsProfile" class="jpx2-check">
-              <input v-model="hasProfile" class="jpx2-check-input" type="checkbox"> Provide synthetic Profile
-            </label>
-            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || jobId === undefined || !previewPrompts.length || !!previewIssues.length"
+            <p v-if="previewNeedsProfile" class="jpx2-help">Prompts with &lt;Profile&gt; send your saved Profile to JEV when you run the preview.</p>
+            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || !jobs.some(job => job.key === jobKey && job.ready) || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? "Running preview…" : "Run preview" }}</button>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
@@ -566,7 +583,7 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
             <div v-if="currentPreview" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">
                 <strong>Preview results</strong>
-                <span class="jpx2-meta">{{ jobs.find(job => job.id === currentPreview.jobId)?.title }}</span>
+                <span class="jpx2-meta">{{ currentPreview.title }}</span>
               </div>
               <p v-if="previewMembershipChanged" class="jpx2-help">Run again to include newly enabled Prompts.</p>
               <section v-for="group in previewGroups" :key="group.prompt.id" class="jpx2-result-group">
@@ -597,7 +614,7 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
                 </template>
               </section>
             </div>
-            <p v-else class="jpx2-help">Running a preview sends the sample and your questions to JEV. It does not change the Inbox.</p>
+            <p v-else class="jpx2-help">Running a preview sends the selected Job and your questions to JEV. It does not change the Inbox.</p>
           </section>
 
           <section class="jpx2-frame jpx2-panel" aria-labelledby="jpx2-batch-heading">

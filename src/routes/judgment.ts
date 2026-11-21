@@ -62,17 +62,20 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       return store.savePrompt(prompt);
     }),
     samples: json(() => samples().map(({ id, title, company }) => ({ id, title, company }))),
+    previewJobs: json(() => store.previewJobs()),
     preview: json(async req => {
       const body = await readJson(req);
-      if (!isObject(body) || !isId(body.jobId) || typeof body.hasProfile !== 'boolean') {
-        throw new RequestError(400, 'Expected prompt, jobId, and hasProfile');
+      if (!isObject(body) || !(isId(body.jobId) && body.jobUrl === undefined ||
+          body.jobId === undefined && typeof body.jobUrl === 'string' && body.jobUrl.trim())) {
+        throw new RequestError(400, 'Expected a Prompt and either a sample ID or a live Job URL');
       }
       const prompt = parsePrompt(body.prompt);
       if (!prompt) throw new RequestError(400, 'Invalid Prompt');
-      const sample = samples().find(sample => sample.id === body.jobId);
-      if (!sample) throw new RequestError(404, 'Sample Job not found');
-      const profile = body.hasProfile ? 'Synthetic Profile: builds Vue component libraries and reviews accessibility. Prefers remote work.' : '';
-      return evaluate(jev, prepare(prompt, sample.page, profile));
+      const page = typeof body.jobUrl === 'string'
+        ? store.previewPage(body.jobUrl)
+        : samples().find(sample => sample.id === body.jobId)?.page ?? null;
+      if (page === null) throw new RequestError(404, 'Job not found');
+      return evaluate(jev, prepare(prompt, page, store.profile([prompt])));
     }),
     batch: json(async () => {
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');
