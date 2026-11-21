@@ -3,6 +3,7 @@ import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
+import { jobDescriptionReader } from './description.ts';
 import type { Job, JobDetail, ListedJob } from '../jobs/job.ts';
 
 export class JobStore {
@@ -41,6 +42,7 @@ export class JobStore {
     if (index === -1) return null;
     const shown = (job: ListedJob) => !hidden.has(job.url);
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
+    const description = jobDescriptionReader(this.db)(url);
     const data = JSON.parse(row.data) as Record<string, unknown>;
     const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
     const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -52,7 +54,7 @@ export class JobStore {
     if (string(data.location)) locations.unshift(string(data.location)!);
     return {
       job: {
-        ...jobs[index]!, description: string(data.description), locations,
+        ...jobs[index]!, description: description?.text ?? null, descriptionMarkdown: description?.markdown ?? false, locations,
         remote: typeof data.remote === 'boolean' ? data.remote : null,
         hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
         salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,

@@ -1,3 +1,4 @@
+import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
@@ -43,10 +44,10 @@ t.test('reports totals, saves pages including error pages, and counts failures s
   t.match(response.body, 'Done, 4 attempts: saved 2, http errors 1, deferred 0, failed 1');
   t.match(response.body, '  404 https://example.com/jobs/2');
   t.match(response.body, '  https://example.com/jobs/3: connect ECONNREFUSED');
-  const saved = rows<{ url: string; status: number; final_url: string; body: Uint8Array; fetched_at: string }>(app.dataDir, 'SELECT * FROM job_pages ORDER BY url');
+  const saved = rows<{ url: string; status: number; final_url: string; raw_file: string; fetched_at: string }>(app.dataDir, 'SELECT * FROM job_pages ORDER BY url');
   t.same(saved.map(r => [r.url.slice(-1), r.status]), [['1', 200], ['2', 404], ['4', 200]]);
   t.equal(saved[1]!.final_url, 'https://final.example/x');
-  t.equal(Buffer.from(saved[1]!.body).toString(), 'Not found');
+  t.equal(readFileSync(join(app.dataDir, saved[1]!.raw_file), 'utf8'), 'Not found');
   t.ok(Date.parse(saved[0]!.fetched_at));
 
   calls.length = 0;
@@ -156,4 +157,64 @@ t.test('defers rate-limited Jobs, persists refreshAfter and honors it after rest
   t.same(hits, ['https://example.com/jobs/1']);
   t.same(rows(app.dataDir, 'SELECT url FROM job_page_deferrals'), []);
   t.equal(rows(app.dataDir, 'SELECT url FROM job_pages').length, 2);
+});
+
+const posting = (name: string) => readFileSync(new URL(`../fixtures/job-pages/${name}`, import.meta.url));
+
+t.test('extracts the description when saving and shows it before the Intake description', async t => {
+  const app = testApp(t, { fetchPage: async () => ({ ...page(''), body: posting('json-ld.html') }) });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/jobs/1', description: 'Submitted text' }] } });
+  t.match((await inject(app.handler, { method: 'GET', url: '/api/job?url=https%3A%2F%2Fexample.com%2Fjobs%2F1' })).json().job, { description: 'Submitted text', descriptionMarkdown: false });
+  await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
+  const [saved] = rows<{ method: string; description: string; raw_file: string }>(app.dataDir, 'SELECT * FROM job_pages');
+  t.equal(saved!.method, 'json-ld');
+  t.match(saved!.description, /^## About the role\n/);
+  t.same(readFileSync(join(app.dataDir, saved!.raw_file)), posting('json-ld.html'));
+  const detail = await inject(app.handler, { method: 'GET', url: '/api/job?url=https%3A%2F%2Fexample.com%2Fjobs%2F1' });
+  t.match(detail.json().job, { description: saved!.description, descriptionMarkdown: true });
+});
+
+t.test('refetches Jobs cached as plain pages once a posting API maps them, keeping the old raw file', async t => {
+  const url = 'https://acme.wd5.myworkdayjobs.com/External/job/Remote/Engineer_R1';
+  const fetched: string[] = [];
+  let api = false;
+  const app = testApp(t, { fetchPage: async jobUrl => {
+    fetched.push(jobUrl);
+    return api
+      ? { kind: 'page', via: 'workday', status: 200, finalUrl: 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/job/Remote/Engineer_R1', contentType: 'application/json', body: posting('workday.json') }
+      : { kind: 'page', via: 'http', status: 200, finalUrl: jobUrl, contentType: 'application/json', body: posting('workday-redirect.json') };
+  } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }, { url: 'https://example.com/jobs/2' }] } });
+  await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
+  t.same(rows(app.dataDir, 'SELECT via, method FROM job_pages ORDER BY url'), [{ via: 'http', method: null }, { via: 'http', method: null }]);
+
+  api = true;
+  fetched.length = 0;
+  const again = await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
+  t.match(again.body, 'Cached: 1\nDeferred: 0\nDue: 1');
+  t.same(fetched, [url]);
+  t.same(rows(app.dataDir, `SELECT via, method FROM job_pages WHERE url = '${url}'`), [{ via: 'workday', method: 'workday' }]);
+  t.equal(readdirSync(join(app.dataDir, 'job-pages')).length, 3);
+});
+
+t.test('refetches plain pages whose final URL a posting API maps', async t => {
+  const url = 'https://apply.workable.com/j/9A1B2C3D4E';
+  const received: (string | undefined)[] = [];
+  const app = testApp(t, { fetchPage: async (_url, _signal, finalUrl) => { received.push(finalUrl); return { kind: 'page', via: 'http', status: 200, finalUrl: 'https://apply.workable.com/acme/j/9A1B2C3D4E', contentType: 'text/html', body: posting('shell.html') }; } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }] } });
+  await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
+  t.match((await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' })).body, 'Cached: 0\nDeferred: 0\nDue: 1');
+  t.same(received, [undefined, 'https://apply.workable.com/acme/j/9A1B2C3D4E']);
+});
+
+t.test('keeps going past malformed URLs and saves the raw page when extraction throws', async t => {
+  const bad = 'https://acme.wd5.myworkdayjobs.com/External/job/%E0%A4%A/Dev_R9';
+  const throwing = 'https://jobs.smartrecruiters.com/Acme/744000158320111-title';
+  const body = Buffer.from(JSON.stringify({ jobAd: { sections: { jobDescription: { title: 5, text: '<p>Real text</p>' } } } }));
+  const app = testApp(t, { fetchPage: async () => ({ kind: 'page', via: 'smartrecruiters', status: 200, finalUrl: throwing, contentType: 'application/json', body }) });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: bad }, { url: throwing }] } });
+  const run = await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
+  t.match(run.body, 'Due: 2');
+  t.same(rows(app.dataDir, 'SELECT url, method FROM job_pages ORDER BY url'), [{ url: bad, method: null }, { url: throwing, method: null }]);
+  t.equal(readdirSync(join(app.dataDir, 'job-pages')).length, 2);
 });

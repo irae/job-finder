@@ -12,6 +12,7 @@ export interface ListedJob extends Job {
 
 export interface JobDetail extends ListedJob {
   description: string | null;
+  descriptionMarkdown: boolean;
   locations: string[];
   remote: boolean | null;
   hybrid: boolean | null;

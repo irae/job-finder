@@ -1,0 +1,9 @@
+{
+ "title": "Senior Software Engineer",
+ "user_provided_description": "<h2>About the role</h2><p>Example Co is hiring a <strong>Senior Software Engineer</strong> to build the systems that schedule deliveries for thousands of synthetic customers every day.</p><h3>Responsibilities</h3><ul><li>Design and ship services in TypeScript</li><li>Mentor engineers<ul><li>Run code reviews</li></ul></li><li><p>Own on-call for your services</p></li></ul><h3>Requirements</h3><ol><li>5+ years building web applications</li><li>Experience with SQL &amp; queues</li></ol><p>We offer remote work across the region and a learning budget.</p>",
+ "application_questions": [
+  {
+   "question": "Why us?"
+  }
+ ]
+}

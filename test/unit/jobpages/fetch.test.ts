@@ -10,6 +10,13 @@ describe('postingApi', () => {
     expect(postingApi('https://jobs.lever.co/spotify/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f/apply')).toEqual({ via: 'lever', url: 'https://api.lever.co/v0/postings/spotify/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f' });
     expect(postingApi('https://jobs.eu.lever.co/x/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f')?.url).toContain('api.eu.lever.co');
     expect(postingApi('https://jobs.smartrecruiters.com/BoschGroup/744000158320111-some-title')).toEqual({ via: 'smartrecruiters', url: 'https://api.smartrecruiters.com/v1/companies/BoschGroup/postings/744000158320111' });
+    expect(postingApi('https://acme.wd5.myworkdayjobs.com/External/job/Remote-US/Senior-Engineer_R123?source=x')).toEqual({ via: 'workday', url: 'https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/External/job/Remote-US/Senior-Engineer_R123' });
+    expect(postingApi('https://acme.wd1.myworkdayjobs.com/en-US/Careers/job/S%C3%A3o-Paulo/Dev_R9')?.url).toBe('https://acme.wd1.myworkdayjobs.com/wday/cxs/acme/Careers/job/S%C3%A3o-Paulo/Dev_R9');
+    expect(postingApi('https://apply.workable.com/acme/j/9A1B2C3D4E/')).toEqual({ via: 'workable', url: 'https://apply.workable.com/api/v2/accounts/acme/jobs/9A1B2C3D4E' });
+    expect(postingApi('https://acme.bamboohr.com/careers/72')).toEqual({ via: 'bamboohr', url: 'https://acme.bamboohr.com/careers/72/detail' });
+    expect(postingApi('https://abcd.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/12345/')).toEqual({ via: 'oracle', url: 'https://abcd.fa.us2.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?expand=all&onlyData=true&finder=ById;Id=%2212345%22,siteNumber=CX_1' });
+    expect(postingApi('https://app.dover.com/apply/Acme/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f')).toEqual({ via: 'dover', url: 'https://app.dover.com/api/v1/inbound/application-portal-job/0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f' });
+    expect(postingApi('https://wd3.myworkdaysite.com/en-US/recruiting/acme/Careers/job/Remote/Dev_R9')?.url).toBe('https://wd3.myworkdaysite.com/wday/cxs/acme/Careers/job/Remote/Dev_R9');
   });
 
   it('uses plain HTTP when ids are missing, on custom domains and for unparseable URLs', () => {
@@ -17,6 +24,12 @@ describe('postingApi', () => {
     expect(postingApi('https://boards.greenhouse.io/gitlab')).toBeNull();
     expect(postingApi('https://jobs.ashbyhq.com/linear/abc')).toBeNull();
     expect(postingApi('not a url')).toBeNull();
+    expect(postingApi('https://acme.wd5.myworkdayjobs.com/External/job/%E0%A4%A/Dev_R9')).toBeNull();
+    expect(postingApi('https://acme.wd5.myworkdayjobs.com/External')).toBeNull();
+    expect(postingApi('https://acme.wd5.myworkdayjobs.com/External/job')).toBeNull();
+    expect(postingApi('https://careers.example.com/External/job/Remote/Dev_R9')).toBeNull();
+    expect(postingApi('https://apply.workable.com/j/9A1B2C3D4E')).toBeNull();
+    expect(postingApi('https://acme.bamboohr.com/careers')).toBeNull();
   });
 });
 

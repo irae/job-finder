@@ -38,7 +38,7 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       const prompt = parsePrompt(body.prompt);
       if (!prompt) throw new RequestError(400, 'Invalid Prompt');
       const page = store.starred().length
-        ? store.starred().some(job => job.url === body.jobUrl) ? store.page(body.jobUrl) : undefined
+        ? store.starred().some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
         : samples().find(sample => sample.url === body.jobUrl)?.page;
       if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
       return evaluate(jev, prepare(prompt, page, store.profile([prompt])));

@@ -6,13 +6,13 @@ export type Outcome =
   | { status: 'Skipped' | 'Failed'; reason: string }
   | ({ status: 'Answered'; answers: Record<number, Answer>; model: string } & JevInput);
 
-export function prepare(prompt: PromptDraft, page: string, profile: string): JevInput | { reason: string } {
+export function prepare(prompt: PromptDraft, description: string, profile: string): JevInput | { reason: string } {
   const issue = promptIssue(prompt);
   if (issue) return { reason: issue };
-  if (!page.trim()) return { reason: 'Missing cached Job Page.' };
+  if (!description.trim()) return { reason: 'Job has no description.' };
   if (prompt.context.includes('<Profile>') && !profile.trim()) return { reason: 'Missing Profile content.' };
   return {
-    state: prompt.context.replace(/<Job>|<Profile>/g, pill => pill === '<Job>' ? page : profile),
+    state: prompt.context.replace(/<Job>|<Profile>/g, pill => pill === '<Job>' ? description : profile),
     questions: jevQuestions(prompt),
   };
 }

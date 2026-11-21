@@ -46,7 +46,7 @@ const batchError = ref('');
 
 async function runBatch() {
   if (batching.value || !enabledPrompts.value.length ||
-    !window.confirm('Run every Prompt in use on all Jobs? This may send cached Job Pages and Profile content to JEV and use API credits.')) return;
+    !window.confirm('Run every Prompt in use on all Jobs? This may send the description of each Job (from its Job Page, or the Intake description) and Profile content to JEV and use API credits.')) return;
   batchError.value = '';
   batchReport.value = undefined;
   batching.value = true;
@@ -362,7 +362,7 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
             <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="part === '<Job>' || part === '<Profile>'" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the cached Job Page. Profile is optional. Both are saved as literal placeholders.</p>
+            <p class="jpx2-help">Job inserts the Job's description, from its Job Page or else the Intake description. Profile is optional. Both are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">

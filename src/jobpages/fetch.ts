@@ -2,6 +2,7 @@ import { lookup } from 'node:dns';
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
+import { sites } from './sites/index.ts';
 
 export interface RawResponse {
   status: number;
@@ -22,7 +23,7 @@ export type FetchedJobPage =
   | { kind: 'page'; via: string; status: number; finalUrl: string; contentType: string | null; body: Buffer }
   | { kind: 'rate-limited'; status: number; retryAfter: string | null };
 
-export type PageFetcher = (url: string, signal?: AbortSignal) => Promise<FetchedJobPage>;
+export type PageFetcher = (url: string, signal?: AbortSignal, finalUrl?: string) => Promise<FetchedJobPage>;
 
 const blocked = new BlockList();
 for (const [address, prefix] of [
@@ -104,24 +105,24 @@ export async function safeGet(url: string, options: GetOptions = {}): Promise<Ra
 export function postingApi(jobUrl: string): { via: string; url: string } | null {
   let url: URL;
   try { url = new URL(jobUrl); } catch { return null; }
-  const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
-  const enc = encodeURIComponent;
-  if (['boards.greenhouse.io', 'job-boards.greenhouse.io'].includes(url.hostname) && parts[1] === 'jobs' && /^\d+$/.test(parts[2] ?? '')) {
-    return { via: 'greenhouse', url: `https://boards-api.greenhouse.io/v1/boards/${enc(parts[0]!)}/jobs/${parts[2]}` };
+  let parts: string[];
+  try { parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent); } catch { return null; }
+  for (const site of sites) {
+    const api = site.api(url, parts);
+    if (api) return { via: site.via, url: api };
   }
-  if (['jobs.lever.co', 'jobs.eu.lever.co'].includes(url.hostname) && parts.length >= 2 && /^[0-9a-f-]{36}$/i.test(parts[1]!)) {
-    const api = url.hostname === 'jobs.lever.co' ? 'api.lever.co' : 'api.eu.lever.co';
-    return { via: 'lever', url: `https://${api}/v0/postings/${enc(parts[0]!)}/${parts[1]}` };
-  }
-  const smart = url.hostname === 'jobs.smartrecruiters.com' && parts.length >= 2 ? /^(\d+)(-|$)/.exec(parts[1]!) : null;
-  if (smart) return { via: 'smartrecruiters', url: `https://api.smartrecruiters.com/v1/companies/${enc(parts[0]!)}/postings/${smart[1]}` };
   return null;
 }
 
 export function jobPageFetcher(options: GetOptions = {}): PageFetcher {
-  return async (jobUrl, signal) => {
-    const api = postingApi(jobUrl);
-    const response = await safeGet(api?.url ?? jobUrl, { ...options, signal });
+  return async (jobUrl, signal, cachedFinalUrl) => {
+    let api = postingApi(jobUrl) ?? (cachedFinalUrl ? postingApi(cachedFinalUrl) : null);
+    let response = await safeGet(api?.url ?? jobUrl, { ...options, signal });
+    const redirected = api ? null : postingApi(response.finalUrl);
+    if (redirected && response.status < 400) {
+      api = redirected;
+      response = await safeGet(api.url, { ...options, signal });
+    }
     if (response.status === 429) return { kind: 'rate-limited', status: 429, retryAfter: response.headers['retry-after'] ?? null };
     return {
       kind: 'page', via: api?.via ?? 'http', status: response.status, finalUrl: response.finalUrl,
