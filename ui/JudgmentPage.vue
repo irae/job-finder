@@ -43,17 +43,24 @@ const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
 const batching = ref(false);
-const batchReport = ref<{ jobs: number; prompts: number; results: { url: string; promptId: number; status: Outcome['status']; reason?: string }[] }>();
+type RunReport = {
+  jobs: number; prompts: number; answered: number; reused: number; failed: number; notFetched: number; invalid: number;
+  failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
+};
+const batchReport = ref<RunReport>();
 const batchError = ref('');
+const starredCount = computed(() => source.value === 'starred' ? jobs.value.length : 0);
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const promptTitle = (id: number) => prompts.value.find(prompt => prompt.id === id)?.title || 'Prompt';
 
 async function runBatch() {
-  if (batching.value || !enabledPrompts.value.length ||
-    !window.confirm('Run every Prompt in use on all Jobs? This may send the description from each Job Page and Profile content to JEV and use API credits.')) return;
+  if (batching.value || !enabledPrompts.value.length || !starredCount.value ||
+    !window.confirm(`Run ${plural(enabledPrompts.value.length, 'Prompt')} in use on ${plural(starredCount.value, 'Starred Job')}? This may send the description from each Job Page and Profile content to JEV and use API credits.`)) return;
   batchError.value = '';
   batchReport.value = undefined;
   batching.value = true;
   try {
-    batchReport.value = await request<NonNullable<typeof batchReport.value>>('/api/judgment/batch', 'POST', {});
+    batchReport.value = await request<RunReport>('/api/judgment/batch', 'POST', {});
   } catch (error) {
     batchError.value = error instanceof Error ? error.message : 'Could not run Judgments.';
   } finally {
@@ -506,33 +513,34 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
             <p v-else class="jpx2-help">A preview sends the Job description and your questions to JEV if there is no matching answer. Its answers count in the Inbox like a Run's.</p>
           </section>
 
-          <section class="jpx2-frame jpx2-panel" aria-labelledby="jpx2-batch-heading">
-            <h2 id="jpx2-batch-heading" class="jpx2-panel-title">run on all jobs</h2>
-            <p class="jpx2-help">Evaluates each cached Job with each saved Prompt in use and updates the Inbox.</p>
-            <button type="button" class="jpx2-btn" :disabled="batching || !enabledPrompts.length" @click="runBatch">
-              {{ batching ? 'Running Judgments…' : 'Run on all Jobs' }}
+          <section class="jpx2-frame jpx2-panel run-report" aria-labelledby="jpx2-batch-heading">
+            <h2 id="jpx2-batch-heading" class="jpx2-panel-title">run on all starred jobs</h2>
+            <p class="jpx2-help">Judges each Starred Job with each saved Prompt in use. Jobs that are not Starred are never sent to JEV.</p>
+            <button type="button" class="jpx2-btn" :disabled="batching || !enabledPrompts.length || !starredCount" @click="runBatch">
+              {{ batching ? 'Running Judgments…' : 'Run on all Starred Jobs' }}
             </button>
+            <p v-if="source !== 'starred'" class="jpx2-help">Star at least one Job to run.</p>
             <p v-if="batchError" class="jpx2-help" role="alert">{{ batchError }}</p>
             <template v-if="batchReport">
               <p class="jpx2-help" role="status">
-                {{ batchReport.jobs }} Jobs / {{ batchReport.prompts }} Prompts:
-                {{ batchReport.results.filter(result => result.status === 'Answered').length }} answered,
-                {{ batchReport.results.filter(result => result.status === 'Failed').length }} failed,
-                {{ batchReport.results.filter(result => result.status === 'Not fetched').length }} Not fetched,
-                {{ batchReport.results.filter(result => result.status === 'Invalid').length }} Invalid,
-                {{ batchReport.results.filter(result => result.status === 'Not judged').length }} Not judged.
+                {{ plural(batchReport.jobs, 'Job') }} / {{ plural(batchReport.prompts, 'Prompt') }}:
+                {{ batchReport.answered }} answered,
+                {{ batchReport.reused }} reused,
+                {{ batchReport.failed }} failed,
+                {{ batchReport.notFetched }} Not fetched,
+                {{ batchReport.invalid }} Invalid.
               </p>
-              <p v-if="batchReport.results.some(result => result.status === 'Failed')" class="jpx2-run-issues" role="alert">
+              <p v-for="problem in batchReport.problems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
+                <strong>{{ promptTitle(problem.promptId) }} was not run</strong> · {{ problem.reason }}
+              </p>
+              <div v-if="batchReport.failures.length" class="jpx2-run-issues" role="alert">
                 <strong>JEV calls failed</strong> · Nothing was saved for them. Run again to retry.
-              </p>
-              <details v-if="batchReport.results.some(result => result.status !== 'Answered')" class="jpx2-expanded">
-                <summary class="jpx2-disclosure">Jobs without new answers</summary>
                 <ul class="jpx2-issues-list">
-                  <li v-for="result in batchReport.results.filter(result => result.status !== 'Answered')" :key="result.promptId + ':' + result.url">
-                    {{ prompts.find(prompt => prompt.id === result.promptId)?.title || 'Prompt' }} · {{ result.url }} · {{ result.status }}: {{ result.reason }}
+                  <li v-for="failure in batchReport.failures" :key="failure.promptId + ':' + failure.url">
+                    {{ promptTitle(failure.promptId) }} · {{ failure.url }} · {{ failure.reason }}
                   </li>
                 </ul>
-              </details>
+              </div>
             </template>
           </section>
 
