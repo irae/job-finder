@@ -26,7 +26,7 @@ function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['je
     await post('/api/intake', { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Intake text is never read' }] });
     db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(jobUrl, jobUrl, description);
   };
-  const star = () => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url: jobUrl, starred: true } });
+  const star = () => inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(jobUrl), starred: true } });
   const batch = () => post('/api/judgment/batch', {});
   const judgment = async () => (await inject(app.handler, `/api/job?id=${encodeJobId(jobUrl)}`)).json().judgments;
   const hidden = async () => (await inject(app.handler, '/api/jobs?hideDealBreakers=true')).json().jobs.length === 0;

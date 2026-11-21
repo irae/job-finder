@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { onMounted } from 'vue';
 import { useRoute } from 'vue-router';
+import { counts, refreshCounts } from './triage.ts';
 
-defineProps<{ count?: number }>();
 const route = useRoute();
 const views = [
   ['inbox', 'Inbox'], ['unread', 'Unread'], ['starred', 'Starred'], ['archived', 'Archived'],
 ] as const;
+
+onMounted(refreshCounts);
 </script>
 
 <template>
@@ -15,19 +18,20 @@ const views = [
       <span class="brand-name">job-finder</span>
     </div>
     <nav aria-label="Work">
-      <p class="nav-label">Work</p>
-      <RouterLink v-for="[view, label] in views" :key="view" class="nav-item" :to="`/${view}`"
-        :aria-current="route.meta.view === view ? 'page' : undefined">
-        {{ label }}
-        <span v-if="count !== undefined && route.meta.view === view" class="nav-count" aria-hidden="true">{{ count }}</span>
-      </RouterLink>
-      <RouterLink class="nav-item" to="/profile" :aria-current="route.meta.view === 'profile' ? 'page' : undefined">Profile</RouterLink>
-      <RouterLink class="nav-item" to="/judgment" :aria-current="route.meta.view === 'judgment' ? 'page' : undefined">
-        <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor">
-          <path d="M3 3h10v10H3zM5 8l2 2 4-4" />
-        </svg>
-        Judgment
-      </RouterLink>
+      <div class="nav-group">
+        <p class="nav-label">Triage</p>
+        <RouterLink v-for="[view, label] in views" :key="view" class="nav-item" :to="`/${view}`"
+          :aria-current="route.meta.view === view ? 'page' : undefined">
+          {{ label }}
+          <span v-if="counts && counts[view] !== undefined" class="nav-count">{{ counts[view] }}</span>
+        </RouterLink>
+      </div>
+      <div class="nav-group">
+        <p class="nav-label">Tuning</p>
+        <RouterLink class="nav-item" to="/profile" :aria-current="route.meta.view === 'profile' ? 'page' : undefined">Profile</RouterLink>
+        <RouterLink class="nav-item" to="/judgment" :aria-current="route.meta.view === 'judgment' ? 'page' : undefined">Judgment</RouterLink>
+        <span class="nav-item" aria-disabled="true">Runs</span>
+      </div>
     </nav>
   </header>
 </template>

@@ -1,0 +1,133 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { testApp } from './helpers.ts';
+
+const app = testApp(t);
+const urls = ['https://example.com/a', 'https://example.com/b?x=1&y=ü', 'https://example.com/c', 'https://example.com/d'];
+const [a, b, c, d] = urls as [string, string, string, string];
+
+const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+t.teardown(() => db.close());
+
+await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [
+  { url: a, title: 'A', postedAt: '2026-01-04' }, { url: b, title: 'B', postedAt: '2026-01-03' },
+  { url: c, title: 'C', postedAt: '2026-01-02' }, { url: d, title: 'D', postedAt: '2026-01-01' },
+] } });
+db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 404, ?, 'text/plain', 'job-pages/x', '2026-01-01', NULL, NULL)`).run(d, d);
+
+const write = (url: string, flags: object) => inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(url), ...flags } });
+const list = async (view: string) => (await inject(app.handler, `/api/jobs?view=${view}`)).json().jobs.map((job: { title: string }) => job.title);
+const counts = async () => (await inject(app.handler, '/api/jobs/counts')).json();
+const detail = async (url: string, view: string) => (await inject(app.handler, `/api/job?id=${encodeJobId(url)}&view=${view}`)).json();
+
+t.test('a new Job is in the Inbox and Unread only', async t => {
+  t.same(await list('inbox'), ['A', 'B', 'C', 'D']);
+  t.same(await list('unread'), ['A', 'B', 'C', 'D']);
+  t.same(await list('starred'), []);
+  t.same(await list('archived'), []);
+  t.same(await counts(), { inbox: 4, unread: 4, starred: 0, archived: 0 });
+  t.equal((await inject(app.handler, '/api/jobs?view=nope')).statusCode, 400);
+});
+
+t.test('one write sets Starred, Read and Archived by jobId, and answers with the flags', async t => {
+  const response = await write(b, { starred: true });
+  t.equal(response.statusCode, 200);
+  t.same(response.json(), { id: encodeJobId(b), starred: true, read: false, archived: false });
+  t.same(await list('starred'), ['B']);
+  t.same((await write(a, { read: true })).json(), { id: encodeJobId(a), starred: false, read: true, archived: false });
+  t.same(await list('unread'), ['B', 'C', 'D']);
+  t.same(await list('inbox'), ['A', 'B', 'C', 'D']);
+  t.same(await counts(), { inbox: 4, unread: 3, starred: 1, archived: 0 });
+  await write(a, { read: false });
+  t.same(await list('unread'), ['A', 'B', 'C', 'D']);
+});
+
+t.test('archiving keeps the star and leaves Inbox, Unread and Starred; restoring returns Starred', async t => {
+  await write(b, { archived: true });
+  t.same(await list('inbox'), ['A', 'C', 'D']);
+  t.same(await list('unread'), ['A', 'C', 'D']);
+  t.same(await list('starred'), []);
+  t.same(await list('archived'), ['B']);
+  t.same(await counts(), { inbox: 3, unread: 3, starred: 0, archived: 1 });
+  t.same((await write(b, { archived: false, starred: true })).json(), { id: encodeJobId(b), starred: true, read: false, archived: false });
+  t.same(await list('starred'), ['B']);
+  t.same(await list('archived'), []);
+  await write(b, { archived: true });
+  await write(b, { archived: false, starred: true });
+});
+
+t.test('undo is the same write with the earlier values', async t => {
+  await write(c, { archived: true });
+  t.same(await list('archived'), ['C']);
+  t.same((await write(c, { archived: false })).json(), { id: encodeJobId(c), starred: false, read: false, archived: false });
+  t.same(await list('archived'), []);
+  await write(b, { archived: true });
+  await write(b, { archived: false, starred: true });
+  await write(b, { archived: true, starred: true });
+  t.same(await list('archived'), ['B']);
+  await write(b, { archived: false });
+  t.same(await list('starred'), ['B']);
+});
+
+t.test('star, archive, restore and Intake leave Read as it was', async t => {
+  await write(a, { read: true });
+  await write(a, { starred: true });
+  await write(a, { archived: true });
+  await write(a, { archived: false, starred: true });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: a, title: 'A', postedAt: '2026-01-04', description: 'changed' }] } });
+  t.same((await write(a, {})).json(), { id: encodeJobId(a), starred: true, read: true, archived: false });
+  await write(a, { starred: false, read: false });
+});
+
+t.test('starring an Invalid Job is refused; an unknown id is 404; a bad body is 400', async t => {
+  const refused = await write(d, { starred: true });
+  t.equal(refused.statusCode, 409);
+  t.same(await list('starred'), ['B']);
+  t.equal((await write(d, { read: true })).statusCode, 200);
+  t.equal((await write('https://example.com/missing', { starred: true })).statusCode, 404);
+  t.equal((await write(a, { starred: 'yes' })).statusCode, 400);
+  t.equal((await write(a, { archived: 1 })).statusCode, 400);
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { starred: true } })).statusCode, 400);
+});
+
+t.test('an already Starred Job that became Invalid can still be archived and restored', async t => {
+  db.prepare('UPDATE jobs SET starred = 1 WHERE url = ?').run(d);
+  t.equal((await write(d, { archived: true })).statusCode, 200);
+  t.equal((await write(d, { archived: false, starred: true })).statusCode, 200);
+  t.equal((await write(d, { starred: false })).statusCode, 200);
+});
+
+t.test('the old star endpoint is gone', async t => {
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url: a, starred: true } })).statusCode, 404);
+});
+
+t.test('Job detail steps Next and Previous within the view it came from', async t => {
+  await write(a, { starred: true });
+  await write(c, { starred: true });
+  const inbox = await detail(b, 'inbox');
+  t.equal(inbox.previous, encodeJobId(a));
+  t.equal(inbox.next, encodeJobId(c));
+  const starred = await detail(b, 'starred');
+  t.equal(starred.previous, encodeJobId(a));
+  t.equal(starred.next, encodeJobId(c));
+  t.equal((await detail(d, 'inbox')).previous, encodeJobId(c));
+  await write(b, { archived: true });
+  const archived = await detail(b, 'archived');
+  t.equal(archived.job.archived, true);
+  t.equal(archived.previous, null);
+  t.equal(archived.next, null);
+  t.equal((await detail(a, 'starred')).next, encodeJobId(c));
+  const outside = await inject(app.handler, `/api/job?id=${encodeJobId(a)}&view=archived`);
+  t.equal(outside.statusCode, 200);
+  t.equal(outside.json().previous, null);
+  t.same(inbox.job.starred, true);
+  t.equal(typeof inbox.job.read, 'boolean');
+});
+
+t.test('Starred scope for Judgment excludes Archived Jobs', async t => {
+  const samples = (await inject(app.handler, '/api/judgment/samples')).json();
+  t.same(samples.jobs.map((job: { url: string }) => job.url), [a, c]);
+});

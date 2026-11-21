@@ -357,3 +357,29 @@ body { margin: 0; }
 
   .posting-link { scroll-margin-top: 56px; }
 }
+
+.nav-group + .nav-group { margin-top: 18px; }
+.nav-item[aria-disabled='true'] { color: var(--quiet); cursor: default; }
+.jobs-table tbody tr.is-unread .detail-link { font-weight: 700; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.row-actions button:not(.star-toggle) {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.row-actions button:not(.star-toggle):hover { background: var(--orange-wash); color: var(--orange-ink); }
+.detail-actions .row-actions { margin-top: 0; }
+.detail-actions .star-toggle { float: none; margin: 0; font-size: 18px; }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 11;
+  display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 14px;
+  background: #1d1d1b; color: var(--paper); border-radius: 999px; box-shadow: 0 4px 18px rgba(0, 0, 0, .28);
+  font-size: 13px; max-width: calc(100vw - 24px);
+}
+.toast .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast button { border: 0; border-radius: 999px; padding: 4px 12px; font: inherit; font-weight: 700; background: var(--paper); color: #1d1d1b; cursor: pointer; white-space: nowrap; }
+.toast .x { background: transparent; color: var(--paper); padding: 4px 8px; font-weight: 400; }

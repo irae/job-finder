@@ -46,9 +46,9 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { jobs: [
-      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false },
-      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false },
-      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false })),
+      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false },
+      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false },
+      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false })),
     ] });
     t.same(db.prepare('SELECT * FROM jobs').all(), before);
   } finally { db.close(); }
@@ -102,10 +102,10 @@ t.test('stars default to false after migration, persist across restarts, and sur
 
   const first = createApp(dataDir);
   const star = (app: typeof first, url: string, starred: unknown) =>
-    inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
+    inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(url), starred } });
   const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs')).json().jobs as { url: string; starred: boolean }[];
   t.same((await list(first)).map(job => job.starred), [false]);
-  t.same((await star(first, 'https://example.com/old', true)).json(), { url: 'https://example.com/old', starred: true });
+  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false });
   t.equal((await star(first, 'https://example.com/missing', true)).statusCode, 404);
   t.equal((await star(first, 'https://example.com/old', 'yes')).statusCode, 400);
   await inject(first.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/old', title: 'Changed' }] } });
