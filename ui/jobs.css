@@ -401,3 +401,5 @@ body { margin: 0; }
 .toast .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast button { border: 0; border-radius: 999px; padding: 4px 12px; font: inherit; font-weight: 700; background: var(--paper); color: #1d1d1b; cursor: pointer; white-space: nowrap; }
 .toast .x { background: transparent; color: var(--paper); padding: 4px 8px; font-weight: 400; }
+.jobs-table .judgment-lines { margin-top: 6px; font-size: 12px; }
+.judgment-summary { display: block; margin-top: 3px; color: var(--quiet); font-size: 12px; }

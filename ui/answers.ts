@@ -34,3 +34,11 @@ export function judgmentLines(judgments: PromptJudgment[]) {
     };
   }));
 }
+
+export function judgmentSummary(judgments: PromptJudgment[]) {
+  const states = ['Answered', 'Stale', 'Not judged', 'Not fetched', 'Invalid'] as const;
+  return states.flatMap(state => {
+    const count = judgments.filter(judgment => judgment.state === state).length;
+    return count ? [`${state}${state === 'Not fetched' || state === 'Invalid' ? '' : ` ${count}`}`] : [];
+  }).join(' · ');
+}

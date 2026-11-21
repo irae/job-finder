@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { ListedJob } from '../src/jobs/job.ts';
+import type { ListedJob as BaseJob } from '../src/jobs/job.ts';
+import type { PromptJudgment } from '../src/store/judgments.ts';
+import { judgmentLines, judgmentSummary } from './answers.ts';
 import AppLayout from './AppLayout.vue';
+import JudgmentLines from './JudgmentLines.vue';
 import PageHeader from './PageHeader.vue';
 import { archive, changes, restore, saveViewSettings, setFlags, settingsQuery, sorts, viewSettings } from './triage.ts';
 
+type ListedJob = BaseJob & { judgments: PromptJudgment[] };
 type JobsState =
   | { status: 'loading' }
   | { status: 'error' }
@@ -113,6 +117,8 @@ watch(changes, () => loadJobs(true));
                   <button v-if="job.archived" type="button" :aria-label="`Restore ${job.title?.trim() || job.url}`" @click="act(() => restore(job))">Restore</button>
                   <button v-else type="button" :aria-label="`Archive ${job.title?.trim() || job.url}`" @click="act(() => archive(job))">Archive</button>
                 </span>
+                <JudgmentLines v-if="view === 'starred'" :lines="judgmentLines(job.judgments)" />
+                <span v-else-if="judgmentSummary(job.judgments)" class="judgment-summary">{{ judgmentSummary(job.judgments) }}</span>
               </td>
               <td class="company" role="cell">
                 <span :class="{ missing: !job.company?.trim() }">{{ job.company?.trim() || 'Company not given' }}</span>

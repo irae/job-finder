@@ -3,7 +3,7 @@ import type { ProfileStore } from './profile.ts';
 import { jobDescriptionReader, type JobDescription } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
 import type { Jev, JevInput } from '../judgment/jev.ts';
-import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
+import { isDealBreaker, promptIssue, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 
 export type JobState = 'Not fetched' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = { prompt: Prompt; state: JobState; answer: SavedAnswer | null; evaluatedAt: string | null };
@@ -59,11 +59,6 @@ export class JudgmentStore {
 
   description(url: string) { return jobDescriptionReader(this.db)(url); }
 
-  private jobs() {
-    return (this.db.prepare('SELECT url FROM jobs ORDER BY first_seen, url').all() as { url: string }[])
-      .map(job => job.url);
-  }
-
   private answeredStatement() {
     return this.db.prepare(`SELECT outcome, evaluated_at FROM judgments
       WHERE url = ? AND prompt_id = ? AND input_digest = ? AND json_extract(outcome, '$.status') = 'Answered'
@@ -116,19 +111,36 @@ export class JudgmentStore {
 
   async run(jev: Jev) {
     const prompts = this.inUse();
-    const jobs = this.jobs();
-    if (!prompts.length) return { jobs: jobs.length, prompts: 0, results: [] };
+    const jobs = this.starred().map(job => job.url);
     const readDescription = jobDescriptionReader(this.db);
     const profile = this.profile(prompts);
-    const results: { url: string; promptId: number; status: Outcome['status']; reason?: string }[] = [];
+    const problems: { promptId: number; reason: string }[] = [];
+    const ready = prompts.filter(prompt => {
+      const reason = promptIssue(prompt) || (prompt.context.includes('<Profile>') && !profile.trim() ? 'Missing Profile content.' : '');
+      if (reason) problems.push({ promptId: prompt.id, reason });
+      return !reason;
+    });
+    const report = { jobs: jobs.length, prompts: prompts.length, answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0,
+      failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       const description = readDescription(url)!;
-      for (const prompt of prompts) {
-        const outcome = await this.record({ url, prompt }, prepare(prompt, description, profile), jev);
-        results.push({ url, promptId: prompt.id, status: outcome.status, ...('reason' in outcome ? { reason: outcome.reason } : {}) });
+      for (const prompt of ready) {
+        const input = prepare(prompt, description, profile);
+        if ('status' in input) {
+          if (input.status === 'Not fetched') report.notFetched++;
+          else if (input.status === 'Invalid') report.invalid++;
+          continue;
+        }
+        const reused = !!this.savedAnswer({ url, prompt }, input, inputDigest(prompt, input));
+        const outcome = await this.record({ url, prompt }, input, jev);
+        if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
+        else {
+          report.failed++;
+          report.failures.push({ url, promptId: prompt.id, reason: 'reason' in outcome ? outcome.reason : 'Unknown failure.' });
+        }
       }
     }
-    return { jobs: jobs.length, prompts: prompts.length, results };
+    return report;
   }
 
   reader() {

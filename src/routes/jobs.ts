@@ -26,8 +26,8 @@ function settings(params: URLSearchParams) {
 function triage(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
   const read = judgments.reader();
   const jobs = store.list().map(job => {
-    const { state, dealBreaker, incomplete, finalScore, finalScoreStale, lastJudged } = read(job.url);
-    return { job: { ...job, state, incomplete, finalScore, finalScoreStale, lastJudged } satisfies ListedJob, dealBreaker };
+    const { state, dealBreaker, incomplete, finalScore, finalScoreStale, lastJudged, judgments } = read(job.url);
+    return { job: { ...job, state, incomplete, finalScore, finalScoreStale, lastJudged, judgments } satisfies ListedJob & { judgments: unknown }, dealBreaker };
   });
   return (view: View, { hideDealBreakers, incomplete, sort }: Settings) => {
     const showAll = view === 'archived' && showAllInArchive;

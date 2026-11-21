@@ -173,14 +173,11 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
     [job.url.split('/').at(-1), (await inject(app.handler, `/api/job?id=${encodeJobId(job.url)}`)).json().judgments[0].state])));
   await save(prompt);
   t.same(await urls(), [below!.url, equal!.url, failure!.url, unfetched!.url]);
+  db.prepare('UPDATE jobs SET starred = 1').run();
   const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
   t.equal(batch.statusCode, 200);
-  t.match(batch.json(), { jobs: 5, prompts: 1 });
-  const byUrl = new Map((batch.json().results as { url: string; status: string; reason?: string }[]).map(result => [result.url, result]));
-  t.match(byUrl.get(failure!.url), { status: 'Failed', reason: 'Could not complete the JEV request.' });
-  t.match(byUrl.get(unfetched!.url), { status: 'Not fetched', reason: 'The Job Page has not been fetched yet.' });
-  t.match(byUrl.get(invalid!.url), { status: 'Invalid', reason: 'The Job Page has no usable description.' });
-  t.match(byUrl.get(equal!.url), { status: 'Answered' });
+  t.match(batch.json(), { jobs: 5, prompts: 1, answered: 2, reused: 0, failed: 1, notFetched: 1, invalid: 1,
+    failures: [{ url: failure!.url, reason: 'Could not complete the JEV request.' }] });
   t.same(errors().map(call => call.args.join(' ')), [`JEV call failed for ${failure!.url} with Prompt ${prompt.id}: Could not complete the JEV request.`]);
   t.same(db.prepare("SELECT url, json_extract(outcome, '$.status') AS status FROM judgments ORDER BY url").all(),
     [{ url: below!.url, status: 'Answered' }, { url: equal!.url, status: 'Answered' }]);
@@ -272,6 +269,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
   const detail = async (index: number, filtered = true) =>
     (await inject(app.handler, `/api/job?incomplete=true&id=${encodeJobId(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
   t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['Not judged']);
+  db.prepare('UPDATE jobs SET starred = 1').run();
   await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
   db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[4], 'http', 200, urls[4], 'text/plain', 'job-pages/x', '2026-01-01', 'new', 'selector');
@@ -339,6 +337,11 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   t.match(await detail(intake!), { job: { description: null, state: 'Not fetched' }, judgments: [{ state: 'Not fetched' }] });
   t.match(await detail(errorPage!), { job: { description: null, state: 'Invalid' }, judgments: [{ state: 'Invalid' }] });
   t.match(await detail(blank!), { job: { description: null, state: 'Invalid' }, judgments: [{ state: 'Invalid' }] });
+  const listed = (await inject(app.handler, '/api/jobs?view=starred&incomplete=true')).json().jobs as { url: string; judgments: { state: string }[] }[];
+  const listedFor = (url: string) => listed.find(job => job.url === url)!.judgments;
+  t.same([page, intake, errorPage, blank].map(url => listedFor(url!).map(group => group.state)),
+    [['Answered'], ['Not fetched'], ['Invalid'], ['Invalid']]);
+  t.match(listedFor(page!)[0], { answer: { answers: { 7001: { noul: 0.9 } } }, prompt: { id: prompt.id } });
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, enabled: false } });
   t.match(await detail(errorPage!), { job: { state: 'Invalid' }, judgments: [] });
 });

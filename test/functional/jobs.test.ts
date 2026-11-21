@@ -9,7 +9,7 @@ import { createApp } from '../../src/app.ts';
 import { testApp } from './helpers.ts';
 
 const app = testApp(t);
-const notFetched = { state: 'Not fetched', incomplete: true, finalScore: null, finalScoreStale: false, lastJudged: null };
+const notFetched = { state: 'Not fetched', incomplete: true, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
 t.test('GET /api/jobs returns an empty collection before Intake', async t => {
@@ -63,7 +63,7 @@ t.test('GET /api/job projects stored fields and follows list order', async t => 
     { url: urls[1], postedAt: '2026-01-01', description: { html: 'ignored' }, locations: [false, {}], remote: 'yes', salary: { min: '100', estimated: true }, minYearsExp: '3' }, { url: urls[2] }, { url: urls[3] },
   ] } });
   const lookup = (url: string) => inject(isolated.handler, { method: 'GET', url: `/api/job?id=${encodeJobId(url)}&incomplete=true` });
-  const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs?incomplete=true' })).json().jobs;
+  const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs?incomplete=true' })).json().jobs.map(({ judgments, ...row }: { judgments: unknown }) => row);
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');

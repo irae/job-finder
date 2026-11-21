@@ -7,7 +7,7 @@ import { mountApp, stubFetch } from './helpers.ts';
 const job = (name: string, fields: object = {}) => ({
   id: encodeJobId(`https://example.com/${name}`), url: `https://example.com/${name}`, title: name, company: 'Example',
   lastSeen: '2026-01-01T00:00:00.000Z', postedAt: null, starred: false, read: true, archived: false,
-  state: null, incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, ...fields,
+  state: null, incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [], ...fields,
 });
 const lastCall = (calls: { url: string }[], prefix: string) => calls.filter(call => call.url.startsWith(prefix)).at(-1)!.url;
 
