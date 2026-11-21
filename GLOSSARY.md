@@ -44,7 +44,7 @@ A Job the person flagged to come back to. Starred Jobs that are not Archived are
 _Avoid_: Saved, favorite
 
 **Incomplete**:
-A Job that lacks an answered Judgment from a Run for at least one Prompt in use. A Stale answer still counts. Lists hide Incomplete Jobs unless the person asks to see them.
+A Job that lacks an answered Judgment for at least one Prompt in use, whether a Run or a Preview made it. A Stale answer still counts. Lists hide Incomplete Jobs unless the person asks to see them.
 _Avoid_: Unjudged, pending
 
 **Archived**:
@@ -116,7 +116,7 @@ A set of Jobs to judge together, either picked by hand or drawn at random.
 _Avoid_: Batch, subset
 
 **Run**:
-Judging every Starred Job with every Prompt in use, reusing matching saved answers. Its Judgments are the ones the Inbox reads. How the person checks a tuned Prompt on the Jobs they picked.
+Judging every Starred Job with every Prompt in use, reusing matching saved answers. How the person checks a tuned Prompt on the Jobs they picked.
 _Avoid_: Dry Run, batch, test run
 
 **Final Score**:
