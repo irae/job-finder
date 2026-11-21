@@ -59,7 +59,9 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       if (!prompt || String(prompt.id) !== params.id || !prompt.title.trim()) {
         throw new RequestError(400, 'Expected a Prompt with a matching numeric ID and a title');
       }
-      return store.savePrompt(prompt);
+      const saved = store.savePrompt(prompt);
+      if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
+      return saved;
     }),
     samples: json(() => samples().map(({ id, title, company }) => ({ id, title, company }))),
     preview: json(async req => {

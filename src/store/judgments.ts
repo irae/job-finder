@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { evaluate, inputDigest, prepare, type Outcome } from '../judgment/evaluate.ts';
 import type { Jev } from '../judgment/jev.ts';
-import type { Prompt, PromptDraft } from '../judgment/prompt.ts';
+import { isDealBreaker, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 
 type SavedOutcome = Exclude<Outcome, { status: 'Answered' }> | Pick<Extract<Outcome, { status: 'Answered' }>, 'status' | 'model' | 'answers'>;
 
@@ -21,15 +21,21 @@ export class JudgmentStore {
       .map(row => JSON.parse(row.definition) as Prompt);
   }
 
-  savePrompt(draft: PromptDraft): Prompt {
+  savePrompt(draft: PromptDraft): Prompt | null {
     const row = this.db.prepare('SELECT definition FROM prompts WHERE id = ?').get(draft.id) as { definition: string } | undefined;
     const previous = row ? JSON.parse(row.definition) as Prompt : null;
+    if (previous?.archived && draft.archived) return null;
     const now = new Date().toISOString();
-    const saved = {
-      ...draft, title: draft.title.trim(), enabled: !draft.archived && !previous?.archived && draft.enabled,
-      created: previous?.created ?? now, edited: now,
-      ...(draft.archived ? { archivedAt: previous?.archivedAt ?? now } : {}),
+    const content = (prompt: PromptDraft) => JSON.stringify([prompt.title.trim(), prompt.summary, prompt.context, prompt.questions]);
+    const source = previous?.archived ? previous : draft;
+    const saved: Prompt = {
+      ...source, title: source.title.trim(), archived: draft.archived,
+      enabled: !draft.archived && !previous?.archived && draft.enabled,
+      created: previous?.created ?? now,
+      edited: previous && content(previous) === content(source) ? previous.edited : now,
     };
+    if (draft.archived) saved.archivedAt = previous?.archivedAt ?? now;
+    else delete saved.archivedAt;
     this.db.prepare(`INSERT INTO prompts (id, definition) VALUES (?, ?)
       ON CONFLICT(id) DO UPDATE SET definition = excluded.definition`).run(saved.id, JSON.stringify(saved));
     return saved;
@@ -104,9 +110,7 @@ export class JudgmentStore {
         const outcome = stale ? null : stored;
         if (outcome?.status === 'Answered') {
           for (const question of prompt.questions) {
-            const answer = outcome.answers[question.id];
-            if (question.kind === 'noul' && question.dealBreaker && answer?.type === 'noul' &&
-                answer.noul < question.threshold) dealBreakers.push({ promptId: prompt.id, questionId: question.id });
+            if (isDealBreaker(question, outcome.answers[question.id])) dealBreakers.push({ promptId: prompt.id, questionId: question.id });
           }
         }
         return { promptId: prompt.id, stale, outcome };
