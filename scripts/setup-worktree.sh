@@ -13,8 +13,8 @@ if [ -n "$issue" ]; then
     echo "To implement $issue, move this session into a new worktree, then rerun this script there with the branch."
     exit 1
   fi
-  if ! [[ $issue =~ ^[a-z]+-[0-9]+/[a-z0-9-]+$ ]]; then
-    echo "Expected <type>-<id>/<mnemonic>, such as feat-42/job-intake; got $issue" >&2
+  if ! [[ $issue =~ ^[a-z]+-[0-9]+(\.[0-9]+(-[a-z])?)?/[a-z0-9-]+$ ]]; then
+    echo "Expected <type>-<id>/<mnemonic> for an issue, or <type>-<id>.<NN>[-b]/<mnemonic> for a ticket, such as feat-42/job-intake or feat-42.03/intake-form; got $issue" >&2
     exit 1
   fi
   if [ "$(git branch --show-current)" != "$issue" ]; then git branch -m "$issue"; fi
@@ -93,6 +93,8 @@ done
 current=$(git branch --show-current)
 if [ "$here" = "$main" ]; then
   echo "On main: the place to plan, grill, review, answer questions and do upkeep."
+elif [[ $issue == *.* ]]; then
+  echo "Ticket worktree ready: $here on $issue. .tracker/ is a read-only snapshot; put any tracker changes in your done reply."
 elif [ -n "$issue" ]; then
   echo "Issue worktrees ready: $here on $issue, with .tracker/ on $(git -C "$here/.tracker" branch --show-current). Edit and commit issue files in .tracker/."
 else

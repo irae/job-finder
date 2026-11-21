@@ -61,6 +61,14 @@ grep -q 'Issue worktrees ready' "$tmp/issue.log"
 if (cd "$tmp/issue" && bash "$setup" not-an-issue) 2>/dev/null; then echo 'setup accepted a malformed branch' >&2; exit 1; fi
 git -C "$main" worktree remove "$tmp/issue/.tracker"
 git -C "$main" worktree remove "$tmp/issue"
+git -C "$main" worktree add -q -b t3/ticket-launcher "$tmp/ticket" main
+(cd "$tmp/ticket" && bash "$setup" feat-25.03-b/ticket-arg) >"$tmp/ticket.log"
+[ "$(git -C "$tmp/ticket" branch --show-current)" = feat-25.03-b/ticket-arg ]
+[ -z "$(git -C "$tmp/ticket/.tracker" branch --show-current)" ]
+grep -q 'Ticket worktree ready' "$tmp/ticket.log"
+if (cd "$tmp/ticket" && bash "$setup" feat-25.3x/bad) 2>/dev/null; then echo 'setup accepted a malformed ticket branch' >&2; exit 1; fi
+git -C "$main" worktree remove "$tmp/ticket/.tracker"
+git -C "$main" worktree remove "$tmp/ticket"
 (cd "$main" && bash "$setup") | grep -q 'On main'
 if (cd "$main" && bash "$setup" feat-26/on-main) >/dev/null; then echo 'setup set up an issue on main' >&2; exit 1; fi
 [ "$(git -C "$main" branch --show-current)" = main ]
