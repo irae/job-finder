@@ -60,6 +60,24 @@ const hasProfile = ref(true);
 const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
+const batching = ref(false);
+const batchReport = ref<{ jobs: number; prompts: number; results: { url: string; promptId: number; status: Outcome['status']; reason?: string }[] }>();
+const batchError = ref('');
+
+async function runBatch() {
+  if (batching.value || !enabledPrompts.value.length ||
+    !window.confirm('Run every Prompt in use on all Jobs? This may send cached Job Pages and Profile content to JEV and use API credits.')) return;
+  batchError.value = '';
+  batchReport.value = undefined;
+  batching.value = true;
+  try {
+    batchReport.value = await request<NonNullable<typeof batchReport.value>>('/api/judgment/batch', 'POST');
+  } catch (error) {
+    batchError.value = error instanceof Error ? error.message : 'Could not run Judgments.';
+  } finally {
+    batching.value = false;
+  }
+}
 const titleField = ref<HTMLInputElement>();
 const markdown = ref<HTMLTextAreaElement>();
 const contextMode = ref<HTMLButtonElement>();
@@ -580,6 +598,31 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
               </section>
             </div>
             <p v-else class="jpx2-help">Running a preview sends the sample and your questions to JEV. It does not change the Inbox.</p>
+          </section>
+
+          <section class="jpx2-frame jpx2-panel" aria-labelledby="jpx2-batch-heading">
+            <h2 id="jpx2-batch-heading" class="jpx2-panel-title">run on all jobs</h2>
+            <p class="jpx2-help">Evaluates each cached Job with each saved Prompt in use and updates the Inbox.</p>
+            <button type="button" class="jpx2-btn" :disabled="batching || !enabledPrompts.length" @click="runBatch">
+              {{ batching ? 'Running Judgments…' : 'Run on all Jobs' }}
+            </button>
+            <p v-if="batchError" class="jpx2-help" role="alert">{{ batchError }}</p>
+            <template v-if="batchReport">
+              <p class="jpx2-help" role="status">
+                {{ batchReport.jobs }} Jobs / {{ batchReport.prompts }} Prompts:
+                {{ batchReport.results.filter(result => result.status === 'Answered').length }} answered,
+                {{ batchReport.results.filter(result => result.status === 'Skipped').length }} skipped,
+                {{ batchReport.results.filter(result => result.status === 'Failed').length }} failed.
+              </p>
+              <details v-if="batchReport.results.some(result => result.status !== 'Answered')" class="jpx2-expanded">
+                <summary class="jpx2-disclosure">Skipped and failed evaluations</summary>
+                <ul class="jpx2-issues-list">
+                  <li v-for="result in batchReport.results.filter(result => result.status !== 'Answered')" :key="result.promptId + ':' + result.url">
+                    {{ prompts.find(prompt => prompt.id === result.promptId)?.title || 'Prompt' }} · {{ result.url }} · {{ result.status }}: {{ result.reason }}
+                  </li>
+                </ul>
+              </details>
+            </template>
           </section>
 
         </div>

@@ -1,5 +1,7 @@
 import vue from '@vitejs/plugin-vue';
-import { defineConfig } from 'vite';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
@@ -21,5 +23,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port,
     strictPort: true,
+    fs: {
+      allow: [searchForWorkspaceRoot(import.meta.dirname), dirname(fileURLToPath(import.meta.resolve('@fontsource/jetbrains-mono/package.json')))],
+    },
   },
 });

@@ -10,12 +10,22 @@ type JobsState =
   | { status: 'ready'; jobs: ListedJob[] };
 
 const state = ref<JobsState>({ status: 'loading' });
+const hideDealBreakers = ref(new URLSearchParams(window.location.search).get('hideDealBreakers') === 'true');
+const filterQuery = () => hideDealBreakers.value ? 'hideDealBreakers=true' : '';
+
+function setFilter() {
+  const url = new URL(window.location.href);
+  if (hideDealBreakers.value) url.searchParams.set('hideDealBreakers', 'true');
+  else url.searchParams.delete('hideDealBreakers');
+  window.history.replaceState(null, '', url);
+  void loadJobs();
+}
 const postedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 async function loadJobs() {
   state.value = { status: 'loading' };
   try {
-    const response = await fetch('/api/jobs');
+    const response = await fetch(`/api/jobs?${filterQuery()}`);
     if (!response.ok) throw new Error('Could not load Jobs');
     const { jobs } = await response.json() as { jobs: ListedJob[] };
     if (!Array.isArray(jobs)) throw new Error('Expected a Jobs collection');
@@ -39,6 +49,9 @@ onMounted(loadJobs);
       <template v-else>Jobs received through Intake</template>
     </PageHeader>
 
+      <label class="jobs-filter">
+        <input v-model="hideDealBreakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers
+      </label>
       <section class="panel" aria-labelledby="list-title">
         <h2 id="list-title" class="panel-title">
           all jobs<template v-if="state.status === 'ready' && state.jobs.length"> · {{ state.jobs.length }} · newest posted first</template>
@@ -49,7 +62,8 @@ onMounted(loadJobs);
           <button class="retry" type="button" @click="loadJobs">Try again</button>
         </div>
         <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-          <p><strong>No Jobs yet.</strong> Jobs will appear here after they’re submitted through Intake. Reload this page to check for new Jobs.</p>
+          <p v-if="hideDealBreakers"><strong>No Jobs match this filter.</strong> Turn off Hide deal breakers to see all Jobs.</p>
+          <p v-else><strong>No Jobs yet.</strong> Jobs will appear here after they’re submitted through Intake. Reload this page to check for new Jobs.</p>
         </div>
         <table v-else class="jobs-table" role="table" aria-labelledby="list-title">
           <thead role="rowgroup">
@@ -62,7 +76,7 @@ onMounted(loadJobs);
           <tbody role="rowgroup">
             <tr v-for="job in state.jobs" :key="job.url" role="row">
               <td class="job-title" role="cell">
-                <a class="detail-link" :href="`/job?url=${encodeURIComponent(job.url)}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</a>
+                <a class="detail-link" :href="`/job?url=${encodeURIComponent(job.url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</a>
                 <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer">
                   {{ job.url }}<span class="visually-hidden"> (opens in a new tab)</span>
                 </a>

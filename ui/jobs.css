@@ -80,13 +80,27 @@ body { margin: 0; }
   display: flex;
   align-items: center;
   gap: 8px;
-  border-left: 2px solid var(--orange);
+  border-left: 2px solid transparent;
   padding: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.nav-item[aria-current='page'] {
+  border-color: var(--orange);
   color: var(--orange-ink);
   background: var(--orange-wash);
   font-weight: 700;
-  text-decoration: none;
 }
+
+.jobs-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.jobs-filter input { accent-color: var(--orange-ink); }
 
 .nav-count {
   margin-left: auto;

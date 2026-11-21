@@ -9,6 +9,7 @@ if (window.location.pathname === '/') {
 const isJobs = window.location.pathname === '/jobs';
 const isJob = window.location.pathname === '/job';
 const isJudgment = window.location.pathname === '/judgment';
+if (isJudgment) document.title = 'Judgment · Job Finder';
 </script>
 
 <template>

@@ -9,9 +9,12 @@ type DetailState =
   | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null };
 
 const state = ref<DetailState>({ status: 'loading' });
-const url = new URLSearchParams(window.location.search).get('url');
+const params = new URLSearchParams(window.location.search);
+const url = params.get('url');
+const hideDealBreakers = params.get('hideDealBreakers') === 'true';
+const jobsLink = hideDealBreakers ? '/jobs?hideDealBreakers=true' : '/jobs';
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
-const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}`;
+const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`;
 
 function locationFact(job: JobDetail) {
   const arrangement = job.hybrid ? 'Hybrid' : job.remote ? 'Remote' : null;
@@ -38,7 +41,7 @@ async function loadJob() {
   if (!url) { state.value = { status: 'missing' }; return; }
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/job?url=${encodeURIComponent(url)}`);
+    const response = await fetch(`/api${detailLink(url)}`);
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
     const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null };
@@ -53,7 +56,7 @@ onMounted(loadJob);
 
 <template>
   <AppLayout>
-    <a class="back-link" href="/jobs">‹ Back to Jobs</a>
+    <a class="back-link" :href="jobsLink">‹ Back to Jobs</a>
     <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'" />
     <p v-if="state.status === 'loading'" role="status">Loading Job…</p>
     <p v-else-if="state.status === 'missing'" role="status">Job not found. Return to Jobs to choose another.</p>
