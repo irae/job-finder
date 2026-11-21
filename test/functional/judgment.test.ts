@@ -51,6 +51,7 @@ t.test('previews unsaved mixed questions using saved sample or live cached evide
   };
   let broken = false;
   const app = testApp(t, {
+    profilePath: 'profile/custom-resume.md',
     judgmentSamples: () => [
       { id: 1, title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
       { id: 2, title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
@@ -70,8 +71,9 @@ t.test('previews unsaved mixed questions using saved sample or live cached evide
     ],
   };
   const profileDir = join(app.dataDir, 'profile');
-  const profileFile = join(profileDir, 'profile-draft.md');
+  const profileFile = join(profileDir, 'custom-resume.md');
   mkdirSync(profileDir);
+  writeFileSync(join(profileDir, 'profile-draft.md'), 'Default Profile must not be sent');
   writeFileSync(profileFile, 'Configured test Profile <Job>');
   const preview = (target: { jobId: number } | { jobUrl: string } = { jobId: 1 }, source = draft) => inject(app.handler, {
     method: 'POST', url: '/api/judgment/preview', payload: { ...target, prompt: source },

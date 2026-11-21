@@ -8,12 +8,12 @@ import { callJev, type Jev } from './judgment/jev.ts';
 import type { JudgmentSample } from './routes/judgment.ts';
 import { JudgmentStore } from './store/judgments.ts';
 
-export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; judgmentSamples?: () => JudgmentSample[] };
+export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; profilePath?: string; judgmentSamples?: () => JudgmentSample[] };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
   const router = createRouter(
-    new JobStore(db, dataDir), new JobPageStore(db), new JudgmentStore(db, dataDir),
+    new JobStore(db, dataDir), new JobPageStore(db), new JudgmentStore(db, dataDir, options.profilePath),
     options.jev ?? callJev, options.fetchPage, options.judgmentSamples,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => router.lookup(req, res);

@@ -5,13 +5,13 @@ import { defineConfig, searchForWorkspaceRoot } from 'vite';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
-const { dataDir, port } = loadConfig();
+const { dataDir, port, profilePath } = loadConfig();
 
 export default defineConfig({
   plugins: [vue(), {
     name: 'job-finder-http',
     configureServer(server) {
-      const app = createApp(dataDir);
+      const app = createApp(dataDir, { profilePath });
       server.httpServer?.once('close', app.close);
       server.middlewares.use((req, res, next) => {
         if (req.url?.startsWith('/api/')) app.handler(req, res);

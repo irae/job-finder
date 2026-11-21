@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { evaluate, inputDigest, prepare, type Outcome } from '../judgment/evaluate.ts';
 import type { Jev } from '../judgment/jev.ts';
@@ -9,11 +9,11 @@ type SavedOutcome = Exclude<Outcome, { status: 'Answered' }> | Pick<Extract<Outc
 
 export class JudgmentStore {
   private db: DatabaseSync;
-  private dataDir: string;
+  private profilePath: string;
 
-  constructor(db: DatabaseSync, dataDir: string) {
+  constructor(db: DatabaseSync, dataDir: string, profilePath = 'profile/profile-draft.md') {
     this.db = db;
-    this.dataDir = dataDir;
+    this.profilePath = resolve(dataDir, profilePath);
   }
 
   prompts(): Prompt[] {
@@ -39,7 +39,7 @@ export class JudgmentStore {
 
   profile(prompts: PromptDraft[]) {
     if (!prompts.some(prompt => prompt.context.includes('<Profile>'))) return '';
-    try { return readFileSync(join(this.dataDir, 'profile', 'profile-draft.md'), 'utf8'); }
+    try { return readFileSync(this.profilePath, 'utf8'); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
       throw error;
