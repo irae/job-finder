@@ -1,0 +1,40 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+export function respond(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+export class RequestError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function readJson(req: IncomingMessage): Promise<unknown> {
+  let text = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) {
+    text += chunk;
+    if (text.length > 10_000_000) throw new RequestError(413, 'Request too large');
+  }
+  try { return JSON.parse(text); }
+  catch { throw new RequestError(400, 'Invalid JSON'); }
+}
+
+export function json<T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown, failure: string) {
+  return async (req: IncomingMessage, res: ServerResponse, ...args: T) => {
+    try {
+      if (req.method !== 'GET' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+        throw new RequestError(415, 'Expected application/json');
+      }
+      respond(res, 200, await handler(req, ...args));
+    }
+    catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { error: error.message });
+      else respond(res, 500, { error: failure });
+    }
+  };
+}

@@ -1,0 +1,54 @@
+import { readFileSync } from 'node:fs';
+import type { IncomingMessage } from 'node:http';
+import { evaluate, prepare } from '../judgment/evaluate.ts';
+import type { Jev } from '../judgment/jev.ts';
+import { isObject, parsePrompt } from '../judgment/prompt.ts';
+import type { JudgmentStore } from '../store/judgments.ts';
+import { json as route, readJson, RequestError } from './http.ts';
+
+export type JudgmentSample = { title: string; company: string; page: string; url: string };
+
+const json = <T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) => route(handler, 'Judgment request failed');
+
+function sampleJobs(): JudgmentSample[] {
+  return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
+}
+
+export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => JudgmentSample[] = sampleJobs) {
+  let running = false;
+  return {
+    prompts: json(() => store.prompts()),
+    save: json(async (req, params: { id?: string }) => {
+      const prompt = parsePrompt(await readJson(req));
+      if (!prompt || String(prompt.id) !== params.id || !prompt.title.trim()) {
+        throw new RequestError(400, 'Expected a Prompt with a matching numeric ID and a title');
+      }
+      const saved = store.savePrompt(prompt);
+      if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
+      return saved;
+    }),
+    samples: json(() => {
+      const starred = store.starred();
+      return starred.length ? { source: 'starred', jobs: starred }
+        : { source: 'examples', jobs: samples().map(({ url, title, company }) => ({ url, title, company })) };
+    }),
+    preview: json(async req => {
+      const body = await readJson(req);
+      if (!isObject(body) || typeof body.jobUrl !== 'string') throw new RequestError(400, 'Expected a Prompt and a preview Job URL');
+      const prompt = parsePrompt(body.prompt);
+      if (!prompt) throw new RequestError(400, 'Invalid Prompt');
+      const page = store.starred().length
+        ? store.starred().some(job => job.url === body.jobUrl) ? store.page(body.jobUrl) : undefined
+        : samples().find(sample => sample.url === body.jobUrl)?.page;
+      if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
+      return evaluate(jev, prepare(prompt, page, store.profile([prompt])));
+    }),
+    batch: json(async () => {
+      if (running) throw new RequestError(409, 'A Judgment run is already in progress');
+      running = true;
+      try { return await store.run(jev); }
+      finally { running = false; }
+    }),
+    inbox: json(() => ({ jobs: store.inbox() })),
+  };
+}

@@ -1,0 +1,256 @@
+import { join } from 'node:path';
+import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import type { JevInput } from '../../src/judgment/jev.ts';
+import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { createApp } from '../../src/app.ts';
+import { testApp } from './helpers.ts';
+
+const noul = { id: 7001, kind: 'noul', instructions: ' Can this Job be remote? ', yes: 'Remote allowed', no: 'Office required', threshold: 0.7, dealBreaker: true, criteria: [] } as const;
+const prompt: PromptDraft = {
+  id: Number.MAX_SAFE_INTEGER, title: 'Remote work', summary: 'Internal notes', context: '<Job>',
+  archived: false, enabled: true, questions: [{ ...noul, criteria: [] }],
+};
+const withThreshold = (threshold: number): PromptDraft => ({ ...prompt, questions: [{ ...noul, threshold, criteria: [] }] });
+const savedUrl = `/api/prompts/${prompt.id}`;
+
+t.test('saves, reopens, archives, and restores a whole draft with server timestamps', async t => {
+  const app = testApp(t);
+  const save = (payload: object) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+  const response = await save({ ...prompt, title: ' Draft ', questions: [], created: 'bogus', edited: 'bogus', archivedAt: 'bogus' });
+  t.equal(response.statusCode, 200);
+  const saved = response.json();
+  t.equal(saved.title, 'Draft');
+  t.same(saved.questions, []);
+  t.ok(Date.parse(saved.created));
+  t.notOk(saved.archivedAt);
+  const reopened = createApp(app.dataDir);
+  t.teardown(reopened.close);
+  t.same((await inject(reopened.handler, '/api/prompts')).json(), [saved]);
+  const archived = (await save({ ...saved, archived: true, enabled: true })).json();
+  t.equal(archived.created, saved.created);
+  t.ok(Date.parse(archived.edited));
+  t.ok(Date.parse(archived.archivedAt));
+  t.equal(archived.enabled, false);
+  t.equal(archived.edited, saved.edited);
+  const locked = await save({ ...archived, title: 'Edited while archived' });
+  t.equal(locked.statusCode, 409);
+  t.equal((await save({ ...archived, enabled: true })).statusCode, 409);
+  const restored = (await save({ ...archived, title: 'Sneaky edit', questions: [prompt.questions[0]], archived: false, enabled: true })).json();
+  t.equal(restored.archived, false);
+  t.equal(restored.enabled, false);
+  t.notOk(restored.archivedAt);
+  t.equal(restored.title, 'Draft');
+  t.same(restored.questions, []);
+  t.equal(restored.edited, saved.edited);
+  const used = (await save({ ...restored, enabled: true })).json();
+  t.equal(used.enabled, true);
+  t.equal(used.edited, saved.edited);
+  const edited = (await save({ ...used, summary: 'New notes' })).json();
+  t.not(edited.edited, saved.edited);
+  t.equal(edited.created, saved.created);
+  t.equal((await save({ ...prompt, id: 8 })).statusCode, 400);
+  t.equal((await save({ ...prompt, questions: [prompt.questions[0], prompt.questions[0]] })).statusCode, 400);
+});
+
+t.test('previews unsaved mixed questions using sample evidence and the configured Profile, and checks returned answer IDs and types', async t => {
+  const calls: JevInput[] = [];
+  const answers = {
+    7001: { type: 'noul', noul: 0.7 },
+    7002: { type: 'score', score: 0.75, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.25, 1: 0.75 }, confidence: 0.5 },
+    7003: { type: 'choice', choice: 'UI', probabilities: { UI: 0.6, Platform: 0.4 }, confidence: 0.2 },
+  };
+  let broken = false;
+  const app = testApp(t, {
+    profilePath: 'profile/custom-resume.md',
+    judgmentSamples: () => [
+      { title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
+      { title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
+    ],
+    jev: async input => {
+      calls.push(input);
+      return { model: 'jev-test', answers: broken ? { 999: answers[7001], ...answers, 7001: { type: 'score' } } : { 999: answers[7001], ...answers } };
+    },
+  });
+  const samples = (await inject(app.handler, '/api/judgment/samples')).json();
+  t.same(samples.source, 'examples');
+  t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co' });
+  const draft: PromptDraft = {
+    ...prompt, title: '', context: '<Job> then <Profile> and <Job>', questions: [
+      ...prompt.questions,
+      { ...noul, kind: 'score', id: 7002, instructions: 'Match?', criteria: [{ id: 501, name: ' Low ', description: '' }, { id: 502, name: 'High', description: '' }] },
+      { ...noul, kind: 'choice', id: 7003, instructions: 'Team?', criteria: [{ id: 601, name: 'UI', description: '' }, { id: 602, name: 'Platform', description: ' Tooling ' }] },
+    ],
+  };
+  const profileDir = join(app.dataDir, 'profile');
+  const profileFile = join(profileDir, 'custom-resume.md');
+  mkdirSync(profileDir);
+  writeFileSync(join(profileDir, 'profile-draft.md'), 'Default Profile must not be sent');
+  writeFileSync(profileFile, 'Configured test Profile <Job>');
+  const sample = 'https://example.com/sample';
+  const preview = (jobUrl = sample, source = draft) => inject(app.handler, {
+    method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt: source },
+  });
+  const response = await preview();
+  t.equal(response.statusCode, 200);
+  const state = 'Hello <Profile> $& then Configured test Profile <Job> and Hello <Profile> $&';
+  const questions = {
+    7001: { type: 'noul', instructions: 'Can this Job be remote?', criteria: { true: 'Remote allowed', false: 'Office required' } },
+    7002: { type: 'score', instructions: 'Match?', criteria: ['Low', 'High'] },
+    7003: { type: 'choice', instructions: 'Team?', criteria: { UI: null, Platform: 'Tooling' } },
+  };
+  t.same(calls, [{ state, questions }]);
+  t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
+  t.same((await preview('https://example.com/empty')).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview(sample, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
+  t.equal((await preview('https://example.com/other')).statusCode, 404);
+  const jobUrl = 'https://example.com/live';
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
+  t.same((await inject(app.handler, '/api/judgment/samples')).json(), samples);
+  t.equal((await preview(jobUrl)).statusCode, 404);
+  t.equal(calls.length, 1);
+  broken = true;
+  t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
+  unlinkSync(profileFile);
+  t.same((await preview()).json(), { status: 'Skipped', reason: 'Missing Profile content.' });
+  t.equal(calls.length, 2);
+  t.same((await inject(app.handler, '/api/prompts')).json(), []);
+});
+
+t.test('stores manual outcomes, continues after failures, and filters only fresh deal breakers from enabled Prompts', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, { jev: async ({ state }) => {
+    calls.push(state);
+    if (state === 'failure') throw new Error('private outbound error');
+    return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: state === 'below' ? 0.69 : 0.7 } } };
+  } });
+  const jobs = ['failure', 'missing', 'below', 'equal'].map(label => ({ url: `https://example.com/${label}` }));
+  const [failure, missing, below, equal] = jobs;
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const job of [failure, below, equal]) {
+    const content = job!.url.split('/').at(-1)!;
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', Buffer.from(content), '2026-01-01');
+  }
+  const save = (payload: PromptDraft) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+  const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
+  await save(prompt);
+  t.same(await urls(), [below!.url, equal!.url, failure!.url, missing!.url]);
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
+  t.equal(batch.statusCode, 200);
+  t.match(batch.json(), { jobs: 4, prompts: 1 });
+  const byUrl = new Map((batch.json().results as { url: string; status: string; reason?: string }[]).map(result => [result.url, result]));
+  t.match(byUrl.get(failure!.url), { status: 'Failed', reason: 'Could not complete the JEV request.' });
+  t.match(byUrl.get(missing!.url), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.match(byUrl.get(equal!.url), { status: 'Answered' });
+  t.same(await urls(), [equal!.url, failure!.url, missing!.url]);
+  t.equal((await urls(false)).length, 4);
+  t.match((await inject(app.handler, `/api/job?hideDealBreakers=true&url=${encodeURIComponent(equal!.url)}`)).json(), { previous: null, next: failure!.url });
+  await save(withThreshold(0.69));
+  t.equal((await urls()).length, 4);
+  await save({ ...prompt, context: 'Changed <Job>' });
+  t.equal((await urls()).length, 4);
+  t.match((await inject(app.handler, '/api/judgment/inbox')).json().jobs.find((job: typeof below) => job!.url === below!.url).groups, [{ promptId: prompt.id, state: 'stale', outcome: null }]);
+  await save({ ...prompt, enabled: false });
+  t.equal((await urls()).length, 4);
+  await save(prompt);
+  t.equal((await urls()).length, 3);
+  db.prepare('UPDATE job_pages SET body = ? WHERE url = ?').run(Buffer.from('new evidence'), below!.url);
+  t.equal((await urls()).length, 4);
+  t.equal(calls.length, 3);
+  t.equal(db.prepare('SELECT * FROM judgments').all().length, 4);
+});
+
+t.test('previews only starred Jobs when any exist, otherwise the examples, and skips instead of substituting a sample', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, {
+    judgmentSamples: () => [{ title: 'Example', company: 'Example Co', page: 'example body', url: 'https://example.com/example' }],
+    jev: async ({ state }) => {
+      calls.push(state);
+      return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: 0.9 } } };
+    },
+  });
+  const [ok, errorPage, noPage, other] = ['ok', 'error', 'none', 'other'].map(name => `https://example.com/${name}`);
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [ok, errorPage, noPage, other].map(url => ({ url, title: url })) } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const [url, status] of [[ok, 200], [errorPage, 404], [other, 200]] as const) {
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', Buffer.from(`${status} body`), '2026-01-01');
+  }
+  const star = (url: string, starred: boolean) => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
+  const picker = async () => (await inject(app.handler, '/api/judgment/samples')).json() as { source: string; jobs: { url: string }[] };
+  const preview = (jobUrl: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt } });
+
+  t.same((await picker()).jobs.map(job => job.url), ['https://example.com/example']);
+  t.equal((await preview(ok!)).statusCode, 404);
+  await star(ok!, true);
+  await star(errorPage!, true);
+  await star(noPage!, true);
+  const starred = await picker();
+  t.equal(starred.source, 'starred');
+  t.same(starred.jobs.map(job => job.url).sort(), [errorPage, noPage, ok].sort());
+  t.equal((await preview('https://example.com/example')).statusCode, 404);
+  t.equal((await preview(other!)).statusCode, 404);
+  t.match((await preview(ok!)).json(), { status: 'Answered', state: '200 body' });
+  t.same((await preview(errorPage!)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview(noPage!)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same(calls, ['200 body']);
+  for (const url of [ok!, errorPage!, noPage!]) await star(url, false);
+  t.equal((await picker()).source, 'examples');
+  t.equal((await preview(ok!)).statusCode, 404);
+  t.match((await preview('https://example.com/example')).json(), { status: 'Answered', state: 'example body' });
+});
+
+t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reports each saved answer state', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, { jev: async ({ state }) => {
+    calls.push(state);
+    if (state === 'failure') throw new Error('private outbound error');
+    return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: state === 'below' ? 0.69 : 0.7 } } };
+  } });
+  const labels = ['a-equal', 'b-below', 'c-failure', 'd-missing', 'e-new'];
+  const urls = labels.map(label => `https://example.com/${label}`);
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: urls.slice(0, 4).map((url, i) => ({ url, postedAt: `2026-01-0${6 - i}` })) } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const [i, label] of labels.entries()) {
+    if (label === 'd-missing' || label === 'e-new') continue;
+    const body = label.split('-')[1];
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(urls[i], 'http', 200, urls[i], 'text/plain', Buffer.from(body!), '2026-01-01');
+  }
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
+  const detail = async (index: number, filtered = true) =>
+    (await inject(app.handler, `/api/job?url=${encodeURIComponent(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
+  t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['missing']);
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
+  t.equal(calls.length, 3);
+
+  const hidden = await detail(1);
+  t.equal(hidden.hidden, true);
+  t.equal(hidden.job.url, urls[1]);
+  t.equal(hidden.previous, urls[0]);
+  t.equal(hidden.next, urls[2]);
+  t.equal((await detail(1, false)).hidden, false);
+  t.match(await detail(2), { previous: urls[0], next: urls[3], hidden: false });
+  t.match(await detail(0), { previous: null, next: urls[2] });
+  t.equal((await inject(app.handler, `/api/job?hideDealBreakers=true&url=${encodeURIComponent('https://example.com/unknown')}`)).statusCode, 404);
+
+  const state = async (index: number) => (await detail(index)).judgments[0];
+  t.match(await state(0), { state: 'current', outcome: { status: 'Answered', model: 'jev-test', answers: { 7001: { noul: 0.7 } } }, prompt: { id: prompt.id } });
+  t.match(await state(1), { state: 'current', outcome: { status: 'Answered', answers: { 7001: { noul: 0.69 } } } });
+  t.match(await state(2), { state: 'current', outcome: { status: 'Failed', reason: 'Could not complete the JEV request.' } });
+  t.match(await state(3), { state: 'current', outcome: { status: 'Skipped', reason: 'Missing cached Job Page.' } });
+  t.match(await state(4), { state: 'missing', outcome: null, evaluatedAt: null });
+
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: withThreshold(0.69) });
+  t.match(await state(1), { state: 'current', outcome: { answers: { 7001: { noul: 0.69 } } }, prompt: { questions: [{ threshold: 0.69 }] } });
+  t.equal((await detail(1)).hidden, false);
+  t.equal(calls.length, 3);
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, context: 'Changed <Job>' } });
+  t.match(await state(1), { state: 'stale', outcome: null });
+  t.equal(calls.length, 3);
+});

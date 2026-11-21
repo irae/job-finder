@@ -80,13 +80,27 @@ body { margin: 0; }
   display: flex;
   align-items: center;
   gap: 8px;
-  border-left: 2px solid var(--orange);
+  border-left: 2px solid transparent;
   padding: 6px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.nav-item[aria-current='page'] {
+  border-color: var(--orange);
   color: var(--orange-ink);
   background: var(--orange-wash);
   font-weight: 700;
-  text-decoration: none;
 }
+
+.jobs-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.jobs-filter input { accent-color: var(--orange-ink); }
 
 .nav-count {
   margin-left: auto;
@@ -164,6 +178,17 @@ body { margin: 0; }
 .company-heading { width: 16%; }
 .posted-heading { width: 1%; white-space: nowrap; }
 
+.star-toggle {
+  float: left;
+  margin: 0 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--orange-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
 .detail-link { color: inherit; text-underline-offset: 2px; }
 .detail-link:hover { color: var(--orange-ink); }
 
@@ -234,6 +259,7 @@ body { margin: 0; }
 .detail-navigation span { border-color: var(--line); color: var(--quiet); }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .detail-description, .detail-facts { padding: 18px 16px; overflow-wrap: anywhere; }
+.detail-judgments { margin-top: 24px; padding: 18px 16px; }
 .detail-description p { margin: 0; }
 .description-text { white-space: pre-wrap; line-height: 1.65; }
 .detail-facts dl { margin: 0; }

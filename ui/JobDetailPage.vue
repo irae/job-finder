@@ -1,17 +1,26 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import type { JobDetail } from '../src/jobs/job.ts';
+import type { Prompt } from '../src/judgment/prompt.ts';
+import type { SavedOutcome } from '../src/store/judgments.ts';
+import AnswerList from './AnswerList.vue';
+import { answerRows } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 
+type Group = { prompt: Prompt; state: 'current' | 'stale' | 'missing'; outcome: SavedOutcome | null; evaluatedAt: string | null };
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
-  | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null };
+  | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: Group[] };
 
 const state = ref<DetailState>({ status: 'loading' });
-const url = new URLSearchParams(window.location.search).get('url');
+const params = new URLSearchParams(window.location.search);
+const url = params.get('url');
+const hideDealBreakers = params.get('hideDealBreakers') === 'true';
+const jobsLink = hideDealBreakers ? '/jobs?hideDealBreakers=true' : '/jobs';
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
-const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}`;
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`;
 
 function locationFact(job: JobDetail) {
   const arrangement = job.hybrid ? 'Hybrid' : job.remote ? 'Remote' : null;
@@ -38,10 +47,10 @@ async function loadJob() {
   if (!url) { state.value = { status: 'missing' }; return; }
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/job?url=${encodeURIComponent(url)}`);
+    const response = await fetch(`/api${detailLink(url)}`);
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
-    const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null };
+    const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: Group[] };
     state.value = { status: 'ready', ...detail };
   } catch {
     state.value = { status: 'error' };
@@ -53,7 +62,7 @@ onMounted(loadJob);
 
 <template>
   <AppLayout>
-    <a class="back-link" href="/jobs">‹ Back to Jobs</a>
+    <a class="back-link" :href="jobsLink">‹ Back to Jobs</a>
     <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'" />
     <p v-if="state.status === 'loading'" role="status">Loading Job…</p>
     <p v-else-if="state.status === 'missing'" role="status">Job not found. Return to Jobs to choose another.</p>
@@ -69,6 +78,7 @@ onMounted(loadJob);
           <a v-if="state.next" :href="detailLink(state.next)">Next</a><span v-else aria-disabled="true">Next</span>
         </nav>
       </div>
+      <p v-if="state.hidden" role="status" class="missing">Hidden from the filtered Jobs list because a deal breaker resolved to no. Opened directly.</p>
       <div class="detail-grid">
         <section class="panel detail-description" aria-labelledby="description-title">
           <h2 id="description-title" class="panel-title">description</h2>
@@ -87,6 +97,24 @@ onMounted(loadJob);
           </dl>
         </section>
       </div>
+      <section class="panel jpx2-root detail-judgments" aria-labelledby="judgments-title">
+        <h2 id="judgments-title" class="panel-title">judgments</h2>
+        <p v-if="!state.judgments.length" class="missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
+        <section v-for="group in state.judgments" :key="group.prompt.id" class="jpx2-result-group">
+          <h3 class="jpx2-group-title">{{ group.prompt.title }}</h3>
+          <p v-if="group.state === 'missing'" class="jpx2-help">Missing · Not judged yet. The Job stays visible.</p>
+          <p v-else-if="group.state === 'stale'" class="jpx2-help">Stale · The Prompt or its inputs changed since the last run, so the old answers no longer count. The Job stays visible.</p>
+          <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }} The Job stays visible.</p>
+          <template v-else-if="group.outcome">
+            <p class="jpx2-help">Answered by {{ group.outcome.model }}<template v-if="group.evaluatedAt"> · evaluated <time :datetime="group.evaluatedAt">{{ dateTime.format(new Date(group.evaluatedAt)) }}</time></template></p>
+            <AnswerList :rows="answerRows(group.outcome.answers, group.prompt)" />
+            <details class="jpx2-expanded">
+              <summary class="jpx2-disclosure">Raw JEV answers</summary>
+              <pre class="jpx2-expanded-text">{{ JSON.stringify({ model: group.outcome.model, answers: group.outcome.answers }, null, 2) }}</pre>
+            </details>
+          </template>
+        </section>
+      </section>
     </template>
   </AppLayout>
 </template>
