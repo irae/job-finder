@@ -53,7 +53,7 @@ test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', a
   stubFetch({
     '/api/prompts': [prompt],
     '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Sample', company: 'Example' }] },
-    '/api/judgment/preview/answer': null,
+    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
   expect(wrapper.find('h1').text()).toBe('Judgment');
@@ -143,13 +143,35 @@ test('JudgmentPage shows a failed JEV call loudly', async () => {
   stubFetch({
     '/api/prompts': [prompt],
     '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Sample', company: 'Example' }] },
-    '/api/judgment/preview/answer': null,
-    '/api/judgment/preview': { status: 'Failed', reason: 'JEV timed out.' },
+    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
+    '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
   const { wrapper } = await mountApp('/judgment');
   await wrapper.find('button.jpx2-run').trigger('click');
   await flushPromises();
   expect(wrapper.find('.jpx2-result [role="alert"]').text()).toBe('JEV call failed · JEV timed out. Nothing was saved; run the preview again to retry.');
+});
+
+test('JudgmentPage previews a saved Prompt by id and waits for Save when the draft has changes', async () => {
+  const calls = stubFetch({
+    '/api/prompts': [prompt],
+    '/api/judgment/samples': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Sample', company: 'Example' }] },
+    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
+    '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  const run = wrapper.find('button.jpx2-run');
+  expect((run.element as HTMLButtonElement).disabled).toBe(false);
+  expect(wrapper.text()).not.toContain('Save before previewing');
+  await run.trigger('click');
+  await flushPromises();
+  const post = calls.find(call => call.url === '/api/judgment/preview')!;
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, jobUrl: 'https://example.com/a' });
+  await wrapper.find('input[placeholder="Name this Prompt"]').setValue('Renamed');
+  expect((wrapper.find('button.jpx2-run').element as HTMLButtonElement).disabled).toBe(true);
+  expect(wrapper.find('.jpx2-save-note').text()).toBe('Save before previewing');
+  const lookups = calls.filter(call => call.url === '/api/judgment/preview/answer');
+  expect(lookups.every(call => !('prompt' in JSON.parse(call.init!.body as string)))).toBe(true);
 });
 
 const profile = { files: ['new.md', 'old/profile1.md'], selected: 'new.md', content: '# Jane Doe\n\nEngineer' };
