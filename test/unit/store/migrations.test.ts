@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, it } from 'vitest';
 import { openDatabase } from '../../../src/store/database.ts';
 import { rawFileName, writeRawFile } from '../../../src/store/job-pages.ts';
+import { up as jobPageFiles } from '../../../migrations/005_job_page_files.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -55,4 +56,35 @@ it('005 rolls back when an existing raw file does not match', () => {
     expect((db.prepare('SELECT count(*) AS n FROM job_pages WHERE body IS NOT NULL').get() as { n: number }).n).toBe(2);
     expect(db.prepare("SELECT name FROM migrations WHERE name = '005_job_page_files.ts'").get()).toBeUndefined();
   } finally { db.close(); }
+});
+
+it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', () => {
+  const dataDir = at002();
+  const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  for (const name of ['003_judgment.sql', '004_starred.sql']) { db.exec(migration(name)); db.prepare('INSERT INTO migrations VALUES (?)').run(name); }
+  db.exec('DELETE FROM job_pages');
+  jobPageFiles(db, dataDir);
+  db.prepare("INSERT INTO migrations VALUES ('005_job_page_files.ts')").run();
+  db.exec(migration('006_preview_judgments.sql'));
+  db.prepare("INSERT INTO migrations VALUES ('006_preview_judgments.sql')").run();
+  db.exec(`INSERT INTO prompts VALUES (1, '{}')`);
+  const insert = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, in_inbox, input_tokens, output_tokens)
+    VALUES ('https://example.com/jobs/0', 1, '{}', ?, ?, '2026-01-01', ?, 3, 4)`);
+  insert.run('a', '{"status":"Answered","model":"m","answers":{}}', 1);
+  insert.run(null, '{"status":"Skipped","reason":"Job has no description."}', 1);
+  insert.run('b', '{"status":"Failed","reason":"JEV timed out."}', 0);
+  insert.run('c', '{"status":"Answered","model":"m","answers":{}}', 0);
+  db.close();
+
+  const migrated = openDatabase(dataDir);
+  try {
+    expect(migrated.prepare('SELECT id, input_digest, outcome, input_tokens, output_tokens FROM judgments ORDER BY id').all()).toEqual([
+      { id: 1, input_digest: 'a', outcome: '{"status":"Answered","model":"m","answers":{}}', input_tokens: 3, output_tokens: 4 },
+      { id: 4, input_digest: 'c', outcome: '{"status":"Answered","model":"m","answers":{}}', input_tokens: 3, output_tokens: 4 },
+    ]);
+    const columns = (migrated.prepare('PRAGMA table_info(judgments)').all() as { name: string }[]).map(column => column.name);
+    expect(columns).not.toContain('in_inbox');
+    const indexes = (migrated.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'judgments'").all() as { name: string }[]).map(index => index.name);
+    expect(indexes).toEqual(['judgments_answered']);
+  } finally { migrated.close(); }
 });

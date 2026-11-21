@@ -48,7 +48,7 @@ const batchError = ref('');
 
 async function runBatch() {
   if (batching.value || !enabledPrompts.value.length ||
-    !window.confirm('Run every Prompt in use on all Jobs? This may send the description of each Job (from its Job Page, or the Intake description) and Profile content to JEV and use API credits.')) return;
+    !window.confirm('Run every Prompt in use on all Jobs? This may send the description from each Job Page and Profile content to JEV and use API credits.')) return;
   batchError.value = '';
   batchReport.value = undefined;
   batching.value = true;
@@ -370,7 +370,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
             <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="part === '<Job>' || part === '<Profile>'" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the Job's description, from its Job Page or else the Intake description. Profile is optional. Both are saved as literal placeholders.</p>
+            <p class="jpx2-help">Job inserts the description from the Job's Job Page. Profile is optional. Both are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">
@@ -484,7 +484,8 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
               </div>
               <section v-for="group in previewGroups" :key="group.prompt.id" class="jpx2-result-group">
                 <h3 class="jpx2-group-title">{{ group.prompt.title || 'Untitled Prompt' }}</h3>
-                <p v-if="group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }}</p>
+                <p v-if="group.outcome.status === 'Failed'" class="jpx2-run-issues" role="alert"><strong>JEV call failed</strong> · {{ group.outcome.reason }} Nothing was saved; run the preview again to retry.</p>
+                <p v-else-if="group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }}</p>
                 <AnswerList v-else :rows="group.rows" />
                 <template v-if="group.outcome.status === 'Answered'">
                   <details class="jpx2-expanded">
@@ -498,7 +499,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
                 </template>
               </section>
             </div>
-            <p v-else class="jpx2-help">A preview sends the sample and your questions to JEV if there is no matching answer. It does not change the Inbox.</p>
+            <p v-else class="jpx2-help">A preview sends the Job description and your questions to JEV if there is no matching answer. Its answers count in the Inbox like a Run's.</p>
           </section>
 
           <section class="jpx2-frame jpx2-panel" aria-labelledby="jpx2-batch-heading">
@@ -512,11 +513,16 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
               <p class="jpx2-help" role="status">
                 {{ batchReport.jobs }} Jobs / {{ batchReport.prompts }} Prompts:
                 {{ batchReport.results.filter(result => result.status === 'Answered').length }} answered,
-                {{ batchReport.results.filter(result => result.status === 'Skipped').length }} skipped,
-                {{ batchReport.results.filter(result => result.status === 'Failed').length }} failed.
+                {{ batchReport.results.filter(result => result.status === 'Failed').length }} failed,
+                {{ batchReport.results.filter(result => result.status === 'Not fetched').length }} Not fetched,
+                {{ batchReport.results.filter(result => result.status === 'Invalid').length }} Invalid,
+                {{ batchReport.results.filter(result => result.status === 'Not judged').length }} Not judged.
+              </p>
+              <p v-if="batchReport.results.some(result => result.status === 'Failed')" class="jpx2-run-issues" role="alert">
+                <strong>JEV calls failed</strong> · Nothing was saved for them. Run again to retry.
               </p>
               <details v-if="batchReport.results.some(result => result.status !== 'Answered')" class="jpx2-expanded">
-                <summary class="jpx2-disclosure">Skipped and failed evaluations</summary>
+                <summary class="jpx2-disclosure">Jobs without new answers</summary>
                 <ul class="jpx2-issues-list">
                   <li v-for="result in batchReport.results.filter(result => result.status !== 'Answered')" :key="result.promptId + ':' + result.url">
                     {{ prompts.find(prompt => prompt.id === result.promptId)?.title || 'Prompt' }} · {{ result.url }} · {{ result.status }}: {{ result.reason }}

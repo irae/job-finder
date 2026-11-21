@@ -7,7 +7,7 @@ import { json, readJson, RequestError } from './http.ts';
 
 function hiddenUrls(judgments: JudgmentStore, params: URLSearchParams) {
   if (params.get('hideDealBreakers') !== 'true') return new Set<string>();
-  return new Set(judgments.inbox().filter(job => job.dealBreakers.length > 0).map(job => job.url));
+  return judgments.dealBreakerUrls();
 }
 
 export function getJobDetail(store: JobStore, judgments: JudgmentStore) {
