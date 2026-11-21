@@ -9,7 +9,7 @@ The app posts JSON to `https://api.typesafe.ai/v1/systemone` with bearer auth fr
 | Request field | In Job Finder |
 | --- | --- |
 | `model` | Pinned JEV model ID. |
-| `state` | Prompt context with `<Job>` and optional `<Profile>` expanded once. `<Job>` is the nonblank Markdown description from a 2xx Job Page, otherwise the nonblank Intake description. It does not separately add title, company, or location. |
+| `state` | Prompt context with `<Job>` and optional `<Profile>` expanded once. `<Job>` is the Markdown description extracted from a successful Job Page; there is no Intake fallback (see [description-fetching.md](description-fetching.md)). It does not separately add title, company, or location. |
 | `questions` | Map keyed by question ID. Each question contains its own instructions and, for Rating and Single Choice, criteria. IDs map answers back to questions; they do not tell JEV what evidence to use. |
 
 | JEV type | App interpretation |
@@ -18,17 +18,18 @@ The app posts JSON to `https://api.typesafe.ai/v1/systemone` with bearer auth fr
 | `score` | Rating on ordered levels. The score and nearest level are informational. |
 | `choice` | Selected option and probabilities. The app does not use it to hide Jobs. |
 
-The app checks the response's model, answer IDs and types. Missing descriptions, missing required Profile content and invalid Prompts skip without calling JEV. Nonblank text is **not** proof that the posting is genuine, open, or complete. #25 found examples such as scam advisories and template errors. There is no JEV description-validation step.
+The app checks the response's model, answer IDs and types. Invalid Jobs (no good description), missing required Profile content and invalid Prompts make no call. Nonblank text is **not** proof that the posting is genuine, open, or complete. #25 found examples such as scam advisories and template errors. There is no JEV description-validation step; JEV Preflight (#31) is parked.
 
 ## Persistence and repeat calls
 
-The baseline from #08/#25 stores batch outcomes in `judgments` in SQLite. The row records the Job URL, Prompt ID, Prompt definition snapshot, input digest, result and evaluation time. Answered rows retain the model and answers, not the rendered description and résumé. The Inbox compares the saved digest with current inputs to detect stale answers; it applies current thresholds and deal-breaker rules without calling JEV. Missing, stale, failed and skipped results never hide Jobs. On that baseline, previews are not saved, batch does not look for an answer before calling, and usage is discarded.
+`judgments` in SQLite keeps only answers. A row records the Job URL, Prompt ID, Prompt definition snapshot, input digest, answers, model, token usage when JEV reports it, and evaluation time; not the rendered description or Profile.
 
-**#26 is the follow-up, not part of the #25 baseline.** Its reuse key is `(Job URL, Prompt ID, input_digest)`. The existing digest is SHA-256 of the JSON serialization of `[requested model, original context template, prepared state and questions]`. It changes when the rendered description, included Profile, JEV-facing questions, or requested model changes. Thresholds and deal-breaker flags are local rules, so editing them needs no new call. No Prompt version counter is needed.
-
-- Preview saves Judgments, including example URLs and unsaved Prompt drafts with stable identities, without adding examples or drafts to the live Inbox. A preview alone must not replace the Inbox's Judgment; a batch can adopt an exact matching result.
-- Preview and batch return a matching saved `Answered` result before calling JEV. Cache hits make no call and add no duplicate Judgment. Failed and skipped outcomes are not reusable answers.
-- Save `usage.input_tokens` and `usage.output_tokens` when JEV reports them; missing usage is unknown, not zero. Store usage once for each actual answered request, not for cache hits. If grouping is ever introduced, count usage once per outbound request, not once per Job. Usage is not an invoice or a complete log of failed attempts.
+- **Reuse key** `(Job URL, Prompt ID, input_digest)`. The digest is SHA-256 of `[requested model, context template, prepared state and questions]`; it changes with the description, the included Profile, the JEV-facing questions or the model. Thresholds and deal-breaker flags are applied locally on read, so editing them needs no call. A Preview or Run with a matching row makes no call and adds no row.
+- **Preview and Run write the same rows.** Preview judges the saved Prompt only; the server ignores drafts. Example Job URLs are saved too, but are not Jobs, so lists never show them.
+- **Nothing else is saved.** A failed JEV call (HTTP error, timeout, invalid answers) is shown loudly in the UI, logged to the server console, and retried by the next Preview or Run. There is no JEV rate-limit handling yet (#32).
+- **Prompt and Profile problems are not Job states.** An invalid Prompt, or a Prompt using `<Profile>` with no Profile content, makes no call; the Preview or Run reports the reason once and the Jobs stay Not judged.
+- **Reading state per Job and Prompt in use**: Not fetched or Invalid come from the Job Page; otherwise the newest row for the current digest is Answered, else the newest row with another digest is Stale (answers dimmed, still counted for the Final Score and completeness), else Not judged. Not judged and Stale answers never hide a Job.
+- Usage: save `usage.input_tokens` and `usage.output_tokens` when JEV reports them; missing usage is unknown, not zero. Store usage once for each actual answered request, not for cache hits. If grouping is ever introduced, count usage once per outbound request, not once per Job. Usage is not an invoice or a complete log of failed attempts.
 
 ## Context limits and cost
 
@@ -64,6 +65,6 @@ For local testing, prefer a private production copy in an isolated data director
 
 ## History and code
 
-- Local tracker: #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers. The November 21 grouping experiment's private evidence is not tracked.
-- Git: `02acf45` merged the #08 integration; `afe55ad` merged #25. The #26 implementation began at `d6baed0`, with lookup and Inbox adoption clarified in `5068ef3`.
+- Local tracker: #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers, #29 for triage views and answers-only persistence. The November 21 grouping experiment's private evidence is not tracked.
+- Git: `02acf45` merged the #08 integration; `afe55ad` merged #25. The #26 implementation began at `d6baed0`.
 - Code: [`src/judgment/jev.ts`](../src/judgment/jev.ts) sends and parses calls; [`src/judgment/evaluate.ts`](../src/judgment/evaluate.ts) prepares and hashes inputs; [`src/store/judgments.ts`](../src/store/judgments.ts) stores and reads outcomes; [`src/store/description.ts`](../src/store/description.ts) selects the description.
