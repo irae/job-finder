@@ -8,7 +8,7 @@ import type { JudgmentStore } from '../store/judgments.ts';
 export type JudgmentSample = { id: number; title: string; company: string; page: string; url: string };
 
 function sampleJobs(): JudgmentSample[] {
-  return JSON.parse(readFileSync(new URL('../../test/fixtures/judgment-samples.json', import.meta.url), 'utf8'));
+  return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
 }
 
 function respond(res: ServerResponse, status: number, body: unknown) {
