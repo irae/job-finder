@@ -1,0 +1,30 @@
+{
+ "id": "1",
+ "name": "Senior Software Engineer",
+ "jobAd": {
+  "sections": {
+   "companyDescription": {
+    "title": "Company Description",
+    "text": "<p>Example Co builds delivery software.</p>"
+   },
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<h2>About the role</h2><p>Example Co is hiring a <strong>Senior Software Engineer</strong> to build the systems that schedule deliveries for thousands of synthetic customers every day.</p><h3>Responsibilities</h3><ul><li>Design and ship services in TypeScript</li><li>Mentor engineers<ul><li>Run code reviews</li></ul></li><li><p>Own on-call for your services</p></li></ul>"
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": "<h3>Requirements</h3><ol><li>5+ years building web applications</li><li>Experience with SQL &amp; queues</li></ol><p>We offer remote work across the region and a learning budget.</p>"
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": ""
+   },
+   "videos": {
+    "title": "Videos",
+    "urls": [
+     "https://video.example/x"
+    ]
+   }
+  }
+ }
+}

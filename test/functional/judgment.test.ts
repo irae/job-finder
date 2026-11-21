@@ -103,7 +103,7 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   };
   t.same(calls, [{ state, questions }]);
   t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
-  t.same((await preview('https://example.com/empty')).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview('https://example.com/empty')).json(), { status: 'Skipped', reason: 'Job has no description.' });
   t.same((await preview(sample, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
   t.equal((await preview('https://example.com/other')).statusCode, 404);
   const jobUrl = 'https://example.com/live';
@@ -133,7 +133,7 @@ t.test('stores manual outcomes, continues after failures, and filters only fresh
   t.teardown(() => db.close());
   for (const job of [failure, below, equal]) {
     const content = job!.url.split('/').at(-1)!;
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', Buffer.from(content), '2026-01-01');
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', 'job-pages/x', '2026-01-01', content, 'selector');
   }
   const save = (payload: PromptDraft) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
   const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
@@ -144,7 +144,7 @@ t.test('stores manual outcomes, continues after failures, and filters only fresh
   t.match(batch.json(), { jobs: 4, prompts: 1 });
   const byUrl = new Map((batch.json().results as { url: string; status: string; reason?: string }[]).map(result => [result.url, result]));
   t.match(byUrl.get(failure!.url), { status: 'Failed', reason: 'Could not complete the JEV request.' });
-  t.match(byUrl.get(missing!.url), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.match(byUrl.get(missing!.url), { status: 'Skipped', reason: 'Job has no description.' });
   t.match(byUrl.get(equal!.url), { status: 'Answered' });
   t.same(await urls(), [equal!.url, failure!.url, missing!.url]);
   t.equal((await urls(false)).length, 4);
@@ -158,7 +158,7 @@ t.test('stores manual outcomes, continues after failures, and filters only fresh
   t.equal((await urls()).length, 4);
   await save(prompt);
   t.equal((await urls()).length, 3);
-  db.prepare('UPDATE job_pages SET body = ? WHERE url = ?').run(Buffer.from('new evidence'), below!.url);
+  db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);
   t.equal((await urls()).length, 4);
   t.equal(calls.length, 3);
   t.equal(db.prepare('SELECT * FROM judgments').all().length, 4);
@@ -178,7 +178,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and s
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   for (const [url, status] of [[ok, 200], [errorPage, 404], [other, 200]] as const) {
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', Buffer.from(`${status} body`), '2026-01-01');
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', 'job-pages/x', '2026-01-01', `${status} body`, 'selector');
   }
   const star = (url: string, starred: boolean) => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
   const picker = async () => (await inject(app.handler, '/api/judgment/samples')).json() as { source: string; jobs: { url: string }[] };
@@ -195,8 +195,8 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and s
   t.equal((await preview('https://example.com/example')).statusCode, 404);
   t.equal((await preview(other!)).statusCode, 404);
   t.match((await preview(ok!)).json(), { status: 'Answered', state: '200 body' });
-  t.same((await preview(errorPage!)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
-  t.same((await preview(noPage!)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview(errorPage!)).json(), { status: 'Skipped', reason: 'Job has no description.' });
+  t.same((await preview(noPage!)).json(), { status: 'Skipped', reason: 'Job has no description.' });
   t.same(calls, ['200 body']);
   for (const url of [ok!, errorPage!, noPage!]) await star(url, false);
   t.equal((await picker()).source, 'examples');
@@ -219,7 +219,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and repor
   for (const [i, label] of labels.entries()) {
     if (label === 'd-missing' || label === 'e-new') continue;
     const body = label.split('-')[1];
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(urls[i], 'http', 200, urls[i], 'text/plain', Buffer.from(body!), '2026-01-01');
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[i], 'http', 200, urls[i], 'text/plain', 'job-pages/x', '2026-01-01', body!, 'selector');
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const detail = async (index: number, filtered = true) =>
@@ -243,7 +243,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and repor
   t.match(await state(0), { state: 'current', outcome: { status: 'Answered', model: 'jev-test', answers: { 7001: { noul: 0.7 } } }, prompt: { id: prompt.id } });
   t.match(await state(1), { state: 'current', outcome: { status: 'Answered', answers: { 7001: { noul: 0.69 } } } });
   t.match(await state(2), { state: 'current', outcome: { status: 'Failed', reason: 'Could not complete the JEV request.' } });
-  t.match(await state(3), { state: 'current', outcome: { status: 'Skipped', reason: 'Missing cached Job Page.' } });
+  t.match(await state(3), { state: 'current', outcome: { status: 'Skipped', reason: 'Job has no description.' } });
   t.match(await state(4), { state: 'missing', outcome: null, evaluatedAt: null });
 
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: withThreshold(0.69) });
@@ -253,4 +253,28 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and repor
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, context: 'Changed <Job>' } });
   t.match(await state(1), { state: 'stale', outcome: null });
   t.equal(calls.length, 3);
+});
+
+t.test('judges the Job detail description: Job Page Markdown first, then the Intake description, else skips', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, { jev: async ({ state }) => {
+    calls.push(state);
+    return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: 0.9 } } };
+  } });
+  const [page, intake, errorPage, neither] = ['page', 'intake', 'error', 'neither'].map(name => `https://example.com/${name}`);
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [page, intake, errorPage, neither].map(url => ({ url, title: url, description: `intake ${url.split('/').at(-1)}` })) } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: neither, title: neither, description: '  ' }] } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const [url, status] of [[page, 200], [errorPage, 404]] as const) {
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/html', 'job-pages/x', '2026-01-01', `## page markdown ${status}`, 'selector');
+  }
+  for (const url of [page, intake, errorPage, neither]) await inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred: true } });
+  const preview = (jobUrl: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt } });
+  for (const url of [page, intake, errorPage]) t.match((await preview(url!)).json(), { status: 'Answered' });
+  t.same((await preview(neither!)).json(), { status: 'Skipped', reason: 'Job has no description.' });
+  t.same(calls, ['## page markdown 200', 'intake intake', 'intake error']);
+  const detail = async (url: string) => (await inject(app.handler, `/api/job?url=${encodeURIComponent(url)}`)).json().job;
+  t.match(await detail(errorPage!), { description: 'intake error', descriptionMarkdown: false });
+  t.match(await detail(page!), { description: '## page markdown 200', descriptionMarkdown: true });
 });

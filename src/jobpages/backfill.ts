@@ -1,4 +1,5 @@
-import { jobPageFetcher, refreshAfter, type PageFetcher } from './fetch.ts';
+import { extractDescription } from './extract.ts';
+import { jobPageFetcher, postingApi, refreshAfter, type PageFetcher } from './fetch.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 
 export interface BackfillOptions {
@@ -10,7 +11,7 @@ export interface BackfillOptions {
 }
 
 export async function backfillJobPages({ pages, log, fetchPage = jobPageFetcher(), signal, now = () => new Date() }: BackfillOptions) {
-  const plan = pages.plan(now().toISOString());
+  const plan = pages.plan(now().toISOString(), page => page.via === 'http' && (postingApi(page.url) ?? postingApi(page.finalUrl)) !== null);
   const saved: string[] = [];
   const httpErrors: { url: string; status: number }[] = [];
   const deferrals: { url: string; refreshAfter: string }[] = [];
@@ -26,7 +27,7 @@ export async function backfillJobPages({ pages, log, fetchPage = jobPageFetcher(
     if (signal?.aborted) break;
     attempted++;
     try {
-      const result = await fetchPage(url, signal);
+      const result = await fetchPage(url, signal, pages.get(url)?.finalUrl);
       const at = now();
       if (result.kind === 'rate-limited') {
         const until = refreshAfter(result.retryAfter, at);
@@ -34,7 +35,8 @@ export async function backfillJobPages({ pages, log, fetchPage = jobPageFetcher(
         deferrals.push({ url, refreshAfter: until });
       } else {
         // Any HTTP response except 429 is saved, including 404 and other error statuses; only rate limits defer.
-        pages.save(url, { via: result.via, status: result.status, finalUrl: result.finalUrl, contentType: result.contentType, body: result.body, fetchedAt: at.toISOString() });
+        const page = { via: result.via, status: result.status, finalUrl: result.finalUrl, contentType: result.contentType, body: result.body, fetchedAt: at.toISOString() };
+        pages.save(url, page, extractDescription(page));
         if (result.status >= 400) httpErrors.push({ url, status: result.status });
         else saved.push(url);
       }

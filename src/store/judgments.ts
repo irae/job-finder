@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { jobDescriptionReader } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome } from '../judgment/evaluate.ts';
 import type { Jev } from '../judgment/jev.ts';
 import { isDealBreaker, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
@@ -57,35 +58,32 @@ export class JudgmentStore {
       { url: string; title: string | null; company: string | null }[];
   }
 
-  page(url: string) { return this.pageReader()(url); }
+  description(url: string) { return this.descriptionReader()(url); }
 
   private jobs() {
     return (this.db.prepare('SELECT url FROM jobs ORDER BY first_seen, url').all() as { url: string }[])
       .map(job => job.url);
   }
 
-  private pageReader() {
-    const query = this.db.prepare('SELECT body FROM job_pages WHERE url = ? AND status BETWEEN 200 AND 299');
-    return (url: string) => {
-      const row = query.get(url) as { body: Uint8Array } | undefined;
-      return row ? Buffer.from(row.body).toString('utf8') : '';
-    };
+  private descriptionReader() {
+    const read = jobDescriptionReader(this.db);
+    return (url: string) => read(url)?.text ?? '';
   }
 
   async run(jev: Jev) {
     const prompts = this.enabled();
     const jobs = this.jobs();
     if (!prompts.length) return { jobs: jobs.length, prompts: 0, results: [] };
-    const readPage = this.pageReader();
+    const readDescription = this.descriptionReader();
     const profile = this.profile(prompts);
     const save = this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at)
       VALUES (?, ?, ?, ?, ?, ?)`);
     const results: { url: string; promptId: number; status: Outcome['status']; reason?: string }[] = [];
     const definitions = prompts.map(prompt => ({ prompt, definition: JSON.stringify(prompt) }));
     for (const url of jobs) {
-      const page = readPage(url);
+      const description = readDescription(url);
       for (const { prompt, definition } of definitions) {
-        const input = prepare(prompt, page, profile);
+        const input = prepare(prompt, description, profile);
         const result = await evaluate(jev, input);
         const outcome: SavedOutcome = result.status === 'Answered'
           ? { status: result.status, model: result.model, answers: result.answers } : result;
@@ -102,14 +100,14 @@ export class JudgmentStore {
     const profile = this.profile(prompts);
     const latest = this.db.prepare(`SELECT input_digest, outcome, evaluated_at FROM judgments
       WHERE url = ? AND prompt_id = ? ORDER BY id DESC LIMIT 1`);
-    const readPage = this.pageReader();
+    const readDescription = this.descriptionReader();
     return (url: string) => {
       const dealBreakers: { promptId: number; questionId: number }[] = [];
-      let page: string | undefined;
+      let description: string | undefined;
       const groups = prompts.map(prompt => {
         const saved = latest.get(url, prompt.id) as { input_digest: string | null; outcome: string; evaluated_at: string } | undefined;
         if (!saved) return { prompt, state: 'missing' as const, outcome: null, evaluatedAt: null };
-        const input = prepare(prompt, page ??= readPage(url), profile);
+        const input = prepare(prompt, description ??= readDescription(url), profile);
         const digest = 'reason' in input ? null : inputDigest(prompt, input);
         const stored = JSON.parse(saved.outcome) as SavedOutcome;
         const stale = digest !== saved.input_digest || ('reason' in input && (stored.status !== 'Skipped' || stored.reason !== input.reason));

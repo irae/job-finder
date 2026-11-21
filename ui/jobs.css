@@ -260,8 +260,16 @@ body { margin: 0; }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .detail-description, .detail-facts { padding: 18px 16px; overflow-wrap: anywhere; }
 .detail-judgments { margin-top: 24px; padding: 18px 16px; }
-.detail-description p { margin: 0; }
-.description-text { white-space: pre-wrap; line-height: 1.65; }
+.detail-description > p { margin: 0; }
+.description-text { line-height: 1.65; }
+.description-text.plain { white-space: pre-wrap; }
+.description-text > :first-child { margin-top: 0; }
+.description-text > :last-child { margin-bottom: 0; }
+.description-text :is(p, ul, ol) { margin: 0 0 12px; }
+.description-text :is(h1, h2, h3, h4, h5, h6) { margin: 20px 0 8px; font-size: 15px; }
+.description-text :is(ul, ol) { padding-left: 22px; }
+.description-text li > :is(p, ul, ol) { margin-bottom: 4px; }
+.description-text a { color: var(--orange-ink); }
 .detail-facts dl { margin: 0; }
 .detail-facts dt { color: var(--quiet); font-size: 12px; }
 .detail-facts dd { margin: 2px 0 14px; }

@@ -1,0 +1,18 @@
+{
+ "id": "x",
+ "text": "Senior Software Engineer",
+ "description": "<h2>About the role</h2><p>Example Co is hiring a <strong>Senior Software Engineer</strong> to build the systems that schedule deliveries for thousands of synthetic customers every day.</p>",
+ "descriptionPlain": "plain",
+ "lists": [
+  {
+   "text": "Responsibilities",
+   "content": "<li>Design and ship services in TypeScript</li><li>Mentor engineers</li>"
+  },
+  {
+   "text": "Requirements",
+   "content": "<li>5+ years building web applications</li>"
+  }
+ ],
+ "salaryDescription": "<p>Salary range: 100\u2013150k.</p>",
+ "additional": "<p>We offer remote work across the region and a learning budget.</p>"
+}

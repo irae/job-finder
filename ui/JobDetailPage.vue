@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MarkdownIt from 'markdown-it';
 import { onMounted, ref } from 'vue';
 import type { JobDetail } from '../src/jobs/job.ts';
 import type { Prompt } from '../src/judgment/prompt.ts';
@@ -20,6 +21,7 @@ const hideDealBreakers = params.get('hideDealBreakers') === 'true';
 const jobsLink = hideDealBreakers ? '/jobs?hideDealBreakers=true' : '/jobs';
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
+const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
 const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`;
 
 function locationFact(job: JobDetail) {
@@ -82,7 +84,8 @@ onMounted(loadJob);
       <div class="detail-grid">
         <section class="panel detail-description" aria-labelledby="description-title">
           <h2 id="description-title" class="panel-title">description</h2>
-          <p v-if="state.job.description" class="description-text">{{ state.job.description }}</p>
+          <div v-if="state.job.description && state.job.descriptionMarkdown" class="description-text" v-html="markdown.render(state.job.description)"></div>
+          <p v-else-if="state.job.description" class="description-text plain">{{ state.job.description }}</p>
           <p v-else class="missing">No description was submitted for this Job.</p>
         </section>
         <section class="panel detail-facts" aria-labelledby="facts-title">
