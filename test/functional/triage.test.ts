@@ -17,18 +17,19 @@ await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { sourc
   { url: c, title: 'C', postedAt: '2026-01-02' }, { url: d, title: 'D', postedAt: '2026-01-01' },
 ] } });
 db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 404, ?, 'text/plain', 'job-pages/x', '2026-01-01', NULL, NULL)`).run(d, d);
+for (const url of [a, b, c]) db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'Body', 'selector')`).run(url, url);
 
 const write = (url: string, flags: object) => inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(url), ...flags } });
 const list = async (view: string) => (await inject(app.handler, `/api/jobs?view=${view}`)).json().jobs.map((job: { title: string }) => job.title);
 const counts = async () => (await inject(app.handler, '/api/jobs/counts')).json();
 const detail = async (url: string, view: string) => (await inject(app.handler, `/api/job?id=${encodeJobId(url)}&view=${view}`)).json();
 
-t.test('a new Job is in the Inbox and Unread only', async t => {
-  t.same(await list('inbox'), ['A', 'B', 'C', 'D']);
-  t.same(await list('unread'), ['A', 'B', 'C', 'D']);
+t.test('a new Job is in the Inbox and Unread only; Invalid Jobs stay out', async t => {
+  t.same(await list('inbox'), ['A', 'B', 'C']);
+  t.same(await list('unread'), ['A', 'B', 'C']);
   t.same(await list('starred'), []);
   t.same(await list('archived'), []);
-  t.same(await counts(), { inbox: 4, unread: 4, starred: 0, archived: 0 });
+  t.same(await counts(), { inbox: 3, unread: 3, starred: 0, archived: 0 });
   t.equal((await inject(app.handler, '/api/jobs?view=nope')).statusCode, 400);
 });
 
@@ -38,20 +39,20 @@ t.test('one write sets Starred, Read and Archived by jobId, and answers with the
   t.same(response.json(), { id: encodeJobId(b), starred: true, read: false, archived: false });
   t.same(await list('starred'), ['B']);
   t.same((await write(a, { read: true })).json(), { id: encodeJobId(a), starred: false, read: true, archived: false });
-  t.same(await list('unread'), ['B', 'C', 'D']);
-  t.same(await list('inbox'), ['A', 'B', 'C', 'D']);
-  t.same(await counts(), { inbox: 4, unread: 3, starred: 1, archived: 0 });
+  t.same(await list('unread'), ['B', 'C']);
+  t.same(await list('inbox'), ['A', 'B', 'C']);
+  t.same(await counts(), { inbox: 3, unread: 2, starred: 1, archived: 0 });
   await write(a, { read: false });
-  t.same(await list('unread'), ['A', 'B', 'C', 'D']);
+  t.same(await list('unread'), ['A', 'B', 'C']);
 });
 
 t.test('archiving keeps the star and leaves Inbox, Unread and Starred; restoring returns Starred', async t => {
   await write(b, { archived: true });
-  t.same(await list('inbox'), ['A', 'C', 'D']);
-  t.same(await list('unread'), ['A', 'C', 'D']);
+  t.same(await list('inbox'), ['A', 'C']);
+  t.same(await list('unread'), ['A', 'C']);
   t.same(await list('starred'), []);
   t.same(await list('archived'), ['B']);
-  t.same(await counts(), { inbox: 3, unread: 3, starred: 0, archived: 1 });
+  t.same(await counts(), { inbox: 2, unread: 2, starred: 0, archived: 1 });
   t.same((await write(b, { archived: false, starred: true })).json(), { id: encodeJobId(b), starred: true, read: false, archived: false });
   t.same(await list('starred'), ['B']);
   t.same(await list('archived'), []);
@@ -113,7 +114,7 @@ t.test('Job detail steps Next and Previous within the view it came from', async 
   const starred = await detail(b, 'starred');
   t.equal(starred.previous, encodeJobId(a));
   t.equal(starred.next, encodeJobId(c));
-  t.equal((await detail(d, 'inbox')).previous, encodeJobId(c));
+  t.match(await detail(d, 'inbox'), { previous: null, next: null, hidden: true });
   await write(b, { archived: true });
   const archived = await detail(b, 'archived');
   t.equal(archived.job.archived, true);

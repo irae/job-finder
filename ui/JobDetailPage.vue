@@ -8,7 +8,7 @@ import { judgmentLines } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import JudgmentLines from './JudgmentLines.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, restore, setFlags, type Flags } from './triage.ts';
+import { archive, restore, setFlags, settingsQuery, viewSettings, type Flags } from './triage.ts';
 
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
@@ -18,10 +18,8 @@ const state = ref<DetailState>({ status: 'loading' });
 const route = useRoute();
 const view = computed(() => route.meta.view as string);
 const jobId = computed(() => route.params.jobId as string);
-const hideDealBreakers = computed(() => route.query.hideDealBreakers === 'true');
-const query = computed(() => hideDealBreakers.value ? { hideDealBreakers: 'true' } : {});
-const jobsLink = computed(() => ({ path: `/${view.value}`, query: query.value }));
-const detailLink = (id: string) => ({ path: `/${view.value}/${id}`, query: query.value });
+const jobsLink = computed(() => `/${view.value}`);
+const detailLink = (id: string) => `/${view.value}/${id}`;
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
 
@@ -60,7 +58,7 @@ const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, f
 async function loadJob() {
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/job?id=${jobId.value}&view=${view.value}${hideDealBreakers.value ? '&hideDealBreakers=true' : ''}`);
+    const response = await fetch(`/api/job?id=${jobId.value}&view=${view.value}${settingsQuery(viewSettings(view.value))}`);
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
     const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
@@ -102,9 +100,12 @@ watch(jobId, loadJob);
         </nav>
       </div>
       <p v-if="actionError" role="alert">{{ actionError }}</p>
-      <p v-if="state.hidden" role="status" class="missing">Hidden from the filtered Jobs list because a deal breaker resolved to no. Opened directly.</p>
+      <p v-if="state.hidden" role="status" class="missing">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel detail-judgment" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
+        <p v-if="state.job.finalScore !== null" class="final-score" :class="{ 'is-stale': state.job.finalScoreStale }">
+          Final Score <strong>{{ state.job.finalScore }}</strong><span v-if="state.job.finalScoreStale" class="stale">Stale</span>
+        </p>
         <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>

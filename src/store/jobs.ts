@@ -5,18 +5,11 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
 import { jobDescriptionReader } from './description.ts';
-import type { Job, JobDetail, ListedJob } from '../jobs/job.ts';
+import type { Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
 
 export const views = ['inbox', 'unread', 'starred', 'archived'] as const;
 export type View = typeof views[number];
 export type Flags = { starred: boolean; read: boolean; archived: boolean };
-
-const viewFilters: Record<View, string> = {
-  inbox: 'archived = 0',
-  unread: 'archived = 0 AND read = 0',
-  starred: 'archived = 0 AND starred = 1',
-  archived: 'archived = 1',
-};
 
 export class JobStore {
   private rawDir: string;
@@ -28,7 +21,7 @@ export class JobStore {
     mkdirSync(this.rawDir, { recursive: true });
   }
 
-  list(view?: View): ListedJob[] {
+  list(): StoredJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
         SELECT url, title, company, last_seen, starred, read, archived,
@@ -40,14 +33,9 @@ export class JobStore {
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
-      ${view ? `WHERE ${viewFilters[view]}` : ''}
-      ORDER BY postedAt DESC, url`,
-    ).all() as (Omit<ListedJob, 'starred' | 'read' | 'archived' | 'id'> & { starred: number; read: number; archived: number })[])
+      ORDER BY url`,
+    ).all() as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id'> & { starred: number; read: number; archived: number })[])
       .map(job => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1 }));
-  }
-
-  counts(hidden = new Set<string>()) {
-    return Object.fromEntries(views.map(view => [view, this.list(view).filter(job => !hidden.has(job.url)).length])) as Record<View, number>;
   }
 
   setFlags(url: string, flags: Partial<Flags>): Flags | 'not-found' | 'invalid' {
@@ -61,12 +49,9 @@ export class JobStore {
     return next;
   }
 
-  detail(url: string, hidden = new Set<string>(), view?: View): { job: JobDetail; previous: string | null; next: string | null; hidden: boolean } | null {
+  detail(url: string): Omit<JobDetail, Exclude<keyof ListedJob, keyof StoredJob>> | null {
     const job = this.list().find(job => job.url === url);
     if (!job) return null;
-    const jobs = this.list(view);
-    const index = jobs.findIndex(job => job.url === url);
-    const shown = (job: ListedJob) => !hidden.has(job.url);
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
     const description = jobDescriptionReader(this.db)(url);
     const data = JSON.parse(row.data) as Record<string, unknown>;
@@ -79,16 +64,11 @@ export class JobStore {
     const locations = Array.isArray(data.locations) ? data.locations.map(string).filter((value): value is string => value !== null) : [];
     if (string(data.location)) locations.unshift(string(data.location)!);
     return {
-      job: {
-        ...job, description: description!.text, state: description!.state, locations,
-        remote: typeof data.remote === 'boolean' ? data.remote : null,
-        hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
-        salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
-        minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
-      },
-      previous: index === -1 ? null : jobs.slice(0, index).reverse().find(shown)?.id ?? null,
-      next: index === -1 ? null : jobs.slice(index + 1).find(shown)?.id ?? null,
-      hidden: hidden.has(url),
+      ...job, description: description!.text, locations,
+      remote: typeof data.remote === 'boolean' ? data.remote : null,
+      hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
+      salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
+      minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
     };
   }
 

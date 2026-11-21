@@ -4,7 +4,7 @@ export interface Job {
   company: string | null;
 }
 
-export interface ListedJob extends Job {
+export interface StoredJob extends Job {
   id: string;
   lastSeen: string;
   postedAt: string | null;
@@ -13,9 +13,16 @@ export interface ListedJob extends Job {
   archived: boolean;
 }
 
+export interface ListedJob extends StoredJob {
+  state: 'Not fetched' | 'Invalid' | null;
+  incomplete: boolean;
+  finalScore: number | null;
+  finalScoreStale: boolean;
+  lastJudged: string | null;
+}
+
 export interface JobDetail extends ListedJob {
   description: string | null;
-  state: 'Not fetched' | 'Invalid' | null;
   locations: string[];
   remote: boolean | null;
   hybrid: boolean | null;

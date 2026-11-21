@@ -31,7 +31,7 @@ function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['je
   const star = () => inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(jobUrl), starred: true } });
   const batch = () => post('/api/judgment/batch', {});
   const judgment = async () => (await inject(app.handler, `/api/job?id=${encodeJobId(jobUrl)}`)).json().judgments;
-  const hidden = async () => (await inject(app.handler, '/api/jobs?hideDealBreakers=true')).json().jobs.length === 0;
+  const hidden = async () => (await inject(app.handler, '/api/jobs?incomplete=true&hideDealBreakers=true')).json().jobs.length === 0;
   const rows = () => db.prepare('SELECT url, prompt_id, input_tokens, output_tokens FROM judgments ORDER BY id').all();
   return { app, preview, save, intake, star, batch, judgment, hidden, rows };
 }

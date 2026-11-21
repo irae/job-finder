@@ -94,13 +94,31 @@ body { margin: 0; }
 }
 
 .jobs-filter {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 12px;
+  gap: 6px 18px;
+  margin: 12px 0;
 }
 
+.jobs-filter label { display: inline-flex; align-items: center; gap: 6px; }
 .jobs-filter input { accent-color: var(--orange-ink); }
+
+.final-score {
+  display: inline-block;
+  min-width: 2.2em;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--orange);
+  color: var(--orange-ink);
+  font-weight: 700;
+  text-align: center;
+}
+
+.final-score.is-stale { opacity: .62; border-style: dashed; }
+.detail-judgment .final-score { margin: 0 0 12px; border: 0; padding: 0; text-align: left; font-weight: 400; }
+.detail-judgment .final-score strong { font-size: 18px; margin: 0 6px; }
+.job-state { display: block; color: var(--quiet); font-size: 12px; font-style: italic; }
 
 .nav-count {
   margin-left: auto;
