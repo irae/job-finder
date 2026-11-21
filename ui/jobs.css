@@ -282,6 +282,8 @@ body { margin: 0; }
 .judgment-lines { display: grid; grid-template-columns: minmax(0, 1fr) max-content 64px max-content max-content; gap: 4px 12px; margin: 0; padding: 0; list-style: none; align-items: center; }
 .judgment-lines li { display: contents; }
 .judgment-question { grid-column: 1; overflow-wrap: anywhere; }
+.judgment-question summary { cursor: pointer; }
+.judgment-full-question { display: block; color: var(--quiet); }
 .judgment-answer { grid-column: 2; }
 .judgment-lines meter { grid-column: 3; width: 64px; }
 .judgment-lines .stale { grid-column: 4; }

@@ -205,7 +205,10 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   t.equal((await urls()).length, 4);
   await save(prompt);
   t.equal((await urls()).length, 3);
-  await save({ ...prompt, questions: [{ ...noul, displayName: 'Remote', criteria: [] }] });
+  const named = await save({ ...prompt, questions: [{ ...noul, displayName: 'Remote', criteria: [] }] });
+  t.equal(named.statusCode, 200);
+  t.equal(named.json().questions[0].displayName, 'Remote');
+  t.equal((await inject(app.handler, '/api/prompts')).json()[0].questions[0].displayName, 'Remote');
   t.equal((await urls()).length, 3);
   t.match((await states()), { below: 'Answered', equal: 'Answered' });
   db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);

@@ -166,16 +166,17 @@ test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale
   expect(wrapper.find('.description-text h2').text()).toBe('About');
 });
 
-test('Judgment lines outside the Judgment screen show each Question by Display name or its first three words, with the full Question on hover', async () => {
+test('Judgment lines outside the Judgment screen show each Question by Display name or its first three words, with the full Question on hover and in a disclosure', async () => {
   const long = { ...question, id: 2, instructions: 'Does this Job allow working from abroad?', dealBreaker: false };
   const named = { ...long, id: 3, displayName: 'Abroad' };
   stubFetch({ '/api/jobs/': detail({}, [
     { prompt: { ...prompt, questions: [long, named] }, state: 'Not judged', answer: null, evaluatedAt: null },
   ]) });
   const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const labels = wrapper.findAll('.judgment-question');
+  const labels = wrapper.findAll('details.judgment-question summary');
   expect(labels.map(label => label.text())).toEqual(['Does this Job', 'Abroad']);
   expect(labels.map(label => label.attributes('title'))).toEqual([long.instructions, long.instructions]);
+  expect(wrapper.findAll('details.judgment-question .judgment-full-question').map(full => full.text())).toEqual([long.instructions, long.instructions]);
 });
 
 test('JobDetailPage says in one line when a Job is Not fetched or Invalid', async () => {
