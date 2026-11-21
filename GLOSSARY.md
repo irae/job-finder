@@ -52,7 +52,7 @@ A Job the person flagged to come back to. Starred Jobs that are not Archived are
 _Avoid_: Saved, favorite
 
 **Incomplete**:
-A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Not fetched, Invalid, or Not judged for that Prompt. Lists hide Incomplete Jobs unless the person asks to see them; Invalid Jobs stay hidden even then, except in Starred.
+A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Not fetched, Invalid, or Not judged for that Prompt. In production, lists hide Incomplete Jobs unless the person asks to see them; outside production, each list shows them until the person turns that off. Invalid Jobs stay hidden even when shown, except in Starred.
 _Avoid_: Unjudged, pending
 
 **Archived**:
