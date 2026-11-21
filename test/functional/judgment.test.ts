@@ -63,6 +63,17 @@ t.test('saves, reopens, archives, and restores a whole draft with server timesta
   t.equal((await save({ ...prompt, questions: [prompt.questions[0], prompt.questions[0]] })).statusCode, 400);
 });
 
+t.test('keeps an optional Question Display name and leaves Questions without one unchanged', async t => {
+  const app = testApp(t);
+  const save = (payload: object) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+  const unnamed = (await save(prompt)).json();
+  t.notOk('displayName' in unnamed.questions[0]);
+  const named = (await save({ ...prompt, questions: [{ ...noul, displayName: 'Remote', criteria: [] }] })).json();
+  t.equal(named.questions[0].displayName, 'Remote');
+  t.same((await inject(app.handler, '/api/prompts')).json()[0].questions[0].displayName, 'Remote');
+  t.equal((await save({ ...prompt, questions: [{ ...noul, displayName: 7, criteria: [] }] })).statusCode, 400);
+});
+
 t.test('previews saved mixed questions using sample evidence and the configured Profile, and checks returned answer IDs and types', async t => {
   const calls: JevInput[] = [];
   const answers = {
@@ -194,6 +205,9 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   t.equal((await urls()).length, 4);
   await save(prompt);
   t.equal((await urls()).length, 3);
+  await save({ ...prompt, questions: [{ ...noul, displayName: 'Remote', criteria: [] }] });
+  t.equal((await urls()).length, 3);
+  t.match((await states()), { below: 'Answered', equal: 'Answered' });
   db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);
   t.equal((await urls()).length, 4);
   t.equal(calls.length, 3);

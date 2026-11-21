@@ -8,6 +8,9 @@ function answerRow(question: Question, raw: Answer) {
   return { question, result, dealBreaker: isDealBreaker(question, raw), detail };
 }
 
+export const questionLabel = (question: Question) =>
+  question.displayName?.trim() || question.instructions.trim().split(/\s+/).slice(0, 3).join(' ');
+
 export function answerRows(answers: Record<number, Answer>, prompt: PromptDraft) {
   return prompt.questions.flatMap(question => {
     const raw = answers[question.id];

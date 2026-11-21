@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import AnswerList from './AnswerList.vue';
-import { answerRows } from './answers.ts';
+import { answerRows, questionLabel } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import './judgment.css';
@@ -392,7 +392,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
                     @click="openQuestion = openQuestion === question.id ? undefined : question.id">
                     <span class="jpx2-ordinal">{{ String(index + 1).padStart(2, '0') }}</span>
                     <span class="jpx2-question-summary">
-                      <strong class="jpx2-question-name">{{ question.instructions.trim() || 'New question' }}</strong>
+                      <strong class="jpx2-question-name" :title="question.instructions">{{ question.instructions.trim() || 'New question' }}</strong>
                       <span class="jpx2-question-meta">
                         <span>{{ kinds[question.kind] }}</span>
                         <span v-if="ruleLabel(question)" class="jpx2-rule">{{ ruleLabel(question) }}</span>
@@ -408,6 +408,11 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
                       <span class="jpx2-label">Instructions</span>
                       <textarea :id="'jpx2-instructions-' + question.id" v-model="question.instructions" class="jpx2-input" rows="2"
                         :aria-invalid="!question.instructions.trim()"></textarea>
+                    </label>
+                    <label class="jpx2-field">
+                      <span class="jpx2-label">Display name <span class="jpx2-meta">(optional)</span></span>
+                      <input v-model="question.displayName" class="jpx2-input" aria-label="Display name"
+                        :placeholder="questionLabel({ ...question, displayName: '' })">
                     </label>
                     <template v-if="question.kind === 'noul'">
                       <div class="jpx2-pair">

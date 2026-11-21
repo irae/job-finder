@@ -47,6 +47,7 @@ test('AnswerList shows each answer, its detail and the deal breaker flag', () =>
   expect(items[0]!.text()).toContain('Deal breaker');
   expect(items[1]!.text()).toContain('yes · 0.90');
   expect(items[1]!.text()).not.toContain('Deal breaker');
+  expect(items[0]!.find('.jpx2-answer-label').attributes('title')).toBe('Is it remote?');
 });
 
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
@@ -60,6 +61,23 @@ test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', a
   expect(wrapper.find('.jpx2-record-title').text()).toBe('Remote check');
   expect(wrapper.text()).toContain('1 Prompt in use in the Inbox');
   expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
+  expect(wrapper.find('.jpx2-question-name').attributes('title')).toBe('Is it remote?');
+});
+
+test('JudgmentPage saves a Question Display name and keeps the full Question in the editor', async () => {
+  const calls = stubFetch({
+    '/api/prompts/7': (init?: RequestInit) => JSON.parse(init!.body as string),
+    '/api/prompts': [prompt],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.find('.jpx2-question-open').trigger('click');
+  await wrapper.find('input[aria-label="Display name"]').setValue('Remote');
+  expect(wrapper.find('.jpx2-question-name').text()).toBe('Is it remote?');
+  await wrapper.findAll('button').find(button => button.text() === 'Save Prompt')!.trigger('click');
+  await flushPromises();
+  const put = calls.find(call => call.url === '/api/prompts/7')!;
+  expect(JSON.parse(put.init!.body as string).questions[0].displayName).toBe('Remote');
 });
 
 test('JudgmentPage says when the Prompt library cannot load', async () => {
@@ -111,6 +129,18 @@ test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale
   expect(lines[2]!.text()).toContain('not asked in this version');
   expect(lines[3]!.text()).toContain('Not judged');
   expect(wrapper.find('.description-text h2').text()).toBe('About');
+});
+
+test('Judgment lines outside the Judgment screen show each Question by Display name or its first three words, with the full Question on hover', async () => {
+  const long = { ...question, id: 2, instructions: 'Does this Job allow working from abroad?', dealBreaker: false };
+  const named = { ...long, id: 3, displayName: 'Abroad' };
+  stubFetch({ '/api/jobs/': detail({}, [
+    { prompt: { ...prompt, questions: [long, named] }, state: 'Not judged', answer: null, evaluatedAt: null },
+  ]) });
+  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
+  const labels = wrapper.findAll('.judgment-question');
+  expect(labels.map(label => label.text())).toEqual(['Does this Job', 'Abroad']);
+  expect(labels.map(label => label.attributes('title'))).toEqual([long.instructions, long.instructions]);
 });
 
 test('JobDetailPage says in one line when a Job is Not fetched or Invalid', async () => {
