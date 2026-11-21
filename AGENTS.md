@@ -39,7 +39,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 | App data: database, Profile attachments and other app files | the data dir set in config (default `data/`, gitignored) |
 | Other persistent, gitignored results | `artifacts/`; prefer it to temporary directories for temporary results the user may want to see |
 | Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the main checkout (gitignored). Other worktrees symlink it. Passed to every pi process |
-| Test fixtures | `test/fixtures/`: synthetic data, plus a few public Job postings committed as sample JSON |
+| Test fixtures | `test/fixtures/`, synthetic data only |
+| Judgment samples | `samples/judgment/jobs.json`, a few public Job postings for previews |
 
 **Config is trusted.** Agents write the config from the spec; the app loads it with no schema validation and lets a wrong value throw where it is used.
 
