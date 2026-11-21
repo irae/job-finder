@@ -7,6 +7,17 @@ import { canonical, type JobSubmission, type IntakeResult } from '../intake/mode
 import { jobDescriptionReader } from './description.ts';
 import type { Job, JobDetail, ListedJob } from '../jobs/job.ts';
 
+export const views = ['inbox', 'unread', 'starred', 'archived'] as const;
+export type View = typeof views[number];
+export type Flags = { starred: boolean; read: boolean; archived: boolean };
+
+const viewFilters: Record<View, string> = {
+  inbox: 'archived = 0',
+  unread: 'archived = 0 AND read = 0',
+  starred: 'archived = 0 AND starred = 1',
+  archived: 'archived = 1',
+};
+
 export class JobStore {
   private rawDir: string;
   private db: DatabaseSync;
@@ -17,30 +28,44 @@ export class JobStore {
     mkdirSync(this.rawDir, { recursive: true });
   }
 
-  list(): ListedJob[] {
+  list(view?: View): ListedJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
-        SELECT url, title, company, last_seen, starred,
+        SELECT url, title, company, last_seen, starred, read, archived,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
         FROM jobs
       )
-      SELECT url, title, company, last_seen AS lastSeen, starred,
+      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
+      ${view ? `WHERE ${viewFilters[view]}` : ''}
       ORDER BY postedAt DESC, url`,
-    ).all() as (Omit<ListedJob, 'starred' | 'id'> & { starred: number })[]).map(job => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1 }));
+    ).all() as (Omit<ListedJob, 'starred' | 'read' | 'archived' | 'id'> & { starred: number; read: number; archived: number })[])
+      .map(job => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1 }));
   }
 
-  setStarred(url: string, starred: boolean) {
-    return this.db.prepare('UPDATE jobs SET starred = ? WHERE url = ?').run(starred ? 1 : 0, url).changes > 0;
+  counts(hidden = new Set<string>()) {
+    return Object.fromEntries(views.map(view => [view, this.list(view).filter(job => !hidden.has(job.url)).length])) as Record<View, number>;
   }
 
-  detail(url: string, hidden = new Set<string>()): { job: JobDetail; previous: string | null; next: string | null; hidden: boolean } | null {
-    const jobs = this.list();
+  setFlags(url: string, flags: Partial<Flags>): Flags | 'not-found' | 'invalid' {
+    const row = this.db.prepare('SELECT starred, read, archived FROM jobs WHERE url = ?').get(url) as { starred: number; read: number; archived: number } | undefined;
+    if (!row) return 'not-found';
+    const current: Flags = { starred: row.starred === 1, read: row.read === 1, archived: row.archived === 1 };
+    if (flags.starred && !current.starred && jobDescriptionReader(this.db)(url)?.state === 'Invalid') return 'invalid';
+    const next = { ...current, ...flags };
+    this.db.prepare('UPDATE jobs SET starred = ?, read = ?, archived = ? WHERE url = ?')
+      .run(next.starred ? 1 : 0, next.read ? 1 : 0, next.archived ? 1 : 0, url);
+    return next;
+  }
+
+  detail(url: string, hidden = new Set<string>(), view?: View): { job: JobDetail; previous: string | null; next: string | null; hidden: boolean } | null {
+    const job = this.list().find(job => job.url === url);
+    if (!job) return null;
+    const jobs = this.list(view);
     const index = jobs.findIndex(job => job.url === url);
-    if (index === -1) return null;
     const shown = (job: ListedJob) => !hidden.has(job.url);
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
     const description = jobDescriptionReader(this.db)(url);
@@ -55,14 +80,14 @@ export class JobStore {
     if (string(data.location)) locations.unshift(string(data.location)!);
     return {
       job: {
-        ...jobs[index]!, description: description!.text, state: description!.state, locations,
+        ...job, description: description!.text, state: description!.state, locations,
         remote: typeof data.remote === 'boolean' ? data.remote : null,
         hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
         salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
         minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
       },
-      previous: jobs.slice(0, index).reverse().find(shown)?.id ?? null,
-      next: jobs.slice(index + 1).find(shown)?.id ?? null,
+      previous: index === -1 ? null : jobs.slice(0, index).reverse().find(shown)?.id ?? null,
+      next: index === -1 ? null : jobs.slice(index + 1).find(shown)?.id ?? null,
       hidden: hidden.has(url),
     };
   }

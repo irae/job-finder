@@ -53,7 +53,7 @@ export class JudgmentStore {
   }
 
   starred() {
-    return this.db.prepare('SELECT url, title, company FROM jobs WHERE starred = 1 ORDER BY first_seen, url').all() as
+    return this.db.prepare('SELECT url, title, company FROM jobs WHERE starred = 1 AND archived = 0 ORDER BY first_seen, url').all() as
       { url: string; title: string | null; company: string | null }[];
   }
 

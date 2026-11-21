@@ -7,6 +7,7 @@ import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines } from './answers.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
+import { archive, restore, setFlags, type Flags } from './triage.ts';
 
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
@@ -44,14 +45,26 @@ function experienceFact(job: JobDetail) {
   return max !== null ? `Up to ${max} years` : '';
 }
 
+const actionError = ref('');
+
+async function act(action: () => Promise<void>) {
+  actionError.value = '';
+  try { await action(); }
+  catch (error) { actionError.value = error instanceof Error ? error.message : 'Could not update Job'; }
+}
+
+const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
+const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
+
 async function loadJob() {
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/job?id=${jobId.value}${hideDealBreakers.value ? '&hideDealBreakers=true' : ''}`);
+    const response = await fetch(`/api/job?id=${jobId.value}&view=${view.value}${hideDealBreakers.value ? '&hideDealBreakers=true' : ''}`);
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
     const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
     state.value = { status: 'ready', ...detail };
+    if (!detail.job.read) await setJobFlags({ read: true });
   } catch {
     state.value = { status: 'error' };
   }
@@ -73,12 +86,21 @@ watch(jobId, loadJob);
     </div>
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
-        <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <span class="row-actions">
+          <button class="star-toggle" type="button" :aria-pressed="state.job.starred"
+            :aria-label="`${state.job.starred ? 'Unstar' : 'Star'} ${state.job.title?.trim() || state.job.url}`"
+            @click="setJobFlags({ starred: !readyJob()!.starred })">{{ state.job.starred ? '★' : '☆' }}</button>
+          <button class="read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })">{{ state.job.read ? 'Mark unread' : 'Mark read' }}</button>
+          <button v-if="state.job.archived" type="button" :aria-label="`Restore ${state.job.title?.trim() || state.job.url}`" @click="act(() => restore(readyJob()!))">Restore</button>
+          <button v-else type="button" :aria-label="`Archive ${state.job.title?.trim() || state.job.url}`" @click="act(() => archive(readyJob()!))">Archive</button>
+        </span>
         <nav class="detail-navigation" aria-label="Job navigation">
           <RouterLink v-if="state.previous" :to="detailLink(state.previous)">Previous</RouterLink><span v-else aria-disabled="true">Previous</span>
           <RouterLink v-if="state.next" :to="detailLink(state.next)">Next</RouterLink><span v-else aria-disabled="true">Next</span>
         </nav>
       </div>
+      <p v-if="actionError" role="alert">{{ actionError }}</p>
       <p v-if="state.hidden" role="status" class="missing">Hidden from the filtered Jobs list because a deal breaker resolved to no. Opened directly.</p>
       <section class="panel detail-judgment" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>

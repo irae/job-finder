@@ -99,3 +99,20 @@ it('009 adds a system_settings key/value table', () => {
     expect(() => db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('selectedProfile', 'b.md')).toThrow();
   } finally { db.close(); }
 });
+
+it('008 adds Read and Archived flags to Jobs, off by default, and keeps stars', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const first = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  first.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of ['001_jobs.sql', '002_job_pages.sql', '003_judgment.sql', '004_starred.sql']) { first.exec(migration(name)); first.prepare('INSERT INTO migrations VALUES (?)').run(name); }
+  first.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, starred) VALUES ('https://example.com/a', '{}', 'x', 'x', 1)").run();
+  first.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('SELECT url, starred, read, archived FROM jobs').all()).toEqual([{ url: 'https://example.com/a', starred: 1, read: 0, archived: 0 }]);
+    db.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/b', '{}', 'x', 'x')").run();
+    expect(db.prepare("SELECT starred, read, archived FROM jobs WHERE url = 'https://example.com/b'").get()).toEqual({ starred: 0, read: 0, archived: 0 });
+  } finally { db.close(); }
+});

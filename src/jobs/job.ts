@@ -9,6 +9,8 @@ export interface ListedJob extends Job {
   lastSeen: string;
   postedAt: string | null;
   starred: boolean;
+  read: boolean;
+  archived: boolean;
 }
 
 export interface JobDetail extends ListedJob {

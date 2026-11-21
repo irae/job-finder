@@ -1,7 +1,7 @@
 import Router from 'find-my-way';
 import { postIntake } from './routes/intake.ts';
 import { getJobPageBackfill } from './routes/job-pages.ts';
-import { getJobDetail, getJobs, putStarred } from './routes/jobs.ts';
+import { getJobCounts, getJobDetail, getJobs, putFlags } from './routes/jobs.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
@@ -25,7 +25,8 @@ export function createRouter(
   const judgment = judgmentRoutes(judgments, jev, samples);
   router.on('GET', '/api/jobs', getJobs(store, judgments));
   router.on('GET', '/api/job', getJobDetail(store, judgments));
-  router.on('PUT', '/api/job/starred', putStarred(store));
+  router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments));
+  router.on('PUT', '/api/job/flags', putFlags(store));
   const profile = profileRoutes(profiles);
   router.on('GET', '/api/profile', profile.get);
   router.on('PUT', '/api/profile/selected', profile.select);

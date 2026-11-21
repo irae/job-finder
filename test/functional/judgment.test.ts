@@ -222,7 +222,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   for (const [url, status] of [[ok, 200], [errorPage, 404], [other, 200]] as const) {
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', 'job-pages/x', '2026-01-01', `${status} body`, 'selector');
   }
-  const star = (url: string, starred: boolean) => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
+  const star = (url: string, starred: boolean) => db.prepare('UPDATE jobs SET starred = ? WHERE url = ?').run(starred ? 1 : 0, url);
   const picker = async () => (await inject(app.handler, '/api/judgment/samples')).json() as { source: string; jobs: { url: string }[] };
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const preview = async (jobUrl: string) => {
@@ -322,7 +322,7 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   for (const [url, status, description] of [[page, 200, '## page markdown'], [errorPage, 404, '## error page'], [blank, 200, '  ']] as const) {
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/html', 'job-pages/x', '2026-01-01', description, 'selector');
   }
-  for (const url of [page, intake, errorPage, blank]) await inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred: true } });
+  for (const url of [page, intake, errorPage, blank]) db.prepare('UPDATE jobs SET starred = 1 WHERE url = ?').run(url);
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const preview = async (jobUrl: string) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });

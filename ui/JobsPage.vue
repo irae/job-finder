@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { ListedJob } from '../src/jobs/job.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
+import { archive, changes, restore, setFlags } from './triage.ts';
 
 type JobsState =
   | { status: 'loading' }
@@ -17,7 +18,7 @@ const view = computed(() => route.meta.view as string);
 const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const hideDealBreakers = ref(route.query.hideDealBreakers === 'true');
 const detailLink = (job: ListedJob) => ({ path: `/${view.value}/${job.id}`, query: hideDealBreakers.value ? { hideDealBreakers: 'true' } : {} });
-const filterQuery = () => hideDealBreakers.value ? 'hideDealBreakers=true' : '';
+const filterQuery = () => `view=${view.value}${hideDealBreakers.value ? '&hideDealBreakers=true' : ''}`;
 
 function setFilter() {
   void router.replace({ query: hideDealBreakers.value ? { hideDealBreakers: 'true' } : {} });
@@ -25,22 +26,15 @@ function setFilter() {
 }
 const starError = ref('');
 
-async function toggleStar(job: ListedJob) {
+async function act(action: () => Promise<void>) {
   starError.value = '';
-  try {
-    const response = await fetch('/api/job/starred', {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: job.url, starred: !job.starred }),
-    });
-    if (!response.ok) throw new Error('Could not update Job');
-    job.starred = !job.starred;
-  } catch {
-    starError.value = 'Could not update the star. Try again.';
-  }
+  try { await action(); }
+  catch (error) { starError.value = error instanceof Error ? error.message : 'Could not update Job'; }
 }
 const postedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
-async function loadJobs() {
-  state.value = { status: 'loading' };
+async function loadJobs(silent = false) {
+  if (!silent || state.value.status !== 'ready') state.value = { status: 'loading' };
   try {
     const response = await fetch(`/api/jobs?${filterQuery()}`);
     if (!response.ok) throw new Error('Could not load Jobs');
@@ -52,14 +46,16 @@ async function loadJobs() {
   }
 }
 
-onMounted(loadJobs);
+onMounted(() => loadJobs());
+watch(view, () => loadJobs());
+watch(changes, () => loadJobs(true));
 </script>
 
 <template>
-  <AppLayout :count="state.status === 'ready' ? state.jobs.length : undefined">
+  <AppLayout>
     <PageHeader :title="viewTitle">
       <template v-if="state.status === 'ready'">
-        {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }} from Intake<template v-if="state.jobs[0]?.postedAt">
+        {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }}<template v-if="state.jobs[0]?.postedAt">
           · newest posted <time :datetime="state.jobs[0].postedAt">{{ postedDate.format(new Date(state.jobs[0].postedAt)) }}</time>
         </template>
       </template>
@@ -77,7 +73,7 @@ onMounted(loadJobs);
         <p v-if="state.status === 'loading'" class="panel-message" role="status">Loading Jobs…</p>
         <div v-else-if="state.status === 'error'" class="panel-message">
           <p role="alert"><strong>Couldn’t load Jobs.</strong> Make sure the Job Finder server is running, then try again.</p>
-          <button class="retry" type="button" @click="loadJobs">Try again</button>
+          <button class="retry" type="button" @click="loadJobs()">Try again</button>
         </div>
         <div v-else-if="!state.jobs.length" class="panel-message" role="status">
           <p v-if="hideDealBreakers"><strong>No Jobs match this filter.</strong> Turn off Hide deal breakers to see all Jobs.</p>
@@ -92,14 +88,19 @@ onMounted(loadJobs);
             </tr>
           </thead>
           <tbody role="rowgroup">
-            <tr v-for="job in state.jobs" :key="job.url" role="row">
+            <tr v-for="job in state.jobs" :key="job.url" role="row" :class="{ 'is-unread': !job.read }">
               <td class="job-title" role="cell">
                 <button class="star-toggle" type="button" :aria-pressed="job.starred"
-                  :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${job.title?.trim() || job.url}`" @click="toggleStar(job)">{{ job.starred ? '★' : '☆' }}</button>
+                  :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${job.title?.trim() || job.url}`" @click="act(() => setFlags(job, { starred: !job.starred }))">{{ job.starred ? '★' : '☆' }}</button>
                 <RouterLink class="detail-link" :to="detailLink(job)" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</RouterLink>
-                <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer">
+                <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer" @click="act(() => setFlags(job, { read: true }))">
                   {{ job.url }}<span class="visually-hidden"> (opens in a new tab)</span>
                 </a>
+                <span class="row-actions">
+                  <button class="read-toggle" type="button" @click="act(() => setFlags(job, { read: !job.read }))">{{ job.read ? 'Mark unread' : 'Mark read' }}</button>
+                  <button v-if="job.archived" type="button" :aria-label="`Restore ${job.title?.trim() || job.url}`" @click="act(() => restore(job))">Restore</button>
+                  <button v-else type="button" :aria-label="`Archive ${job.title?.trim() || job.url}`" @click="act(() => archive(job))">Archive</button>
+                </span>
               </td>
               <td class="company" role="cell">
                 <span :class="{ missing: !job.company?.trim() }">{{ job.company?.trim() || 'Company not given' }}</span>
