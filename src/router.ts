@@ -7,10 +7,12 @@ import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
 import type { JudgmentStore } from './store/judgments.ts';
 import type { Jev } from './judgment/jev.ts';
+import { profileRoutes } from './routes/profile.ts';
+import type { ProfileStore } from './store/profile.ts';
 import { judgmentRoutes, type JudgmentSample } from './routes/judgment.ts';
 
 export function createRouter(
-  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, jev: Jev, fetchPage?: PageFetcher,
+  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, profiles: ProfileStore, jev: Jev, fetchPage?: PageFetcher,
   samples?: () => JudgmentSample[],
 ) {
   const router = Router({
@@ -24,6 +26,9 @@ export function createRouter(
   router.on('GET', '/api/jobs', getJobs(store, judgments));
   router.on('GET', '/api/job', getJobDetail(store, judgments));
   router.on('PUT', '/api/job/starred', putStarred(store));
+  const profile = profileRoutes(profiles);
+  router.on('GET', '/api/profile', profile.get);
+  router.on('PUT', '/api/profile/selected', profile.select);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
   router.on('GET', '/api/judgment/samples', judgment.samples);

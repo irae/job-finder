@@ -88,3 +88,14 @@ it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', ()
     expect(indexes).toEqual(['judgments_answered']);
   } finally { migrated.close(); }
 });
+
+it('009 adds a system_settings key/value table', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const db = openDatabase(dataDir);
+  try {
+    db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('selectedProfile', 'a.md');
+    expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'selectedProfile', value: 'a.md' }]);
+    expect(() => db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('selectedProfile', 'b.md')).toThrow();
+  } finally { db.close(); }
+});

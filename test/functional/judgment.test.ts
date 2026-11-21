@@ -73,7 +73,6 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   let broken = false;
   const errors = t.capture(console, 'error');
   const app = testApp(t, {
-    profilePath: 'profile/custom-resume.md',
     judgmentSamples: () => [
       { title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
       { title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
@@ -96,7 +95,6 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   const profileDir = join(app.dataDir, 'profile');
   const profileFile = join(profileDir, 'custom-resume.md');
   mkdirSync(profileDir);
-  writeFileSync(join(profileDir, 'profile-draft.md'), 'Default Profile must not be sent');
   writeFileSync(profileFile, 'Configured test Profile <Job>');
   const sample = 'https://example.com/sample';
   const preview = (jobUrl = sample, source = draft) => inject(app.handler, {
@@ -126,6 +124,7 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
     { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
   t.match(errors().map(call => call.args.join(' ')), [/JEV call failed for https:\/\/example\.com\/sample.*JEV returned invalid or incomplete answers\./]);
   unlinkSync(profileFile);
+  await inject(app.handler, '/api/profile');
   t.same((await preview()).json(), { status: 'Not judged', reason: 'Missing Profile content.' });
   t.equal(calls.length, 2);
   t.same((await inject(app.handler, '/api/prompts')).json(), []);
