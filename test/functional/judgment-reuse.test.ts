@@ -70,7 +70,7 @@ t.test('a Preview answer counts like a Run answer, batch answers serve previews,
   const original = (await preview()).json();
   t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.2 } } } }]);
   t.equal(await hidden(), true);
-  t.match((await batch()).json(), { results: [{ status: 'Answered' }] });
+  t.match((await batch()).json(), { answered: 0, reused: 1 });
   t.equal(calls, 1);
 
   const changed = { ...prompt, context: 'Changed <Job>' };
@@ -105,7 +105,7 @@ t.test('overlapping preview and batch share an outbound request; a failure saves
   let started = new Promise<void>(resolve => { start = resolve; });
   let sampleRead = () => {};
   const errors = t.capture(console, 'error');
-  const { preview, save, intake, batch, judgment, hidden, rows } = setup(t, async () => {
+  const { preview, save, intake, star, batch, judgment, hidden, rows } = setup(t, async () => {
     calls++;
     const response = new Promise(resolve => { finish = resolve; });
     start();
@@ -131,15 +131,15 @@ t.test('overlapping preview and batch share an outbound request; a failure saves
   t.match(await judgment(), [{ state: 'Not judged', answer: null }]);
   t.same(rows(), []);
 
+  await star();
   started = new Promise<void>(resolve => { start = resolve; });
   const retry = batch();
   await started;
-  const overlapRead = new Promise<void>(resolve => { sampleRead = resolve; });
   const overlapping = preview();
-  await overlapRead;
+  await new Promise(resolve => setImmediate(resolve));
   t.equal(calls, 2);
   finish(answer(0.2));
-  t.match((await retry).json(), { results: [{ status: 'Answered' }] });
+  t.match((await retry).json(), { answered: 1, failed: 0 });
   t.same((await overlapping).json(), (await preview(true)).json());
   t.equal(await hidden(), true);
   t.same(rows(), [{ url: jobUrl, prompt_id: prompt.id, input_tokens: null, output_tokens: null }]);

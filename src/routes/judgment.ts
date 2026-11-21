@@ -65,7 +65,10 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       const { url, prompts, page } = await previewInput(req);
       return { results: prompts.map(prompt => ({ promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, page) })) };
     }),
-    batch: json(async () => {
+    batch: json(async req => {
+      const body = await readJson(req);
+      if (!isObject(body) || Object.keys(body).length) throw new RequestError(400, 'A Run takes no Job list. It judges every Starred Job.');
+      if (!store.starred().length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');
       running = true;
       try { return await store.run(jev); }
