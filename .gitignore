@@ -7,3 +7,5 @@ private-sources/
 data
 artifacts
 .env
+
+.vite/
