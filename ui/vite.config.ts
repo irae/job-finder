@@ -2,6 +2,7 @@ import vue from '@vitejs/plugin-vue';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, searchForWorkspaceRoot } from 'vite';
+import { localWatchIgnores } from '../scripts/watch-ignores.ts';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
@@ -26,5 +27,6 @@ export default defineConfig({
     fs: {
       allow: [searchForWorkspaceRoot(import.meta.dirname), dirname(fileURLToPath(import.meta.resolve('@fontsource/jetbrains-mono/package.json')))],
     },
+    watch: { ignored: [localWatchIgnores] },
   },
 });

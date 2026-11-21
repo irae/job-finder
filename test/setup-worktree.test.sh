@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+setup=$(cd "$(dirname "$0")/../scripts" && pwd)/setup-worktree.sh
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
+mkdir -p "$HOME"
+main="$tmp/main"
+git init -q -b main "$main"
+git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m fixture
+printf '%s\n' .tracker .workflow node_modules data artifacts > "$main/.git/info/exclude"
+git -C "$main" branch tracker
+git -C "$main" worktree add -q "$tmp/canonical" tracker
+ln -s "$tmp/canonical" "$main/.tracker"
+git -C "$main" worktree add -q -b chore-23/test "$tmp/task" main
+ln -s "$tmp/canonical" "$tmp/task/.tracker"
+(cd "$tmp/task" && bash "$setup")
+[ ! -L "$tmp/task/.tracker" ]
+[ "$(git -C "$tmp/task/.tracker" branch --show-current)" = tracker-23/test ]
+[ "$(git -C "$tmp/task/.tracker" rev-parse --abbrev-ref '@{upstream}')" = tracker ]
+[ -L "$main/.tracker" ]
+touch "$tmp/task/.tracker/local-note"
+(cd "$tmp/task" && bash "$setup")
+[ -f "$tmp/task/.tracker/local-note" ]
+rm "$tmp/task/.tracker/local-note"
+git -C "$main" worktree remove "$tmp/task/.tracker"
+(cd "$tmp/task" && bash "$setup")
+[ "$(git -C "$tmp/task/.tracker" branch --show-current)" = tracker-23/test ]
+git -C "$main" worktree remove "$tmp/task/.tracker"
+git -C "$main" worktree remove "$tmp/task"
+
+git -C "$main" worktree add -q -b prototype/test "$tmp/browse" main
+(cd "$tmp/browse" && bash "$setup")
+[ -f "$tmp/browse/.tracker/.git" ]
+[ -z "$(git -C "$tmp/browse/.tracker" branch --show-current)" ]
+[ "$(git -C "$tmp/browse/.tracker" rev-parse HEAD)" = "$(git -C "$main" rev-parse tracker)" ]
+git -C "$main" worktree remove "$tmp/browse/.tracker"
+git -C "$main" worktree remove "$tmp/browse"
+
+git -C "$main" worktree add -q -b chore-24/test "$tmp/conflict" main
+git -C "$main" worktree add -q -b tracker-24/test "$tmp/elsewhere" tracker
+ln -s "$tmp/canonical" "$tmp/conflict/.tracker"
+if (cd "$tmp/conflict" && bash "$setup") >"$tmp/conflict.log" 2>&1; then
+  echo 'setup unexpectedly took over a checked-out companion branch' >&2
+  exit 1
+fi
+[ "$(readlink "$tmp/conflict/.tracker")" = "$tmp/canonical" ]
+
+source="$main/private-sources/example"
+git init -q -b main "$source"
+(cd "$source" && bash "$setup")
+[ ! -e "$source/.tracker" ]
+
+# Rehearse the documented maintainer migration in the fixture only.
+unlink "$main/.tracker"
+git -C "$main" worktree move "$tmp/canonical" "$main/.tracker"
+(cd "$main" && bash "$setup")
+[ ! -L "$main/.tracker" ]
+[ "$(git -C "$main/.tracker" branch --show-current)" = tracker ]
+echo 'Nested tracker setup and cleanup passed'

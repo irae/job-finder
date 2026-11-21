@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -38,6 +38,17 @@ test('serves Intake and Jobs on the same listener as the Vue page', async () => 
   expect(missing.status).toBe(404);
   expect(missing.headers.get('content-type')).toContain('application/json');
   expect(await missing.json()).toEqual({ error: 'Not found' });
+});
+
+test('does not watch nested tracker, Source, or artifact files', async () => {
+  const root = join(temp, 'watch-fixture');
+  for (const directory of ['.tracker', 'private-sources', 'artifacts', 'app']) {
+    mkdirSync(join(root, directory), { recursive: true });
+    writeFileSync(join(root, directory, 'sample.ts'), '');
+  }
+  vite.watcher.add(root);
+  await vi.waitFor(() => expect(vite.watcher.getWatched()[join(root, 'app')]).toContain('sample.ts'));
+  expect(vite.watcher.getWatched()[root]).toEqual(['app']);
 });
 
 test('serves the SPA for page URLs', async () => {

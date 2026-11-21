@@ -20,10 +20,55 @@ fi
 if [ "$here" != "$main" ] && [ "$here" != "$tracker" ] && [ -f "$main/.env" ]; then
   link .env "$main/.env"
 fi
-if [ -n "$tracker" ] && [ "$here" != "$tracker" ]; then link .tracker "$tracker"; fi
+setup_tracker() {
+  local nested="$here/.tracker" branch companion= old_link=
+  git show-ref --verify --quiet refs/heads/tracker || return 0
+  [ "$here" != "$tracker" ] || return 0
+
+  branch=$(git branch --show-current)
+  if [[ $branch =~ ^[[:alpha:]][[:alnum:]-]*-([0-9]+)/(.+)$ ]]; then
+    companion="tracker-${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+  elif [ "$here" = "$main" ] && { [ -z "$tracker" ] || [ "$tracker" = "$nested" ]; }; then
+    companion=tracker
+  fi
+
+  if [ -L "$nested" ]; then
+    if [ -z "$tracker" ] || [ "$(readlink -f "$nested")" != "$tracker" ]; then
+      echo "setup-worktree: refusing to replace unexpected symlink $nested" >&2
+      return 1
+    fi
+    # Leave the canonical checkout in place until the maintainer migrates it.
+    [ "$here" != "$main" ] || return 0
+    old_link=$(readlink "$nested")
+    unlink "$nested"
+  elif [ -e "$nested" ]; then
+    if [ ! -f "$nested/.git" ] ||
+      [ "$(git -C "$nested" rev-parse --path-format=absolute --git-common-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ] ||
+      [ "$(git -C "$nested" branch --show-current)" != "$companion" ]; then
+      echo "setup-worktree: unexpected checkout at $nested; inspect it before rerunning" >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  if [ -z "$companion" ]; then
+    git worktree add --detach "$nested" tracker && return 0
+  elif git show-ref --verify --quiet "refs/heads/$companion"; then
+    git worktree add "$nested" "$companion" && return 0
+  else
+    git worktree add --track -b "$companion" "$nested" tracker && return 0
+  fi
+
+  if [ -n "$old_link" ] && [ ! -e "$nested" ]; then ln -s "$old_link" "$nested"; fi
+  return 1
+}
+
+setup_tracker
 denylist=$HOME/.config/job-finder/denylist
 if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then git config tracker.denylist "$denylist"; fi
-if [ -n "$tracker" ]; then (cd "$tracker" && ./tracker install-hook >/dev/null); fi
+if git show-ref --verify --quiet refs/heads/tracker && [ -x "$here/.tracker/tracker" ]; then
+  (cd "$here/.tracker" && ./tracker install-hook >/dev/null)
+fi
 
 for d in "$main"/.workflow/*/; do
   d=${d%/}
