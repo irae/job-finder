@@ -6,14 +6,16 @@ import { JobStore } from './store/jobs.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import { callJev, type Jev } from './judgment/jev.ts';
 import type { JudgmentSample } from './routes/judgment.ts';
+import { ProfileStore } from './store/profile.ts';
 import { JudgmentStore } from './store/judgments.ts';
 
-export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; profilePath?: string; judgmentSamples?: () => JudgmentSample[] };
+export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; judgmentSamples?: () => JudgmentSample[] };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
+  const profiles = new ProfileStore(db, dataDir);
   const router = createRouter(
-    new JobStore(db, dataDir), new JobPageStore(db, dataDir), new JudgmentStore(db, dataDir, options.profilePath),
+    new JobStore(db, dataDir), new JobPageStore(db, dataDir), new JudgmentStore(db, profiles), profiles,
     options.jev ?? callJev, options.fetchPage, options.judgmentSamples,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => router.lookup(req, res);

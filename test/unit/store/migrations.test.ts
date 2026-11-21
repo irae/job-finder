@@ -56,3 +56,14 @@ it('005 rolls back when an existing raw file does not match', () => {
     expect(db.prepare("SELECT name FROM migrations WHERE name = '005_job_page_files.ts'").get()).toBeUndefined();
   } finally { db.close(); }
 });
+
+it('009 adds a system_settings key/value table', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const db = openDatabase(dataDir);
+  try {
+    db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('selectedProfile', 'a.md');
+    expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'selectedProfile', value: 'a.md' }]);
+    expect(() => db.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('selectedProfile', 'b.md')).toThrow();
+  } finally { db.close(); }
+});
