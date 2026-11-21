@@ -306,7 +306,7 @@ a { color: inherit; }
 .stat .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stat .v small { font-size: 11px; font-weight: 400; color: var(--quiet); }
 .runs-table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
-.runs-table th, .runs-table td { padding: 7px 10px; text-align: right; white-space: nowrap; border-top: 1px solid var(--row-line); }
+.runs-table th, .runs-table td { padding: 7px 8px; text-align: right; white-space: nowrap; border-top: 1px solid var(--row-line); }
 .runs-table th { font-size: 10.5px; color: var(--quiet); text-transform: uppercase; letter-spacing: .05em; border-top: 0; border-bottom: 1px solid var(--line); font-weight: 700; }
 .runs-table :is(th, td).l { text-align: left; }
 .runs-table tr.run { cursor: pointer; }
@@ -327,7 +327,7 @@ a { color: inherit; }
 .calls th, .calls td { padding: 3px 8px 3px 0; text-align: right; border-top: 1px dotted var(--row-line); white-space: nowrap; }
 .calls th { color: var(--quiet); font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .05em; border-top: 0; }
 .calls :is(th, td).l { text-align: left; }
-.calls td.l { max-width: 380px; overflow: hidden; text-overflow: ellipsis; }
+.calls td.l { white-space: normal; overflow-wrap: anywhere; }
 .calls tr.reused td { color: var(--quiet); }
 .calls tr.err td { color: var(--red); }
 .ms-bar { display: inline-block; height: 6px; background: var(--muted); vertical-align: 1px; margin-left: 6px; }
@@ -965,7 +965,7 @@ function runsPage() {
     </div>
     <section class="panel" aria-labelledby="runs-title">
       <h2 class="panel-title" id="runs-title">runs · ${runs.length}</h2>
-      <table class="runs-table"><thead><tr><th></th><th class="l">Run</th><th class="l">Started (UTC)</th><th>Time</th><th class="hide-sm">Jobs×Prompts</th><th>JEV calls</th><th>Reused</th><th>Errors</th><th class="hide-sm">Not fetched / Invalid</th><th class="hide-sm">In tokens</th><th class="hide-sm">Out tokens</th><th>Est. cost</th><th class="l">Status</th></tr></thead>
+      <table class="runs-table"><thead><tr><th></th><th class="l">Run</th><th class="l">Started (UTC)</th><th>Time</th><th class="hide-sm">Jobs×Prompts</th><th>JEV calls</th><th>Reused</th><th>Errors</th><th class="hide-sm" title="Not fetched / Invalid">NF / Inv</th><th class="hide-sm">In tok</th><th class="hide-sm">Out tok</th><th>Est. cost</th><th class="l">Status</th></tr></thead>
       <tbody>${body}</tbody></table>
     </section>
     <p class="fine">Prototype data: Runs are not saved today, only Judgment rows (answers, input and output tokens, evaluation time). Run #3 is a real Run on a private data copy, #2 is rebuilt from real rows, #1 is invented to show failures. Cost = input tokens × $0.042 / 1M; output tokens are free. Usage is not an invoice.</p>`;
