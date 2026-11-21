@@ -19,6 +19,8 @@
     "@types/node": "^24.0.0",
     "@types/turndown": "^5.0.6",
     "@vitejs/plugin-vue": "^6.0.11",
+    "@vue/test-utils": "^2.6.0",
+    "happy-dom": "^21.0.4",
     "light-my-request": "^6.8.1",
     "tap": "^21.8.1",
     "typescript": "^5.9.0",
@@ -32,6 +34,7 @@
     "linkedom": "^0.18.15",
     "markdown-it": "^14.3.3",
     "turndown": "^7.2.5",
-    "vue": "^3.5.45"
+    "vue": "^3.5.45",
+    "vue-router": "^4.6.5"
   }
 }

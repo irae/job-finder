@@ -1,0 +1,82 @@
+import { ref } from 'vue';
+
+import { views, type Flags } from '../src/jobs/job.ts';
+import { env } from './env.ts';
+export type TriageJob = Flags & { id: string; url: string; title: string | null };
+
+export const counts = ref<Record<string, number> | null>(null);
+export const changes = ref(0);
+export const toast = ref<{ message: string; undo: () => Promise<void> } | null>(null);
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+export const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' } as const;
+export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sort: keyof typeof sorts };
+
+
+export function viewSettings(view: string): ViewSettings {
+  const saved = JSON.parse(localStorage.getItem(`jobs-${view}`) ?? '{}') as Partial<ViewSettings>;
+  return { hideDealBreakers: saved.hideDealBreakers ?? false, incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating' };
+}
+
+export function saveViewSettings(view: string, settings: ViewSettings) {
+  localStorage.setItem(`jobs-${view}`, JSON.stringify(settings));
+  void refreshCounts();
+}
+
+export function settingsQuery({ hideDealBreakers, incomplete, sort }: ViewSettings) {
+  return `${hideDealBreakers ? '&hideDealBreakers=true' : ''}${incomplete ? '&incomplete=true' : ''}&sort=${sort}`;
+}
+
+let countsRequest = 0;
+export async function refreshCounts() {
+  const current = ++countsRequest;
+  const query = (['hideDealBreakers', 'incomplete'] as const)
+    .map(toggle => [toggle, views.filter(view => viewSettings(view)[toggle]).join(',')])
+    .filter(([, on]) => on).map(([toggle, on]) => `${toggle}=${on}`).join('&');
+  try {
+    const response = await fetch(`/api/jobs/counts${query ? `?${query}` : ''}`);
+    const next = response.ok ? await response.json() : null;
+    if (current === countsRequest) counts.value = next;
+  } catch {
+    if (current === countsRequest) counts.value = null;
+  }
+}
+
+export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
+  const response = await fetch(`/api/jobs/${job.id}/flags`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(flags),
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new Error(body?.error ?? 'Could not update Job');
+  }
+  const { starred, read, archived } = await response.json() as Flags;
+  Object.assign(job, { starred, read, archived });
+  changes.value++;
+  void refreshCounts();
+}
+
+function showToast(message: string, undo: () => Promise<void>) {
+  clearTimeout(timer);
+  toast.value = { message, undo };
+  timer = setTimeout(() => { toast.value = null; }, 6000);
+}
+
+export function dismissToast() {
+  clearTimeout(timer);
+  toast.value = null;
+}
+
+const name = (job: TriageJob) => job.title?.trim() || job.url;
+
+export async function archive(job: TriageJob) {
+  const before = { archived: job.archived };
+  await setFlags(job, { archived: true });
+  showToast(`Archived ${name(job)}`, () => setFlags(job, before));
+}
+
+export async function restore(job: TriageJob) {
+  const before = { archived: job.archived };
+  await setFlags(job, { archived: false });
+  showToast(`Restored ${name(job)}`, () => setFlags(job, before));
+}

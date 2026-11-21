@@ -94,13 +94,31 @@ body { margin: 0; }
 }
 
 .jobs-filter {
-  display: inline-flex;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 12px;
+  gap: 6px 18px;
+  margin: 12px 0;
 }
 
+.jobs-filter label { display: inline-flex; align-items: center; gap: 6px; }
 .jobs-filter input { accent-color: var(--orange-ink); }
+
+.final-score {
+  display: inline-block;
+  min-width: 2.2em;
+  margin-right: 6px;
+  padding: 0 4px;
+  border: 1px solid var(--orange);
+  color: var(--orange-ink);
+  font-weight: 700;
+  text-align: center;
+}
+
+.final-score.is-stale { opacity: .62; border-style: dashed; }
+.detail-judgment .final-score { margin: 0 0 12px; border: 0; padding: 0; text-align: left; font-weight: 400; }
+.detail-judgment .final-score strong { font-size: 18px; margin: 0 6px; }
+.job-state { display: block; color: var(--quiet); font-size: 12px; font-style: italic; }
 
 .nav-count {
   margin-left: auto;
@@ -259,10 +277,22 @@ body { margin: 0; }
 .detail-navigation span { border-color: var(--line); color: var(--quiet); }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .detail-description, .detail-facts { padding: 18px 16px; overflow-wrap: anywhere; }
-.detail-judgments { margin-top: 24px; padding: 18px 16px; }
+.detail-judgment { padding: 18px 16px 14px; }
+.judgment-unusable { margin: 0; }
+.judgment-lines { display: grid; grid-template-columns: minmax(0, 1fr) max-content 64px max-content max-content; gap: 4px 12px; margin: 0; padding: 0; list-style: none; align-items: center; }
+.judgment-lines li { display: contents; }
+.judgment-question { grid-column: 1; overflow-wrap: anywhere; }
+.judgment-question summary { cursor: pointer; }
+.judgment-full-question { display: block; color: var(--quiet); }
+.judgment-answer { grid-column: 2; }
+.judgment-lines meter { grid-column: 3; width: 64px; }
+.judgment-lines .stale { grid-column: 4; }
+.judgment-flag { grid-column: 5; color: var(--orange-ink); font-size: 11px; }
+.judgment-lines .is-stale > * { opacity: .62; }
+.judgment-lines .is-unjudged .judgment-answer { color: var(--quiet); font-weight: 400; font-style: italic; }
+.stale { font-size: 10px; text-transform: uppercase; border: 1px dashed var(--quiet); padding: 0 4px; color: var(--quiet); justify-self: start; }
 .detail-description > p { margin: 0; }
 .description-text { line-height: 1.65; }
-.description-text.plain { white-space: pre-wrap; }
 .description-text > :first-child { margin-top: 0; }
 .description-text > :last-child { margin-bottom: 0; }
 .description-text :is(p, ul, ol) { margin: 0 0 12px; }
@@ -347,3 +377,31 @@ body { margin: 0; }
 
   .posting-link { scroll-margin-top: 56px; }
 }
+
+.nav-group + .nav-group { margin-top: 18px; }
+.nav-item[aria-disabled='true'] { color: var(--quiet); cursor: default; }
+.jobs-table tbody tr.is-unread .detail-link { font-weight: 700; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.row-actions button:not(.star-toggle) {
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.row-actions button:not(.star-toggle):hover { background: var(--orange-wash); color: var(--orange-ink); }
+.detail-actions .row-actions { margin-top: 0; }
+.detail-actions .star-toggle { float: none; margin: 0; font-size: 18px; }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 11;
+  display: flex; align-items: center; gap: 10px; padding: 7px 7px 7px 14px;
+  background: #1d1d1b; color: var(--paper); border-radius: 999px; box-shadow: 0 4px 18px rgba(0, 0, 0, .28);
+  font-size: 13px; max-width: calc(100vw - 24px);
+}
+.toast .msg { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast button { border: 0; border-radius: 999px; padding: 4px 12px; font: inherit; font-weight: 700; background: var(--paper); color: #1d1d1b; cursor: pointer; white-space: nowrap; }
+.toast .x { background: transparent; color: var(--paper); padding: 4px 8px; font-weight: 400; }
+.jobs-table .judgment-lines { margin-top: 6px; font-size: 12px; }
+.judgment-summary { display: block; margin-top: 3px; color: var(--quiet); font-size: 12px; }

@@ -1,18 +1,29 @@
+export const views = ['inbox', 'unread', 'starred', 'archived'] as const;
+export type View = typeof views[number];
+export type Flags = { starred: boolean; read: boolean; archived: boolean };
+
 export interface Job {
   url: string;
   title: string | null;
   company: string | null;
 }
 
-export interface ListedJob extends Job {
+export interface StoredJob extends Job, Flags {
+  id: string;
   lastSeen: string;
   postedAt: string | null;
-  starred: boolean;
+}
+
+export interface ListedJob extends StoredJob {
+  state: 'Not fetched' | 'Invalid' | null;
+  incomplete: boolean;
+  finalScore: number | null;
+  finalScoreStale: boolean;
+  lastJudged: string | null;
 }
 
 export interface JobDetail extends ListedJob {
   description: string | null;
-  descriptionMarkdown: boolean;
   locations: string[];
   remote: boolean | null;
   hybrid: boolean | null;

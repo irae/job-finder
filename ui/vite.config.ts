@@ -1,18 +1,18 @@
 import vue from '@vitejs/plugin-vue';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig, searchForWorkspaceRoot } from 'vite';
+import { defineConfig, loadEnv, searchForWorkspaceRoot } from 'vite';
 import { localWatchIgnores } from '../scripts/watch-ignores.ts';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
-const { dataDir, port, profilePath } = loadConfig();
+const { dataDir, port } = loadConfig();
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [vue(), {
     name: 'job-finder-http',
     configureServer(server) {
-      const app = createApp(dataDir, { profilePath });
+      const app = createApp(dataDir);
       server.httpServer?.once('close', app.close);
       server.middlewares.use((req, res, next) => {
         if (req.url?.startsWith('/api/')) app.handler(req, res);
@@ -21,7 +21,7 @@ export default defineConfig({
     },
   }],
   server: {
-    host: '127.0.0.1',
+    host: loadEnv(mode, fileURLToPath(new URL('../', import.meta.url)), 'JOB_FINDER_').JOB_FINDER_HOST || '127.0.0.1',
     port,
     strictPort: true,
     fs: {
@@ -29,4 +29,4 @@ export default defineConfig({
     },
     watch: { ignored: [localWatchIgnores] },
   },
-});
+}));

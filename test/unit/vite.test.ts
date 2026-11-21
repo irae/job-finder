@@ -31,7 +31,7 @@ test('serves Intake and Jobs on the same listener as the Vue page', async () => 
     body: readFileSync(new URL('../fixtures/jobs.json', import.meta.url), 'utf8'),
   });
   expect(intake.status).toBe(200);
-  const jobs = await fetch(`${base}/api/jobs?test=1`);
+  const jobs = await fetch(`${base}/api/jobs?incomplete=true`);
   expect(jobs.status).toBe(200);
   expect((await jobs.json()).jobs).toHaveLength(2);
   const missing = await fetch(`${base}/api/unknown`, { headers: { accept: 'text/html' } });
@@ -52,7 +52,7 @@ test('does not watch nested tracker, Source, or artifact files', async () => {
 });
 
 test('serves the SPA for page URLs', async () => {
-  for (const path of ['/', '/jobs', '/unknown']) {
+  for (const path of ['/', '/inbox', '/unread', '/starred', '/archived', '/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbQ', '/profile', '/judgment', '/unknown']) {
     const response = await fetch(base + path, { headers: { accept: 'text/html' } });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('<div id="app"></div>');

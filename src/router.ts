@@ -1,36 +1,42 @@
 import Router from 'find-my-way';
 import { postIntake } from './routes/intake.ts';
 import { getJobPageBackfill } from './routes/job-pages.ts';
-import { getJobDetail, getJobs, putStarred } from './routes/jobs.ts';
+import { getJobCounts, getJobDetail, getJobs, putFlags } from './routes/jobs.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
 import type { JudgmentStore } from './store/judgments.ts';
 import type { Jev } from './judgment/jev.ts';
-import { judgmentRoutes, type JudgmentSample } from './routes/judgment.ts';
+import { profileRoutes } from './routes/profile.ts';
+import type { ProfileStore } from './store/profile.ts';
+import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 
 export function createRouter(
-  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, jev: Jev, fetchPage?: PageFetcher,
-  samples?: () => JudgmentSample[],
+  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, profiles: ProfileStore, jev: Jev, fetchPage?: PageFetcher,
+  examples?: () => ExampleJob[], showAllInArchive = false,
 ) {
   const router = Router({
+    maxParamLength: Infinity,
     defaultRoute: (_req, res) => {
       res.writeHead(404, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ error: 'Not found' }));
     },
   });
   router.on('POST', '/api/intake', postIntake(store));
-  const judgment = judgmentRoutes(judgments, jev, samples);
-  router.on('GET', '/api/jobs', getJobs(store, judgments));
-  router.on('GET', '/api/job', getJobDetail(store, judgments));
-  router.on('PUT', '/api/job/starred', putStarred(store));
+  const judgment = judgmentRoutes(judgments, jev, examples);
+  router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
+  router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
+  router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
+  router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
+  const profile = profileRoutes(profiles);
+  router.on('GET', '/api/profile', profile.get);
+  router.on('PUT', '/api/profile/selected', profile.select);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
-  router.on('GET', '/api/judgment/samples', judgment.samples);
+  router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);
   router.on('POST', '/api/judgment/preview', judgment.preview);
   router.on('POST', '/api/judgment/preview/answer', judgment.previewAnswer);
-  router.on('POST', '/api/judgment/batch', judgment.batch);
-  router.on('GET', '/api/judgment/inbox', judgment.inbox);
+  router.on('POST', '/api/judgment/run', judgment.run);
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
   return router;
 }

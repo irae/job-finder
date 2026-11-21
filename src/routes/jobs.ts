@@ -1,56 +1,134 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
+import { decodeJobId } from '../jobs/job-id.ts';
+import { views, type Flags, type ListedJob, type View } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
 import { json, readJson, RequestError } from './http.ts';
 
-function hiddenUrls(judgments: JudgmentStore, params: URLSearchParams) {
-  if (params.get('hideDealBreakers') !== 'true') return new Set<string>();
-  return new Set(judgments.inbox().filter(job => job.dealBreakers.length > 0).map(job => job.url));
-}
+const sorts = { rating: 'finalScore', lastSeen: 'lastSeen', posted: 'postedAt', lastJudged: 'lastJudged' } as const;
+type Sort = keyof typeof sorts;
+type Settings = { hideDealBreakers: boolean; incomplete: boolean; sort: Sort };
 
-export function getJobDetail(store: JobStore, judgments: JudgmentStore) {
-  return (req: IncomingMessage, res: ServerResponse) => {
-    const respond = (status: number, body: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(body));
-    };
-    try {
-      const params = new URL(req.url ?? '', 'http://localhost').searchParams;
-      const url = params.get('url');
-      const hidden = hiddenUrls(judgments, params);
-      const detail = url ? store.detail(url, hidden) : null;
-      if (!detail) return respond(404, { error: 'Job not found' });
-      respond(200, { ...detail, judgments: judgments.forJob(detail.job.url) });
-    } catch {
-      respond(500, { error: 'Could not load Job' });
-    }
+const query = (req: IncomingMessage) => new URL(req.url ?? '', 'http://localhost').searchParams;
+
+function settings(params: URLSearchParams) {
+  const view = params.get('view') ?? 'inbox';
+  if (!views.includes(view as View)) throw new RequestError(400, 'Unknown view');
+  const sort = params.get('sort') ?? 'rating';
+  if (!Object.hasOwn(sorts, sort)) throw new RequestError(400, 'Unknown sort');
+  return {
+    view: view as View,
+    settings: { hideDealBreakers: params.get('hideDealBreakers') === 'true', incomplete: params.get('incomplete') === 'true', sort: sort as Sort },
   };
 }
 
-export function getJobs(store: JobStore, judgments: JudgmentStore) {
-  return (req: IncomingMessage, res: ServerResponse) => {
-    const respond = (status: number, body: unknown) => {
-      res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(body));
-    };
-    try {
-      const params = new URL(req.url ?? '', 'http://localhost').searchParams;
-      const hidden = hiddenUrls(judgments, params);
-      respond(200, { jobs: store.list().filter(job => !hidden.has(job.url)) });
-    } catch {
-      respond(500, { error: 'Could not load Jobs' });
-    }
+function triage(store: JobStore, judgments: JudgmentStore, answers: boolean | string) {
+  const { prompts, forJob } = judgments.triageProjections(answers);
+  const jobs = store.list().map(job => {
+    const { triage, judgments, dealBreaker, rawScore } = forJob(job.url);
+    return { job: { ...job, ...triage } satisfies ListedJob, judgments, dealBreaker, rawScore };
+  });
+  return { jobs, prompts };
+}
+
+type TriageRow = ReturnType<typeof triage>['jobs'][number];
+
+function inView({ job }: TriageRow, view: View) {
+  switch (view) {
+    case 'inbox': return !job.archived && job.state !== 'Invalid';
+    case 'unread': return !job.archived && !job.read && job.state !== 'Invalid';
+    case 'starred': return !job.archived && job.starred;
+    case 'archived': return job.archived && job.state !== 'Invalid';
+  }
+}
+
+function visible(row: TriageRow, view: View, { hideDealBreakers, incomplete }: Omit<Settings, 'sort'>, showAll: boolean) {
+  return showAll || (inView(row, view)
+    && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid'))
+    && !(hideDealBreakers && row.dealBreaker));
+}
+
+function compare(sort: Sort) {
+  const key = sorts[sort];
+  return (a: TriageRow, b: TriageRow) => {
+    const [x, y] = sort === 'rating' ? [a.rawScore, b.rawScore] : [a.job[key], b.job[key]];
+    if (x !== y) return x === null ? 1 : y === null ? -1 : x < y ? 1 : -1;
+    return a.job.url === b.job.url ? 0 : a.job.url < b.job.url ? -1 : 1;
   };
 }
 
-export function putStarred(store: JobStore) {
-  return json(async req => {
+export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
+  return json((req, { id = '' }: { id?: string }) => {
+    const { view, settings: chosen } = settings(query(req));
+    const url = decodeJobId(id);
+    if (!url) throw new RequestError(404, 'Job not found');
+    const { jobs, prompts } = triage(store, judgments, url);
+    const target = jobs.find(({ job }) => job.url === url);
+    if (!target) throw new RequestError(404, 'Job not found');
+    const showAll = view === 'archived' && showAllInArchive;
+    let previous: TriageRow | undefined;
+    let next: TriageRow | undefined;
+    const order = compare(chosen.sort);
+    if (showAll || inView(target, view)) {
+      for (const row of jobs) {
+        if (!visible(row, view, chosen, showAll)) continue;
+        const position = order(row, target);
+        if (position < 0 && (!previous || order(previous, row) < 0)) previous = row;
+        if (position > 0 && (!next || order(row, next) < 0)) next = row;
+      }
+    }
+    return {
+      job: store.detail(target.job),
+      judgments: target.judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index] })),
+      previous: previous?.job.id ?? null,
+      next: next?.job.id ?? null,
+      hidden: !visible(target, view, chosen, showAll),
+    };
+  }, 'Could not load Job');
+}
+
+export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
+  return json(req => {
+    const { view, settings: chosen } = settings(query(req));
+    const { jobs, prompts } = triage(store, judgments, true);
+    const showAll = view === 'archived' && showAllInArchive;
+    return {
+      jobs: jobs.filter(row => visible(row, view, chosen, showAll)).sort(compare(chosen.sort))
+        .map(({ job, judgments }) => ({ ...job, judgments })),
+      ...(prompts.length ? { prompts } : {}),
+    };
+  }, 'Could not load Jobs');
+}
+
+export function getJobCounts(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
+  return json(req => {
+    const params = query(req);
+    const on = (toggle: string) => new Set(params.get(toggle)?.split(','));
+    const [hideDealBreakers, incomplete] = [on('hideDealBreakers'), on('incomplete')];
+    const { jobs } = triage(store, judgments, false);
+    return Object.fromEntries(views.map(view => {
+      const chosen = { hideDealBreakers: hideDealBreakers.has(view), incomplete: incomplete.has(view) };
+      const showAll = view === 'archived' && showAllInArchive;
+      return [view, jobs.reduce((count, row) => count + Number(visible(row, view, chosen, showAll)), 0)];
+    }));
+  }, 'Could not count Jobs');
+}
+
+export function putFlags(store: JobStore) {
+  return json(async (req, { id = '' }: { id?: string }) => {
     const body = await readJson(req);
-    if (!isObject(body) || typeof body.url !== 'string' || typeof body.starred !== 'boolean') {
-      throw new RequestError(400, 'Expected a Job URL and a starred flag');
+    if (!isObject(body)) throw new RequestError(400, 'Expected flags');
+    if (Object.hasOwn(body, 'id')) throw new RequestError(400, 'Put the Job id in the path');
+    const flags: Partial<Flags> = {};
+    for (const flag of ['starred', 'read', 'archived'] as const) {
+      if (body[flag] === undefined) continue;
+      if (typeof body[flag] !== 'boolean') throw new RequestError(400, `Expected ${flag} to be true or false`);
+      flags[flag] = body[flag];
     }
-    if (!store.setStarred(body.url, body.starred)) throw new RequestError(404, 'Job not found');
-    return { url: body.url, starred: body.starred };
+    const result = store.setFlags(decodeJobId(id), flags);
+    if (result === 'not-found') throw new RequestError(404, 'Job not found');
+    if (result === 'invalid') throw new RequestError(409, 'An Invalid Job cannot be Starred');
+    return { id, ...result };
   }, 'Could not update Job');
 }

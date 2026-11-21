@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { createApp, type AppOptions } from '../../src/app.ts';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { testApp } from './helpers.ts';
 
@@ -13,105 +14,108 @@ const prompt: PromptDraft = {
 };
 const answer = (noul: number) => ({ model: 'fake-jev', answers: { 71: { type: 'noul', noul } } });
 
-function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['jev']>, judgmentSamples?: AppOptions['judgmentSamples']) {
-  const app = testApp(t, { jev, judgmentSamples });
+function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['jev']>, exampleJobs?: AppOptions['exampleJobs']) {
+  const app = testApp(t, { jev, exampleJobs });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   const post = (url: string, payload: object) => inject(app.handler, { method: 'POST', url, payload });
-  const preview = (draft = prompt, lookup = false, url = jobUrl) =>
-    post(`/api/judgment/preview${lookup ? '/answer' : ''}`, { jobUrl: url, prompt: draft });
+  const preview = async (lookup = false, url = jobUrl, promptId: number | 'all' = prompt.id) => {
+    const response = await post(`/api/judgment/preview${lookup ? '/answer' : ''}`, { jobUrl: url, promptId });
+    return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
+  };
   const save = (draft = prompt) => inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
-  const intake = (description = 'Synthetic evidence') => post('/api/intake', { source: 'synthetic', jobs: [{ url: jobUrl, description }] });
-  const star = () => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url: jobUrl, starred: true } });
-  const batch = () => post('/api/judgment/batch', {});
-  const inbox = async () => (await inject(app.handler, '/api/judgment/inbox')).json().jobs[0];
-  const rows = () => db.prepare('SELECT url, prompt_id, in_inbox, input_tokens, output_tokens FROM judgments ORDER BY id').all();
-  return { app, preview, save, intake, star, batch, inbox, rows };
+  const intake = async (description = 'Synthetic evidence') => {
+    await post('/api/intake', { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Intake text is never read' }] });
+    db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(jobUrl, jobUrl, description);
+  };
+  const star = () => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(jobUrl)}/flags`, payload: { starred: true } });
+  const run = () => post('/api/judgment/run', {});
+  const judgment = async () => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().judgments;
+  const hidden = async () => (await inject(app.handler, '/api/jobs?incomplete=true&hideDealBreakers=true')).json().jobs.length === 0;
+  return { app, preview, save, intake, star, run, judgment, hidden };
 }
 
-t.test('persists checked-in examples and unsaved Prompt IDs without creating Inbox records', async t => {
+t.test('persists answers for checked-in examples, which never list as Jobs', async t => {
   let calls = 0;
   const jev = async () => { calls++; return { ...answer(0.2), usage: { input_tokens: 37, output_tokens: 0 } }; };
-  const { app, preview, rows } = setup(t, jev);
-  const samples = (await inject(app.handler, '/api/judgment/samples')).json();
+  const { app, preview, save } = setup(t, jev);
+  await save();
+  const samples = (await inject(app.handler, '/api/judgment/preview-jobs')).json();
   const [first, second] = samples.jobs;
-  const draft = { ...prompt, title: '' };
-  const result = (await preview(draft, false, first.url)).json();
+  const result = (await preview(false, first.url)).json();
   t.match(result, { status: 'Answered', model: 'fake-jev' });
-  t.same((await preview(draft, false, first.url)).json(), result);
+  t.same((await preview(false, first.url)).json(), result);
   const reopened = createApp(app.dataDir, { jev });
   t.teardown(reopened.close);
-  const find = (candidate: PromptDraft, url = first.url) => inject(reopened.handler, {
-    method: 'POST', url: '/api/judgment/preview/answer', payload: { jobUrl: url, prompt: candidate },
-  });
-  t.same((await find(draft)).json(), result);
-  t.equal((await find(draft, second.url)).json(), null);
-  t.equal((await find({ ...draft, id: draft.id + 1 })).json(), null);
-  t.same((await inject(app.handler, '/api/judgment/inbox')).json(), { jobs: [] });
-  t.same((await inject(app.handler, '/api/prompts')).json(), []);
+  const find = async (url = first.url) => (await inject(reopened.handler, {
+    method: 'POST', url: '/api/judgment/preview/answer', payload: { jobUrl: url, promptId: 'all' },
+  })).json().results[0].outcome;
+  t.same(await find(), result);
+  t.equal(await find(second.url), null);
+  t.same((await inject(app.handler, '/api/jobs')).json().jobs, []);
   t.equal(calls, 1);
-  t.same(rows(), [{ url: first.url, prompt_id: draft.id, in_inbox: 0, input_tokens: 37, output_tokens: 0 }]);
 });
 
-t.test('adopts exact previews, reuses batch answers in previews, and finds matching history after edits', async t => {
+t.test('a Preview answer counts like a Run answer, run answers serve previews, and matching history returns after edits', async t => {
   let calls = 0;
-  const { preview, save, intake, star, batch, inbox, rows } = setup(t, async ({ state }) => {
+  const { preview, save, intake, star, run, judgment, hidden } = setup(t, async ({ state }) => {
     calls++;
     return { ...answer(state.startsWith('Changed') ? 0.9 : 0.2), usage: { output_tokens: 11 } };
   });
   await intake();
   await star();
-  const original = (await preview({ ...prompt, title: '' })).json();
   await save();
-  t.match(await inbox(), { groups: [{ state: 'missing' }], dealBreakers: [] });
-  t.match((await batch()).json(), { results: [{ status: 'Answered' }] });
+  const original = (await preview()).json();
+  t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.2 } } } }]);
+  t.equal(await hidden(), true);
+  t.match((await run()).json(), { answered: 0, reused: 1 });
   t.equal(calls, 1);
-  t.match(await inbox(), { groups: [{ state: 'current' }], dealBreakers: [{ promptId: prompt.id, questionId: 71 }] });
 
   const changed = { ...prompt, context: 'Changed <Job>' };
-  t.equal((await preview(changed, true)).json(), null);
-  t.match((await preview(changed)).json(), { answers: { 71: { noul: 0.9 } } });
-  t.match(await inbox(), { groups: [{ outcome: { answers: { 71: { noul: 0.2 } } } }] });
   await save(changed);
-  t.match(await inbox(), { groups: [{ state: 'stale', outcome: null }], dealBreakers: [] });
-  await batch();
-  t.match(await inbox(), { groups: [{ state: 'current', outcome: { answers: { 71: { noul: 0.9 } } } }], dealBreakers: [] });
+  t.equal((await preview(true)).json(), null);
+  t.match(await judgment(), [{ state: 'Stale', answer: { answers: { 71: { noul: 0.2 } } } }]);
+  t.match((await preview()).json(), { answers: { 71: { noul: 0.9 } } });
+  t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.9 } } } }]);
+  t.equal(await hidden(), false);
   await save();
-  t.match(await inbox(), { groups: [{ state: 'current', outcome: { answers: { 71: { noul: 0.2 } } } }] });
-  t.same((await preview(prompt, true)).json(), original);
-  await batch();
+  t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.2 } } } }]);
+  t.same((await preview(true)).json(), original);
+  await run();
   t.equal(calls, 2);
 
   await intake('New evidence');
-  t.equal((await preview(prompt, true)).json(), null);
-  await batch();
-  const fromBatch = (await preview(prompt, true)).json();
-  t.match(fromBatch, { status: 'Answered', state: 'New evidence' });
-  t.same((await preview()).json(), fromBatch);
+  t.match(await judgment(), [{ state: 'Stale', answer: { answers: { 71: { noul: 0.9 } } } }]);
+  t.equal(await hidden(), false);
+  t.equal((await preview(true)).json(), null);
+  await run();
+  const fromRun = (await preview(true)).json();
+  t.match(fromRun, { status: 'Answered', state: 'New evidence' });
+  t.same((await preview()).json(), fromRun);
   t.equal(calls, 3);
-  t.same(rows(), Array.from({ length: 3 }, () => ({ url: jobUrl, prompt_id: prompt.id, in_inbox: 1, input_tokens: null, output_tokens: 11 })));
 });
 
-t.test('overlapping preview and batch share an outbound request; failure can be retried', async t => {
+t.test('overlapping preview and run share an outbound request; a failure saves nothing and is retried', async t => {
   let calls = 0;
   let start!: () => void;
   let finish!: (result: unknown) => void;
   let started = new Promise<void>(resolve => { start = resolve; });
-  let sampleRead = () => {};
-  const { preview, save, intake, batch, inbox, rows } = setup(t, async () => {
+  let examplesRead = () => {};
+  const errors = t.capture(console, 'error');
+  const { preview, save, intake, star, run, judgment, hidden } = setup(t, async () => {
     calls++;
     const response = new Promise(resolve => { finish = resolve; });
     start();
     return response;
   }, () => {
-    sampleRead();
+    examplesRead();
     return [{ url: jobUrl, title: 'Synthetic Job', company: 'Synthetic Co', page: 'Synthetic evidence' }];
   });
   await intake();
   await save();
   const failing = preview();
   await started;
-  const secondRead = new Promise<void>(resolve => { sampleRead = resolve; });
+  const secondRead = new Promise<void>(resolve => { examplesRead = resolve; });
   const alsoFailing = preview();
   await secondRead;
   t.equal(calls, 1);
@@ -119,19 +123,19 @@ t.test('overlapping preview and batch share an outbound request; failure can be 
   const failed = (await failing).json();
   t.match(failed, { status: 'Failed' });
   t.same((await alsoFailing).json(), failed);
-  t.equal((await preview(prompt, true)).json(), null);
-  t.match(await inbox(), { groups: [{ state: 'missing' }] });
+  t.equal(errors().length, 1);
+  t.equal((await preview(true)).json(), null);
+  t.match(await judgment(), [{ state: 'Not judged', answer: null }]);
 
+  await star();
   started = new Promise<void>(resolve => { start = resolve; });
-  const retry = batch();
+  const retry = run();
   await started;
-  const overlapRead = new Promise<void>(resolve => { sampleRead = resolve; });
   const overlapping = preview();
-  await overlapRead;
+  await new Promise(resolve => setImmediate(resolve));
   t.equal(calls, 2);
   finish(answer(0.2));
-  t.match((await retry).json(), { results: [{ status: 'Answered' }] });
-  t.same((await overlapping).json(), (await preview(prompt, true)).json());
-  t.match(await inbox(), { dealBreakers: [{ promptId: prompt.id, questionId: 71 }] });
-  t.same(rows(), [0, 1].map(in_inbox => ({ url: jobUrl, prompt_id: prompt.id, in_inbox, input_tokens: null, output_tokens: null })));
+  t.match((await retry).json(), { answered: 1, failed: 0 });
+  t.same((await overlapping).json(), (await preview(true)).json());
+  t.equal(await hidden(), true);
 });

@@ -1,28 +1,27 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it';
-import { onMounted, ref } from 'vue';
-import type { JobDetail } from '../src/jobs/job.ts';
-import type { Prompt } from '../src/judgment/prompt.ts';
-import type { SavedOutcome } from '../src/store/judgments.ts';
-import AnswerList from './AnswerList.vue';
-import { answerRows } from './answers.ts';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import type { Flags, JobDetail } from '../src/jobs/job.ts';
+import type { PromptJudgment } from '../src/store/judgments.ts';
+import { judgmentLines } from './answers.ts';
 import AppLayout from './AppLayout.vue';
+import JudgmentLines from './JudgmentLines.vue';
 import PageHeader from './PageHeader.vue';
+import { archive, restore, setFlags, settingsQuery, viewSettings } from './triage.ts';
 
-type Group = { prompt: Prompt; state: 'current' | 'stale' | 'missing'; outcome: SavedOutcome | null; evaluatedAt: string | null };
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
-  | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: Group[] };
+  | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
 
 const state = ref<DetailState>({ status: 'loading' });
-const params = new URLSearchParams(window.location.search);
-const url = params.get('url');
-const hideDealBreakers = params.get('hideDealBreakers') === 'true';
-const jobsLink = hideDealBreakers ? '/jobs?hideDealBreakers=true' : '/jobs';
+const route = useRoute();
+const view = computed(() => route.meta.view as string);
+const jobId = computed(() => route.params.jobId as string);
+const jobsLink = computed(() => `/${view.value}`);
+const detailLink = (id: string) => `/${view.value}/${id}`;
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
-const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
-const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`;
 
 function locationFact(job: JobDetail) {
   const arrangement = job.hybrid ? 'Hybrid' : job.remote ? 'Remote' : null;
@@ -45,26 +44,43 @@ function experienceFact(job: JobDetail) {
   return max !== null ? `Up to ${max} years` : '';
 }
 
+const actionError = ref('');
+
+async function act(action: () => Promise<void>) {
+  actionError.value = '';
+  try { await action(); }
+  catch (error) { actionError.value = error instanceof Error ? error.message : 'Could not update Job'; }
+}
+
+const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
+const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
+
+let request = 0;
 async function loadJob() {
-  if (!url) { state.value = { status: 'missing' }; return; }
+  const current = ++request;
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api${detailLink(url)}`);
+    const response = await fetch(`/api/jobs/${jobId.value}?view=${view.value}${settingsQuery(viewSettings(view.value))}`);
+    if (current !== request) return;
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
-    const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: Group[] };
+    const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
+    if (current !== request) return;
     state.value = { status: 'ready', ...detail };
+    if (!detail.job.read) await setJobFlags({ read: true });
   } catch {
-    state.value = { status: 'error' };
+    if (current === request) state.value = { status: 'error' };
   }
 }
 
 onMounted(loadJob);
+watch([jobId, view], loadJob);
+onUnmounted(() => { request++; });
 </script>
 
 <template>
   <AppLayout>
-    <a class="back-link" :href="jobsLink">‹ Back to Jobs</a>
+    <RouterLink class="back-link" :to="jobsLink">‹ Back to Jobs</RouterLink>
     <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'" />
     <p v-if="state.status === 'loading'" role="status">Loading Job…</p>
     <p v-else-if="state.status === 'missing'" role="status">Job not found. Return to Jobs to choose another.</p>
@@ -74,19 +90,37 @@ onMounted(loadJob);
     </div>
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
-        <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <span class="row-actions">
+          <button class="star-toggle" type="button" :aria-pressed="state.job.starred"
+            :aria-label="`${state.job.starred ? 'Unstar' : 'Star'} ${state.job.title?.trim() || state.job.url}`"
+            @click="setJobFlags({ starred: !readyJob()!.starred })">{{ state.job.starred ? '★' : '☆' }}</button>
+          <button class="read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })">{{ state.job.read ? 'Mark unread' : 'Mark read' }}</button>
+          <button v-if="state.job.archived" type="button" :aria-label="`Restore ${state.job.title?.trim() || state.job.url}`" @click="act(() => restore(readyJob()!))">Restore</button>
+          <button v-else type="button" :aria-label="`Archive ${state.job.title?.trim() || state.job.url}`" @click="act(() => archive(readyJob()!))">Archive</button>
+        </span>
         <nav class="detail-navigation" aria-label="Job navigation">
-          <a v-if="state.previous" :href="detailLink(state.previous)">Previous</a><span v-else aria-disabled="true">Previous</span>
-          <a v-if="state.next" :href="detailLink(state.next)">Next</a><span v-else aria-disabled="true">Next</span>
+          <RouterLink v-if="state.previous" :to="detailLink(state.previous)">Previous</RouterLink><span v-else aria-disabled="true">Previous</span>
+          <RouterLink v-if="state.next" :to="detailLink(state.next)">Next</RouterLink><span v-else aria-disabled="true">Next</span>
         </nav>
       </div>
-      <p v-if="state.hidden" role="status" class="missing">Hidden from the filtered Jobs list because a deal breaker resolved to no. Opened directly.</p>
+      <p v-if="actionError" role="alert">{{ actionError }}</p>
+      <p v-if="state.hidden" role="status" class="missing">Not in this view’s list with its current filters. Opened directly.</p>
+      <section class="panel detail-judgment" aria-labelledby="judgment-title">
+        <h2 id="judgment-title" class="panel-title">judgment</h2>
+        <p v-if="state.job.finalScore !== null" class="final-score" :class="{ 'is-stale': state.job.finalScoreStale }">
+          Final Score <strong>{{ state.job.finalScore }}</strong><span v-if="state.job.finalScoreStale" class="stale">Stale</span>
+        </p>
+        <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>
+        <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
+        <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
+        <JudgmentLines v-else :lines="judgmentLines(state.judgments)" />
+      </section>
       <div class="detail-grid">
         <section class="panel detail-description" aria-labelledby="description-title">
           <h2 id="description-title" class="panel-title">description</h2>
-          <div v-if="state.job.description && state.job.descriptionMarkdown" class="description-text" v-html="markdown.render(state.job.description)"></div>
-          <p v-else-if="state.job.description" class="description-text plain">{{ state.job.description }}</p>
-          <p v-else class="missing">No description was submitted for this Job.</p>
+          <div v-if="state.job.description" class="description-text" v-html="markdown.render(state.job.description)"></div>
+          <p v-else class="missing">No Job Page description.</p>
         </section>
         <section class="panel detail-facts" aria-labelledby="facts-title">
           <h2 id="facts-title" class="panel-title">job</h2>
@@ -100,24 +134,6 @@ onMounted(loadJob);
           </dl>
         </section>
       </div>
-      <section class="panel jpx2-root detail-judgments" aria-labelledby="judgments-title">
-        <h2 id="judgments-title" class="panel-title">judgments</h2>
-        <p v-if="!state.judgments.length" class="missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
-        <section v-for="group in state.judgments" :key="group.prompt.id" class="jpx2-result-group">
-          <h3 class="jpx2-group-title">{{ group.prompt.title }}</h3>
-          <p v-if="group.state === 'missing'" class="jpx2-help">Missing · Not judged yet. The Job stays visible.</p>
-          <p v-else-if="group.state === 'stale'" class="jpx2-help">Stale · The Prompt or its inputs changed since the last run, so the old answers no longer count. The Job stays visible.</p>
-          <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }} The Job stays visible.</p>
-          <template v-else-if="group.outcome">
-            <p class="jpx2-help">Answered by {{ group.outcome.model }}<template v-if="group.evaluatedAt"> · evaluated <time :datetime="group.evaluatedAt">{{ dateTime.format(new Date(group.evaluatedAt)) }}</time></template></p>
-            <AnswerList :rows="answerRows(group.outcome.answers, group.prompt)" />
-            <details class="jpx2-expanded">
-              <summary class="jpx2-disclosure">Raw JEV answers</summary>
-              <pre class="jpx2-expanded-text">{{ JSON.stringify({ model: group.outcome.model, answers: group.outcome.answers }, null, 2) }}</pre>
-            </details>
-          </template>
-        </section>
-      </section>
     </template>
   </AppLayout>
 </template>

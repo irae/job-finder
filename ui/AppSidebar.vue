@@ -1,6 +1,13 @@
 <script setup lang="ts">
-defineProps<{ count?: number }>();
-const onJudgment = window.location.pathname === '/judgment';
+import { onMounted } from 'vue';
+import { useRoute } from 'vue-router';
+import { views } from '../src/jobs/job.ts';
+import { counts, refreshCounts } from './triage.ts';
+
+const route = useRoute();
+
+
+onMounted(refreshCounts);
 </script>
 
 <template>
@@ -10,20 +17,20 @@ const onJudgment = window.location.pathname === '/judgment';
       <span class="brand-name">job-finder</span>
     </div>
     <nav aria-label="Work">
-      <p class="nav-label">Work</p>
-      <a class="nav-item" :aria-current="onJudgment ? undefined : 'page'" href="/jobs">
-        <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor">
-          <path d="M2 4h1m2 0h9M2 8h1m2 0h9M2 12h1m2 0h9" />
-        </svg>
-        Jobs
-        <span v-if="count !== undefined" class="nav-count" aria-hidden="true">{{ count }}</span>
-      </a>
-      <a class="nav-item" :aria-current="onJudgment ? 'page' : undefined" href="/judgment">
-        <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor">
-          <path d="M3 3h10v10H3zM5 8l2 2 4-4" />
-        </svg>
-        Judgment
-      </a>
+      <div class="nav-group">
+        <p class="nav-label">Triage</p>
+        <RouterLink v-for="view in views" :key="view" class="nav-item" :to="`/${view}`"
+          :aria-current="route.meta.view === view ? 'page' : undefined">
+          {{ view[0]!.toUpperCase() + view.slice(1) }}
+          <span v-if="counts && counts[view] !== undefined" class="nav-count">{{ counts[view] }}</span>
+        </RouterLink>
+      </div>
+      <div class="nav-group">
+        <p class="nav-label">Tuning</p>
+        <RouterLink class="nav-item" to="/profile" :aria-current="route.meta.view === 'profile' ? 'page' : undefined">Profile</RouterLink>
+        <RouterLink class="nav-item" to="/judgment" :aria-current="route.meta.view === 'judgment' ? 'page' : undefined">Judgment</RouterLink>
+        <span class="nav-item" aria-disabled="true">Runs</span>
+      </div>
     </nav>
   </header>
 </template>
