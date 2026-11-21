@@ -31,8 +31,7 @@ export class JobStore {
     ).all() as unknown as ListedJob[];
   }
 
-  detail(url: string): { job: JobDetail; previous: string | null; next: string | null } | null {
-    const jobs = this.list();
+  detail(url: string, jobs = this.list()): { job: JobDetail; previous: string | null; next: string | null } | null {
     const index = jobs.findIndex(job => job.url === url);
     if (index === -1) return null;
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };

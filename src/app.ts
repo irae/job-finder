@@ -4,10 +4,18 @@ import { openDatabase } from './store/database.ts';
 import { JobPageStore } from './store/job-pages.ts';
 import { JobStore } from './store/jobs.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
+import { callJev, type Jev } from './judgment/jev.ts';
+import type { JudgmentSample } from './routes/judgment.ts';
+import { JudgmentStore } from './store/judgments.ts';
 
-export function createApp(dataDir: string, options: { fetchPage?: PageFetcher } = {}) {
+export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; judgmentSamples?: () => JudgmentSample[] };
+
+export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
-  const router = createRouter(new JobStore(db, dataDir), new JobPageStore(db), options.fetchPage);
+  const router = createRouter(
+    new JobStore(db, dataDir), new JobPageStore(db), new JudgmentStore(db, dataDir),
+    options.jev ?? callJev, options.fetchPage, options.judgmentSamples,
+  );
   const handler = (req: IncomingMessage, res: ServerResponse) => router.lookup(req, res);
   return { handler, server: createServer(handler), close: () => db.close() };
 }

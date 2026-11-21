@@ -71,7 +71,7 @@ async function runBatch() {
   batchReport.value = undefined;
   batching.value = true;
   try {
-    batchReport.value = await request<NonNullable<typeof batchReport.value>>('/api/judgment/batch', 'POST');
+    batchReport.value = await request<NonNullable<typeof batchReport.value>>('/api/judgment/batch', 'POST', {});
   } catch (error) {
     batchError.value = error instanceof Error ? error.message : 'Could not run Judgments.';
   } finally {
@@ -202,7 +202,7 @@ async function persist(prompt: Prompt, message: string, draftBefore?: Prompt) {
       const base = draftBefore ?? prompt;
       const changed = Object.fromEntries(Object.entries(current).filter(([key, value]) =>
         JSON.stringify(value) !== JSON.stringify(base[key as keyof Prompt])));
-      Object.assign(current, saved, changed);
+      drafts.value[saved.id] = { ...saved, ...changed };
     }
     notice.value = message;
   } catch (error) {
@@ -299,8 +299,8 @@ async function setInboxEnabled(event: Event) {
   if (!prompt || prompt.archived) return;
   const field = event.target as HTMLInputElement;
   const enabled = field.checked;
-  field.checked = prompt.enabled;
   await persist({ ...copy(prompt), enabled }, enabled ? 'Prompt enabled in the Inbox.' : 'Prompt removed from the Inbox.', copy(draft.value));
+  field.checked = drafts.value[prompt.id]?.enabled ?? prompt.enabled;
 }
 
 function ruleLabel(question: Question) {

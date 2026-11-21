@@ -5,8 +5,14 @@ import { getJobDetail, getJobs } from './routes/jobs.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
+import type { JudgmentStore } from './store/judgments.ts';
+import type { Jev } from './judgment/jev.ts';
+import { judgmentRoutes, type JudgmentSample } from './routes/judgment.ts';
 
-export function createRouter(store: JobStore, pages: JobPageStore, fetchPage?: PageFetcher) {
+export function createRouter(
+  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, jev: Jev, fetchPage?: PageFetcher,
+  samples?: () => JudgmentSample[],
+) {
   const router = Router({
     defaultRoute: (_req, res) => {
       res.writeHead(404, { 'content-type': 'application/json' });
@@ -14,8 +20,15 @@ export function createRouter(store: JobStore, pages: JobPageStore, fetchPage?: P
     },
   });
   router.on('POST', '/api/intake', postIntake(store));
-  router.on('GET', '/api/jobs', getJobs(store));
-  router.on('GET', '/api/job', getJobDetail(store));
+  const judgment = judgmentRoutes(judgments, jev, samples);
+  router.on('GET', '/api/jobs', getJobs(store, judgments));
+  router.on('GET', '/api/job', getJobDetail(store, judgments));
+  router.on('GET', '/api/prompts', judgment.prompts);
+  router.on('PUT', '/api/prompts/:id', judgment.save);
+  router.on('GET', '/api/judgment/samples', judgment.samples);
+  router.on('POST', '/api/judgment/preview', judgment.preview);
+  router.on('POST', '/api/judgment/batch', judgment.batch);
+  router.on('GET', '/api/judgment/inbox', judgment.inbox);
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
   return router;
 }

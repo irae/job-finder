@@ -1,0 +1,137 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import type { JevInput } from '../../src/judgment/jev.ts';
+import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { createApp } from '../../src/app.ts';
+import { testApp } from './helpers.ts';
+
+const noul = { id: 7001, kind: 'noul', instructions: ' Can this Job be remote? ', yes: 'Remote allowed', no: 'Office required', threshold: 0.7, dealBreaker: true, criteria: [] } as const;
+const prompt: PromptDraft = {
+  id: Number.MAX_SAFE_INTEGER, title: 'Remote work', summary: 'Internal notes', context: '<Job>',
+  archived: false, enabled: true, questions: [{ ...noul, criteria: [] }],
+};
+const withThreshold = (threshold: number): PromptDraft => ({ ...prompt, questions: [{ ...noul, threshold, criteria: [] }] });
+const savedUrl = `/api/prompts/${prompt.id}`;
+
+t.test('saves, reopens, archives, and restores a whole draft with server timestamps', async t => {
+  const app = testApp(t);
+  const save = (payload: object) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+  const response = await save({ ...prompt, title: ' Draft ', questions: [], created: 'bogus', edited: 'bogus', archivedAt: 'bogus' });
+  t.equal(response.statusCode, 200);
+  const saved = response.json();
+  t.equal(saved.title, 'Draft');
+  t.same(saved.questions, []);
+  t.ok(Date.parse(saved.created));
+  t.notOk(saved.archivedAt);
+  const reopened = createApp(app.dataDir);
+  t.teardown(reopened.close);
+  t.same((await inject(reopened.handler, '/api/prompts')).json(), [saved]);
+  const archived = (await save({ ...saved, archived: true, enabled: true })).json();
+  t.equal(archived.created, saved.created);
+  t.ok(Date.parse(archived.edited));
+  t.ok(Date.parse(archived.archivedAt));
+  t.equal(archived.enabled, false);
+  const restored = (await save({ ...archived, archived: false, enabled: true })).json();
+  t.equal(restored.archived, false);
+  t.equal(restored.enabled, false);
+  t.notOk(restored.archivedAt);
+  t.equal((await save({ ...prompt, id: 8 })).statusCode, 400);
+  t.equal((await save({ ...prompt, questions: [prompt.questions[0], prompt.questions[0]] })).statusCode, 400);
+});
+
+t.test('previews unsaved mixed questions using only sample evidence, and checks returned answer IDs and types', async t => {
+  const calls: JevInput[] = [];
+  const answers = {
+    7001: { type: 'noul', noul: 0.7 },
+    7002: { type: 'score', score: 0.75, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.25, 1: 0.75 }, confidence: 0.5 },
+    7003: { type: 'choice', choice: 'UI', probabilities: { UI: 0.6, Platform: 0.4 }, confidence: 0.2 },
+  };
+  let broken = false;
+  const app = testApp(t, {
+    judgmentSamples: () => [
+      { id: 1, title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
+      { id: 2, title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
+    ],
+    jev: async input => {
+      calls.push(input);
+      return { model: 'jev-test', answers: broken ? { 999: answers[7001], ...answers, 7001: { type: 'score' } } : { 999: answers[7001], ...answers } };
+    },
+  });
+  const samples = (await inject(app.handler, '/api/judgment/samples')).json();
+  t.same(samples[0], { id: 1, title: 'Sample UI Job', company: 'Sample Co' });
+  const draft: PromptDraft = {
+    ...prompt, title: '', context: '<Job> then <Profile> and <Job>', questions: [
+      ...prompt.questions,
+      { ...noul, kind: 'score', id: 7002, instructions: 'Match?', criteria: [{ id: 501, name: ' Low ', description: '' }, { id: 502, name: 'High', description: '' }] },
+      { ...noul, kind: 'choice', id: 7003, instructions: 'Team?', criteria: [{ id: 601, name: 'UI', description: '' }, { id: 602, name: 'Platform', description: ' Tooling ' }] },
+    ],
+  };
+  const preview = (jobId = 1, hasProfile = true, source = draft) => inject(app.handler, {
+    method: 'POST', url: '/api/judgment/preview', payload: { jobId, hasProfile, prompt: source },
+  });
+  const response = await preview();
+  t.equal(response.statusCode, 200);
+  const state = 'Hello <Profile> $& then Synthetic Profile: builds Vue component libraries and reviews accessibility. Prefers remote work. and Hello <Profile> $&';
+  const questions = {
+    7001: { type: 'noul', instructions: 'Can this Job be remote?', criteria: { true: 'Remote allowed', false: 'Office required' } },
+    7002: { type: 'score', instructions: 'Match?', criteria: ['Low', 'High'] },
+    7003: { type: 'choice', instructions: 'Team?', criteria: { UI: null, Platform: 'Tooling' } },
+  };
+  t.same(calls, [{ state, questions }]);
+  t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
+  t.same((await preview(2)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview(1, false)).json(), { status: 'Skipped', reason: 'Missing Profile content.' });
+  t.same((await preview(1, true, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
+  t.equal((await preview(999)).statusCode, 404);
+  t.equal(calls.length, 1);
+  broken = true;
+  t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
+  t.same((await inject(app.handler, '/api/prompts')).json(), []);
+});
+
+t.test('stores manual outcomes, continues after failures, and filters only fresh deal breakers from enabled Prompts', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, { jev: async ({ state }) => {
+    calls.push(state);
+    if (state === 'failure') throw new Error('private outbound error');
+    return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: state === 'below' ? 0.69 : 0.7 } } };
+  } });
+  const jobs = ['failure', 'missing', 'below', 'equal'].map(label => ({ url: `https://example.com/${label}` }));
+  const [failure, missing, below, equal] = jobs;
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const job of [failure, below, equal]) {
+    const content = job!.url.split('/').at(-1)!;
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', Buffer.from(content), '2026-01-01');
+  }
+  const save = (payload: PromptDraft) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+  const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
+  await save(prompt);
+  t.same(await urls(), [below!.url, equal!.url, failure!.url, missing!.url]);
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
+  t.equal(batch.statusCode, 200);
+  t.match(batch.json(), { jobs: 4, prompts: 1 });
+  const byUrl = new Map((batch.json().results as { url: string; status: string; reason?: string }[]).map(result => [result.url, result]));
+  t.match(byUrl.get(failure!.url), { status: 'Failed', reason: 'Could not complete the JEV request.' });
+  t.match(byUrl.get(missing!.url), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.match(byUrl.get(equal!.url), { status: 'Answered' });
+  t.same(await urls(), [equal!.url, failure!.url, missing!.url]);
+  t.equal((await urls(false)).length, 4);
+  t.match((await inject(app.handler, `/api/job?hideDealBreakers=true&url=${encodeURIComponent(equal!.url)}`)).json(), { previous: null, next: failure!.url });
+  await save(withThreshold(0.69));
+  t.equal((await urls()).length, 4);
+  await save({ ...prompt, context: 'Changed <Job>' });
+  t.equal((await urls()).length, 4);
+  t.match((await inject(app.handler, '/api/judgment/inbox')).json().jobs.find((job: typeof below) => job!.url === below!.url).groups, [{ promptId: prompt.id, stale: true, outcome: null }]);
+  await save({ ...prompt, enabled: false });
+  t.equal((await urls()).length, 4);
+  await save(prompt);
+  t.equal((await urls()).length, 3);
+  db.prepare('UPDATE job_pages SET body = ? WHERE url = ?').run(Buffer.from('new evidence'), below!.url);
+  t.equal((await urls()).length, 4);
+  t.equal(calls.length, 3);
+  t.equal(db.prepare('SELECT * FROM judgments').all().length, 4);
+});
