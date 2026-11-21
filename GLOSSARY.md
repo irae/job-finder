@@ -19,8 +19,16 @@ One opening, identified by its posting URL. The same posting URL submitted twice
 _Avoid_: Posting, listing, opening
 
 **Job Page**:
-A cached copy of a Job's own description page, kept so Judgments never need to fetch it again.
+A cached copy of a Job's own description page, kept so Judgments never need to fetch it again. Its description, extracted from a successful fetch, is the only text a Judgment reads about the Job.
 _Avoid_: Description, snapshot, cache
+
+**Not fetched**:
+A Job that came in through Intake and has no Job Page yet. It cannot be judged until it is fetched.
+_Avoid_: Pending, new
+
+**Invalid**:
+A fetched Job whose Job Page yielded no usable description. It is never judged, never Starred, and stays out of every list except Starred.
+_Avoid_: Skipped (it sounds like a choice), broken, failed
 
 **Apply Form**:
 The fields a Job's application asks for, recorded so applying can be automated later.
@@ -40,11 +48,11 @@ _Avoid_: New, unseen
 A Job whose detail page or posting the person opened, or that they marked Read. Only the person changes it: starring, archiving, restoring and new Judgments leave it as it was.
 
 **Starred**:
-A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a Run judges. Archiving keeps the star, so restoring brings the Job back as Starred. A Job whose Judgment Failed or was Skipped cannot be Starred.
+A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a Run judges. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
 _Avoid_: Saved, favorite
 
 **Incomplete**:
-A Job that lacks an answered Judgment for at least one Prompt in use, whether a Run or a Preview made it. A Stale answer still counts. Lists hide Incomplete Jobs unless the person asks to see them.
+A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Not fetched, Invalid, or Not judged for that Prompt. Lists hide Incomplete Jobs unless the person asks to see them; Invalid Jobs stay hidden even then, except in Starred.
 _Avoid_: Unjudged, pending
 
 **Archived**:
@@ -85,7 +93,7 @@ _Avoid_: Dimension, criterion, metric
 The probability at or above which a Yes / No answer resolves to yes. Changing it re-reads saved answers without asking JEV again.
 
 **Deal breaker**:
-A Yes / No Question whose no hides the Job when Hide deal breakers is on. Jobs with missing, skipped, failed, or Stale answers are never hidden.
+A Yes / No Question whose no hides the Job when Hide deal breakers is on. Jobs that are Not judged, or whose answer is Stale, are never hidden by it.
 _Avoid_: Knockout, filter
 
 **In use**:
@@ -93,7 +101,7 @@ A Prompt the Inbox reads, switched on with Use in Inbox. Several can be in use a
 _Avoid_: Active, enabled
 
 **Judgment**:
-The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time.
+The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time. For each Prompt in use a Job is Not fetched, Invalid, Not judged, Stale or Answered.
 _Avoid_: Score, evaluation, rating
 
 **Input**:
@@ -101,7 +109,14 @@ Anything fixed that a Judgment depends on besides the Job itself: the Prompt, th
 _Avoid_: Config, settings
 
 **Stale**:
-A Judgment made against an Input version that is no longer current. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
+A Judgment made against an Input version that is no longer current. Its answers still show, dimmed, and still count for the Final Score and for completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
+
+**Answered**:
+A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept, current or Stale: a JEV call that fails saves nothing, so the Prompt stays Not judged for that Job and the next Preview or Run asks again.
+
+**Not judged**:
+A Job that has a usable description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed.
+_Avoid_: Missing, unjudged, pending
 
 **Preview**:
 Running one saved Prompt, or every Prompt in use, on a single Job to inspect each answer before a Run. A Preview's Judgment is kept like any other: on a Job it counts in the Inbox exactly as a Run's would. A Prompt must be saved before it can be previewed.
