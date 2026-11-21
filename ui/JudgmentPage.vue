@@ -8,6 +8,8 @@ import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import './judgment.css';
 
+document.title = 'Judgment · Job Finder';
+
 type Kind = Question['kind'];
 
 const kinds: Record<Kind, string> = { noul: 'Yes / No', score: 'Rating', choice: 'Single choice' };

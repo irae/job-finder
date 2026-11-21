@@ -1,3 +1,4 @@
+import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { join } from 'node:path';
 import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
@@ -150,7 +151,7 @@ t.test('stores manual outcomes, continues after failures, and filters only fresh
   t.match(byUrl.get(equal!.url), { status: 'Answered' });
   t.same(await urls(), [equal!.url, failure!.url, missing!.url]);
   t.equal((await urls(false)).length, 4);
-  t.match((await inject(app.handler, `/api/job?hideDealBreakers=true&url=${encodeURIComponent(equal!.url)}`)).json(), { previous: null, next: failure!.url });
+  t.match((await inject(app.handler, `/api/job?hideDealBreakers=true&id=${encodeJobId(equal!.url)}`)).json(), { previous: null, next: encodeJobId(failure!.url) });
   await save(withThreshold(0.69));
   t.equal((await urls()).length, 4);
   await save({ ...prompt, context: 'Changed <Job>' });
@@ -225,7 +226,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and repor
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const detail = async (index: number, filtered = true) =>
-    (await inject(app.handler, `/api/job?url=${encodeURIComponent(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
+    (await inject(app.handler, `/api/job?id=${encodeJobId(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
   t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['missing']);
   await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
@@ -234,12 +235,12 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and repor
   const hidden = await detail(1);
   t.equal(hidden.hidden, true);
   t.equal(hidden.job.url, urls[1]);
-  t.equal(hidden.previous, urls[0]);
-  t.equal(hidden.next, urls[2]);
+  t.equal(hidden.previous, encodeJobId(urls[0]!));
+  t.equal(hidden.next, encodeJobId(urls[2]!));
   t.equal((await detail(1, false)).hidden, false);
-  t.match(await detail(2), { previous: urls[0], next: urls[3], hidden: false });
-  t.match(await detail(0), { previous: null, next: urls[2] });
-  t.equal((await inject(app.handler, `/api/job?hideDealBreakers=true&url=${encodeURIComponent('https://example.com/unknown')}`)).statusCode, 404);
+  t.match(await detail(2), { previous: encodeJobId(urls[0]!), next: encodeJobId(urls[3]!), hidden: false });
+  t.match(await detail(0), { previous: null, next: encodeJobId(urls[2]!) });
+  t.equal((await inject(app.handler, `/api/job?hideDealBreakers=true&id=${encodeJobId('https://example.com/unknown')}`)).statusCode, 404);
 
   const state = async (index: number) => (await detail(index)).judgments[0];
   t.match(await state(0), { state: 'current', outcome: { status: 'Answered', model: 'jev-test', answers: { 7001: { noul: 0.7 } } }, prompt: { id: prompt.id } });
@@ -276,7 +277,7 @@ t.test('judges the Job detail description: Job Page Markdown first, then the Int
   for (const url of [page, intake, errorPage]) t.match((await preview(url!)).json(), { status: 'Answered' });
   t.same((await preview(neither!)).json(), { status: 'Skipped', reason: 'Job has no description.' });
   t.same(calls, ['## page markdown 200', 'intake intake', 'intake error']);
-  const detail = async (url: string) => (await inject(app.handler, `/api/job?url=${encodeURIComponent(url)}`)).json().job;
+  const detail = async (url: string) => (await inject(app.handler, `/api/job?id=${encodeJobId(url)}`)).json().job;
   t.match(await detail(errorPage!), { description: 'intake error', descriptionMarkdown: false });
   t.match(await detail(page!), { description: '## page markdown 200', descriptionMarkdown: true });
 });

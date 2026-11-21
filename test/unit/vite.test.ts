@@ -52,7 +52,7 @@ test('does not watch nested tracker, Source, or artifact files', async () => {
 });
 
 test('serves the SPA for page URLs', async () => {
-  for (const path of ['/', '/jobs', '/unknown']) {
+  for (const path of ['/', '/inbox', '/unread', '/starred', '/archived', '/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbQ', '/profile', '/judgment', '/unknown']) {
     const response = await fetch(base + path, { headers: { accept: 'text/html' } });
     expect(response.status).toBe(200);
     expect(await response.text()).toContain('<div id="app"></div>');

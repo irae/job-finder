@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it';
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import type { JobDetail } from '../src/jobs/job.ts';
 import type { Prompt } from '../src/judgment/prompt.ts';
 import type { SavedOutcome } from '../src/store/judgments.ts';
@@ -15,14 +16,16 @@ type DetailState =
   | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: Group[] };
 
 const state = ref<DetailState>({ status: 'loading' });
-const params = new URLSearchParams(window.location.search);
-const url = params.get('url');
-const hideDealBreakers = params.get('hideDealBreakers') === 'true';
-const jobsLink = hideDealBreakers ? '/jobs?hideDealBreakers=true' : '/jobs';
+const route = useRoute();
+const view = computed(() => route.meta.view as string);
+const jobId = computed(() => route.params.jobId as string);
+const hideDealBreakers = computed(() => route.query.hideDealBreakers === 'true');
+const query = computed(() => hideDealBreakers.value ? { hideDealBreakers: 'true' } : {});
+const jobsLink = computed(() => ({ path: `/${view.value}`, query: query.value }));
+const detailLink = (id: string) => ({ path: `/${view.value}/${id}`, query: query.value });
 const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' });
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
-const detailLink = (url: string) => `/job?url=${encodeURIComponent(url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`;
 
 function locationFact(job: JobDetail) {
   const arrangement = job.hybrid ? 'Hybrid' : job.remote ? 'Remote' : null;
@@ -46,10 +49,9 @@ function experienceFact(job: JobDetail) {
 }
 
 async function loadJob() {
-  if (!url) { state.value = { status: 'missing' }; return; }
   state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api${detailLink(url)}`);
+    const response = await fetch(`/api/job?id=${jobId.value}${hideDealBreakers.value ? '&hideDealBreakers=true' : ''}`);
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
     const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: Group[] };
@@ -60,11 +62,12 @@ async function loadJob() {
 }
 
 onMounted(loadJob);
+watch(jobId, loadJob);
 </script>
 
 <template>
   <AppLayout>
-    <a class="back-link" :href="jobsLink">‹ Back to Jobs</a>
+    <RouterLink class="back-link" :to="jobsLink">‹ Back to Jobs</RouterLink>
     <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'" />
     <p v-if="state.status === 'loading'" role="status">Loading Job…</p>
     <p v-else-if="state.status === 'missing'" role="status">Job not found. Return to Jobs to choose another.</p>
@@ -76,8 +79,8 @@ onMounted(loadJob);
       <div class="detail-actions">
         <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
         <nav class="detail-navigation" aria-label="Job navigation">
-          <a v-if="state.previous" :href="detailLink(state.previous)">Previous</a><span v-else aria-disabled="true">Previous</span>
-          <a v-if="state.next" :href="detailLink(state.next)">Next</a><span v-else aria-disabled="true">Next</span>
+          <RouterLink v-if="state.previous" :to="detailLink(state.previous)">Previous</RouterLink><span v-else aria-disabled="true">Previous</span>
+          <RouterLink v-if="state.next" :to="detailLink(state.next)">Next</RouterLink><span v-else aria-disabled="true">Next</span>
         </nav>
       </div>
       <p v-if="state.hidden" role="status" class="missing">Hidden from the filtered Jobs list because a deal breaker resolved to no. Opened directly.</p>

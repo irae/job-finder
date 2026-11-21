@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
+import { decodeJobId } from '../jobs/job-id.ts';
 import { isObject } from '../judgment/prompt.ts';
 import { json, readJson, RequestError } from './http.ts';
 
@@ -17,7 +18,8 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore) {
     };
     try {
       const params = new URL(req.url ?? '', 'http://localhost').searchParams;
-      const url = params.get('url');
+      const id = params.get('id');
+      const url = id ? decodeJobId(id) : null;
       const hidden = hiddenUrls(judgments, params);
       const detail = url ? store.detail(url, hidden) : null;
       if (!detail) return respond(404, { error: 'Job not found' });

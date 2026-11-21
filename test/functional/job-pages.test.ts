@@ -1,3 +1,4 @@
+import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -164,13 +165,13 @@ const posting = (name: string) => readFileSync(new URL(`../fixtures/job-pages/${
 t.test('extracts the description when saving and shows it before the Intake description', async t => {
   const app = testApp(t, { fetchPage: async () => ({ ...page(''), body: posting('json-ld.html') }) });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/jobs/1', description: 'Submitted text' }] } });
-  t.match((await inject(app.handler, { method: 'GET', url: '/api/job?url=https%3A%2F%2Fexample.com%2Fjobs%2F1' })).json().job, { description: 'Submitted text', descriptionMarkdown: false });
+  t.match((await inject(app.handler, { method: 'GET', url: '/api/job?id=aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' })).json().job, { description: 'Submitted text', descriptionMarkdown: false });
   await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
   const [saved] = rows<{ method: string; description: string; raw_file: string }>(app.dataDir, 'SELECT * FROM job_pages');
   t.equal(saved!.method, 'json-ld');
   t.match(saved!.description, /^## About the role\n/);
   t.same(readFileSync(join(app.dataDir, saved!.raw_file)), posting('json-ld.html'));
-  const detail = await inject(app.handler, { method: 'GET', url: '/api/job?url=https%3A%2F%2Fexample.com%2Fjobs%2F1' });
+  const detail = await inject(app.handler, { method: 'GET', url: '/api/job?id=aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' });
   t.match(detail.json().job, { description: saved!.description, descriptionMarkdown: true });
 });
 
