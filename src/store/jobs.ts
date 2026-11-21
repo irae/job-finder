@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { encodeJobId } from '../jobs/job-id.ts';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -29,7 +30,7 @@ export class JobStore {
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
       ORDER BY postedAt DESC, url`,
-    ).all() as (Omit<ListedJob, 'starred'> & { starred: number })[]).map(job => ({ ...job, starred: job.starred === 1 }));
+    ).all() as (Omit<ListedJob, 'starred' | 'id'> & { starred: number })[]).map(job => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1 }));
   }
 
   setStarred(url: string, starred: boolean) {
@@ -60,8 +61,8 @@ export class JobStore {
         salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
         minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
       },
-      previous: jobs.slice(0, index).reverse().find(shown)?.url ?? null,
-      next: jobs.slice(index + 1).find(shown)?.url ?? null,
+      previous: jobs.slice(0, index).reverse().find(shown)?.id ?? null,
+      next: jobs.slice(index + 1).find(shown)?.id ?? null,
       hidden: hidden.has(url),
     };
   }

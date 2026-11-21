@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import type { ListedJob } from '../src/jobs/job.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
@@ -10,14 +11,16 @@ type JobsState =
   | { status: 'ready'; jobs: ListedJob[] };
 
 const state = ref<JobsState>({ status: 'loading' });
-const hideDealBreakers = ref(new URLSearchParams(window.location.search).get('hideDealBreakers') === 'true');
+const route = useRoute();
+const router = useRouter();
+const view = computed(() => route.meta.view as string);
+const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
+const hideDealBreakers = ref(route.query.hideDealBreakers === 'true');
+const detailLink = (job: ListedJob) => ({ path: `/${view.value}/${job.id}`, query: hideDealBreakers.value ? { hideDealBreakers: 'true' } : {} });
 const filterQuery = () => hideDealBreakers.value ? 'hideDealBreakers=true' : '';
 
 function setFilter() {
-  const url = new URL(window.location.href);
-  if (hideDealBreakers.value) url.searchParams.set('hideDealBreakers', 'true');
-  else url.searchParams.delete('hideDealBreakers');
-  window.history.replaceState(null, '', url);
+  void router.replace({ query: hideDealBreakers.value ? { hideDealBreakers: 'true' } : {} });
   void loadJobs();
 }
 const starError = ref('');
@@ -54,7 +57,7 @@ onMounted(loadJobs);
 
 <template>
   <AppLayout :count="state.status === 'ready' ? state.jobs.length : undefined">
-    <PageHeader title="Jobs">
+    <PageHeader :title="viewTitle">
       <template v-if="state.status === 'ready'">
         {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }} from Intake<template v-if="state.jobs[0]?.postedAt">
           · newest posted <time :datetime="state.jobs[0].postedAt">{{ postedDate.format(new Date(state.jobs[0].postedAt)) }}</time>
@@ -93,7 +96,7 @@ onMounted(loadJobs);
               <td class="job-title" role="cell">
                 <button class="star-toggle" type="button" :aria-pressed="job.starred"
                   :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${job.title?.trim() || job.url}`" @click="toggleStar(job)">{{ job.starred ? '★' : '☆' }}</button>
-                <a class="detail-link" :href="`/job?url=${encodeURIComponent(job.url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</a>
+                <RouterLink class="detail-link" :to="detailLink(job)" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</RouterLink>
                 <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer">
                   {{ job.url }}<span class="visually-hidden"> (opens in a new tab)</span>
                 </a>
