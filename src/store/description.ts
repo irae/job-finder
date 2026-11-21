@@ -10,6 +10,7 @@ export function jobDescriptionReader(db: DatabaseSync) {
     const row = query.get(url) as { data: string; description: string | null; status: number | null } | undefined;
     if (!row) return null;
     if (row.description?.trim() && row.status !== null && isSuccess(row.status)) return { text: row.description, markdown: true };
+    // Intake description fallback, read by both Judgment and Job detail. #29 removes it; checking description quality is #31 (JEV Preflight).
     const intake = (JSON.parse(row.data) as { description?: unknown }).description;
     return typeof intake === 'string' && intake.trim() ? { text: intake, markdown: false } : null;
   };
