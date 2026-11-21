@@ -6,9 +6,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
 
-**Issue work.** Use two dedicated worktrees per issue: an app worktree on `<type>-<id>/<mnemonic>` from `main`, and its nested `.tracker/` worktree on `tracker-<id>/<mnemonic>` from and tracking `tracker`. Additional worktrees for parallel work require maintainer approval. Prepare both branches for review before merging either. A PR is not complete until both issue worktrees are cleaned up and removed. See `docs/agents/issue-tracker.md` for the review and merge workflow. Verify both worktrees and branches before editing or committing; work directly on `main` only when explicitly requested.
+**Session start.** Run `scripts/setup-worktree.sh` and follow what it prints. When your task names an issue, add the issue's branch: `<type>-<id>/<mnemonic>`.
 
-**Session start.** In an app task worktree, run `scripts/setup-worktree.sh` if `data` is not a symlink or `.tracker/` is missing or still a symlink.
+**Coordinators and implementers.** A coordinator plans, grills, reviews and launches agents on the `main` checkout, and commits there freely. An implementer writes the code for one issue in two worktrees, set up by the session-start script: the app worktree on `<type>-<id>/<mnemonic>` and its nested `.tracker/` on `tracker-<id>/<mnemonic>`; `docs/agents/issue-tracker.md` covers review, merge and cleanup. Additional worktrees for parallel work require maintainer approval. A PR is complete once both branches are merged after review and both issue worktrees are removed.
 
 **Development and testing.** Prefer a private copy of production data for local testing, including subagent runs; use synthetic data when a copy is unavailable or a targeted fixture is more useful. Set `JOB_FINDER_DATA_DIR` explicitly to the isolated copy or fixture directory before starting the app for testing: the worktree’s `data/` points to shared data. Keep production copies out of git; use synthetic data for committed fixtures.
 
@@ -53,4 +53,4 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 - **Harness.** Launch agents with `pi-matt` by default. Use `delegate_task` with the `pi_matt` provider instance for subagents. If a launch fails, report the failure rather than switching tools or providers.
 - **Native Claude, Codex, Grok, or others.** If the maintainer explicitly requests one of these native harnesses, tell the agent in its launch prompt to skip the `grilling` check. List the skills to load, with paths if needed. Models running inside `pi-matt` do not get this exception.
-- **Thread worktrees.** When launching a thread in a new worktree, set `workspaceStrategy.type` to `worktree`. The launcher creates the worktree and checks out the branch before the thread starts. Don't pre-create the worktree or put checkout instructions in the prompt.
+- **Implementer worktrees.** Launch every implementer in a new worktree: `delegate_task` with `isolation: "worktree"`, or `t3_thread_launch` with `workspaceStrategy.type: "worktree"`. The task names the issue; the implementer's session start does the rest.
