@@ -46,7 +46,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Models come from a priority list.** Config holds an ordered list of models per role; the app ships a default list. Each entry is resolved against `pi --list-models`: exact match first, then fuzzy. The first entry that resolves wins.
 
-**Patch over plan.** The schema starts small; migrations are numbered SQL files applied in order. When the schema turns out wrong, add a migration.
+**Patch over plan.** The schema starts small; migrations are numbered files applied in order (SQL, or a TypeScript script when data has to move). When the schema turns out wrong, add a migration.
 
 ## Coordinator actions
 
