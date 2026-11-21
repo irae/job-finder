@@ -35,7 +35,9 @@ const draft = computed(() => drafts.value[selectedId.value]);
 const saved = computed(() => prompts.value.find(prompt => prompt.id === selectedId.value));
 const dirty = computed(() => !saved.value || JSON.stringify(draft.value) !== JSON.stringify(saved.value));
 const unsavedPrompt = computed(() => Object.values(drafts.value).find(draft => !prompts.value.some(prompt => prompt.id === draft.id)));
-const library = computed(() => unsavedPrompt.value ? [...prompts.value, unsavedPrompt.value] : prompts.value);
+const hideArchived = ref(false);
+const library = computed(() => (unsavedPrompt.value ? [...prompts.value, unsavedPrompt.value] : prompts.value)
+  .filter(prompt => !hideArchived.value || !prompt.archived));
 const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
 const previewAll = ref(false);
 const jobUrl = ref<string>();
@@ -313,6 +315,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
             <span class="jpx2-dot" :class="{ 'jpx2-dot-paused': !promptsInUse.length }" aria-hidden="true"></span>
             {{ promptsInUse.length ? `${promptsInUse.length} ${promptsInUse.length === 1 ? 'Prompt' : 'Prompts'} in use in the Inbox` : 'No Prompts in use in the Inbox' }}
           </p>
+          <label class="jpx2-check jpx2-edge"><input v-model="hideArchived" class="jpx2-check-input jpx2-hide-archived" type="checkbox"> Hide archived</label>
           <button type="button" class="jpx2-btn" @click="createPrompt">+ New Prompt</button>
         </div>
         <div class="jpx2-register">

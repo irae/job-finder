@@ -101,6 +101,20 @@ test('JudgmentPage enables Save Prompt for a Question edit alone, also after an 
   }
 });
 
+test('JudgmentPage Prompt library shows archived Prompts until Hide archived is checked', async () => {
+  stubFetch({
+    '/api/prompts': [prompt, { ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  const titles = () => wrapper.findAll('.jpx2-record-title').map(title => title.text());
+  const hide = wrapper.find('input.jpx2-hide-archived');
+  expect((hide.element as HTMLInputElement).checked).toBe(false);
+  expect(titles()).toEqual(['Remote check', 'Old check']);
+  await hide.setValue(true);
+  expect(titles()).toEqual(['Remote check']);
+});
+
 test('JudgmentPage says when the Prompt library cannot load', async () => {
   stubFetch({});
   const router = createAppRouter(createMemoryHistory());
