@@ -6,6 +6,20 @@ list=$(git worktree list --porcelain)
 main=$(awk '/^worktree / {print substr($0, 10); exit}' <<<"$list")
 tracker=$(awk '/^worktree / {w=substr($0, 10)} $0=="branch refs/heads/tracker" {print w}' <<<"$list")
 
+issue=${1:-}
+if [ -n "$issue" ]; then
+  if [ "$here" = "$main" ]; then
+    echo "On main: the place to plan, grill, review, answer questions and do upkeep."
+    echo "To implement $issue, move this session into a new worktree, then rerun this script there with the branch."
+    exit 1
+  fi
+  if ! [[ $issue =~ ^[a-z]+-[0-9]+/[a-z0-9-]+$ ]]; then
+    echo "Expected <type>-<id>/<mnemonic>, such as feat-42/job-intake; got $issue" >&2
+    exit 1
+  fi
+  if [ "$(git branch --show-current)" != "$issue" ]; then git branch -m "$issue"; fi
+fi
+
 link() {
   if [ ! -e "$here/$1" ] && [ ! -L "$here/$1" ]; then ln -s "$2" "$here/$1"; fi
 }
@@ -75,3 +89,13 @@ for d in "$main"/.workflow/*/; do
   [ "$(basename "$d")" = archive ] && continue
   if [ -z "$(find "$d" -newermt '2 months ago' -print -quit)" ]; then mv "$d" "$main/.workflow/archive/"; fi
 done
+
+current=$(git branch --show-current)
+if [ "$here" = "$main" ]; then
+  echo "On main: the place to plan, grill, review, answer questions and do upkeep."
+elif [ -n "$issue" ]; then
+  echo "Issue worktrees ready: $here on $issue, with .tracker/ on $(git -C "$here/.tracker" branch --show-current). Edit and commit issue files in .tracker/."
+else
+  echo "In a worktree on ${current:-a detached HEAD}: any task is safe here. Move to main only for docs other agents need right away."
+  echo "Working an issue? Rerun with its branch: scripts/setup-worktree.sh <type>-<id>/<mnemonic>"
+fi

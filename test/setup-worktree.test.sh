@@ -52,6 +52,19 @@ git init -q -b main "$source"
 (cd "$source" && bash "$setup")
 [ ! -e "$source/.tracker" ]
 
+git -C "$main" worktree add -q -b t3/named-by-launcher "$tmp/issue" main
+(cd "$tmp/issue" && bash "$setup" feat-25/issue-arg) >"$tmp/issue.log"
+[ "$(git -C "$tmp/issue" branch --show-current)" = feat-25/issue-arg ]
+[ "$(git -C "$tmp/issue/.tracker" branch --show-current)" = tracker-25/issue-arg ]
+grep -q 'Issue worktrees ready' "$tmp/issue.log"
+(cd "$tmp/issue" && bash "$setup" feat-25/issue-arg) >/dev/null
+if (cd "$tmp/issue" && bash "$setup" not-an-issue) 2>/dev/null; then echo 'setup accepted a malformed branch' >&2; exit 1; fi
+git -C "$main" worktree remove "$tmp/issue/.tracker"
+git -C "$main" worktree remove "$tmp/issue"
+(cd "$main" && bash "$setup") | grep -q 'On main'
+if (cd "$main" && bash "$setup" feat-26/on-main) >/dev/null; then echo 'setup set up an issue on main' >&2; exit 1; fi
+[ "$(git -C "$main" branch --show-current)" = main ]
+
 # Rehearse the documented maintainer migration in the fixture only.
 unlink "$main/.tracker"
 git -C "$main" worktree move "$tmp/canonical" "$main/.tracker"
