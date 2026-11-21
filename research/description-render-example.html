@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Synthetic posting</title>
+<nav>Search for jobs</nav>
+<main><section id="posting"></section><canvas width="900" height="180" aria-label="Image-only posting example"></canvas></main>
+<script>
+  const posting = document.querySelector('#posting');
+  posting.innerHTML = `<h1>Observatory technician</h1>
+    <h2>Responsibilities</h2><p>Maintain the observatory's simulated instruments, document calibration results, and coordinate the weekly training exercise with a partner.</p>
+    <h2>Qualifications</h2><p>Explain a measurement error and demonstrate safe handling of training equipment.</p>`;
+  const ctx = document.querySelector('canvas').getContext('2d');
+  ctx.fillStyle = 'white';
+  ctx.fillRect(0, 0, 900, 180);
+  ctx.fillStyle = 'black';
+  ctx.font = '28px sans-serif';
+  ['Synthetic image-only posting', 'Responsibilities: Maintain the exhibit.', 'Qualifications: Explain a measurement error.'].forEach((line, i) => ctx.fillText(line, 20, 42 + 43 * i));
+</script>
