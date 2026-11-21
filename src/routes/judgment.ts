@@ -18,16 +18,24 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
   let running = false;
   async function previewInput(req: IncomingMessage) {
     const body = await readJson(req);
-    if (!isObject(body) || typeof body.jobUrl !== 'string') throw new RequestError(400, 'Expected a Prompt and a preview Job URL');
-    const prompt = parsePrompt(body.prompt);
-    if (!prompt) throw new RequestError(400, 'Invalid Prompt');
+    if (!isObject(body) || typeof body.jobUrl !== 'string' || (body.promptId !== 'all' && !Number.isInteger(body.promptId))) {
+      throw new RequestError(400, 'Expected a saved Prompt ID (or "all") and a preview Job URL');
+    }
+    if (Object.keys(body).some(key => key !== 'promptId' && key !== 'jobUrl')) {
+      throw new RequestError(400, 'Preview judges saved Prompts only. Save the Prompt, then send its ID.');
+    }
+    const prompts = body.promptId === 'all' ? store.inUse() : store.prompts().filter(prompt => prompt.id === body.promptId);
+    if (!prompts.length) {
+      throw new RequestError(body.promptId === 'all' ? 400 : 404, body.promptId === 'all' ? 'No Prompts are in use. Enable a saved Prompt with Use in Inbox.' : 'Prompt not found. Save it first.');
+    }
+    if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
     const starred = store.starred();
     const sample = starred.length ? undefined : samples().find(sample => sample.url === body.jobUrl)?.page;
     const page: JobDescription | null | undefined = starred.length
       ? starred.some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
       : sample === undefined ? undefined : sample.trim() ? { state: null, text: sample } : { state: 'Invalid', text: null };
     if (!page) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
-    return { target: { url: body.jobUrl, prompt }, page };
+    return { url: body.jobUrl, prompts, page };
   }
   return {
     prompts: json(() => store.prompts()),
@@ -48,12 +56,14 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
         : { source: 'examples', jobs: samples().map(({ url, title, company }) => ({ url, title, company })) };
     }),
     preview: json(async req => {
-      const { target, page } = await previewInput(req);
-      return store.runPreview(target, page, jev);
+      const { url, prompts, page } = await previewInput(req);
+      const results = [];
+      for (const prompt of prompts) results.push({ promptId: prompt.id, outcome: await store.runPreview({ url, prompt }, page, jev) });
+      return { results };
     }),
     previewAnswer: json(async req => {
-      const { target, page } = await previewInput(req);
-      return store.previewAnswer(target, page);
+      const { url, prompts, page } = await previewInput(req);
+      return { results: prompts.map(prompt => ({ promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, page) })) };
     }),
     batch: json(async () => {
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');

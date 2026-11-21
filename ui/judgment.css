@@ -204,6 +204,7 @@
 .jpx2-quiet-btn { border-color: transparent; }
 .jpx2-link { color: var(--orange-ink); text-underline-offset: 3px; }
 .jpx2-help { margin: 8px 0 0; }
+.jpx2-save-note { margin: 6px 0 0; color: var(--quiet); font-size: 12px; }
 .jpx2-picker-note { margin: 0; color: var(--quiet); font-size: 12px; }
 .jpx2-root :focus-visible { outline: 2px solid var(--orange-ink); }
 .jpx2-root .jpx2-record:focus-visible,

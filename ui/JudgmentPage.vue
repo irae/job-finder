@@ -72,10 +72,10 @@ const longDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 
 const questionElements = new Map<number, HTMLButtonElement>();
 
 const previewPrompts = computed(() => previewAll.value
-  ? enabledPrompts.value.map(prompt => prompt.id === draft.value.id ? draft.value : prompt)
-  : draft.value.archived ? [] : [draft.value]);
+  ? enabledPrompts.value
+  : saved.value && !saved.value.archived ? [saved.value] : []);
 const runIssues = computed(() => promptIssues(draft.value));
-const previewIssues = computed(() => !previewAll.value && !draft.value.archived ? runIssues.value : []);
+const previewIssues = computed(() => previewAll.value ? [] : previewPrompts.value.flatMap(prompt => promptIssues(prompt)));
 const previewNeedsProfile = computed(() => previewPrompts.value.some(prompt => prompt.context.includes('<Profile>')));
 
 const contextParts = computed(() => draft.value.context.split(/(<Job>|<Profile>)/g));
@@ -247,6 +247,7 @@ function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : 'Informational';
 }
 
+type PreviewResults = { results: { promptId: number; outcome: Outcome | null }[] };
 const previewKey = computed(() => JSON.stringify([jobUrl.value, previewPrompts.value.map(prompt =>
   [prompt.id, prompt.context, jevQuestions(prompt), promptIssues(prompt)])]));
 const savedPreview = ref<{ key: string; outcomes: Record<number, Outcome | null> }>();
@@ -258,7 +259,8 @@ watch([previewKey, running, batching], async ([key, isRunning, isBatching], _, o
   let current = true;
   onCleanup(() => { current = false; });
   const outcomes = await Promise.all(previewPrompts.value.map(async prompt => {
-    const outcome = await request<Outcome | null>('/api/judgment/preview/answer', 'POST', { prompt, jobUrl: url }).catch(() => null);
+    const outcome = await request<PreviewResults>('/api/judgment/preview/answer', 'POST', { promptId: prompt.id, jobUrl: url })
+      .then(response => response.results[0]?.outcome ?? null).catch(() => null);
     return [prompt.id, outcome] as const;
   }));
   if (current) savedPreview.value = { key, outcomes: Object.fromEntries(outcomes) };
@@ -273,7 +275,8 @@ async function runPreview() {
   try {
     for (const prompt of previewPrompts.value.map(copy)) {
       try {
-        const outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, jobUrl: url });
+        const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId: prompt.id, jobUrl: url });
+        const outcome = results[0]!.outcome!;
         if (outcome.status !== 'Answered') outcomes[prompt.id] = outcome;
       } catch (error) {
         outcomes[prompt.id] = { status: 'Failed', reason: error instanceof Error ? error.message : 'Could not run preview.' };
@@ -415,7 +418,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
                           <input v-model.number="question.threshold" class="jpx2-range" type="range" min="0" max="1" step="0.01"
                             aria-label="JEV noul threshold" :aria-describedby="'jpx2-threshold-help-' + question.id">
                         </label>
-                        <p :id="'jpx2-threshold-help-' + question.id" class="jpx2-help">At or above the threshold resolves to yes. Moving the slider updates existing preview answers live. Save to apply it to the Inbox.</p>
+                        <p :id="'jpx2-threshold-help-' + question.id" class="jpx2-help">At or above the threshold resolves to yes. Save to apply it to the Inbox and to previews.</p>
                       </details>
                     </template>
                     <template v-else>
@@ -470,8 +473,9 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
               <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all enabled Prompts
             </label>
             <p v-if="previewNeedsProfile" class="jpx2-help">Prompts with &lt;Profile&gt; send your saved Profile to JEV when you run the preview.</p>
-            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || jobUrl === undefined || !previewPrompts.length || !!previewIssues.length"
+            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || dirty || jobUrl === undefined || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? "Running preview…" : "Run preview" }}</button>
+            <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
               <ul class="jpx2-issues-list"><li v-for="issue in previewIssues" :key="issue">{{ issue }}</li></ul>

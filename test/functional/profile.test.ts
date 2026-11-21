@@ -86,7 +86,8 @@ t.test('switching the Profile changes the Judgment input digest', async t => {
   });
   write(app.dataDir, 'one.md', 'First', 1000);
   write(app.dataDir, 'two.md', 'Second', 2000);
-  const preview = () => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: 'https://example.com/s', prompt } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/5', payload: prompt });
+  const preview = () => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: 'https://example.com/s', promptId: 5 } });
   await select(app, 'one.md');
   await preview();
   await preview();

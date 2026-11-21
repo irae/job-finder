@@ -63,7 +63,7 @@ t.test('saves, reopens, archives, and restores a whole draft with server timesta
   t.equal((await save({ ...prompt, questions: [prompt.questions[0], prompt.questions[0]] })).statusCode, 400);
 });
 
-t.test('previews unsaved mixed questions using sample evidence and the configured Profile, and checks returned answer IDs and types', async t => {
+t.test('previews saved mixed questions using sample evidence and the configured Profile, and checks returned answer IDs and types', async t => {
   const calls: JevInput[] = [];
   const answers = {
     7001: { type: 'noul', noul: 0.7 },
@@ -97,9 +97,13 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   mkdirSync(profileDir);
   writeFileSync(profileFile, 'Configured test Profile <Job>');
   const sample = 'https://example.com/sample';
-  const preview = (jobUrl = sample, source = draft) => inject(app.handler, {
-    method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt: source },
-  });
+  const save = (source: PromptDraft) => inject(app.handler, { method: 'PUT', url: `/api/prompts/${source.id}`, payload: source });
+  const post = (payload: object, url = '/api/judgment/preview') => inject(app.handler, { method: 'POST', url, payload });
+  const preview = async (jobUrl = sample, promptId: number | 'all' = draft.id) => {
+    const response = await post({ jobUrl, promptId });
+    return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
+  };
+  t.equal((await save({ ...draft, title: 'Mixed' })).statusCode, 200);
   const response = await preview();
   t.equal(response.statusCode, 200);
   const state = 'Hello <Profile> $& then Configured test Profile <Job> and Hello <Profile> $&';
@@ -110,9 +114,22 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   };
   t.same(calls, [{ state, questions }]);
   t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
+  t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview')).json().results.map((r: { promptId: number }) => r.promptId), [draft.id]);
   t.same((await preview('https://example.com/empty')).json(), { status: 'Invalid', reason: 'The Job Page has no usable description.' });
-  t.same((await preview(sample, { ...draft, questions: [] })).json(), { status: 'Not judged', reason: 'Add a question.' });
   t.equal((await preview('https://example.com/other')).statusCode, 404);
+  t.equal((await preview(sample, 12345)).statusCode, 404);
+  t.equal((await post({ jobUrl: sample, promptId: draft.id, prompt: draft })).statusCode, 400);
+  t.equal((await post({ jobUrl: sample, prompt: draft })).statusCode, 400);
+  t.equal((await post({ jobUrl: sample, promptId: draft.id, prompt: draft }, '/api/judgment/preview/answer')).statusCode, 400);
+  t.equal((await post({ jobUrl: sample, promptId: 'some' })).statusCode, 400);
+  t.equal((await post({ jobUrl: sample, promptId: draft.id, prompts: 'all' })).statusCode, 400);
+  const asked = await post({ jobUrl: sample, promptId: 'all' });
+  t.same(asked.json().results.map((r: { promptId: number }) => r.promptId), [draft.id]);
+  t.same((await post({ jobUrl: sample, promptId: 'all' }, '/api/judgment/preview/answer')).json().results.map((r: { outcome: unknown }) => r.outcome), [response.json()]);
+  t.equal((await save({ ...draft, title: 'Mixed', enabled: false })).statusCode, 200);
+  t.equal((await post({ jobUrl: sample, promptId: 'all' })).statusCode, 400);
+  t.equal((await save({ ...draft, title: 'Mixed', enabled: true })).statusCode, 200);
+  t.equal(calls.length, 1);
   const jobUrl = 'https://example.com/live';
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
   t.same((await inject(app.handler, '/api/judgment/samples')).json(), samples);
@@ -120,14 +137,17 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   t.equal(calls.length, 1);
   broken = true;
   t.same((await preview()).json(), response.json());
-  t.same((await preview(sample, { ...draft, context: `Changed ${draft.context}` })).json(),
-    { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
+  await save({ ...draft, title: 'Mixed', context: `Changed ${draft.context}` });
+  t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
+  t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview/answer')).json().results, [{ promptId: draft.id, outcome: null }]);
   t.match(errors().map(call => call.args.join(' ')), [/JEV call failed for https:\/\/example\.com\/sample.*JEV returned invalid or incomplete answers\./]);
   unlinkSync(profileFile);
   await inject(app.handler, '/api/profile');
   t.same((await preview()).json(), { status: 'Not judged', reason: 'Missing Profile content.' });
   t.equal(calls.length, 2);
-  t.same((await inject(app.handler, '/api/prompts')).json(), []);
+  await save({ ...draft, title: 'Mixed', questions: [], enabled: false });
+  t.same((await preview()).json(), { status: 'Not judged', reason: 'Add a question.' });
+  t.equal(calls.length, 2);
 });
 
 t.test('saves only answers, logs failures, and hides only Answered deal breakers from Prompts in use', async t => {
@@ -204,7 +224,11 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   }
   const star = (url: string, starred: boolean) => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
   const picker = async () => (await inject(app.handler, '/api/judgment/samples')).json() as { source: string; jobs: { url: string }[] };
-  const preview = (jobUrl: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt } });
+  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
+  const preview = async (jobUrl: string) => {
+    const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
+    return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
+  };
 
   t.same((await picker()).jobs.map(job => job.url), ['https://example.com/example']);
   t.equal((await preview(ok!)).statusCode, 404);
@@ -300,7 +324,10 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   }
   for (const url of [page, intake, errorPage, blank]) await inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred: true } });
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
-  const preview = (jobUrl: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt } });
+  const preview = async (jobUrl: string) => {
+    const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
+    return { json: () => response.json().results[0].outcome };
+  };
   t.match((await preview(page!)).json(), { status: 'Answered', state: '## page markdown' });
   t.same((await preview(intake!)).json(), { status: 'Not fetched', reason: 'The Job Page has not been fetched yet.' });
   t.same((await preview(errorPage!)).json(), { status: 'Invalid', reason: 'The Job Page has no usable description.' });
