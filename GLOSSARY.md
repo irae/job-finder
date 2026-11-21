@@ -29,16 +29,23 @@ _Avoid_: Application
 ### Reviewing jobs
 
 **Inbox**:
-The judged Jobs that are not Archived, triaged like a mailbox.
+Every Job that is not Archived, triaged like a mailbox. Judgment answers rank and annotate the Inbox; they do not decide what is in it.
 _Avoid_: Feed, list, queue
 
 **Unread**:
 A Job in the Inbox whose full description the person has not opened and has not marked Read.
 _Avoid_: New, unseen
 
+**Read**:
+A Job whose detail page or posting the person opened, or that they marked Read. Only the person changes it: starring, archiving, restoring and new Judgments leave it as it was.
+
 **Starred**:
-A Job the person flagged to come back to, with a star toggle on each Jobs list row. Starred Jobs are the Jobs a Prompt is previewed on.
+A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a Run judges. Archiving keeps the star, so restoring brings the Job back as Starred. A Job whose Judgment Failed or was Skipped cannot be Starred.
 _Avoid_: Saved, favorite
+
+**Incomplete**:
+A Job that lacks an answered Judgment from a Run for at least one Prompt in use. A Stale answer still counts. Lists hide Incomplete Jobs unless the person asks to see them.
+_Avoid_: Unjudged, pending
 
 **Archived**:
 A Job the person took out of the Inbox with one click. Archived Jobs are kept and can come back; nothing is ever deleted.
@@ -97,7 +104,7 @@ _Avoid_: Config, settings
 A Judgment made against an Input version that is no longer current. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
 
 **Preview**:
-Running one Prompt, or every Prompt in use, on a single Job to inspect each answer before a full run. A Preview is kept, but its answers affect the Inbox only after a full run adopts them for matching Inputs.
+Running one saved Prompt, or every Prompt in use, on a single Job to inspect each answer before a Run. A Preview's Judgment is kept like any other: on a Job it counts in the Inbox exactly as a Run's would. A Prompt must be saved before it can be previewed.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
@@ -108,10 +115,10 @@ _Avoid_: Sample, fixture
 A set of Jobs to judge together, either picked by hand or drawn at random.
 _Avoid_: Batch, subset
 
-**Dry Run**:
-Judging a Sample against draft Input versions to compare with current Judgments, without making the draft current. How the person tunes the Prompt and Profile by hand. Unlike a Preview, it covers many Jobs and compares against current Judgments.
-_Avoid_: Test run, eval
+**Run**:
+Judging every Starred Job with every Prompt in use, reusing matching saved answers. Its Judgments are the ones the Inbox reads. How the person checks a tuned Prompt on the Jobs they picked.
+_Avoid_: Dry Run, batch, test run
 
 **Final Score**:
-The single number that combines a Judgment's Dimensions to rank Jobs.
+The average of a Job's Rating answers across every Prompt in use, used to rank Jobs. Stale answers count and are marked Stale.
 _Avoid_: Overall score, rank
