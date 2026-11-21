@@ -1,0 +1,164 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { createApp } from '../../src/app.ts';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import type { JevInput } from '../../src/judgment/jev.ts';
+import type { PromptDraft, Question } from '../../src/judgment/prompt.ts';
+import { testApp } from './helpers.ts';
+
+const levels = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
+const rating = (id: number, count: number): Question =>
+  ({ id, kind: 'score', instructions: `Rating ${id}`, yes: '', no: '', threshold: 0.5, dealBreaker: false, criteria: levels(count) });
+const fit: PromptDraft = {
+  id: 1, title: 'Fit', summary: '', context: 'fit <Job>', archived: false, enabled: true,
+  questions: [rating(11, 3), { id: 12, kind: 'noul', instructions: 'Remote?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: true, criteria: [] }],
+};
+const pay: PromptDraft = {
+  id: 2, title: 'Pay', summary: '', context: 'pay <Job>', archived: false, enabled: true,
+  questions: [rating(21, 5), rating(22, 1)],
+};
+
+function jev({ state, questions }: JevInput) {
+  if (state.includes('fail')) throw new Error('down');
+  const values = Object.fromEntries(state.split(' ').slice(1).map(pair => pair.split('=')));
+  const score = (score: number, count: number) =>
+    ({ type: 'score', score, confidence: 1, legend: Object.fromEntries(levels(count).map((_, i) => [i, `Level ${i}`])), probabilities: Object.fromEntries(levels(count).map((_, i) => [i, 1 / count])) });
+  const answers: Record<string, unknown> = state.startsWith('fit')
+    ? { 11: score(Number(values.fit), 3), 12: { type: 'noul', noul: Number(values.remote ?? 0.9) } }
+    : { 21: score(Number(values.pay), 5), 22: score(0, 1) };
+  return Promise.resolve({ model: 'jev-test', answers: Object.fromEntries(Object.keys(questions).map(id => [id, answers[id]])) });
+}
+
+t.capture(console, 'error');
+const app = testApp(t, { jev });
+const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+t.teardown(() => db.close());
+const url = (name: string) => `https://example.com/${name}`;
+const pages: Record<string, [number, string] | null> = {
+  top: [200, 'fit=2 pay=4'], mid: [200, 'fit=1 pay=2 remote=0.1'], low: [200, 'fit=0 pay=0'], stale: [200, 'fit=1 pay=4'],
+  failing: [200, 'fail'], unfetched: null, invalid: [404, 'gone'], shelved: [404, 'gone'],
+};
+const posted: Record<string, string> = { top: '2026-01-02', mid: '2026-01-05', low: '2026-01-03', stale: '2026-01-01' };
+await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: Object.keys(pages).map(name => ({ url: url(name), title: name, postedAt: posted[name] })) } });
+for (const [name, page] of Object.entries(pages)) {
+  if (page) db.prepare(`INSERT INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), page[0], url(name), page[1]);
+}
+const write = (name: string, flags: object) => inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(url(name)), ...flags } });
+for (const prompt of [fit, pay]) await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
+for (const name of ['top', 'mid', 'low', 'stale', 'failing']) {
+  await write(name, { starred: true });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url(name), promptId: 'all' } });
+  await write(name, { starred: false });
+}
+db.prepare(`UPDATE job_pages SET description = 'fit=0 pay=0 changed' WHERE url = ?`).run(url('stale'));
+for (const [name, seen, judged] of [['top', '2026-02-01', '2026-03-01'], ['mid', '2026-02-03', '2026-03-04'], ['low', '2026-02-03', '2026-03-02'], ['stale', '2026-02-02', null],
+  ['failing', '2026-02-04', null], ['unfetched', '2026-02-05', null], ['invalid', '2026-02-06', null], ['shelved', '2026-02-07', null]] as const) {
+  db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(`${seen}T00:00:00.000Z`, url(name));
+  if (judged) db.prepare('UPDATE judgments SET evaluated_at = ? WHERE url = ?').run(`${judged}T00:00:00.000Z`, url(name));
+}
+db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-03T00:00:00.000Z' WHERE url = ? AND prompt_id = 1`).run(url('stale'));
+db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-05T00:00:00.000Z' WHERE url = ? AND prompt_id = 2`).run(url('stale'));
+db.prepare('UPDATE jobs SET starred = 1 WHERE url IN (?, ?, ?)').run(url('top'), url('failing'), url('invalid'));
+await write('shelved', { archived: true });
+await write('low', { archived: true });
+
+type Listed = { title: string; finalScore: number | null; finalScoreStale: boolean; lastJudged: string | null; state: string | null; incomplete: boolean };
+const jobs = async (query: string, target: { handler: typeof app.handler } = app) => {
+  const response = await inject(target.handler, `/api/jobs?${query}`);
+  t.equal(response.statusCode, 200, query);
+  return response.json().jobs as Listed[];
+};
+const titles = async (query: string) => (await jobs(query)).map(job => job.title);
+
+t.test('Final Score averages normalized Ratings from every Prompt in use, Stale included, one-level Ratings and deal breakers ignored', async t => {
+  const byTitle = Object.fromEntries((await jobs('view=inbox&incomplete=true')).map(job => [job.title, job]));
+  t.match(byTitle.top, { finalScore: 100, finalScoreStale: false, incomplete: false, state: null });
+  t.match(byTitle.mid, { finalScore: 50, finalScoreStale: false });
+  t.match(byTitle.stale, { finalScore: 75, finalScoreStale: true, incomplete: false });
+  t.match(byTitle.failing, { finalScore: null, finalScoreStale: false, incomplete: true, state: null });
+  t.match(byTitle.unfetched, { finalScore: null, incomplete: true, state: 'Not fetched' });
+  t.match((await jobs('view=archived'))[0], { title: 'low', finalScore: 0 });
+});
+
+t.test('a Final Score keeps only usable Ratings and is null without one', async t => {
+  const isolated = testApp(t, { jev });
+  const target = 'https://example.com/only';
+  await inject(isolated.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: target, title: 'only' }] } });
+  const local = new DatabaseSync(join(isolated.dataDir, 'jobs.sqlite'));
+  t.teardown(() => local.close());
+  local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector')`).run(target, target);
+  const onlyOneLevel = { ...pay, questions: [rating(22, 1)] };
+  await inject(isolated.handler, { method: 'PUT', url: '/api/prompts/2', payload: onlyOneLevel });
+  local.prepare('UPDATE jobs SET starred = 1').run();
+  await inject(isolated.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: target, promptId: 'all' } });
+  t.match((await jobs('view=inbox', isolated))[0], { title: 'only', finalScore: null, incomplete: false });
+});
+
+t.test('toggles default off: Incomplete Jobs are hidden, Invalid Jobs stay out of Inbox, Unread and Archived', async t => {
+  t.same(await titles('view=inbox'), ['top', 'stale', 'mid']);
+  t.same(await titles('view=inbox&hideDealBreakers=true'), ['top', 'stale']);
+  t.same(await titles('view=inbox&incomplete=true'), ['top', 'stale', 'mid', 'failing', 'unfetched']);
+  t.same(await titles('view=unread&incomplete=true&hideDealBreakers=true'), ['top', 'stale', 'failing', 'unfetched']);
+  t.same(await titles('view=archived'), ['low']);
+  t.same(await titles('view=archived&incomplete=true'), ['low']);
+  t.same(await titles('view=starred'), ['top']);
+  t.equal((await inject(app.handler, '/api/jobs?view=inbox&sort=size')).statusCode, 400);
+});
+
+t.test('Starred shows Invalid Jobs with their state when its incomplete toggle is on', async t => {
+  const starred = await jobs('view=starred&incomplete=true');
+  t.same(starred.map(job => job.title), ['top', 'failing', 'invalid']);
+  t.match(starred[2], { state: 'Invalid', incomplete: true, finalScore: null });
+});
+
+t.test('sorts descending with nulls last, then by URL', async t => {
+  t.same(await titles('view=inbox&incomplete=true&sort=rating'), ['top', 'stale', 'mid', 'failing', 'unfetched']);
+  t.same(await titles('view=inbox&incomplete=true&sort=lastSeen'), ['unfetched', 'failing', 'mid', 'stale', 'top']);
+  t.same(await titles('view=inbox&incomplete=true&sort=posted'), ['mid', 'top', 'stale', 'failing', 'unfetched']);
+  const judged = await jobs('view=inbox&incomplete=true&sort=lastJudged');
+  t.same(judged.map(job => [job.title, job.lastJudged]), [
+    ['stale', '2026-03-05T00:00:00.000Z'], ['mid', '2026-03-04T00:00:00.000Z'], ['top', '2026-03-01T00:00:00.000Z'], ['failing', null], ['unfetched', null],
+  ]);
+  db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run('2026-02-05T00:00:00.000Z', url('failing'));
+  t.same(await titles('view=inbox&incomplete=true&sort=lastSeen'), ['failing', 'unfetched', 'mid', 'stale', 'top']);
+  db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run('2026-02-04T00:00:00.000Z', url('failing'));
+});
+
+t.test('Last judged ignores Prompts no longer in use', async t => {
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...pay, enabled: false } });
+  t.match((await jobs('view=inbox')).find(job => job.title === 'stale'), { lastJudged: '2026-03-03T00:00:00.000Z', finalScore: 50 });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: pay });
+});
+
+t.test('counts use each view\'s own toggles', async t => {
+  const counts = async (query = '') => (await inject(app.handler, `/api/jobs/counts${query}`)).json();
+  t.same(await counts(), { inbox: 3, unread: 3, starred: 1, archived: 1 });
+  t.same(await counts('?incomplete=inbox,starred&hideDealBreakers=inbox,unread'), { inbox: 4, unread: 2, starred: 3, archived: 1 });
+});
+
+t.test('detail Next and Previous follow the view\'s toggles and sort', async t => {
+  const detail = async (name: string, query: string) => (await inject(app.handler, `/api/job?id=${encodeJobId(url(name))}&${query}`)).json();
+  t.match(await detail('stale', 'view=inbox'), { previous: encodeJobId(url('top')), next: encodeJobId(url('mid')), hidden: false, job: { finalScore: 75, finalScoreStale: true } });
+  t.match(await detail('mid', 'view=inbox'), { next: null });
+  t.match(await detail('mid', 'view=inbox&incomplete=true'), { next: encodeJobId(url('failing')) });
+  t.match(await detail('top', 'view=inbox&sort=lastSeen'), { previous: encodeJobId(url('stale')), next: null });
+  t.match(await detail('mid', 'view=inbox&hideDealBreakers=true'), { previous: encodeJobId(url('stale')), next: null, hidden: true });
+  t.match(await detail('failing', 'view=inbox'), { previous: encodeJobId(url('mid')), next: null, hidden: true });
+  t.match(await detail('invalid', 'view=starred&incomplete=true'), { previous: encodeJobId(url('failing')), next: null, hidden: false });
+  t.match(await detail('invalid', 'view=inbox&incomplete=true'), { previous: null, next: null, hidden: true });
+});
+
+t.test('SHOW_ALL_JOBS_IN_ARCHIVE=1 lists every Job in Archived with its state, ignoring toggles', async t => {
+  process.env.SHOW_ALL_JOBS_IN_ARCHIVE = '1';
+  const debug = createApp(app.dataDir, { jev });
+  delete process.env.SHOW_ALL_JOBS_IN_ARCHIVE;
+  t.teardown(debug.close);
+  const listed = await jobs('view=archived&hideDealBreakers=true', debug);
+  t.same(listed.map(job => job.title), ['top', 'stale', 'mid', 'low', 'failing', 'invalid', 'shelved', 'unfetched']);
+  t.match(listed.find(job => job.title === 'shelved'), { state: 'Invalid' });
+  t.match(listed.find(job => job.title === 'unfetched'), { state: 'Not fetched' });
+  t.equal((await inject(debug.handler, '/api/jobs/counts')).json().archived, 8);
+  t.same(await titles('view=archived'), ['low']);
+});

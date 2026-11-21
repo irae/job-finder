@@ -9,7 +9,8 @@ import { createApp } from '../../src/app.ts';
 import { testApp } from './helpers.ts';
 
 const app = testApp(t);
-const getJobs = () => inject(app.handler, { method: 'GET', url: '/api/jobs' });
+const notFetched = { state: 'Not fetched', incomplete: true, finalScore: null, finalScoreStale: false, lastJudged: null };
+const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
 t.test('GET /api/jobs returns an empty collection before Intake', async t => {
   const response = await getJobs();
@@ -42,13 +43,13 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(seenLater, older);
     const before = db.prepare('SELECT * FROM jobs').all();
 
-    const response = await getJobs();
+    const response = await getJobs('?incomplete=true&sort=posted');
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { jobs: [
-      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false },
-      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false },
-      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false })),
+      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, ...notFetched },
+      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, ...notFetched },
+      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, ...notFetched })),
     ] });
     t.same(db.prepare('SELECT * FROM jobs').all(), before);
   } finally { db.close(); }
@@ -61,8 +62,8 @@ t.test('GET /api/job projects stored fields and follows list order', async t => 
     { url: urls[0], title: 'Engineer', company: 'Example', postedAt: '2026-01-01', description: '<b>Plain</b>\n\nSecond paragraph', locations: ['Region', 42], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true, secret: 'hidden' }, minYearsExp: 0, maxYearsExp: 5, secret: 'hidden' },
     { url: urls[1], postedAt: '2026-01-01', description: { html: 'ignored' }, locations: [false, {}], remote: 'yes', salary: { min: '100', estimated: true }, minYearsExp: '3' }, { url: urls[2] }, { url: urls[3] },
   ] } });
-  const lookup = (url: string) => inject(isolated.handler, { method: 'GET', url: `/api/job?id=${encodeJobId(url)}` });
-  const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs' })).json().jobs;
+  const lookup = (url: string) => inject(isolated.handler, { method: 'GET', url: `/api/job?id=${encodeJobId(url)}&incomplete=true` });
+  const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs?incomplete=true' })).json().jobs;
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');
@@ -103,7 +104,7 @@ t.test('stars default to false after migration, persist across restarts, and sur
   const first = createApp(dataDir);
   const star = (app: typeof first, url: string, starred: unknown) =>
     inject(app.handler, { method: 'PUT', url: '/api/job/flags', payload: { id: encodeJobId(url), starred } });
-  const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs')).json().jobs as { url: string; starred: boolean }[];
+  const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs?incomplete=true')).json().jobs as { url: string; starred: boolean }[];
   t.same((await list(first)).map(job => job.starred), [false]);
   t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false });
   t.equal((await star(first, 'https://example.com/missing', true)).statusCode, 404);

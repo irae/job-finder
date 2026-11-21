@@ -47,7 +47,7 @@ test('detail is reached from the list, Next and Previous stay in the view, Back 
   await wrapper.findAll('a.detail-link')[0]!.trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe(`/starred/${jobs[0]!.id}`);
-  expect(calls.find(call => call.url.startsWith('/api/job?'))!.url).toBe(`/api/job?id=${jobs[0]!.id}&view=starred`);
+  expect(calls.find(call => call.url.startsWith('/api/job?'))!.url).toBe(`/api/job?id=${jobs[0]!.id}&view=starred&sort=rating`);
   expect(wrapper.find('h1').text()).toBe('Job 1');
 
   const links = wrapper.findAll('.detail-navigation a');
@@ -64,16 +64,6 @@ test('an unknown jobId says the Job was not found', async () => {
   stubFetch({});
   const { wrapper } = await mountApp('/inbox/AAAA');
   expect(wrapper.text()).toContain('Job not found');
-});
-
-test('Hide deal breakers stays in the view URL and reaches the API', async () => {
-  const calls = stubFetch({ '/api/jobs': { jobs } });
-  const { wrapper, router } = await mountApp('/inbox');
-  await wrapper.find('.jobs-filter input').setValue(true);
-  await flushPromises();
-  expect(router.currentRoute.value.fullPath).toBe('/inbox?hideDealBreakers=true');
-  expect(calls.filter(call => call.url.startsWith('/api/jobs?')).at(-1)!.url).toBe('/api/jobs?view=inbox&hideDealBreakers=true');
-  expect(wrapper.find('a.detail-link').attributes('href')).toBe(`/inbox/${jobs[0]!.id}?hideDealBreakers=true`);
 });
 
 test('the sidebar marks the current view', async () => {

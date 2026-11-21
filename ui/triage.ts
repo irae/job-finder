@@ -8,9 +8,30 @@ export const changes = ref(0);
 export const toast = ref<{ message: string; undo: () => Promise<void> } | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
+export const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' } as const;
+export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sort: keyof typeof sorts };
+const views = ['inbox', 'unread', 'starred', 'archived'];
+
+export function viewSettings(view: string): ViewSettings {
+  const saved = JSON.parse(localStorage.getItem(`jobs-${view}`) ?? '{}') as Partial<ViewSettings>;
+  return { hideDealBreakers: saved.hideDealBreakers ?? false, incomplete: saved.incomplete ?? false, sort: saved.sort ?? 'rating' };
+}
+
+export function saveViewSettings(view: string, settings: ViewSettings) {
+  localStorage.setItem(`jobs-${view}`, JSON.stringify(settings));
+  void refreshCounts();
+}
+
+export function settingsQuery({ hideDealBreakers, incomplete, sort }: ViewSettings) {
+  return `${hideDealBreakers ? '&hideDealBreakers=true' : ''}${incomplete ? '&incomplete=true' : ''}&sort=${sort}`;
+}
+
 export async function refreshCounts() {
+  const query = (['hideDealBreakers', 'incomplete'] as const)
+    .map(toggle => [toggle, views.filter(view => viewSettings(view)[toggle]).join(',')])
+    .filter(([, on]) => on).map(([toggle, on]) => `${toggle}=${on}`).join('&');
   try {
-    const response = await fetch('/api/jobs/counts');
+    const response = await fetch(`/api/jobs/counts${query ? `?${query}` : ''}`);
     if (response.ok) counts.value = await response.json();
   } catch {
     counts.value = null;

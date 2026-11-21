@@ -168,11 +168,11 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', 'job-pages/x', '2026-01-01', content, 'selector');
   }
   const save = (payload: PromptDraft) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
-  const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
+  const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?incomplete=true&hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
   const states = async () => Object.fromEntries(await Promise.all(jobs.map(async job =>
     [job.url.split('/').at(-1), (await inject(app.handler, `/api/job?id=${encodeJobId(job.url)}`)).json().judgments[0].state])));
   await save(prompt);
-  t.same(await urls(), [below!.url, equal!.url, failure!.url, invalid!.url, unfetched!.url]);
+  t.same(await urls(), [below!.url, equal!.url, failure!.url, unfetched!.url]);
   const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
   t.equal(batch.statusCode, 200);
   t.match(batch.json(), { jobs: 5, prompts: 1 });
@@ -185,21 +185,21 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   t.same(db.prepare("SELECT url, json_extract(outcome, '$.status') AS status FROM judgments ORDER BY url").all(),
     [{ url: below!.url, status: 'Answered' }, { url: equal!.url, status: 'Answered' }]);
   t.same(await states(), { failure: 'Not judged', unfetched: 'Not fetched', below: 'Answered', equal: 'Answered', invalid: 'Invalid' });
-  t.same(await urls(), [equal!.url, failure!.url, invalid!.url, unfetched!.url]);
-  t.equal((await urls(false)).length, 5);
-  t.match((await inject(app.handler, `/api/job?hideDealBreakers=true&id=${encodeJobId(equal!.url)}`)).json(), { previous: null, next: encodeJobId(failure!.url) });
+  t.same(await urls(), [equal!.url, failure!.url, unfetched!.url]);
+  t.equal((await urls(false)).length, 4);
+  t.match((await inject(app.handler, `/api/job?incomplete=true&hideDealBreakers=true&id=${encodeJobId(equal!.url)}`)).json(), { previous: null, next: encodeJobId(failure!.url) });
   await save(withThreshold(0.69));
-  t.equal((await urls()).length, 5);
+  t.equal((await urls()).length, 4);
   await save({ ...prompt, context: 'Changed <Job>' });
-  t.equal((await urls()).length, 5);
+  t.equal((await urls()).length, 4);
   t.match((await inject(app.handler, `/api/job?id=${encodeJobId(below!.url)}`)).json().judgments,
     [{ prompt: { id: prompt.id }, state: 'Stale', answer: { status: 'Answered', answers: { 7001: { noul: 0.69 } } } }]);
   await save({ ...prompt, enabled: false });
-  t.equal((await urls()).length, 5);
-  await save(prompt);
   t.equal((await urls()).length, 4);
+  await save(prompt);
+  t.equal((await urls()).length, 3);
   db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);
-  t.equal((await urls()).length, 5);
+  t.equal((await urls()).length, 4);
   t.equal(calls.length, 3);
   await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
   t.same(calls.slice(3).sort(), ['failure', 'new evidence']);
@@ -270,7 +270,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const detail = async (index: number, filtered = true) =>
-    (await inject(app.handler, `/api/job?id=${encodeJobId(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
+    (await inject(app.handler, `/api/job?incomplete=true&id=${encodeJobId(urls[index]!)}${filtered ? '&hideDealBreakers=true' : ''}`)).json();
   t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['Not judged']);
   await inject(app.handler, { method: 'POST', url: '/api/judgment/batch', payload: {} });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });

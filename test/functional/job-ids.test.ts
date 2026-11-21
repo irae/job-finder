@@ -12,7 +12,7 @@ const urls = [
 
 t.test('browser-encoded jobIds address Jobs and come back from the API', async t => {
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: urls.map(url => ({ url })) } });
-  const listed = (await inject(app.handler, { method: 'GET', url: '/api/jobs' })).json().jobs;
+  const listed = (await inject(app.handler, { method: 'GET', url: '/api/jobs?incomplete=true' })).json().jobs;
   t.same(listed.map((job: { id: string }) => job.id).sort(), urls.map(encodeJobId).sort());
   for (const url of urls) {
     const id = encodeJobId(url);
@@ -25,8 +25,8 @@ t.test('browser-encoded jobIds address Jobs and come back from the API', async t
 });
 
 t.test('previous and next are jobIds', async t => {
-  const order = (await inject(app.handler, { method: 'GET', url: '/api/jobs' })).json().jobs.map((job: { id: string }) => job.id);
-  const middle = (await inject(app.handler, { method: 'GET', url: `/api/job?id=${order[1]}` })).json();
+  const order = (await inject(app.handler, { method: 'GET', url: '/api/jobs?incomplete=true' })).json().jobs.map((job: { id: string }) => job.id);
+  const middle = (await inject(app.handler, { method: 'GET', url: `/api/job?id=${order[1]}&incomplete=true` })).json();
   t.equal(middle.previous, order[0]);
   t.equal(middle.next, order[2]);
 });

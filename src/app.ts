@@ -9,7 +9,7 @@ import type { JudgmentSample } from './routes/judgment.ts';
 import { ProfileStore } from './store/profile.ts';
 import { JudgmentStore } from './store/judgments.ts';
 
-export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; judgmentSamples?: () => JudgmentSample[] };
+export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; judgmentSamples?: () => JudgmentSample[]; showAllJobsInArchive?: boolean };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
@@ -17,6 +17,7 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const router = createRouter(
     new JobStore(db, dataDir), new JobPageStore(db, dataDir), new JudgmentStore(db, profiles), profiles,
     options.jev ?? callJev, options.fetchPage, options.judgmentSamples,
+    options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1',
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => router.lookup(req, res);
   return { handler, server: createServer(handler), close: () => db.close() };

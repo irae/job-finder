@@ -13,7 +13,7 @@ import { judgmentRoutes, type JudgmentSample } from './routes/judgment.ts';
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, profiles: ProfileStore, jev: Jev, fetchPage?: PageFetcher,
-  samples?: () => JudgmentSample[],
+  samples?: () => JudgmentSample[], showAllInArchive = false,
 ) {
   const router = Router({
     defaultRoute: (_req, res) => {
@@ -23,9 +23,9 @@ export function createRouter(
   });
   router.on('POST', '/api/intake', postIntake(store));
   const judgment = judgmentRoutes(judgments, jev, samples);
-  router.on('GET', '/api/jobs', getJobs(store, judgments));
-  router.on('GET', '/api/job', getJobDetail(store, judgments));
-  router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments));
+  router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
+  router.on('GET', '/api/job', getJobDetail(store, judgments, showAllInArchive));
+  router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
   router.on('PUT', '/api/job/flags', putFlags(store));
   const profile = profileRoutes(profiles);
   router.on('GET', '/api/profile', profile.get);

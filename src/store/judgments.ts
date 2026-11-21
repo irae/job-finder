@@ -3,7 +3,7 @@ import type { ProfileStore } from './profile.ts';
 import { jobDescriptionReader, type JobDescription } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
 import type { Jev, JevInput } from '../judgment/jev.ts';
-import { isDealBreaker, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
+import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 
 export type JobState = 'Not fetched' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = { prompt: Prompt; state: JobState; answer: SavedAnswer | null; evaluatedAt: string | null };
@@ -131,12 +131,15 @@ export class JudgmentStore {
     return { jobs: jobs.length, prompts: prompts.length, results };
   }
 
-  private judge() {
+  reader() {
     const prompts = this.inUse();
     const profile = this.profile(prompts);
     const latest = this.db.prepare(`SELECT outcome, evaluated_at FROM judgments
       WHERE url = ? AND prompt_id = ? ORDER BY id DESC LIMIT 1`);
     const answered = this.answeredStatement();
+    const lastJudged = this.db.prepare(`SELECT MAX(evaluated_at) AS at FROM judgments
+      WHERE url = ? AND prompt_id IN (SELECT value FROM json_each(?))`);
+    const promptIds = JSON.stringify(prompts.map(prompt => prompt.id));
     const readDescription = jobDescriptionReader(this.db);
     return (url: string) => {
       const description = readDescription(url)!;
@@ -152,16 +155,21 @@ export class JudgmentStore {
         if (current) dealBreaker ||= prompt.questions.some(question => isDealBreaker(question, answer.answers[question.id]));
         return { prompt, state: current ? 'Answered' : 'Stale', answer, evaluatedAt: row.evaluated_at };
       });
-      return { judgments, dealBreaker };
+      const ratings = judgments.flatMap(({ prompt, state, answer }) => prompt.questions.flatMap(question => {
+        const raw = answer?.answers[question.id];
+        if (raw?.type !== 'score' || question.kind !== 'score') return [];
+        const { normalized } = resolveAnswer(raw, question) as { normalized: number | null };
+        return normalized === null ? [] : [{ normalized, stale: state === 'Stale' }];
+      }));
+      return {
+        state: description.state,
+        judgments,
+        dealBreaker,
+        incomplete: !!description.state || judgments.some(judgment => judgment.state === 'Not judged'),
+        finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, rating) => sum + rating.normalized, 0) / ratings.length) : null,
+        finalScoreStale: ratings.some(rating => rating.stale),
+        lastJudged: (lastJudged.get(url, promptIds) as { at: string | null }).at,
+      };
     };
-  }
-
-  dealBreakerUrls() {
-    const judge = this.judge();
-    return new Set(this.jobs().filter(url => judge(url).dealBreaker));
-  }
-
-  forJob(url: string) {
-    return this.judge()(url).judgments;
   }
 }
