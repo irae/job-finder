@@ -9,7 +9,7 @@ const url = 'https://example.com/jobs/1';
 const id = encodeJobId(url);
 const job = (flags: object = {}) => ({
   id, url, title: 'Engineer', company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z', postedAt: null,
-  starred: false, read: false, archived: false, ...flags,
+  starred: false, read: false, archived: false, judgments: [], ...flags,
 });
 const detail = (flags: object = {}) => ({
   job: { ...job(flags), description: 'Text', state: null, locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null },
