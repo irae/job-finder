@@ -2,7 +2,7 @@
 
 Functional tests use tap and `light-my-request` to exercise the app's HTTP handler without listening on a port. Use synthetic fixtures from `test/fixtures/`; tests never use shared app data.
 
-Create an app with `testApp(t)` from `test/functional/helpers.ts`. It creates an isolated temporary data directory and registers cleanup with the supplied tap test. Prefer one app per test file, attached to the root `t`, and share it between that file's tests. Tests may create additional apps when isolation is needed. Shared tests see each other's writes, so choose inputs accordingly.
+Create an app with `testApp(t)` from `test/functional/helpers.ts`. It creates an isolated temporary data directory and registers cleanup with the supplied tap test. `testApp` also installs a JEV that throws, so a test can never reach the paid service; pass `jev` to supply a controlled response. Prefer one app per test file, attached to the root `t`, and share it between that file's tests. Tests may create additional apps when isolation is needed. Shared tests see each other's writes, so choose inputs accordingly.
 
 Use `fixture('jobs')` to read the raw JSON fixture for a request. Add fixture names to the helper as fixtures are introduced.
 
