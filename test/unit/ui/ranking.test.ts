@@ -11,9 +11,10 @@ const job = (name: string, fields: object = {}) => ({
 });
 const lastCall = (calls: { url: string }[], prefix: string) => calls.filter(call => call.url.startsWith(prefix)).at(-1)!.url;
 
-afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); localStorage.clear(); });
 
-test('each view keeps its own toggles and sort, defaulting to off and Rating, and sends them to the API', async () => {
+test('each view keeps its own toggles and sort, defaulting to off and Rating in production, and sends them to the API', async () => {
+  vi.stubEnv('PROD', true);
   const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a')] } });
   const first = await mountApp('/inbox');
   expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&sort=rating');
@@ -40,7 +41,21 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating, an
   expect((again.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('lastSeen');
 });
 
+test('outside production, Show jobs with incomplete data starts on in each view unless that view saved it off', async () => {
+  localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: false, sort: 'rating' }));
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a')] } });
+  const inbox = await mountApp('/inbox');
+  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&incomplete=true&sort=rating');
+  expect((inbox.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(true);
+  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?incomplete=inbox,unread,archived');
+  inbox.wrapper.unmount();
+  const starred = await mountApp('/starred');
+  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=starred&sort=rating');
+  expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
+});
+
 test('the sidebar counts each view with its saved toggles', async () => {
+  vi.stubEnv('PROD', true);
   const calls = stubFetch({ '/api/jobs/counts': { inbox: 1, unread: 0, starred: 2, archived: 0 }, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   await wrapper.find('input.show-incomplete').setValue(true);

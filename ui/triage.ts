@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 
 import { views, type Flags } from '../src/jobs/job.ts';
+import { env } from './env.ts';
 export type TriageJob = Flags & { id: string; url: string; title: string | null };
 
 export const counts = ref<Record<string, number> | null>(null);
@@ -14,7 +15,7 @@ export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sor
 
 export function viewSettings(view: string): ViewSettings {
   const saved = JSON.parse(localStorage.getItem(`jobs-${view}`) ?? '{}') as Partial<ViewSettings>;
-  return { hideDealBreakers: saved.hideDealBreakers ?? false, incomplete: saved.incomplete ?? false, sort: saved.sort ?? 'rating' };
+  return { hideDealBreakers: saved.hideDealBreakers ?? false, incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating' };
 }
 
 export function saveViewSettings(view: string, settings: ViewSettings) {

@@ -47,7 +47,7 @@ test('detail is reached from the list, Next and Previous stay in the view, Back 
   await wrapper.findAll('a.detail-link')[0]!.trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe(`/starred/${jobs[0]!.id}`);
-  expect(calls.find(call => call.url.startsWith(`/api/jobs/${jobs[0]!.id}?`))!.url).toBe(`/api/jobs/${jobs[0]!.id}?view=starred&sort=rating`);
+  expect(calls.find(call => call.url.startsWith(`/api/jobs/${jobs[0]!.id}?`))!.url).toBe(`/api/jobs/${jobs[0]!.id}?view=starred&incomplete=true&sort=rating`);
   expect(wrapper.find('h1').text()).toBe('Job 1');
 
   const links = wrapper.findAll('.detail-navigation a');

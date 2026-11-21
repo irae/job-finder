@@ -118,7 +118,7 @@ test('opening the detail page marks an unread Job Read once, and the view reache
     [`/api/jobs/${id}/flags`]: { id, starred: false, archived: false, read: true },
   });
   const { wrapper } = await mountApp(`/starred/${id}`);
-  expect(calls.find(call => call.url.startsWith(`/api/jobs/${id}?`))!.url).toBe(`/api/jobs/${id}?view=starred&sort=rating`);
+  expect(calls.find(call => call.url.startsWith(`/api/jobs/${id}?`))!.url).toBe(`/api/jobs/${id}?view=starred&incomplete=true&sort=rating`);
   expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: true } }]);
   expect(wrapper.find('button.read-toggle').text()).toBe('Mark unread');
 });
