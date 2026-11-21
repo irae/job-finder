@@ -14,6 +14,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **App review.** After verification, stop the test servers you started. Leave one localhost app instance running on an available custom port (`JOB_FINDER_PORT`), reading the configured real database rather than test data or a snapshot. Verify the review URL in a browser and share it with the maintainer. Ask before connecting if startup would migrate or otherwise modify live records; run write checks only on isolated test data.
 
+**After a merge.** On `main`, run `npm install`, start the dev server against the live data (startup applies pending migrations), and open the Inbox once with `playwright-cli` as a smoke test. Run any one-off data steps the PR's spec lists for after merging.
+
 **Main branch** is `main`; the maintainer may say `master`.
 
 **Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree; `.tracker/issue-tracker.md` gives their layout. Read only the five most recently modified folders: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders idle for two months move to `.workflow/archive/`; grep there for older work.
