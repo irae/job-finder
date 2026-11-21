@@ -6,7 +6,10 @@ import { createApp, type AppOptions } from '../../src/app.ts';
 export function testApp(t: { teardown: (callback: () => void) => unknown }, options: AppOptions = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   try {
-    const app = createApp(dataDir, options);
+    const app = createApp(dataDir, {
+      ...options,
+      jev: options.jev ?? (async () => { throw new Error('Unexpected JEV call in test'); }),
+    });
     t.teardown(() => {
       try { app.close(); }
       finally { rmSync(dataDir, { recursive: true, force: true }); }
