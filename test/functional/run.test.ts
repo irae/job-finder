@@ -5,7 +5,7 @@ import t from 'tap';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { testApp } from './helpers.ts';
 
-const question = { id: 71, kind: 'noul', instructions: 'Can this Job be remote?', yes: 'Yes', no: 'No', threshold: 0.7, dealBreaker: false, criteria: [] } as const;
+const question = { id: 71, kind: 'noul' as const, instructions: 'Can this Job be remote?', yes: 'Yes', no: 'No', threshold: 0.7, dealBreaker: false, criteria: [] };
 const prompt = (id: number, context: string): PromptDraft => ({
   id, title: `Prompt ${id}`, summary: '', context, archived: false, enabled: true, questions: [{ ...question, id: id * 10 }],
 });

@@ -22,7 +22,7 @@ const runButton = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
   wrapper.findAll('button').find(button => button.text().includes('Run on all'))!;
 
 test('the Judgment page offers Run on all Starred Jobs only, and its confirm dialog shows Job and Prompt counts', async () => {
-  const confirm = vi.fn(() => false);
+  const confirm = vi.fn((_message: string) => false);
   vi.stubGlobal('confirm', confirm);
   const calls = stubFetch({
     '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior'), prompt(9, 'Unused', false)],
