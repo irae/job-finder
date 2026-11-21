@@ -1,6 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { ProfileStore } from './profile.ts';
 import { jobDescriptionReader } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
 import type { Jev, JevInput } from '../judgment/jev.ts';
@@ -13,12 +12,12 @@ type JudgmentTarget = { url: string; prompt: PromptDraft };
 
 export class JudgmentStore {
   private db: DatabaseSync;
-  private profilePath: string;
+  private profiles: ProfileStore;
   private pending = new Map<string, Promise<RecordedJudgment>>();
 
-  constructor(db: DatabaseSync, dataDir: string, profilePath = 'profile/profile-draft.md') {
+  constructor(db: DatabaseSync, profiles: ProfileStore) {
     this.db = db;
-    this.profilePath = resolve(dataDir, profilePath);
+    this.profiles = profiles;
   }
 
   prompts(): Prompt[] {
@@ -50,11 +49,7 @@ export class JudgmentStore {
 
   profile(prompts: PromptDraft[]) {
     if (!prompts.some(prompt => prompt.context.includes('<Profile>'))) return '';
-    try { return readFileSync(this.profilePath, 'utf8'); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return '';
-      throw error;
-    }
+    return this.profiles.selected()?.content ?? '';
   }
 
   starred() {

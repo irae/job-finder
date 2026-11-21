@@ -40,11 +40,6 @@ test('unknown paths, including the old Jobs routes, show Page not found with an 
   }
 });
 
-test('Profile shows a placeholder', async () => {
-  stubFetch({});
-  const { wrapper } = await mountApp('/profile');
-  expect(wrapper.find('h1').text()).toBe('Profile');
-});
 
 test('detail is reached from the list, Next and Previous stay in the view, Back returns to it', async () => {
   const calls = stubFetch({ '/api/jobs': { jobs }, '/api/job?id=': () => detail(0) });
