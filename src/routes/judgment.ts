@@ -15,7 +15,7 @@ function sampleJobs(): JudgmentSample[] {
 
 export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => JudgmentSample[] = sampleJobs) {
   let running = false;
-  const preview = (lookupOnly: boolean) => json(async req => {
+  async function previewInput(req: IncomingMessage) {
     const body = await readJson(req);
     if (!isObject(body) || typeof body.jobUrl !== 'string') throw new RequestError(400, 'Expected a Prompt and a preview Job URL');
     const prompt = parsePrompt(body.prompt);
@@ -25,8 +25,8 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       ? starred.some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
       : samples().find(sample => sample.url === body.jobUrl)?.page;
     if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
-    return store.preview(body.jobUrl, prompt, page, jev, lookupOnly);
-  });
+    return { target: { url: body.jobUrl, prompt }, page };
+  }
   return {
     prompts: json(() => store.prompts()),
     save: json(async (req, params: { id?: string }) => {
@@ -43,8 +43,14 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       return starred.length ? { source: 'starred', jobs: starred }
         : { source: 'examples', jobs: samples().map(({ url, title, company }) => ({ url, title, company })) };
     }),
-    preview: preview(false),
-    previewAnswer: preview(true),
+    preview: json(async req => {
+      const { target, page } = await previewInput(req);
+      return store.runPreview(target, page, jev);
+    }),
+    previewAnswer: json(async req => {
+      const { target, page } = await previewInput(req);
+      return store.previewAnswer(target, page);
+    }),
     batch: json(async () => {
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');
       running = true;

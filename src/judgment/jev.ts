@@ -41,8 +41,8 @@ export function readJevResponse(value: unknown, questions: JevInput['questions']
     answers[Number(id)] = answer;
   }
   const usage = isObject(value.usage) ? value.usage : {};
-  const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-  return { model: value.model, answers, inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens) };
+  const tokenCount = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+  return { model: value.model, answers, inputTokens: tokenCount(usage.input_tokens), outputTokens: tokenCount(usage.output_tokens) };
 }
 
 function matches(question: JevQuestion, answer: Record<string, unknown>): answer is Answer {

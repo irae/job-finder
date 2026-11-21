@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto';
 import { JEV_MODEL, JevError, readJevResponse, type Jev, type JevInput } from './jev.ts';
 import { jevQuestions, promptIssue, type Answer, type PromptDraft } from './prompt.ts';
 
-export type Outcome =
-  | { status: 'Skipped' | 'Failed'; reason: string }
-  | ({ status: 'Answered'; answers: Record<number, Answer>; model: string } & JevInput);
+export type SavedAnswer = { status: 'Answered'; answers: Record<number, Answer>; model: string };
+export type Outcome = { status: 'Skipped' | 'Failed'; reason: string } | (SavedAnswer & JevInput);
 
 export function prepare(prompt: PromptDraft, description: string, profile: string): JevInput | { reason: string } {
   const issue = promptIssue(prompt);
@@ -22,13 +21,14 @@ export function inputDigest(prompt: PromptDraft, input: JevInput) {
 }
 
 type Evaluation = Exclude<Outcome, { status: 'Answered' }>
-  | (Extract<Outcome, { status: 'Answered' }> & { inputTokens: number | null; outputTokens: number | null });
+  | { answer: SavedAnswer; inputTokens: number | null; outputTokens: number | null };
 
 export async function evaluate(jev: Jev, input: JevInput): Promise<Evaluation> {
   try {
     const result = readJevResponse(await jev(input), input.questions);
     if (!result) return { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' };
-    return { status: 'Answered', ...input, ...result };
+    const { model, answers, inputTokens, outputTokens } = result;
+    return { answer: { status: 'Answered', model, answers }, inputTokens, outputTokens };
   } catch (error) {
     return {
       status: 'Failed',
