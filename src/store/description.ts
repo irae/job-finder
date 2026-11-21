@@ -10,7 +10,7 @@ export function jobDescriptionReader(db: DatabaseSync) {
     const row = query.get(url) as { description: string | null; status: number | null } | undefined;
     if (!row) return null;
     if (row.description?.trim() && row.status !== null && isSuccess(row.status)) return { state: null, text: row.description };
-    // Intake description fallback, read by both Judgment and Job detail. #29 removes it; checking description quality is #31 (JEV Preflight).
+    // Intake descriptions are never read, by Judgment or Job detail. See docs/description-fetching.md; checking description quality is #31 (JEV Preflight).
     return { state: row.status === null ? 'Not fetched' : 'Invalid', text: null };
   };
 }
