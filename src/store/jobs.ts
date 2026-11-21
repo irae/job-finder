@@ -16,19 +16,23 @@ export class JobStore {
   }
 
   list(): ListedJob[] {
-    return this.db.prepare(
+    return (this.db.prepare(
       `WITH submitted AS (
-        SELECT url, title, company, last_seen,
+        SELECT url, title, company, last_seen, starred,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
         FROM jobs
       )
-      SELECT url, title, company, last_seen AS lastSeen,
+      SELECT url, title, company, last_seen AS lastSeen, starred,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
       ORDER BY postedAt DESC, url`,
-    ).all() as unknown as ListedJob[];
+    ).all() as (Omit<ListedJob, 'starred'> & { starred: number })[]).map(job => ({ ...job, starred: job.starred === 1 }));
+  }
+
+  setStarred(url: string, starred: boolean) {
+    return this.db.prepare('UPDATE jobs SET starred = ? WHERE url = ?').run(starred ? 1 : 0, url).changes > 0;
   }
 
   detail(url: string, jobs = this.list()): { job: JobDetail; previous: string | null; next: string | null } | null {

@@ -25,7 +25,8 @@ function blankPrompt(): Prompt {
 
 const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
-const jobs = ref<{ id: number; title: string; company: string }[]>([]);
+const jobs = ref<{ url: string; title: string | null; company: string | null }[]>([]);
+const source = ref<'starred' | 'examples'>('examples');
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -35,7 +36,7 @@ const unsavedPrompt = computed(() => Object.values(drafts.value).find(draft => !
 const library = computed(() => unsavedPrompt.value ? [...prompts.value, unsavedPrompt.value] : prompts.value);
 const enabledPrompts = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
 const previewAll = ref(false);
-const jobId = ref<number>();
+const jobUrl = ref<string>();
 const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
@@ -105,7 +106,7 @@ onMounted(async () => {
   notice.value = '';
   const [library, samples] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
-    request<typeof jobs.value>('/api/judgment/samples'),
+    request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/samples'),
   ]);
   if (library.status === 'fulfilled') {
     prompts.value = library.value;
@@ -115,9 +116,10 @@ onMounted(async () => {
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
   if (samples.status === 'fulfilled') {
-    jobs.value = samples.value;
-    jobId.value = samples.value[0]?.id;
-  } else notice.value ||= 'Could not load sample Jobs. Reload to try again.';
+    jobs.value = samples.value.jobs;
+    source.value = samples.value.source;
+    jobUrl.value = samples.value.jobs[0]?.url;
+  } else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
   loading.value = false;
 });
 
@@ -245,13 +247,13 @@ function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : 'Informational';
 }
 
-type Preview = { jobId: number; groups: { prompt: Prompt; outcome: Outcome }[] };
+type Preview = { jobUrl: string; groups: { prompt: Prompt; outcome: Outcome }[] };
 const previews = ref<Record<string, Preview>>({});
 const previewKey = computed(() => previewAll.value ? 'enabled' : String(selectedId.value));
 
 async function runPreview() {
-  const id = jobId.value;
-  if (running.value || id === undefined) return;
+  const url = jobUrl.value;
+  if (running.value || url === undefined) return;
   running.value = true;
   const key = previewKey.value;
   const groups: Preview['groups'] = [];
@@ -259,13 +261,13 @@ async function runPreview() {
     for (const prompt of previewPrompts.value.map(copy)) {
       let outcome: Outcome;
       try {
-        outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, jobId: id });
+        outcome = await request<Outcome>('/api/judgment/preview', 'POST', { prompt, jobUrl: url });
       } catch (error) {
         outcome = { status: 'Failed', reason: error instanceof Error ? error.message : 'Could not run preview.' };
       }
       groups.push({ prompt, outcome });
     }
-    previews.value[key] = { jobId: id, groups };
+    previews.value[key] = { jobUrl: url, groups };
   } finally {
     running.value = false;
   }
@@ -275,7 +277,7 @@ const currentPreview = computed(() => previews.value[previewKey.value]);
 const previewGroups = computed(() => currentPreview.value?.groups.map(group => {
   const sample = currentPreview.value;
   const prompt = previewPrompts.value.find(prompt => prompt.id === group.prompt.id);
-  const stale = !prompt || sample.jobId !== jobId.value || signature(group.prompt) !== signature(prompt);
+  const stale = !prompt || sample.jobUrl !== jobUrl.value || signature(group.prompt) !== signature(prompt);
   return { ...group, title: prompt?.title || group.prompt.title, stale, rows: stale || group.outcome.status !== 'Answered' ? [] : answerRows(group.outcome.answers, prompt) };
 }) ?? []);
 const previewMembershipChanged = computed(() => currentPreview.value && previewAll.value
@@ -450,17 +452,17 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
           <section id="jpx2-station" class="jpx2-frame jpx2-panel jpx2-station" aria-labelledby="jpx2-preview-heading" tabindex="-1">
             <h2 id="jpx2-preview-heading" class="jpx2-panel-title">try on one job</h2>
             <div class="jpx2-field">
-              <label for="jpx2-job" class="jpx2-label">Sample Job</label>
-              <select id="jpx2-job" v-model.number="jobId" class="jpx2-input" aria-describedby="jpx2-job-note">
-                <option v-for="job in jobs" :key="job.id" :value="job.id">{{ job.title }} / {{ job.company }}</option>
+              <label for="jpx2-job" class="jpx2-label">Preview Job</label>
+              <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" aria-describedby="jpx2-job-note">
+                <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.title?.trim() || job.url }} / {{ job.company?.trim() || 'Company not given' }}</option>
               </select>
-              <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobs.length ? "No starred Jobs yet. Preview uses saved sample Markdown." : "No sample Jobs available." }}</p>
+              <p id="jpx2-job-note" class="jpx2-picker-note">{{ !jobs.length ? 'No preview Jobs available.' : source === 'starred' ? 'Previewing your starred Jobs.' : 'No starred Jobs yet. Preview uses five checked-in examples.' }}</p>
             </div>
             <label class="jpx2-check">
               <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all enabled Prompts
             </label>
             <p v-if="previewNeedsProfile" class="jpx2-help">Prompts with &lt;Profile&gt; send your saved Profile to JEV when you run the preview.</p>
-            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || jobId === undefined || !previewPrompts.length || !!previewIssues.length"
+            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || jobUrl === undefined || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? "Running preview…" : "Run preview" }}</button>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
@@ -470,7 +472,7 @@ const previewMembershipChanged = computed(() => currentPreview.value && previewA
             <div v-if="currentPreview" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">
                 <strong>Preview results</strong>
-                <span class="jpx2-meta">{{ jobs.find(job => job.id === currentPreview.jobId)?.title }}</span>
+                <span class="jpx2-meta">{{ jobs.find(job => job.url === currentPreview.jobUrl)?.title }}</span>
               </div>
               <p v-if="previewMembershipChanged" class="jpx2-help">Run again to include newly enabled Prompts.</p>
               <section v-for="group in previewGroups" :key="group.prompt.id" class="jpx2-result-group">

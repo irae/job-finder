@@ -1,53 +1,17 @@
 import { readFileSync } from 'node:fs';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import { evaluate, prepare } from '../judgment/evaluate.ts';
 import type { Jev } from '../judgment/jev.ts';
-import { isId, isObject, parsePrompt } from '../judgment/prompt.ts';
+import { isObject, parsePrompt } from '../judgment/prompt.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
+import { json as route, readJson, RequestError } from './http.ts';
 
-export type JudgmentSample = { id: number; title: string; company: string; page: string; url: string };
+export type JudgmentSample = { title: string; company: string; page: string; url: string };
+
+const json = <T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) => route(handler, 'Judgment request failed');
 
 function sampleJobs(): JudgmentSample[] {
   return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
-}
-
-function respond(res: ServerResponse, status: number, body: unknown) {
-  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-  res.end(JSON.stringify(body));
-}
-
-async function readJson(req: IncomingMessage): Promise<unknown> {
-  let text = '';
-  req.setEncoding('utf8');
-  for await (const chunk of req) {
-    text += chunk;
-    if (text.length > 10_000_000) throw new RequestError(413, 'Request too large');
-  }
-  try { return JSON.parse(text); }
-  catch { throw new RequestError(400, 'Invalid JSON'); }
-}
-
-class RequestError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function json<T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) {
-  return async (req: IncomingMessage, res: ServerResponse, ...args: T) => {
-    try {
-      if (req.method === 'POST' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
-        throw new RequestError(415, 'Expected application/json');
-      }
-      respond(res, 200, await handler(req, ...args));
-    }
-    catch (error) {
-      if (error instanceof RequestError) respond(res, error.status, { error: error.message });
-      else respond(res, 500, { error: 'Judgment request failed' });
-    }
-  };
 }
 
 export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => JudgmentSample[] = sampleJobs) {
@@ -63,17 +27,21 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, samples: () => Ju
       if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
       return saved;
     }),
-    samples: json(() => samples().map(({ id, title, company }) => ({ id, title, company }))),
+    samples: json(() => {
+      const starred = store.starred();
+      return starred.length ? { source: 'starred', jobs: starred }
+        : { source: 'examples', jobs: samples().map(({ url, title, company }) => ({ url, title, company })) };
+    }),
     preview: json(async req => {
       const body = await readJson(req);
-      if (!isObject(body) || !isId(body.jobId) || body.jobUrl !== undefined) {
-        throw new RequestError(400, 'Expected a Prompt and a preview Job ID');
-      }
+      if (!isObject(body) || typeof body.jobUrl !== 'string') throw new RequestError(400, 'Expected a Prompt and a preview Job URL');
       const prompt = parsePrompt(body.prompt);
       if (!prompt) throw new RequestError(400, 'Invalid Prompt');
-      const job = samples().find(sample => sample.id === body.jobId);
-      if (!job) throw new RequestError(404, 'Preview Job not found');
-      return evaluate(jev, prepare(prompt, job.page, store.profile([prompt])));
+      const page = store.starred().length
+        ? store.starred().some(job => job.url === body.jobUrl) ? store.page(body.jobUrl) : undefined
+        : samples().find(sample => sample.url === body.jobUrl)?.page;
+      if (page === undefined) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
+      return evaluate(jev, prepare(prompt, page, store.profile([prompt])));
     }),
     batch: json(async () => {
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');

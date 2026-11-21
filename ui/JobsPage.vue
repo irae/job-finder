@@ -20,6 +20,20 @@ function setFilter() {
   window.history.replaceState(null, '', url);
   void loadJobs();
 }
+const starError = ref('');
+
+async function toggleStar(job: ListedJob) {
+  starError.value = '';
+  try {
+    const response = await fetch('/api/job/starred', {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: job.url, starred: !job.starred }),
+    });
+    if (!response.ok) throw new Error('Could not update Job');
+    job.starred = !job.starred;
+  } catch {
+    starError.value = 'Could not update the star. Try again.';
+  }
+}
 const postedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 async function loadJobs() {
@@ -52,6 +66,7 @@ onMounted(loadJobs);
       <label class="jobs-filter">
         <input v-model="hideDealBreakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers
       </label>
+      <p v-if="starError" role="alert">{{ starError }}</p>
       <section class="panel" aria-labelledby="list-title">
         <h2 id="list-title" class="panel-title">
           all jobs<template v-if="state.status === 'ready' && state.jobs.length"> · {{ state.jobs.length }} · newest posted first</template>
@@ -76,6 +91,8 @@ onMounted(loadJobs);
           <tbody role="rowgroup">
             <tr v-for="job in state.jobs" :key="job.url" role="row">
               <td class="job-title" role="cell">
+                <button class="star-toggle" type="button" :aria-pressed="job.starred"
+                  :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${job.title?.trim() || job.url}`" @click="toggleStar(job)">{{ job.starred ? '★' : '☆' }}</button>
                 <a class="detail-link" :href="`/job?url=${encodeURIComponent(job.url)}${hideDealBreakers ? '&hideDealBreakers=true' : ''}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</a>
                 <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer">
                   {{ job.url }}<span class="visually-hidden"> (opens in a new tab)</span>

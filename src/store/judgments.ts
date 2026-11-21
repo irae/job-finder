@@ -52,6 +52,13 @@ export class JudgmentStore {
     }
   }
 
+  starred() {
+    return this.db.prepare('SELECT url, title, company FROM jobs WHERE starred = 1 ORDER BY first_seen, url').all() as
+      { url: string; title: string | null; company: string | null }[];
+  }
+
+  page(url: string) { return this.pageReader()(url); }
+
   private jobs() {
     return (this.db.prepare('SELECT url FROM jobs ORDER BY first_seen, url').all() as { url: string }[])
       .map(job => job.url);

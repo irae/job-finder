@@ -1,7 +1,10 @@
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
+import { createApp } from '../../src/app.ts';
 import { testApp } from './helpers.ts';
 
 const app = testApp(t);
@@ -42,9 +45,9 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { jobs: [
-      { url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z' },
-      { url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z' },
-      ...unknownDates.map(({ url }) => ({ url, title: null, company: null, lastSeen: seen, postedAt: null })),
+      { url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false },
+      { url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false },
+      ...unknownDates.map(({ url }) => ({ url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false })),
     ] });
     t.same(db.prepare('SELECT * FROM jobs').all(), before);
   } finally { db.close(); }
@@ -82,4 +85,33 @@ t.test('GET /api/jobs reports a storage error without exposing database details'
   const detail = await inject(broken.handler, { method: 'GET', url: '/api/job?url=https%3A%2F%2Fexample.com' });
   t.equal(detail.statusCode, 500);
   t.same(detail.json(), { error: 'Could not load Job' });
+});
+
+t.test('stars default to false after migration, persist across restarts, and survive re-Intake', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-star-'));
+  t.teardown(() => rmSync(dataDir, { recursive: true, force: true }));
+  const legacy = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  for (const name of ['001_jobs.sql', '002_job_pages.sql', '003_judgment.sql']) {
+    legacy.exec(readFileSync(new URL(`../../migrations/${name}`, import.meta.url), 'utf8'));
+  }
+  legacy.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of ['001_jobs.sql', '002_job_pages.sql', '003_judgment.sql']) legacy.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  legacy.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/old', '{}', 'a', 'a')").run();
+  legacy.close();
+
+  const first = createApp(dataDir);
+  const star = (app: typeof first, url: string, starred: unknown) =>
+    inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
+  const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs')).json().jobs as { url: string; starred: boolean }[];
+  t.same((await list(first)).map(job => job.starred), [false]);
+  t.same((await star(first, 'https://example.com/old', true)).json(), { url: 'https://example.com/old', starred: true });
+  t.equal((await star(first, 'https://example.com/missing', true)).statusCode, 404);
+  t.equal((await star(first, 'https://example.com/old', 'yes')).statusCode, 400);
+  await inject(first.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/old', title: 'Changed' }] } });
+  first.close();
+  const second = createApp(dataDir);
+  t.teardown(second.close);
+  t.same((await list(second)).map(job => job.starred), [true]);
+  await star(second, 'https://example.com/old', false);
+  t.same((await list(second)).map(job => job.starred), [false]);
 });

@@ -178,6 +178,17 @@ body { margin: 0; }
 .company-heading { width: 16%; }
 .posted-heading { width: 1%; white-space: nowrap; }
 
+.star-toggle {
+  float: left;
+  margin: 0 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--orange-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
 .detail-link { color: inherit; text-underline-offset: 2px; }
 .detail-link:hover { color: var(--orange-ink); }
 

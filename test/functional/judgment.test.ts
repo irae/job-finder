@@ -66,8 +66,8 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   const app = testApp(t, {
     profilePath: 'profile/custom-resume.md',
     judgmentSamples: () => [
-      { id: 1, title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
-      { id: 2, title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
+      { title: 'Sample UI Job', company: 'Sample Co', page: 'Hello <Profile> $&', url: 'https://example.com/sample' },
+      { title: 'No page', company: 'Sample Co', page: '', url: 'https://example.com/empty' },
     ],
     jev: async input => {
       calls.push(input);
@@ -75,7 +75,8 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
     },
   });
   const samples = (await inject(app.handler, '/api/judgment/samples')).json();
-  t.same(samples[0], { id: 1, title: 'Sample UI Job', company: 'Sample Co' });
+  t.same(samples.source, 'examples');
+  t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co' });
   const draft: PromptDraft = {
     ...prompt, title: '', context: '<Job> then <Profile> and <Job>', questions: [
       ...prompt.questions,
@@ -88,8 +89,9 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   mkdirSync(profileDir);
   writeFileSync(join(profileDir, 'profile-draft.md'), 'Default Profile must not be sent');
   writeFileSync(profileFile, 'Configured test Profile <Job>');
-  const preview = (target: { jobId: number } | { jobUrl: string } = { jobId: 1 }, source = draft) => inject(app.handler, {
-    method: 'POST', url: '/api/judgment/preview', payload: { ...target, prompt: source },
+  const sample = 'https://example.com/sample';
+  const preview = (jobUrl = sample, source = draft) => inject(app.handler, {
+    method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt: source },
   });
   const response = await preview();
   t.equal(response.statusCode, 200);
@@ -101,13 +103,13 @@ t.test('previews unsaved mixed questions using sample evidence and the configure
   };
   t.same(calls, [{ state, questions }]);
   t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
-  t.same((await preview({ jobId: 2 })).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
-  t.same((await preview({ jobId: 1 }, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
-  t.equal((await preview({ jobId: 999 })).statusCode, 404);
+  t.same((await preview('https://example.com/empty')).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview(sample, { ...draft, questions: [] })).json(), { status: 'Skipped', reason: 'Add a question.' });
+  t.equal((await preview('https://example.com/other')).statusCode, 404);
   const jobUrl = 'https://example.com/live';
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
   t.same((await inject(app.handler, '/api/judgment/samples')).json(), samples);
-  t.equal((await preview({ jobUrl })).statusCode, 400);
+  t.equal((await preview(jobUrl)).statusCode, 404);
   t.equal(calls.length, 1);
   broken = true;
   t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
@@ -160,4 +162,44 @@ t.test('stores manual outcomes, continues after failures, and filters only fresh
   t.equal((await urls()).length, 4);
   t.equal(calls.length, 3);
   t.equal(db.prepare('SELECT * FROM judgments').all().length, 4);
+});
+
+t.test('previews only starred Jobs when any exist, otherwise the examples, and skips instead of substituting a sample', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, {
+    judgmentSamples: () => [{ title: 'Example', company: 'Example Co', page: 'example body', url: 'https://example.com/example' }],
+    jev: async ({ state }) => {
+      calls.push(state);
+      return { model: 'jev-test', answers: { 7001: { type: 'noul', noul: 0.9 } } };
+    },
+  });
+  const [ok, errorPage, noPage, other] = ['ok', 'error', 'none', 'other'].map(name => `https://example.com/${name}`);
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [ok, errorPage, noPage, other].map(url => ({ url, title: url })) } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  for (const [url, status] of [[ok, 200], [errorPage, 404], [other, 200]] as const) {
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', Buffer.from(`${status} body`), '2026-01-01');
+  }
+  const star = (url: string, starred: boolean) => inject(app.handler, { method: 'PUT', url: '/api/job/starred', payload: { url, starred } });
+  const picker = async () => (await inject(app.handler, '/api/judgment/samples')).json() as { source: string; jobs: { url: string }[] };
+  const preview = (jobUrl: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, prompt } });
+
+  t.same((await picker()).jobs.map(job => job.url), ['https://example.com/example']);
+  t.equal((await preview(ok!)).statusCode, 404);
+  await star(ok!, true);
+  await star(errorPage!, true);
+  await star(noPage!, true);
+  const starred = await picker();
+  t.equal(starred.source, 'starred');
+  t.same(starred.jobs.map(job => job.url).sort(), [errorPage, noPage, ok].sort());
+  t.equal((await preview('https://example.com/example')).statusCode, 404);
+  t.equal((await preview(other!)).statusCode, 404);
+  t.match((await preview(ok!)).json(), { status: 'Answered', state: '200 body' });
+  t.same((await preview(errorPage!)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same((await preview(noPage!)).json(), { status: 'Skipped', reason: 'Missing cached Job Page.' });
+  t.same(calls, ['200 body']);
+  for (const url of [ok!, errorPage!, noPage!]) await star(url, false);
+  t.equal((await picker()).source, 'examples');
+  t.equal((await preview(ok!)).statusCode, 404);
+  t.match((await preview('https://example.com/example')).json(), { status: 'Answered', state: 'example body' });
 });
