@@ -12,6 +12,10 @@ export interface StoredJob extends Job, Flags {
   id: string;
   lastSeen: string;
   postedAt: string | null;
+  locations: string[];
+  remote: boolean | null;
+  hybrid: boolean | null;
+  salary: { min: number | null; max: number | null; currency: string | null; period: string | null; estimated: boolean } | null;
 }
 
 export interface ListedJob extends StoredJob {
@@ -24,10 +28,6 @@ export interface ListedJob extends StoredJob {
 
 export interface JobDetail extends ListedJob {
   description: string | null;
-  locations: string[];
-  remote: boolean | null;
-  hybrid: boolean | null;
-  salary: { min: number | null; max: number | null; currency: string | null; period: string | null; estimated: boolean } | null;
   minYearsExp: number | null;
   maxYearsExp: number | null;
 }

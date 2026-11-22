@@ -23,13 +23,13 @@ function settings(params: URLSearchParams) {
   };
 }
 
-function triage(store: JobStore, judgments: JudgmentStore, answers: boolean | string) {
-  const { prompts, forJob } = judgments.triageProjections(answers);
+function triage(store: JobStore, judgments: JudgmentStore, includeRatings: boolean) {
+  const { prompts, forJob } = judgments.triageProjections(includeRatings);
   const jobs = store.list().map(job => {
-    const { triage, judgments, dealBreaker, rawScore } = forJob(job.url);
-    return { job: { ...job, ...triage } satisfies ListedJob, judgments, dealBreaker, rawScore };
+    const { triage, dealBreaker, rawScore } = forJob(job.url);
+    return { job: { ...job, ...triage } satisfies ListedJob, dealBreaker, rawScore };
   });
-  return { jobs, prompts };
+  return { jobs, prompts, forJob };
 }
 
 type TriageRow = ReturnType<typeof triage>['jobs'][number];
@@ -63,39 +63,69 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
     const { view, settings: chosen } = settings(query(req));
     const url = decodeJobId(id);
     if (!url) throw new RequestError(404, 'Job not found');
-    const { jobs, prompts } = triage(store, judgments, url);
+    const { jobs, prompts, forJob } = triage(store, judgments, true);
     const target = jobs.find(({ job }) => job.url === url);
     if (!target) throw new RequestError(404, 'Job not found');
     const showAll = view === 'archived' && showAllInArchive;
     let previous: TriageRow | undefined;
     let next: TriageRow | undefined;
     const order = compare(chosen.sort);
-    if (showAll || inView(target, view)) {
-      for (const row of jobs) {
-        if (!visible(row, view, chosen, showAll)) continue;
-        const position = order(row, target);
-        if (position < 0 && (!previous || order(previous, row) < 0)) previous = row;
-        if (position > 0 && (!next || order(row, next) < 0)) next = row;
+    const hasNeighbors = showAll || inView(target, view);
+    const hidden = !visible(target, view, chosen, showAll);
+    let total = 0;
+    let before = 0;
+    for (const row of jobs) {
+      if (!visible(row, view, chosen, showAll)) continue;
+      total++;
+      if (!hasNeighbors) continue;
+      const relative = order(row, target);
+      if (relative < 0) {
+        before++;
+        if (!previous || order(previous, row) < 0) previous = row;
       }
+      if (relative > 0 && (!next || order(row, next) < 0)) next = row;
     }
     return {
       job: store.detail(target.job),
-      judgments: target.judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index] })),
+      judgments: forJob(url, true).judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index] })),
       previous: previous?.job.id ?? null,
       next: next?.job.id ?? null,
-      hidden: !visible(target, view, chosen, showAll),
+      hidden,
+      position: hidden ? null : before + 1,
+      total,
     };
   }, 'Could not load Job');
 }
 
+function pageParam(params: URLSearchParams, key: string, fallback: number, min: number) {
+  const raw = params.get(key);
+  if (raw === null) return fallback;
+  const value = Number(raw);
+  if (!/^\d+$/.test(raw) || !Number.isSafeInteger(value) || value < min) {
+    throw new RequestError(400, `Invalid ${key}`);
+  }
+  return value;
+}
+
 export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
   return json(req => {
-    const { view, settings: chosen } = settings(query(req));
-    const { jobs, prompts } = triage(store, judgments, true);
+    const params = query(req);
+    const { view, settings: chosen } = settings(params);
+    const limit = pageParam(params, 'limit', 50, 1);
+    const offset = pageParam(params, 'offset', 0, 0);
+    const { jobs, prompts, forJob } = triage(store, judgments, true);
     const showAll = view === 'archived' && showAllInArchive;
+    const ordered = jobs.filter(row => visible(row, view, chosen, showAll)).sort(compare(chosen.sort));
+    const page = ordered.slice(offset, offset + limit);
+    const next = offset + page.length;
+    const hasMore = next < ordered.length;
+    const inbox = jobs.filter(row => inView(row, 'inbox'));
     return {
-      jobs: jobs.filter(row => visible(row, view, chosen, showAll)).sort(compare(chosen.sort))
-        .map(({ job, judgments }) => ({ ...job, judgments })),
+      jobs: page.map(({ job }) => ({ ...job, judgments: forJob(job.url, true).judgments })),
+      total: ordered.length,
+      hasMore,
+      nextOffset: hasMore ? next : null,
+      inbox: { total: inbox.length, unread: inbox.filter(({ job }) => !job.read).length },
       ...(prompts.length ? { prompts } : {}),
     };
   }, 'Could not load Jobs');
