@@ -95,7 +95,8 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   });
   const samples = (await inject(app.handler, '/api/judgment/preview-jobs')).json();
   t.same(samples.source, 'examples');
-  t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co' });
+  t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co',
+    locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
   const draft: PromptDraft = {
     ...prompt, title: '', context: '<Job> then <Profile> and <Job>', questions: [
       ...prompt.questions,
@@ -125,7 +126,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
     7003: { type: 'choice', instructions: 'Team?', criteria: { UI: null, Platform: 'Tooling' } },
   };
   t.same(calls, [{ state, questions }]);
-  t.same(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers });
+  t.match(response.json(), { status: 'Answered', model: 'jev-test', state, questions, answers, evaluatedAt: /Z$/ });
   t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview')).json().results.map((r: { promptId: number }) => r.promptId), [draft.id]);
   t.same((await preview('https://example.com/empty')).json(), { status: 'Invalid', reason: 'The Job Page has no usable description.' });
   t.equal((await preview('https://example.com/other')).statusCode, 404);

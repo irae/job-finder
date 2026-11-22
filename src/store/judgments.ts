@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProfileStore } from './profile.ts';
+import type { RunCall, RunStore } from './runs.ts';
 import { jobDescription, jobDescriptionReader, type JobDescription } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
 import type { Jev, JevInput } from '../judgment/jev.ts';
@@ -17,15 +18,18 @@ type JudgmentRow = { outcome: string; evaluated_at: string; definition: string }
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
+type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall };
 
 export class JudgmentStore {
   private db: DatabaseSync;
   private profiles: ProfileStore;
-  private pending = new Map<string, Promise<Outcome>>();
+  private runs: RunStore;
+  private pending = new Map<string, Promise<{ outcome: Outcome; call: RunCall }>>();
 
-  constructor(db: DatabaseSync, profiles: ProfileStore) {
+  constructor(db: DatabaseSync, profiles: ProfileStore, runs: RunStore) {
     this.db = db;
     this.profiles = profiles;
+    this.runs = runs;
   }
 
   prompts(): Prompt[] {
@@ -60,11 +64,6 @@ export class JudgmentStore {
     return this.profiles.selected()?.content ?? '';
   }
 
-  starred() {
-    return this.db.prepare('SELECT url, title, company FROM jobs WHERE starred = 1 AND archived = 0 ORDER BY first_seen, url').all() as
-      { url: string; title: string | null; company: string | null }[];
-  }
-
   description(url: string) { return jobDescriptionReader(this.db)(url); }
 
   private answeredStatement() {
@@ -74,7 +73,15 @@ export class JudgmentStore {
   }
 
   async runPreview(target: JudgmentTarget, description: JobDescription, jev: Jev): Promise<Outcome> {
-    return (await this.record(target, prepare(target.prompt, description, this.profile([target.prompt])), jev)).outcome;
+    const startedAt = new Date().toISOString();
+    const input = prepare(target.prompt, description, this.profile([target.prompt]));
+    const { outcome, reused, call } = await this.record(target, input, jev);
+    this.runs.record({
+      kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
+      answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
+      notFetched: outcome.status === 'Not fetched' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
+    }, call ? [call] : []);
+    return outcome;
   }
 
   previewAnswer(target: JudgmentTarget, description: JobDescription) {
@@ -85,17 +92,19 @@ export class JudgmentStore {
 
   private savedAnswer({ url, prompt }: JudgmentTarget, input: JevInput, digest: string): Outcome | null {
     const row = this.answeredStatement().get(url, prompt.id, digest) as JudgmentRow | undefined;
-    return row ? { ...input, ...JSON.parse(row.outcome) as SavedAnswer } : null;
+    return row ? { ...input, ...JSON.parse(row.outcome) as SavedAnswer, evaluatedAt: row.evaluated_at } : null;
   }
 
   private saveAnswer({ url, prompt }: JudgmentTarget, digest: string, answer: SavedAnswer,
     inputTokens: number | null, outputTokens: number | null) {
+    const evaluatedAt = new Date().toISOString();
     this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, input_tokens, output_tokens)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(url, prompt.id, JSON.stringify(prompt), digest,
-      JSON.stringify(answer), new Date().toISOString(), inputTokens, outputTokens);
+      JSON.stringify(answer), evaluatedAt, inputTokens, outputTokens);
+    return evaluatedAt;
   }
 
-  private async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev) {
+  private async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
     const cached = this.savedAnswer(target, input, digest);
@@ -103,23 +112,29 @@ export class JudgmentStore {
 
     const key = JSON.stringify([target.url, target.prompt.id, digest]);
     const pending = this.pending.get(key);
-    if (pending) return { outcome: await pending, reused: true };
-    const evaluation = evaluate(jev, input).then((result): Outcome => {
+    if (pending) return { outcome: (await pending).outcome, reused: true };
+    const started = Date.now();
+    const evaluation = evaluate(jev, input).then((result): { outcome: Outcome; call: RunCall } => {
+      const call = (outcome: string, inputTokens: number | null, outputTokens: number | null): RunCall => ({
+        url: target.url, promptId: target.prompt.id, promptTitle: target.prompt.title, evaluatedAt: new Date().toISOString(),
+        durationMs: Date.now() - started, inputTokens, outputTokens, outcome,
+      });
       if (!('answer' in result)) {
         console.error(`JEV call failed for ${target.url} with Prompt ${target.prompt.id}: ${result.reason}`);
-        return result;
+        return { outcome: result, call: call(result.reason, null, null) };
       }
       const { answer, inputTokens, outputTokens } = result;
-      this.saveAnswer(target, digest, answer, inputTokens, outputTokens);
-      return { ...input, ...answer };
+      const evaluatedAt = this.saveAnswer(target, digest, answer, inputTokens, outputTokens);
+      return { outcome: { ...input, ...answer, evaluatedAt }, call: call('Answered', inputTokens, outputTokens) };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, evaluation);
-    return { outcome: await evaluation, reused: false };
+    return { ...await evaluation, reused: false };
   }
 
-  async run(jev: Jev) {
+  async run(jobs: string[], jev: Jev) {
+    const startedAt = new Date().toISOString();
+    const calls: RunCall[] = [];
     const prompts = this.inUse();
-    const jobs = this.starred().map(job => job.url);
     const readDescription = jobDescriptionReader(this.db);
     const profile = this.profile(prompts);
     const problems: { promptId: number; reason: string }[] = [];
@@ -139,7 +154,8 @@ export class JudgmentStore {
           else if (input.status === 'Invalid') report.invalid++;
           continue;
         }
-        const { outcome, reused } = await this.record({ url, prompt }, input, jev);
+        const { outcome, reused, call } = await this.record({ url, prompt }, input, jev);
+        if (call) calls.push(call);
         if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
         else {
           report.failed++;
@@ -147,18 +163,50 @@ export class JudgmentStore {
         }
       }
     }
+    this.runs.record({ kind: 'run', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...report }, calls);
     return report;
   }
 
-  triageProjections(answers: boolean | string) {
+  async runSingle(url: string, description: JobDescription, mode: 'missing' | 'stale', jev: Jev) {
+    const startedAt = new Date().toISOString();
+    const { prompts, forJob } = this.triageProjections(false, url);
+    const { judgments } = forJob(url, true);
+    const profile = this.profile(prompts);
+    const targets = prompts.flatMap((prompt, index) => {
+      if (judgments[index].state !== (mode === 'missing' ? 'Not judged' : 'Stale')) return [];
+      const input = prepare(prompt, description, profile);
+      return 'status' in input ? [] : [{ prompt, input }];
+    });
+    if (!targets.length) return null;
+
+    const calls: RunCall[] = [];
+    const failures: { url: string; promptId: number; reason: string }[] = [];
+    let evaluated = 0;
+    let reused = 0;
+    for (const { prompt, input } of targets) {
+      const result = await this.record({ url, prompt }, input, jev);
+      if (result.call) calls.push(result.call);
+      if (result.outcome.status !== 'Answered') failures.push({ url, promptId: prompt.id, reason: result.outcome.reason });
+      else if (result.reused) reused++;
+      else evaluated++;
+    }
+    this.runs.record({
+      kind: 'single', scope: `Single Job (${mode})`, startedAt, endedAt: new Date().toISOString(),
+      jobs: 1, prompts: targets.length, answered: evaluated, reused, failed: failures.length, notFetched: 0, invalid: 0,
+    }, calls);
+    return { evaluated, reused, failures };
+  }
+
+  triageProjections(includeRatings: boolean, onlyUrl?: string) {
     const prompts = this.inUse();
     const profile = this.profile(prompts);
     const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
     const latestDates = new Map<string, string>();
     if (prompts.length) {
       const rows = this.db.prepare(`SELECT url, prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) ORDER BY id DESC`);
-      for (const row of rows.iterate(JSON.stringify(prompts.map(prompt => prompt.id))) as Iterable<HistoryRow>) {
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${onlyUrl === undefined ? '' : 'AND url = ?'} ORDER BY id DESC`);
+      const ids = JSON.stringify(prompts.map(prompt => prompt.id));
+      for (const row of rows.iterate(ids, ...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<HistoryRow>) {
         let byPrompt = history.get(row.url);
         if (!byPrompt) history.set(row.url, byPrompt = new Map());
         let byDigest = byPrompt.get(row.prompt_id);
@@ -169,8 +217,7 @@ export class JudgmentStore {
       }
     }
 
-    const project = (url: string, description: JobDescription) => {
-      const includeAnswers = answers === true || answers === url;
+    const project = (url: string, description: JobDescription, includeAnswers: boolean) => {
       let dealBreaker = false;
       let incomplete = false;
       let finalScoreStale = false;
@@ -193,7 +240,7 @@ export class JudgmentStore {
           answer = saved;
           evaluatedAt = row.evaluated_at;
           if (current) dealBreaker ||= prompt.questions.some(question => isDealBreaker(question, saved.answers[question.id]));
-          const original = answers === false ? null : current ? prompt : JSON.parse(row.definition) as Prompt;
+          const original = !includeRatings ? null : current ? prompt : JSON.parse(row.definition) as Prompt;
           for (const question of prompt.questions) {
             const raw = answer.answers[question.id];
             if (raw?.type !== 'score' || question.kind !== 'score') continue;
@@ -221,11 +268,15 @@ export class JudgmentStore {
       };
       return { triage, judgments, dealBreaker, rawScore };
     };
-    const projections = new Map<string, ReturnType<typeof project>>();
-    const pages = this.db.prepare('SELECT url, description, status FROM job_pages');
-    for (const page of pages.iterate() as Iterable<{ url: string; description: string | null; status: number }>) {
-      projections.set(page.url, project(page.url, jobDescription(page)));
+    const descriptions = new Map<string, JobDescription>();
+    const pages = this.db.prepare(`SELECT url, description, status FROM job_pages ${onlyUrl === undefined ? '' : 'WHERE url = ?'}`);
+    for (const page of pages.iterate(...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<{ url: string; description: string | null; status: number }>) {
+      descriptions.set(page.url, jobDescription(page));
     }
-    return { prompts, forJob: (url: string) => projections.get(url) ?? project(url, { state: 'Not fetched', text: null }) };
+    return {
+      prompts,
+      forJob: (url: string, includeAnswers = false) =>
+        project(url, descriptions.get(url) ?? { state: 'Not fetched', text: null }, includeAnswers),
+    };
   }
 }

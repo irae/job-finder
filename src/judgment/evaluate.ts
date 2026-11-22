@@ -5,7 +5,7 @@ import type { JobDescription } from '../store/description.ts';
 
 export type SavedAnswer = { status: 'Answered'; answers: Record<number, Answer>; model: string };
 export type Unanswered = { status: 'Not fetched' | 'Invalid' | 'Not judged' | 'Failed'; reason: string };
-export type Outcome = Unanswered | (SavedAnswer & JevInput);
+export type Outcome = Unanswered | (SavedAnswer & JevInput & { evaluatedAt: string });
 
 export function prepare(prompt: PromptDraft, description: JobDescription, profile: string): JevInput | Unanswered {
   if (description.state) {

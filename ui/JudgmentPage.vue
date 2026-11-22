@@ -2,8 +2,14 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
-import AnswerList from './AnswerList.vue';
-import { answerRows, questionLabel } from './answers.ts';
+import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
+import type { PromptJudgment } from '../src/store/judgments.ts';
+import { judgmentLines, questionLabel } from './answers.ts';
+import JobRow from './JobRow.vue';
+import JudgmentDebugTable from './JudgmentDebugTable.vue';
+import JudgmentModeSwitch from './JudgmentModeSwitch.vue';
+import { judgmentMode } from './judgment-mode.ts';
+import { refreshCounts, refreshStatus, showToast } from './triage.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import './judgment.css';
@@ -27,7 +33,7 @@ function blankPrompt(): Prompt {
 
 const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
-const jobs = ref<{ url: string; title: string | null; company: string | null }[]>([]);
+const jobs = ref<PreviewJob[]>([]);
 const source = ref<'starred' | 'examples'>('examples');
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
@@ -62,9 +68,18 @@ async function runStarredJobs() {
   runReport.value = undefined;
   runInProgress.value = true;
   try {
-    runReport.value = await request<RunReport>('/api/judgment/run', 'POST', {});
+    const report = await request<RunReport>('/api/judgment/run', 'POST', {});
+    runReport.value = report;
+    if (report.failed || report.problems.length) {
+      showToast('x', `Run finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
+    } else {
+      showToast('runs', `Run complete · ${report.answered} answered · ${report.reused} reused`);
+    }
+    void refreshCounts();
+    void refreshStatus();
   } catch (error) {
     runError.value = error instanceof Error ? error.message : 'Could not run Judgments.';
+    showToast('x', `Run could not complete · ${runError.value}`);
   } finally {
     runInProgress.value = false;
   }
@@ -121,7 +136,8 @@ onMounted(async () => {
     prompts.value = library.value;
     if (library.value.length) {
       drafts.value = {};
-      openPrompt(library.value[0]);
+      openPrompt(library.value.find(prompt => prompt.enabled && !prompt.archived)
+        ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
   if (picker.status === 'fulfilled') {
@@ -154,6 +170,8 @@ async function persist(prompt: Prompt, message: string, draftBefore?: Prompt) {
       drafts.value[saved.id] = { ...copy(saved), ...changed };
     }
     notice.value = message;
+    void refreshCounts();
+    void refreshStatus();
   } catch (error) {
     notice.value = error instanceof Error ? error.message : 'Could not save Prompt.';
   } finally {
@@ -295,11 +313,30 @@ async function runPreview() {
   }
 }
 
-const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
+const previewGroups = computed(() => previewPrompts.value.map(prompt => {
   const outcome = (savedPreview.value?.key === previewKey.value ? savedPreview.value.outcomes[prompt.id] : null)
     ?? (lastRun.value?.key === previewKey.value ? lastRun.value.outcomes[prompt.id] : null);
-  return outcome ? [{ prompt, outcome, rows: outcome.status === 'Answered' ? answerRows(outcome.answers, prompt) : [] }] : [];
+  const answer = outcome?.status === 'Answered' ? outcome : null;
+  const judgment: PromptJudgment = {
+    prompt, state: !outcome || outcome.status === 'Failed' ? 'Not judged' : outcome.status,
+    answer, evaluatedAt: answer?.evaluatedAt ?? null,
+  };
+  return { prompt, outcome, judgment };
 }));
+const hasPreviewResults = computed(() => previewGroups.value.some(group => group.outcome));
+const previewLines = computed(() => judgmentLines(previewGroups.value.map(group => group.judgment)));
+const previewJob = computed<ListedJob | undefined>(() => {
+  const job = jobs.value.find(job => job.url === jobUrl.value);
+  if (!job) return;
+  const ratings = previewLines.value.flatMap(line => line.normalized === null ? [] : [line.normalized]);
+  const state = previewGroups.value.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
+  return {
+    ...job, id: job.url, read: true, starred: source.value === 'starred', archived: false, lastSeen: '',
+    state, incomplete: previewGroups.value.some(group => !group.judgment.answer),
+    finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
+    finalScoreStale: false, lastJudged: null,
+  };
+});
 
 </script>
 
@@ -320,15 +357,15 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
         </div>
         <div class="jpx2-register">
           <button v-for="prompt in library" :key="prompt.id" type="button" class="jpx2-record"
-            :aria-pressed="prompt.id === selectedId" @click="openPrompt(prompt)">
+            :class="{ 'is-archived': prompt.archived }" :aria-pressed="prompt.id === selectedId" @click="openPrompt(prompt)">
             <span class="jpx2-record-title">{{ prompt.title || 'Untitled Prompt' }}</span>
             <span class="jpx2-record-summary">{{ prompt.summary || 'No summary' }}</span>
             <span v-if="prompt.created" class="jpx2-meta">
-              Created <time :datetime="prompt.created" :title="longDate.format(new Date(prompt.created))">{{ libraryDate.format(new Date(prompt.created)) }}</time>
+              {{ plural(prompt.questions.length, 'Question') }} · Created <time :datetime="prompt.created" :title="longDate.format(new Date(prompt.created))">{{ libraryDate.format(new Date(prompt.created)) }}</time>
               / Edited <time :datetime="prompt.edited" :title="longDate.format(new Date(prompt.edited))">{{ libraryDate.format(new Date(prompt.edited)) }}</time>
             </span>
             <span v-else class="jpx2-meta">Unsaved draft</span>
-            <span v-if="prompt.archived || prompt.enabled" class="jpx2-record-tag">{{ prompt.archived ? 'Archived' : 'Inbox' }}</span>
+            <span v-if="prompt.archived || prompt.enabled" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
           </button>
         </div>
       </section>
@@ -342,7 +379,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
                 {{ draft.archived ? 'Archived · read only' : runIssues.length ? 'Draft · needs work to run' : 'Ready to try' }}
               </span>
               <span v-if="dirty" class="jpx2-meta">Unsaved changes</span>
-              <a class="jpx2-mobile-jump jpx2-link" href="#jpx2-station">Try on a Job ↓</a>
+              <a class="jpx2-mobile-jump jpx2-link" href="#review">Try on a Job ↓</a>
             </div>
             <div class="jpx2-metadata">
               <label class="jpx2-field">
@@ -395,10 +432,12 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
                     @click="openQuestion = openQuestion === question.id ? undefined : question.id">
                     <span class="jpx2-ordinal">{{ String(index + 1).padStart(2, '0') }}</span>
                     <span class="jpx2-question-summary">
-                      <strong class="jpx2-question-name" :title="question.instructions">{{ question.instructions.trim() || 'New question' }}</strong>
+                      <strong class="jpx2-question-name" :title="question.instructions">{{ (openQuestion === question.id ? question.instructions.trim() : questionLabel(question)) || 'New question' }}</strong>
+                      <span v-if="openQuestion !== question.id && question.displayName?.trim()" class="jpx2-question-full">{{ question.instructions }}</span>
                       <span class="jpx2-question-meta">
                         <span>{{ kinds[question.kind] }}</span>
                         <span v-if="ruleLabel(question)" class="jpx2-rule">{{ ruleLabel(question) }}</span>
+                        <span>{{ question.kind === 'noul' ? `threshold ${question.threshold.toFixed(2)}` : plural(question.criteria.length, question.kind === 'score' ? 'level' : 'option') }}</span>
                         <span v-if="questionIssue(question)" class="jpx2-rule">{{ questionIssue(question) }}</span>
                       </span>
                     </span>
@@ -472,7 +511,7 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
           <p class="jpx2-notice" role="status">{{ notice }}</p>
         </div>
 
-        <div class="jpx2-review">
+        <div id="review" class="jpx2-review">
           <section id="jpx2-station" class="jpx2-frame jpx2-panel jpx2-station" aria-labelledby="jpx2-preview-heading" tabindex="-1">
             <h2 id="jpx2-preview-heading" class="jpx2-panel-title">try on one job</h2>
             <div class="jpx2-field">
@@ -495,48 +534,62 @@ const previewGroups = computed(() => previewPrompts.value.flatMap(prompt => {
             </div>
             <p v-if="!previewPrompts.length" class="jpx2-help">{{ previewAll ? 'Turn on Use in Inbox for a saved Prompt.' : 'Restore this Prompt to run it again.' }}</p>
             <p v-if="previewError" class="jpx2-run-issues" role="alert">{{ previewError }}</p>
-            <div v-if="previewGroups.length" class="jpx2-result" aria-live="polite">
+            <div v-if="hasPreviewResults && previewJob" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">
                 <strong>Preview results</strong>
-                <span class="jpx2-meta">{{ jobs.find(job => job.url === jobUrl)?.title }}</span>
+                <JudgmentModeSwitch />
               </div>
-              <section v-for="group in previewGroups" :key="group.prompt.id" class="jpx2-result-group">
-                <h3 class="jpx2-group-title">{{ group.prompt.title || 'Untitled Prompt' }}</h3>
-                <p v-if="group.outcome.status === 'Failed'" class="jpx2-run-issues" role="alert"><strong>JEV call failed</strong> · {{ group.outcome.reason }} Nothing was saved; run the preview again to retry.</p>
-                <p v-else-if="group.outcome.status !== 'Answered'" class="jpx2-help">{{ group.outcome.status }} · {{ group.outcome.reason }}</p>
-                <AnswerList v-else :rows="group.rows" />
-                <template v-if="group.outcome.status === 'Answered'">
-                  <details class="jpx2-expanded">
-                    <summary class="jpx2-disclosure">Expanded context</summary>
-                    <pre class="jpx2-expanded-text">{{ group.outcome.state }}</pre>
-                  </details>
-                  <details class="jpx2-expanded">
-                    <summary class="jpx2-disclosure">Raw JEV answers</summary>
-                    <pre class="jpx2-expanded-text">{{ JSON.stringify({ model: group.outcome.model, answers: group.outcome.answers }, null, 2) }}</pre>
-                  </details>
-                </template>
-              </section>
+              <template v-for="group in previewGroups" :key="group.prompt.id">
+                <p v-if="group.outcome?.status === 'Failed'" class="jpx2-run-issues" role="alert">
+                  <strong>JEV call failed</strong> · <template v-if="previewGroups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
+                </p>
+                <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">
+                  <template v-if="previewGroups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.status }} · {{ group.outcome.reason }}
+                </p>
+              </template>
+              <template v-if="judgmentMode === 'inbox'">
+                <div class="preview-row"><JobRow :job="previewJob" :lines="previewLines" view="starred" static /></div>
+                <p class="jpx2-help">{{ previewAll ? 'How this Job reads in the Inbox.' : 'How this Job reads in the Inbox, with this Prompt’s answers only.' }}</p>
+              </template>
+              <template v-else>
+                <section v-for="group in previewGroups" :key="group.prompt.id" class="jpx2-result-group">
+                  <h3 v-if="previewGroups.length > 1" class="jpx2-group-title">{{ group.prompt.title || 'Untitled Prompt' }}</h3>
+                  <JudgmentDebugTable :judgments="[group.judgment]" />
+                  <template v-if="group.outcome?.status === 'Answered'">
+                    <details class="jpx2-expanded">
+                      <summary class="jpx2-disclosure">Expanded context</summary>
+                      <pre class="jpx2-expanded-text">{{ group.outcome.state }}</pre>
+                    </details>
+                    <details class="jpx2-expanded">
+                      <summary class="jpx2-disclosure">Raw JEV answers</summary>
+                      <pre class="jpx2-expanded-text">{{ JSON.stringify({ model: group.outcome.model, answers: group.outcome.answers }, null, 2) }}</pre>
+                    </details>
+                  </template>
+                </section>
+              </template>
             </div>
             <p v-else class="jpx2-help">A preview sends the Job description and your questions to JEV if there is no matching answer. Its answers count in the Inbox like a Run's.</p>
           </section>
 
-          <section class="jpx2-frame jpx2-panel run-report" aria-labelledby="jpx2-run-heading">
+          <section class="jpx2-frame jpx2-panel jpx2-starred-run" aria-labelledby="jpx2-run-heading">
             <h2 id="jpx2-run-heading" class="jpx2-panel-title">run on all starred jobs</h2>
             <p class="jpx2-help">Judges each Starred Job with each saved Prompt in use. Jobs that are not Starred are never sent to JEV.</p>
-            <button type="button" class="jpx2-btn" :disabled="runInProgress || !promptsInUse.length || !starredCount" @click="runStarredJobs">
+            <button type="button" class="jpx2-btn jpx2-run" :disabled="runInProgress || !promptsInUse.length || !starredCount" @click="runStarredJobs">
               {{ runInProgress ? 'Running Judgments…' : 'Run on all Starred Jobs' }}
             </button>
             <p v-if="source !== 'starred'" class="jpx2-help">Star at least one Job to run.</p>
-            <p v-if="runError" class="jpx2-help" role="alert">{{ runError }}</p>
+            <p v-if="runError" class="jpx2-run-issues" role="alert">{{ runError }}</p>
             <template v-if="runReport">
-              <p class="jpx2-help" role="status">
-                {{ plural(runReport.jobs, 'Job') }} / {{ plural(runReport.prompts, 'Prompt') }}:
-                {{ runReport.answered }} answered,
-                {{ runReport.reused }} reused,
-                {{ runReport.failed }} failed,
-                {{ runReport.notFetched }} Not fetched,
-                {{ runReport.invalid }} Invalid.
-              </p>
+              <div class="run-report" role="status">
+                <strong>{{ plural(runReport.jobs, 'Job') }} × {{ plural(runReport.prompts, 'Prompt') }}</strong>
+                <dl>
+                  <div><dt>answered</dt><dd class="num">{{ runReport.answered }}</dd></div>
+                  <div><dt>reused</dt><dd class="num">{{ runReport.reused }}</dd></div>
+                  <div><dt>failed</dt><dd class="num">{{ runReport.failed }}</dd></div>
+                  <div><dt>Not fetched</dt><dd class="num">{{ runReport.notFetched }}</dd></div>
+                  <div><dt>Invalid</dt><dd class="num">{{ runReport.invalid }}</dd></div>
+                </dl>
+              </div>
               <p v-for="problem in runReport.problems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
                 <strong>{{ promptTitle(problem.promptId) }} was not run</strong> · {{ problem.reason }}
               </p>

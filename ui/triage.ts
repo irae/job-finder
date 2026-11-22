@@ -2,11 +2,16 @@ import { ref } from 'vue';
 
 import { views, type Flags } from '../src/jobs/job.ts';
 import { env } from './env.ts';
+import { jobName } from './format.ts';
+import type { IconName } from './icons.ts';
+
 export type TriageJob = Flags & { id: string; url: string; title: string | null };
 
 export const counts = ref<Record<string, number> | null>(null);
 export const changes = ref(0);
-export const toast = ref<{ message: string; undo: () => Promise<void> } | null>(null);
+export type AppStatus = { promptsInUse: number; selectedProfile: string | null; totalJobs: number };
+export const appStatus = ref<AppStatus | null>(null);
+export const toast = ref<{ icon: IconName; message: string; undo?: () => Promise<void> } | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 export const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' } as const;
@@ -42,6 +47,18 @@ export async function refreshCounts() {
   }
 }
 
+let statusRequest = 0;
+export async function refreshStatus() {
+  const current = ++statusRequest;
+  try {
+    const response = await fetch('/api/status');
+    const next = response.ok ? await response.json() as AppStatus : null;
+    if (current === statusRequest) appStatus.value = next;
+  } catch {
+    if (current === statusRequest) appStatus.value = null;
+  }
+}
+
 export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
   const response = await fetch(`/api/jobs/${job.id}/flags`, {
     method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(flags),
@@ -56,9 +73,24 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
   void refreshCounts();
 }
 
-function showToast(message: string, undo: () => Promise<void>) {
+export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale'): Promise<boolean> {
+  const fallback = 'JEV could not judge this Job';
+  try {
+    const response = await fetch(`/api/jobs/${job.id}/judge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
+    });
+    if (response.ok) return true;
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.error === 'string' ? body.error : fallback);
+  } catch (error) {
+    showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : fallback}`);
+    return false;
+  }
+}
+
+export function showToast(icon: IconName, message: string, undo?: () => Promise<void>) {
   clearTimeout(timer);
-  toast.value = { message, undo };
+  toast.value = { icon, message, undo };
   timer = setTimeout(() => { toast.value = null; }, 6000);
 }
 
@@ -72,11 +104,11 @@ const name = (job: TriageJob) => job.title?.trim() || job.url;
 export async function archive(job: TriageJob) {
   const before = { archived: job.archived };
   await setFlags(job, { archived: true });
-  showToast(`Archived ${name(job)}`, () => setFlags(job, before));
+  showToast('archive', `Archived ${name(job)}`, () => setFlags(job, before));
 }
 
 export async function restore(job: TriageJob) {
   const before = { archived: job.archived };
   await setFlags(job, { archived: false });
-  showToast(`Restored ${name(job)}`, () => setFlags(job, before));
+  showToast('restore', `Restored ${name(job)}`, () => setFlags(job, before));
 }

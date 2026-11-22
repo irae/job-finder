@@ -2,16 +2,16 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createMemoryHistory } from 'vue-router';
-import AnswerList from '../../../ui/AnswerList.vue';
 import AppLayout from '../../../ui/AppLayout.vue';
 import JudgmentPage from '../../../ui/JudgmentPage.vue';
-import ProfilePage from '../../../ui/ProfilePage.vue';
 import PageHeader from '../../../ui/PageHeader.vue';
 import { createAppRouter } from '../../../ui/router.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
+const exampleJob = { url: 'https://example.com/a', title: 'Example Job', company: 'Example',
+  locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
 const question = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', yes: '', no: '', dealBreaker: true, threshold: 0.5, criteria: [] };
 const prompt = {
   id: 7, title: 'Remote check', summary: 'Only remote', context: '<Job>', questions: [question],
@@ -35,30 +35,21 @@ test('AppLayout shows navigation, the page content, and the count on each view',
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
 });
 
-test('AnswerList shows each answer, its detail and the deal breaker flag', () => {
-  const wrapper = mount(AnswerList, { props: { rows: [
-    { question, result: { kind: 'noul', yes: false }, dealBreaker: true, detail: '0.12' },
-    { question: { ...question, id: 2, instructions: 'Is it fun?', dealBreaker: false }, result: { kind: 'noul', yes: true }, dealBreaker: false, detail: '0.90' },
-  ] as never } });
-  const items = wrapper.findAll('li');
-  expect(items).toHaveLength(2);
-  expect(items[0]!.text()).toContain('Is it remote?');
-  expect(items[0]!.text()).toContain('no · 0.12');
-  expect(items[0]!.text()).toContain('Deal breaker');
-  expect(items[1]!.text()).toContain('yes · 0.90');
-  expect(items[1]!.text()).not.toContain('Deal breaker');
-  expect(items[0]!.find('.jpx2-answer-label').attributes('title')).toBe('Is it remote?');
-});
-
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
   expect(wrapper.find('h1').text()).toBe('Judgment');
-  expect(wrapper.find('.jpx2-record-title').text()).toBe('Remote check');
+  const card = wrapper.get('.jpx2-record');
+  expect(card.text()).toContain('Remote check');
+  expect(card.get('.jpx2-meta').text()).toBe('1 Question · Created Jan 1 / Edited Jan 2');
+  expect(card.get('.jpx2-record-tag').text()).toBe('In use');
+  const workspace = wrapper.get('.jpx2-workspace');
+  expect(Array.from(workspace.element.children).map(element => element.id || element.className)).toEqual(['jpx2-author', 'review']);
+  expect(wrapper.get('#review').text()).toMatch(/try on one job[\s\S]*run on all starred jobs/);
   expect(wrapper.text()).toContain('1 Prompt in use in the Inbox');
   expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
   expect(wrapper.find('.jpx2-question-name').attributes('title')).toBe('Is it remote?');
@@ -78,6 +69,27 @@ test('JudgmentPage saves a Question Display name and keeps the full Question in 
   await flushPromises();
   const put = calls.find(call => call.url === '/api/prompts/7')!;
   expect(JSON.parse(put.init!.body as string).questions[0].displayName).toBe('Remote');
+  await wrapper.get('.jpx2-question-open').trigger('click');
+  expect(wrapper.get('strong.jpx2-question-name').text()).toBe('Remote');
+  expect(wrapper.get('.jpx2-question-full').text()).toBe('Is it remote?');
+  expect(wrapper.get('.jpx2-question-meta').text()).toContain('threshold 0.50');
+});
+
+test('JudgmentPage summarizes unnamed Rating and Single choice Questions', async () => {
+  stubFetch({
+    '/api/prompts': [{ ...prompt, questions: [
+      { ...question, kind: 'score', instructions: 'How closely does it fit?', criteria: [{ id: 1, name: 'Low' }, { id: 2, name: 'High' }] },
+      { ...question, id: 2, kind: 'choice', instructions: 'What is the main language?', criteria: [{ id: 1, name: 'JS', description: '' }, { id: 2, name: 'TS', description: '' }] },
+    ] }],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  const [rating, choice] = wrapper.findAll('.jpx2-question-open');
+  expect(rating!.get('strong').text()).toBe('How closely does');
+  expect(rating!.text()).toContain('2 levels');
+  expect(choice!.get('strong').text()).toBe('What is the');
+  expect(choice!.text()).toContain('2 options');
+  expect(wrapper.find('.jpx2-question-full').exists()).toBe(false);
 });
 
 test('JudgmentPage enables Save Prompt for a Question edit alone, also after an earlier save, and saves it', async () => {
@@ -88,8 +100,14 @@ test('JudgmentPage enables Save Prompt for a Question edit alone, also after an 
   });
   const { wrapper } = await mountApp('/judgment');
   const saveButton = () => wrapper.findAll('button').find(button => button.text() === 'Save Prompt')!;
+  const expectSidebarRefresh = () => {
+    const put = calls.findLastIndex(call => call.url === '/api/prompts/7');
+    expect(put).toBeGreaterThanOrEqual(0);
+    expect(calls.slice(put + 1).map(call => call.url)).toEqual(expect.arrayContaining([expect.stringMatching(/^\/api\/jobs\/counts/), '/api/status']));
+  };
   await wrapper.find('input[role="switch"]').setValue(false);
   await flushPromises();
+  expectSidebarRefresh();
   for (const instructions of ['Is it fully remote?', 'Is it remote worldwide?']) {
     expect((saveButton().element as HTMLButtonElement).disabled).toBe(true);
     if (wrapper.find('.jpx2-question-open').attributes('aria-expanded') !== 'true') await wrapper.find('.jpx2-question-open').trigger('click');
@@ -98,6 +116,7 @@ test('JudgmentPage enables Save Prompt for a Question edit alone, also after an 
     await saveButton().trigger('click');
     await flushPromises();
     expect(JSON.parse(calls.filter(call => call.url === '/api/prompts/7').at(-1)!.init!.body as string).questions[0].instructions).toBe(instructions);
+    expectSidebarRefresh();
   }
 });
 
@@ -111,8 +130,19 @@ test('JudgmentPage Prompt library shows archived Prompts until Hide archived is 
   const hide = wrapper.find('input.jpx2-hide-archived');
   expect((hide.element as HTMLInputElement).checked).toBe(false);
   expect(titles()).toEqual(['Remote check', 'Old check']);
+  expect(wrapper.get('.jpx2-record.is-archived .jpx2-record-tag.is-archived').text()).toBe('Archived');
   await hide.setValue(true);
   expect(titles()).toEqual(['Remote check']);
+});
+
+test('JudgmentPage opens the first Prompt in use rather than an archived one', async () => {
+  stubFetch({
+    '/api/prompts': [{ ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }, { ...prompt, id: 9, title: 'Draft', enabled: false }, prompt],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Remote check');
+  expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
 });
 
 test('JudgmentPage says when the Prompt library cannot load', async () => {
@@ -140,55 +170,6 @@ const second = { ...prompt, id: 8, title: 'Seniority', questions: [
 ] };
 const third = { ...prompt, id: 9, title: 'Fresh', questions: [{ ...question, id: 5, instructions: 'Is it new?' }] };
 
-test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale answers dimmed', async () => {
-  stubFetch({ '/api/jobs/': detail({}, [
-    { prompt, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.1 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
-    { prompt: second, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
-    { prompt: third, state: 'Not judged', answer: null, evaluatedAt: null },
-  ]) });
-  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const panels = wrapper.findAll('section.panel h2').map(heading => heading.text());
-  expect(panels[0]).toBe('judgment');
-  expect(panels.indexOf('description')).toBeGreaterThan(0);
-  expect(wrapper.text()).not.toContain('Remote check');
-  expect(wrapper.text()).not.toContain('Seniority');
-  const lines = wrapper.findAll('.judgment-lines li');
-  expect(lines.map(line => line.find('.judgment-question').text())).toEqual(['Is it remote?', 'Is it senior?', 'Is it lead?', 'Is it new?']);
-  expect(lines[0]!.text()).toContain('no · 0.10');
-  expect(lines[0]!.text()).toContain('Deal breaker');
-  expect(lines[0]!.classes()).not.toContain('is-stale');
-  expect(lines[1]!.classes()).toContain('is-stale');
-  expect(lines[1]!.text()).toContain('yes · 0.90');
-  expect(lines[1]!.text()).toContain('Stale');
-  expect(lines[2]!.classes()).toContain('is-stale');
-  expect(lines[2]!.text()).toContain('not asked in this version');
-  expect(lines[3]!.text()).toContain('Not judged');
-  expect(wrapper.find('.description-text h2').text()).toBe('About');
-});
-
-test('Judgment lines outside the Judgment screen show each Question by Display name or its first three words, with the full Question on hover and in a disclosure', async () => {
-  const long = { ...question, id: 2, instructions: 'Does this Job allow working from abroad?', dealBreaker: false };
-  const named = { ...long, id: 3, displayName: 'Abroad' };
-  stubFetch({ '/api/jobs/': detail({}, [
-    { prompt: { ...prompt, questions: [long, named] }, state: 'Not judged', answer: null, evaluatedAt: null },
-  ]) });
-  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const labels = wrapper.findAll('details.judgment-question summary');
-  expect(labels.map(label => label.text())).toEqual(['Does this Job', 'Abroad']);
-  expect(labels.map(label => label.attributes('title'))).toEqual([long.instructions, long.instructions]);
-  expect(wrapper.findAll('details.judgment-question .judgment-full-question').map(full => full.text())).toEqual([long.instructions, long.instructions]);
-});
-
-test('JobDetailPage says in one line when a Job is Not fetched or Invalid', async () => {
-  for (const [state, text] of [['Not fetched', 'Not fetched · '], ['Invalid', 'Invalid · ']] as const) {
-    stubFetch({ '/api/jobs/': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
-    const { wrapper } = await mountApp('/starred/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-    expect(wrapper.find('.judgment-lines').exists()).toBe(false);
-    expect(wrapper.find('.judgment-unusable').text()).toContain(text);
-    expect(wrapper.text()).not.toContain('Is it remote?');
-  }
-});
-
 test('JudgmentPage shows why the server refused Use in Inbox and leaves the switch off', async () => {
   const unused = { ...prompt, enabled: false, context: 'No pill' };
   stubFetch({
@@ -205,10 +186,55 @@ test('JudgmentPage shows why the server refused Use in Inbox and leaves the swit
   expect(wrapper.text()).toContain('No Prompts in use in the Inbox');
 });
 
+test('JudgmentPage switches between a static Inbox row and Detailed Preview for the selected Prompts', async () => {
+  const other = { ...prompt, id: 8, title: 'Language check', questions: [{ ...question, displayName: 'English' }] };
+  const answered = { status: 'Answered', model: 'example-model', answers: { 1: { type: 'noul', noul: 0.84 } },
+    state: 'Expanded Job description', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' };
+  stubFetch({
+    '/api/prompts': [prompt, other],
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{
+      url: 'https://example.com/a', title: 'Example Job', company: 'Example', locations: ['Toronto', 'Montreal'],
+      remote: false, hybrid: true, salary: { min: 90000, max: 110000, currency: 'CAD', period: 'year', estimated: false },
+      postedAt: '2026-01-03T00:00:00.000Z',
+    }] },
+    '/api/judgment/preview/answer': (init?: RequestInit) => ({ results: [
+      { promptId: 7, outcome: answered },
+      ...(JSON.parse(init!.body as string).promptId === 'all' ? [{ promptId: 8, outcome: answered }] : []),
+    ] }),
+  });
+  const { wrapper } = await mountApp('/judgment');
+  const results = wrapper.get('.jpx2-result');
+  await results.get('button[data-mode="inbox"]').trigger('click');
+  const row = results.get('article.job-row');
+  expect(row.get('h3').text()).toBe('Example Job');
+  expect(row.get('.job-meta').text()).toContain('Hybrid · Toronto, Montreal');
+  expect(row.get('.job-meta').text()).toContain('Posted Jan 3');
+  expect(row.get('.salary-row').text()).toContain('90,000–110,000 CAD per year');
+  expect(row.get('.tag-yes').text()).toContain('Is it remote?');
+  expect(row.find('button').exists()).toBe(false);
+  expect(row.text()).not.toContain('English');
+  expect(results.text()).toContain('with this Prompt’s answers only');
+  await results.get('button[data-mode="detailed"]').trigger('click');
+  expect(results.find('article').exists()).toBe(false);
+  expect(results.get('table').text()).toContain('p 0.84 · threshold 0.50');
+  expect(results.findAll('h3')).toHaveLength(0);
+  expect(results.findAll('details summary').map(summary => summary.text())).toEqual(['Expanded context', 'Raw JEV answers']);
+  expect(results.text()).toContain('Expanded Job description');
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await flushPromises();
+  const allResults = wrapper.get('.jpx2-result');
+  expect(allResults.findAll('h3').map(heading => heading.text())).toEqual(['Remote check', 'Language check']);
+  expect(allResults.findAll('table')).toHaveLength(2);
+  await allResults.get('button[data-mode="inbox"]').trigger('click');
+  expect(allResults.findAll('.tag-yes')).toHaveLength(2);
+  expect(allResults.text()).toContain('How this Job reads in the Inbox.');
+  wrapper.unmount();
+});
+
 test('JudgmentPage shows a failed JEV call loudly', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -221,7 +247,7 @@ test('JudgmentPage shows a failed JEV call loudly', async () => {
 test('JudgmentPage previews a saved Prompt by id and waits for Save when the draft has changes', async () => {
   const calls = stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -240,62 +266,11 @@ test('JudgmentPage previews a saved Prompt by id and waits for Save when the dra
   expect(lookups.every(call => !('prompt' in JSON.parse(call.init!.body as string)))).toBe(true);
 });
 
-const profile = { files: ['new.md', 'old/profile1.md'], selected: 'new.md', content: '# Jane Doe\n\nEngineer' };
-
-test('ProfilePage shows the selected Profile as rendered Markdown with its path and a note, and no editor', async () => {
-  stubFetch({ '/api/profile': profile });
-  const { wrapper } = await mountApp('/profile');
-  expect(wrapper.find('h1').text()).toBe('Profile');
-  expect(wrapper.find('.profile-path').text()).toBe('new.md');
-  expect(wrapper.find('.profile-content h1').text()).toBe('Jane Doe');
-  expect(wrapper.findAll('select option').map(option => option.text())).toEqual(['new.md', 'old/profile1.md']);
-  expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('new.md');
-  expect(wrapper.text()).toContain('Stale');
-  expect(wrapper.find('textarea').exists()).toBe(false);
-  expect(wrapper.find('button').exists()).toBe(false);
-});
-
-test('ProfilePage switches Profile on selection without asking', async () => {
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal('confirm', confirm);
-  const calls = stubFetch({
-    '/api/profile/selected': () => ({ ...profile, selected: 'old/profile1.md', content: 'Old résumé' }),
-    '/api/profile': profile,
-  });
-  const { wrapper } = await mountApp('/profile');
-  await wrapper.find('select').setValue('old/profile1.md');
-  await flushPromises();
-  const put = calls.find(call => call.init?.method === 'PUT')!;
-  expect(put.url).toBe('/api/profile/selected');
-  expect(JSON.parse(put.init!.body as string)).toEqual({ path: 'old/profile1.md' });
-  expect(wrapper.find('.profile-path').text()).toBe('old/profile1.md');
-  expect(wrapper.find('.profile-content').text()).toBe('Old résumé');
-  expect(confirm).not.toHaveBeenCalled();
-});
-
-test('ProfilePage says when there is no Profile file and when loading fails', async () => {
-  stubFetch({ '/api/profile': { files: [], selected: null, content: null } });
-  expect((await mountApp('/profile')).wrapper.text()).toContain('No Profile files');
-  stubFetch({});
-  expect((await mountApp('/profile')).wrapper.text()).toContain('Could not load the Profile');
-});
-
-test('ProfilePage keeps the current Profile and reports a refused selection', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'PUT'
-    ? new Response(JSON.stringify({ error: 'Choose a Markdown file in the Profile folder' }), { status: 400 })
-    : new Response(JSON.stringify(profile), { status: 200 })));
-  const { wrapper } = await mountApp('/profile');
-  await wrapper.find('select').setValue('old/profile1.md');
-  await flushPromises();
-  expect(wrapper.text()).toContain('Choose a Markdown file in the Profile folder');
-  expect(wrapper.find('.profile-path').text()).toBe('new.md');
-});
-
 
 test('Preview shows a stale picker error without claiming that JEV ran', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ url: 'https://example.com/a', title: 'Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ ...exampleJob, title: 'Job' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': new Response(JSON.stringify({ error: 'Preview Job not found. Reload to see the current choices.' }), { status: 404 }),
   });

@@ -108,10 +108,14 @@ t.test('toggles default off: Incomplete Jobs are hidden, Invalid Jobs stay out o
   t.equal((await inject(app.handler, '/api/jobs?view=inbox&sort=size')).statusCode, 400);
 });
 
-t.test('Starred shows Invalid Jobs with their state when its incomplete toggle is on', async t => {
-  const starred = await jobs('view=starred&incomplete=true');
-  t.same(starred.map(job => job.title), ['top', 'failing', 'invalid']);
-  t.match(starred[2], { state: 'Invalid', incomplete: true, finalScore: null });
+t.test('Starred can show Invalid Jobs without counting them in the Inbox', async t => {
+  const response = await inject(app.handler, '/api/jobs?view=starred&incomplete=true');
+  t.equal(response.statusCode, 200);
+  const { jobs, inbox, total } = response.json();
+  t.same(jobs.map(({ title }: Listed) => title), ['top', 'failing', 'invalid']);
+  t.match(jobs[2], { state: 'Invalid', incomplete: true, finalScore: null });
+  t.same(total, 3);
+  t.same(inbox, { total: 5, unread: 5 });
 });
 
 t.test('sorts descending with nulls last, then by URL', async t => {
@@ -141,11 +145,11 @@ t.test('counts use each view\'s own toggles', async t => {
 
 t.test('detail Next and Previous follow the view\'s toggles and sort', async t => {
   const detail = async (name: string, query: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}?${query}`)).json();
-  t.match(await detail('stale', 'view=inbox'), { previous: encodeJobId(url('top')), next: encodeJobId(url('mid')), hidden: false, job: { finalScore: 75, finalScoreStale: true } });
+  t.match(await detail('stale', 'view=inbox'), { previous: encodeJobId(url('top')), next: encodeJobId(url('mid')), hidden: false, position: 2, total: 3, job: { finalScore: 75, finalScoreStale: true } });
   t.match(await detail('mid', 'view=inbox'), { next: null });
   t.match(await detail('mid', 'view=inbox&incomplete=true'), { next: encodeJobId(url('failing')) });
   t.match(await detail('top', 'view=inbox&sort=lastSeen'), { previous: encodeJobId(url('stale')), next: null });
-  t.match(await detail('mid', 'view=inbox&hideDealBreakers=true'), { previous: encodeJobId(url('stale')), next: null, hidden: true });
+  t.match(await detail('mid', 'view=inbox&hideDealBreakers=true'), { previous: encodeJobId(url('stale')), next: null, hidden: true, position: null, total: 2 });
   t.match(await detail('failing', 'view=inbox'), { previous: encodeJobId(url('mid')), next: null, hidden: true });
   t.match(await detail('invalid', 'view=starred&incomplete=true'), { previous: encodeJobId(url('failing')), next: null, hidden: false });
   t.match(await detail('invalid', 'view=inbox&incomplete=true'), { previous: null, next: null, hidden: true });
