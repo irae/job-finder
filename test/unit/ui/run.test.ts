@@ -10,9 +10,9 @@ const prompt = (id: number, title: string, enabled = true) => ({
   id, title, summary: '', context: '<Job>', questions: [question], archived: false, enabled,
   created: '2026-01-01T00:00:00.000Z', edited: '2026-01-02T00:00:00.000Z',
 });
-const starred = { source: 'starred', jobs: [
-  { url: 'https://example.com/a', title: 'A', company: 'Co' }, { url: 'https://example.com/b', title: 'B', company: 'Co' },
-] };
+const pickerJob = (name: string) => ({ url: `https://example.com/${name.toLowerCase()}`, title: name, company: 'Co',
+  locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
+const starred = { source: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
 const report = {
   jobs: 2, prompts: 2, answered: 1, reused: 2, failed: 1, notFetched: 3, invalid: 4,
   failures: [{ url: 'https://example.com/a', promptId: 7, reason: 'JEV timed out.' }],
@@ -43,7 +43,7 @@ test('the Judgment page offers Run on all Starred Jobs only, and its confirm dia
 test('the Run is disabled while no Job is Starred', async () => {
   stubFetch({
     '/api/prompts': [prompt(7, 'Remote')],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/e', title: 'E', company: 'Co' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [pickerJob('E')] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');

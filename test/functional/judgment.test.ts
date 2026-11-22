@@ -95,7 +95,8 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   });
   const samples = (await inject(app.handler, '/api/judgment/preview-jobs')).json();
   t.same(samples.source, 'examples');
-  t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co' });
+  t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co',
+    locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
   const draft: PromptDraft = {
     ...prompt, title: '', context: '<Job> then <Profile> and <Job>', questions: [
       ...prompt.questions,

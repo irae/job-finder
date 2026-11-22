@@ -1,4 +1,3 @@
-// Pure formatting helpers shared by list rows, Job detail and the Judgment page.
 type Salary = { min: number | null; max: number | null; currency: string | null; period: string | null; estimated: boolean };
 
 const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });

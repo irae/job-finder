@@ -21,8 +21,9 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, jev: Jev)
     if (!report.evaluated && !report.reused) {
       throw new RequestError(502, 'JEV could not answer any qualifying Prompts.', { failures: report.failures });
     }
-    const [job] = jobs.list(url);
+    const [stored] = jobs.list(url);
     const projection = judgments.triageProjections(true, url).forJob(url, true);
-    return { job: { ...job, ...projection.triage, judgments: projection.judgments }, ...report };
+    const job = { ...stored, ...projection.triage, judgments: projection.judgments };
+    return { job, judgments: job.judgments, ...report };
   }, 'Could not judge Job');
 }

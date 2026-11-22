@@ -298,6 +298,21 @@ test('JobRow turns a Stale score into a refresh button and a spinner while judgi
   expect(spinning.find('.score-judging .judge-loader').exists()).toBe(true);
 });
 
+test('JobRow refreshes Stale answers even without a Final Score', async () => {
+  const noScore = listed({ finalScore: null });
+  const stale = judged('Stale', { 1: allAnswers[1] }, { prompt: { ...prompt, questions: [noul] } });
+  const wrapper = await row(noScore, [stale]);
+  const refresh = wrapper.get('button.score-refresh');
+  expect(refresh.attributes('aria-label')).toBe('Refresh Stale answers for Staff Engineer');
+  expect(refresh.get('.score-num').text()).toBe('–');
+  expect(refresh.get('.score-label').text()).toBe('stale');
+  await refresh.trigger('click');
+  expect(wrapper.emitted('judge')).toEqual([['stale']]);
+  await wrapper.setProps({ judging: 'stale' });
+  expect(wrapper.find('button.score-refresh').exists()).toBe(false);
+  expect(wrapper.get('[role="status"]').text()).toBe('Refreshing…');
+});
+
 test('JobRow Not judged tag emits judge missing and shows Judging… while in flight', async () => {
   const wrapper = await row(listed({ finalScore: null }), [unjudged]);
   await wrapper.find('button.tag-judge').trigger('click');

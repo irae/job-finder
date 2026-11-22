@@ -10,6 +10,8 @@ import { mountApp, stubFetch } from './helpers.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
+const exampleJob = { url: 'https://example.com/a', title: 'Example Job', company: 'Example',
+  locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
 const question = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', yes: '', no: '', dealBreaker: true, threshold: 0.5, criteria: [] };
 const prompt = {
   id: 7, title: 'Remote check', summary: 'Only remote', context: '<Job>', questions: [question],
@@ -36,7 +38,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -190,7 +192,11 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
     state: 'Expanded Job description', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' };
   stubFetch({
     '/api/prompts': [prompt, other],
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{
+      url: 'https://example.com/a', title: 'Example Job', company: 'Example', locations: ['Toronto', 'Montreal'],
+      remote: false, hybrid: true, salary: { min: 90000, max: 110000, currency: 'CAD', period: 'year', estimated: false },
+      postedAt: '2026-01-03T00:00:00.000Z',
+    }] },
     '/api/judgment/preview/answer': (init?: RequestInit) => ({ results: [
       { promptId: 7, outcome: answered },
       ...(JSON.parse(init!.body as string).promptId === 'all' ? [{ promptId: 8, outcome: answered }] : []),
@@ -201,6 +207,9 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
   await results.get('button[data-mode="inbox"]').trigger('click');
   const row = results.get('article.job-row');
   expect(row.get('h3').text()).toBe('Example Job');
+  expect(row.get('.job-meta').text()).toContain('Hybrid · Toronto, Montreal');
+  expect(row.get('.job-meta').text()).toContain('Posted Jan 3');
+  expect(row.get('.salary-row').text()).toContain('90,000–110,000 CAD per year');
   expect(row.get('.tag-yes').text()).toContain('Is it remote?');
   expect(row.find('button').exists()).toBe(false);
   expect(row.text()).not.toContain('English');
@@ -225,7 +234,7 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
 test('JudgmentPage shows a failed JEV call loudly', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -238,7 +247,7 @@ test('JudgmentPage shows a failed JEV call loudly', async () => {
 test('JudgmentPage previews a saved Prompt by id and waits for Save when the draft has changes', async () => {
   const calls = stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ url: 'https://example.com/a', title: 'Example Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -261,7 +270,7 @@ test('JudgmentPage previews a saved Prompt by id and waits for Save when the dra
 test('Preview shows a stale picker error without claiming that JEV ran', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ url: 'https://example.com/a', title: 'Job', company: 'Example' }] },
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ ...exampleJob, title: 'Job' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': new Response(JSON.stringify({ error: 'Preview Job not found. Reload to see the current choices.' }), { status: 404 }),
   });

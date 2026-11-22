@@ -1,11 +1,9 @@
 import { strictEqual } from 'node:assert';
-import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
 
 const jobUrl = 'https://example.com/synthetic';
 const prompt: PromptDraft = {
@@ -19,8 +17,6 @@ const answer = {
 
 function setup(t: Parameters<typeof testApp>[0], options?: Parameters<typeof testApp>[1]) {
   const app = testApp(t, options);
-  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
-  t.teardown(() => db.close());
   const judge = (payload: object = {}, url = jobUrl) => inject(app.handler, {
     method: 'POST', url: `/api/jobs/${encodeJobId(url)}/judge`, payload,
   });
@@ -33,9 +29,7 @@ function setup(t: Parameters<typeof testApp>[0], options?: Parameters<typeof tes
     });
     strictEqual(response.statusCode, 200, response.body);
   };
-  const fetchPage = (description = 'Synthetic Job description') => db.prepare(
-    `INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`,
-  ).run(jobUrl, jobUrl, description);
+  const fetchPage = (description = 'Synthetic Job description') => seedJobPage(app, jobUrl, description);
   const get = async (url: string) => (await inject(app.handler, url)).json();
   const save = async (draft = prompt) => {
     const response = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
@@ -76,6 +70,7 @@ t.test('default mode judges valid Not judged Prompts and returns the enriched Jo
     locations: ['Test City'], remote: true, hybrid: false, salary: { min: 100, currency: 'USD' },
     judgments: [{ promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' }],
   } });
+  t.same(result.judgments, result.job.judgments);
   t.same(result.job, (await get('/api/jobs?incomplete=true')).jobs[0]);
   t.match((await get('/api/runs')).runs, [{
     kind: 'single', scope: 'Single Job (missing)', jobs: 1, prompts: 1, answered: 1, reused: 0, failed: 0,

@@ -64,11 +64,6 @@ export class JudgmentStore {
     return this.profiles.selected()?.content ?? '';
   }
 
-  starred() {
-    return this.db.prepare('SELECT url, title, company FROM jobs WHERE starred = 1 AND archived = 0 ORDER BY first_seen, url').all() as
-      { url: string; title: string | null; company: string | null }[];
-  }
-
   description(url: string) { return jobDescriptionReader(this.db)(url); }
 
   private answeredStatement() {
@@ -136,11 +131,10 @@ export class JudgmentStore {
     return { ...await evaluation, reused: false };
   }
 
-  async run(jev: Jev) {
+  async run(jobs: string[], jev: Jev) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const prompts = this.inUse();
-    const jobs = this.starred().map(job => job.url);
     const readDescription = jobDescriptionReader(this.db);
     const profile = this.profile(prompts);
     const problems: { promptId: number; reason: string }[] = [];

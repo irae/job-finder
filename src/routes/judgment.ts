@@ -2,11 +2,17 @@ import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { Jev } from '../judgment/jev.ts';
 import { isObject, parsePrompt, promptIssues } from '../judgment/prompt.ts';
+import type { Job, PreviewJob } from '../jobs/job.ts';
+import type { JobStore } from '../store/jobs.ts';
 import type { JobDescription } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { json as route, readJson, RequestError } from './http.ts';
 
-export type ExampleJob = { title: string; company: string; page: string; url: string };
+export type ExampleJob = Job & Partial<Omit<PreviewJob, keyof Job>> & { page: string };
+
+function previewJob({ url, title, company, locations = [], remote = null, hybrid = null, salary = null, postedAt = null }: Job & Partial<PreviewJob>): PreviewJob {
+  return { url, title, company, locations, remote, hybrid, salary, postedAt };
+}
 
 const json = <T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) => route(handler, 'Judgment request failed');
 
@@ -14,7 +20,7 @@ function readExampleJobs(): ExampleJob[] {
   return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
 }
 
-export function judgmentRoutes(store: JudgmentStore, jev: Jev, examples: () => ExampleJob[] = readExampleJobs) {
+export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, examples: () => ExampleJob[] = readExampleJobs) {
   let running = false;
   async function previewInput(req: IncomingMessage) {
     const body = await readJson(req);
@@ -29,7 +35,7 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, examples: () => E
       throw new RequestError(body.promptId === 'all' ? 400 : 404, body.promptId === 'all' ? 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt.' : 'Prompt not found. Save it first.');
     }
     if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
-    const starred = store.starred();
+    const starred = jobs.starred();
     const example = starred.length ? undefined : examples().find(example => example.url === body.jobUrl)?.page;
     const page: JobDescription | null | undefined = starred.length
       ? starred.some(job => job.url === body.jobUrl) ? store.description(body.jobUrl) : undefined
@@ -52,9 +58,9 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, examples: () => E
       return saved;
     }),
     previewJobs: json(() => {
-      const starred = store.starred();
-      return starred.length ? { source: 'starred', jobs: starred }
-        : { source: 'examples', jobs: examples().map(({ url, title, company }) => ({ url, title, company })) };
+      const starred = jobs.starred();
+      return starred.length ? { source: 'starred', jobs: starred.map(previewJob) }
+        : { source: 'examples', jobs: examples().map(previewJob) };
     }),
     preview: json(async req => {
       const { url, prompts, page } = await previewInput(req);
@@ -69,10 +75,11 @@ export function judgmentRoutes(store: JudgmentStore, jev: Jev, examples: () => E
     run: json(async req => {
       const body = await readJson(req);
       if (!isObject(body) || Object.keys(body).length) throw new RequestError(400, 'A Run takes no Job list. It judges every Starred Job.');
-      if (!store.starred().length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');
+      const starred = jobs.starred();
+      if (!starred.length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');
       if (running) throw new RequestError(409, 'A Judgment run is already in progress');
       running = true;
-      try { return await store.run(jev); }
+      try { return await store.run(starred.map(job => job.url), jev); }
       finally { running = false; }
     }),
   };

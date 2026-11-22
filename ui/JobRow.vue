@@ -21,25 +21,24 @@ const name = computed(() => jobName(props.job));
 const salary = computed(() => props.job.salary ? salaryFact(props.job.salary) : '');
 const gauges = computed(() => ratingGauges(props.lines));
 const where = computed(() => whereText(props.job));
+const hasStale = computed(() => props.job.finalScoreStale || props.lines.some(line => line.state === 'Stale'));
+const canRefresh = computed(() => hasStale.value && interactive.value);
 </script>
 
 <template>
   <article class="job-row" :class="{ 'is-unread': !job.read }" :data-id="job.id">
-    <span v-if="judging === 'stale' && interactive && job.finalScore !== null" class="score-judging" role="status">
+    <span v-if="judging === 'stale' && interactive" class="score-judging" role="status">
       <span class="judge-loader" aria-hidden="true"></span> Refreshing…
     </span>
-    <div v-else-if="job.finalScore === null" class="score none" title="No Final Score">
-      <div class="score-num">–</div><div class="score-bar"></div>
-    </div>
-    <component :is="job.finalScoreStale && interactive ? 'button' : 'div'" v-else class="score"
-      :class="{ 'is-stale': job.finalScoreStale, 'score-refresh': job.finalScoreStale && interactive }"
-      :type="job.finalScoreStale && interactive ? 'button' : undefined"
-      :aria-label="job.finalScoreStale && interactive ? `Refresh Stale score ${job.finalScore} for ${name}` : undefined"
-      :title="job.finalScoreStale ? (interactive ? 'Refresh Stale answers' : 'Final Score, partly from Stale answers') : 'Final Score'"
-      @click="job.finalScoreStale && interactive && $emit('judge', 'stale')">
-      <span class="score-num num"><span class="visually-hidden">Final Score </span>{{ job.finalScore }}</span>
-      <span class="score-bar"><span :style="{ width: `${job.finalScore}%` }"></span></span>
-      <span v-if="job.finalScoreStale" class="score-label">stale</span>
+    <component :is="canRefresh ? 'button' : 'div'" v-else class="score"
+      :class="{ none: job.finalScore === null, 'is-stale': hasStale, 'score-refresh': canRefresh }"
+      :type="canRefresh ? 'button' : undefined"
+      :aria-label="canRefresh ? `Refresh Stale ${job.finalScoreStale ? `score ${job.finalScore}` : 'answers'} for ${name}` : undefined"
+      :title="canRefresh ? 'Refresh Stale answers' : hasStale ? 'Stale answers' : job.finalScore === null ? 'No Final Score' : 'Final Score'"
+      @click="canRefresh && $emit('judge', 'stale')">
+      <span class="score-num num"><span v-if="job.finalScore !== null" class="visually-hidden">Final Score </span>{{ job.finalScore ?? '–' }}</span>
+      <span class="score-bar"><span v-if="job.finalScore !== null" :style="{ width: `${job.finalScore}%` }"></span></span>
+      <span v-if="hasStale" class="score-label">stale</span>
     </component>
 
     <div class="job-body">

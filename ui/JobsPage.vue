@@ -9,7 +9,7 @@ import AppLayout from './AppLayout.vue';
 import { jobName, plural } from './format.ts';
 import JobRow from './JobRow.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, changes, refreshCounts, restore, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
+import { archive, changes, refreshCounts, requestJudgment, restore, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
 
 type ListedJob = BaseJob & { judgments: CompactJudgment[] };
 type Page = { jobs: ListedJob[]; total: number; hasMore: boolean; nextOffset: number | null; inbox: { total: number; unread: number }; prompts: Prompt[] };
@@ -51,13 +51,11 @@ async function fetchPage(offset: number, limit: number): Promise<Page> {
   };
 }
 
-// Every reload bumps `request`, so a slower earlier reload or next page never overwrites a newer list.
 let request = 0;
 async function loadJobs(silent = false) {
   const current = ++request;
   more.value = 'idle';
   const ready = state.value.status === 'ready' ? state.value : null;
-  // A silent refresh reloads the whole loaded window so rows and scroll depth stay where they were.
   const limit = silent && ready ? Math.max(pageSize, ready.jobs.length) : pageSize;
   if (!silent || !ready) state.value = { status: 'loading' };
   try {
@@ -86,7 +84,6 @@ async function loadMore() {
   }
 }
 
-// Auto-scroll: load the next page once the bottom of the list comes within ~400 px.
 let observer: IntersectionObserver | null = null;
 function rewatch() {
   if (!observer || !sentinel.value) return;
@@ -123,18 +120,8 @@ function lines(job: ListedJob) {
 async function judge(job: ListedJob, mode: Mode) {
   if (judging[job.id]) return;
   judging[job.id] = mode;
-  const name = jobName(job);
-  try {
-    const response = await fetch(`/api/jobs/${job.id}/judge`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      throw new Error(body?.error ?? 'JEV could not judge this Job');
-    }
-  } catch (error) {
+  if (!await requestJudgment(job, mode)) {
     delete judging[job.id];
-    showToast('x', `Couldn’t judge ${name} · ${error instanceof Error ? error.message : 'JEV could not judge this Job'}`);
     return;
   }
   void refreshCounts();
@@ -149,14 +136,12 @@ async function judge(job: ListedJob, mode: Mode) {
     return;
   }
   if (current !== request) { delete judging[job.id]; return; }
-  await placeJudgedRow(job.id, name, page, current);
+  await placeJudgedRow(job.id, jobName(job), page, current);
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const canAnimate = (element: Element) => typeof element.animate === 'function';
 
-// Shows the refreshed window, moving the judged row to its new sorted place:
-// fade out, collapse the old slot while a gap opens at the new one, scroll there, then fade the row in.
 let placing = false;
 async function placeJudgedRow(id: string, name: string, page: Page, current: number) {
   const items = () => [...(list.value?.children ?? [])] as HTMLElement[];
@@ -215,9 +200,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     running.push(closing);
     moves.push(closing.finished);
     await Promise.all(moves);
-  } catch {
-    // An interrupted animation still ends with the refreshed list below.
-  } finally {
+  } catch {} finally {
     gap?.remove();
     const applied = await apply();
     for (const animation of running) animation.cancel();

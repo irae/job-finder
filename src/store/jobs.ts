@@ -37,18 +37,27 @@ export class JobStore {
   }
 
   list(url?: string): StoredJob[] {
+    return this.readJobs(url);
+  }
+
+  starred(): StoredJob[] {
+    return this.readJobs(undefined, true);
+  }
+
+  private readJobs(url: string | undefined, starred = false): StoredJob[] {
+    const where = starred ? 'WHERE starred = 1 AND archived = 0' : url === undefined ? '' : 'WHERE url = ?';
     return (this.db.prepare(
       `WITH submitted AS (
-        SELECT url, title, company, last_seen, starred, read, archived, data,
+        SELECT url, title, company, first_seen, last_seen, starred, read, archived, data,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
-        FROM jobs ${url === undefined ? '' : 'WHERE url = ?'}
+        FROM jobs ${where}
       )
       SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, data,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
-      ORDER BY url`,
+      ORDER BY ${starred ? 'first_seen, url' : 'url'}`,
     ).all(...(url === undefined ? [] : [url])) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; data: string })[])
       .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, ...metadata(JSON.parse(data)) }));
   }

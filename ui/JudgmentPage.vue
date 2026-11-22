@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
-import type { ListedJob } from '../src/jobs/job.ts';
+import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, questionLabel } from './answers.ts';
 import JobRow from './JobRow.vue';
@@ -33,7 +33,7 @@ function blankPrompt(): Prompt {
 
 const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
-const jobs = ref<{ url: string; title: string | null; company: string | null }[]>([]);
+const jobs = ref<PreviewJob[]>([]);
 const source = ref<'starred' | 'examples'>('examples');
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
@@ -331,8 +331,8 @@ const previewJob = computed<ListedJob | undefined>(() => {
   const ratings = previewLines.value.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = previewGroups.value.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
   return {
-    ...job, id: job.url, read: true, starred: source.value === 'starred', archived: false, lastSeen: '', postedAt: null,
-    locations: [], remote: null, hybrid: null, salary: null, state, incomplete: previewGroups.value.some(group => !group.judgment.answer),
+    ...job, id: job.url, read: true, starred: source.value === 'starred', archived: false, lastSeen: '',
+    state, incomplete: previewGroups.value.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: false, lastJudged: null,
   };

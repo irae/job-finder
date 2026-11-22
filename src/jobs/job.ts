@@ -18,6 +18,8 @@ export interface StoredJob extends Job, Flags {
   salary: { min: number | null; max: number | null; currency: string | null; period: string | null; estimated: boolean } | null;
 }
 
+export type PreviewJob = Pick<StoredJob, 'url' | 'title' | 'company' | 'locations' | 'remote' | 'hybrid' | 'salary' | 'postedAt'>;
+
 export interface ListedJob extends StoredJob {
   state: 'Not fetched' | 'Invalid' | null;
   incomplete: boolean;

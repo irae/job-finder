@@ -145,6 +145,25 @@ test('JobDetailPage refreshes a Stale Final Score through Click-to-judge, then r
   expect(wrapper.find('.judgment-head .final-label').text()).toBe('Final Score');
 });
 
+test('JobDetailPage refreshes Stale answers even without a Final Score', async () => {
+  const remoteOnly = { ...answered, prompt: { ...prompt, questions: [question] },
+    answer: { ...answered.answer, answers: { 1: answers[1] } } };
+  let judged = false;
+  const calls = stubFetch({
+    [`/api/jobs/${id}/judge`]: () => { judged = true; return { evaluated: 1 }; },
+    '/api/jobs/': () => detail({}, [{ ...remoteOnly, state: judged ? 'Answered' : 'Stale' }]),
+  });
+  const { wrapper } = await open();
+  const refresh = wrapper.get('button[aria-label="Refresh Stale answers"]');
+  expect(refresh.get('.n').text()).toBe('–');
+  expect(refresh.text()).toContain('Stale');
+  await refresh.trigger('click');
+  await flushPromises();
+  expect(calls.find(call => call.url === `/api/jobs/${id}/judge`)?.init?.body).toBe(JSON.stringify({ mode: 'stale' }));
+  expect(wrapper.find('button.score-refresh').exists()).toBe(false);
+  expect(wrapper.get('.final-label').text()).toBe('No Final Score');
+});
+
 test('JobDetailPage shows an inline spinner while refreshing and ignores a second click', async () => {
   let release: (value: unknown) => void = () => {};
   const calls = stubFetch({

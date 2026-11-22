@@ -2,6 +2,7 @@ import { ref } from 'vue';
 
 import { views, type Flags } from '../src/jobs/job.ts';
 import { env } from './env.ts';
+import { jobName } from './format.ts';
 import type { IconName } from './icons.ts';
 
 export type TriageJob = Flags & { id: string; url: string; title: string | null };
@@ -70,6 +71,21 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
   Object.assign(job, { starred, read, archived });
   changes.value++;
   void refreshCounts();
+}
+
+export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale'): Promise<boolean> {
+  const fallback = 'JEV could not judge this Job';
+  try {
+    const response = await fetch(`/api/jobs/${job.id}/judge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
+    });
+    if (response.ok) return true;
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.error === 'string' ? body.error : fallback);
+  } catch (error) {
+    showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : fallback}`);
+    return false;
+  }
 }
 
 export function showToast(icon: IconName, message: string, undo?: () => Promise<void>) {

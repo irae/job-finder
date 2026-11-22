@@ -62,6 +62,7 @@ export class RunStore {
     const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM judgments').get() as { count: number };
     const totals = {
       runs: runs.filter(run => run.kind === 'run').length, previews: runs.filter(run => run.kind === 'preview').length,
+      singles: runs.filter(run => run.kind === 'single').length,
       calls: allCalls.length, failedCalls: allCalls.filter(call => call.outcome !== 'Answered').length, judgmentRows: count,
       inputTokens: runs.reduce((total, run) => total + run.inputTokens, 0),
       outputTokens: runs.reduce((total, run) => total + run.outputTokens, 0),

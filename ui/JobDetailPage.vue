@@ -14,7 +14,7 @@ import JudgmentModeSwitch from './JudgmentModeSwitch.vue';
 import JudgmentTags from './JudgmentTags.vue';
 import PageHeader from './PageHeader.vue';
 import RatingGauges from './RatingGauges.vue';
-import { archive, refreshCounts, restore, setFlags, settingsQuery, showToast, viewSettings } from './triage.ts';
+import { archive, refreshCounts, requestJudgment, restore, setFlags, settingsQuery, viewSettings } from './triage.ts';
 
 type Detail = { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; position: number | null; total: number; judgments: PromptJudgment[] };
 type DetailState =
@@ -70,22 +70,17 @@ async function judge(mode: 'missing' | 'stale') {
   if (!job || judging.value) return;
   judging.value = mode;
   try {
-    const response = await fetch(`/api/jobs/${job.id}/judge`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      throw new Error(body?.error ?? 'JEV could not judge this Job');
+    if (await requestJudgment(job, mode)) {
+      void refreshCounts();
+      await loadJob(true);
     }
-    void refreshCounts();
-    await loadJob(true);
-  } catch (error) {
-    showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : 'JEV could not judge this Job'}`);
   } finally {
     judging.value = null;
   }
 }
 
+const hasStale = computed(() => state.value.status === 'ready'
+  && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
 const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
@@ -128,18 +123,18 @@ onUnmounted(() => { request++; });
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
         <div class="judgment-head">
-          <template v-if="state.job.finalScore !== null">
-            <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
-            <component :is="state.job.finalScoreStale ? 'button' : 'span'" v-else class="final" :class="{ 'is-stale': state.job.finalScoreStale, 'score-refresh': state.job.finalScoreStale }"
-              :type="state.job.finalScoreStale ? 'button' : undefined"
-              :aria-label="state.job.finalScoreStale ? `Refresh Stale score ${state.job.finalScore}` : undefined"
-              :title="state.job.finalScoreStale ? 'Refresh Stale answers' : undefined"
-              @click="state.job.finalScoreStale && judge('stale')">
-              <span class="n num">{{ state.job.finalScore }}</span><span class="of"> /100</span>
-            </component>
-            <span class="final-label">Final Score{{ state.job.finalScoreStale ? ' · partly Stale' : '' }}</span>
-          </template>
-          <span v-else class="final-label">No Final Score</span>
+          <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
+          <component v-else-if="hasStale || state.job.finalScore !== null" :is="hasStale ? 'button' : 'span'" class="final"
+            :class="{ 'is-stale': hasStale, 'score-refresh': hasStale }"
+            :type="hasStale ? 'button' : undefined"
+            :aria-label="hasStale ? (state.job.finalScoreStale ? `Refresh Stale score ${state.job.finalScore}` : 'Refresh Stale answers') : undefined"
+            :title="hasStale ? 'Refresh Stale answers' : undefined"
+            @click="hasStale && judge('stale')">
+            <span class="n num">{{ state.job.finalScore ?? '–' }}</span>
+            <span v-if="state.job.finalScore !== null" class="of"> /100</span>
+            <span v-if="hasStale && !state.job.finalScoreStale" class="score-label"> Stale</span>
+          </component>
+          <span class="final-label">{{ state.job.finalScore === null ? 'No Final Score' : 'Final Score' }}{{ state.job.finalScoreStale ? ' · partly Stale' : '' }}</span>
           <JudgmentModeSwitch v-if="!state.job.state && state.judgments.length" />
         </div>
         <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>

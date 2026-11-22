@@ -9,6 +9,28 @@ const prompt = {
   questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
 };
 
+t.test('the Preview picker returns Job details for Starred and Example Jobs without exposing their descriptions', async t => {
+  const salary = { min: 120000, max: 150000, currency: 'USD', period: 'year', estimated: false };
+  const exampleJob = { url: example, title: 'Example Job', company: 'Example', locations: ['Mexico'], remote: true, hybrid: false,
+    postedAt: '2026-01-02T00:00:00.000Z', salary };
+  const app = testApp(t, { exampleJobs: () => [{ ...exampleJob, page: 'Example description' }] });
+  const picker = () => inject(app.handler, '/api/judgment/preview-jobs');
+  const fallback = await picker();
+  t.equal(fallback.statusCode, 200);
+  t.same(fallback.json(), { source: 'examples', jobs: [exampleJob] });
+
+  const starredJob = { url: jobUrl, title: 'Engineer', company: 'Synthetic Co', locations: ['Toronto'],
+    remote: false, hybrid: true, postedAt: '2026-01-03T00:00:00.000Z', salary };
+  const intake = await inject(app.handler, { method: 'POST', url: '/api/intake', payload: {
+    source: 'synthetic', jobs: [{ ...starredJob, postedAt: '2026-01-03', salary: { ...salary, privateField: 'ignored' } }],
+  } });
+  t.equal(intake.statusCode, 200);
+  await setJobFlags(app, jobUrl, { starred: true });
+  const starred = await picker();
+  t.equal(starred.statusCode, 200);
+  t.same(starred.json(), { source: 'starred', jobs: [starredJob] });
+});
+
 for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']) {
   t.test(`${endpoint} enforces saved Prompts and the current picker scope`, async t => {
     let calls = 0;

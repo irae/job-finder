@@ -126,6 +126,17 @@ test('detailedJudgmentLines builds per-Question rows with raw probabilities', ()
   expect(meta).toEqual([{ title: 'Fit', state: 'Answered', evaluatedAt: '2026-01-02T03:04:05.000Z', model: 'jev-x' }]);
 });
 
+test('Detailed preserves the saved scale for Stale Ratings after their levels change', () => {
+  const changed = { ...scorePrompt, questions: [rating(11, 'Seniority', 3), rating(13, 'Solo', 2)] };
+  const judgments = [saved('Stale', {
+    11: scoreAnswer(3), 13: { ...scoreAnswer(0), legend: { 0: 'Only' }, probabilities: { 0: 1 } },
+  }, { prompt: changed, staleRatings: { 11: 0.75, 13: null } })];
+  const [seniority, solo] = detailedJudgmentLines(judgments).rows;
+  expect(seniority).toMatchObject({ result: 'Higher', flags: ['Stale'], detail: { score: 3, maxLevel: 4, normalized: 0.75 } });
+  expect(solo).toMatchObject({ result: 'Only', detail: { maxLevel: 0, normalized: null } });
+  expect(ratingGauges(judgmentLines(judgments)).map(gauge => gauge.value)).toEqual([75]);
+});
+
 test('detailedJudgmentLines flags Stale and non-triggered deal-breaker Questions, and reports unanswered states', () => {
   const stale = detailedJudgmentLines([saved('Stale', { 1: { type: 'noul', noul: 0.9 } })]).rows;
   expect(stale[4]).toMatchObject({ result: 'yes', flags: ['Stale', 'deal-breaker Question'] });

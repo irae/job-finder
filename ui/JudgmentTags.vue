@@ -20,7 +20,7 @@ const blocked = computed(() => props.lines.filter(line => line.dealBreaker));
 const shown = computed(() => props.lines.filter(line => !line.dealBreaker && (line.notAsked
   || (line.result && !(line.result.kind === 'score' && line.result.normalized !== null)))));
 const unjudged = computed(() => props.lines.filter(line => !line.result && !line.notAsked).length);
-const pending = computed(() => unjudged.value === props.lines.length ? 'Not judged' : `${plural(unjudged.value, 'Question')} not judged`);
+const notJudgedLabel = computed(() => unjudged.value === props.lines.length ? 'Not judged' : `${plural(unjudged.value, 'Question')} not judged`);
 const pill = computed(() => eligibility(props.finalScore, blocked.value.length > 0));
 
 const title = (line: Line, extra = '') => [line.question.instructions, extra, line.state === 'Stale' ? 'Stale: answered against an older version' : '']
@@ -55,8 +55,8 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
         <span class="judge-loader" aria-hidden="true"></span> Judging…
       </span>
       <button v-else-if="unjudged && interactive" type="button" class="tag tag-judge"
-        :aria-label="`${pending}: Judge ${name ?? 'this Job'}`" title="Judge this Job" @click="$emit('judge', 'missing')">{{ pending }}</button>
-      <span v-else-if="unjudged" class="tag tag-muted">{{ pending }}</span>
+        :aria-label="`${notJudgedLabel}: Judge ${name ?? 'this Job'}`" title="Judge this Job" @click="$emit('judge', 'missing')">{{ notJudgedLabel }}</button>
+      <span v-else-if="unjudged" class="tag tag-muted">{{ notJudgedLabel }}</span>
     </div>
   </template>
 </template>
