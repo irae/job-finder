@@ -12,7 +12,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 - A **coordinator** plans, grills, reviews and launches agents on the `main` checkout, and commits there freely.
 - A **spec-manager** builds one spec after `/to-tickets` (see Building a spec). It owns the issue's two worktrees: the app worktree on `<type>-<id>/<mnemonic>`, the integration branch, and its nested `.tracker/` on `tracker-<id>/<mnemonic>`.
 - An **implementer** writes the code for one issue in those two worktrees, or for one ticket in a ticket worktree on `<type>-<id>.<NN>/<mnemonic>`; a second agent on the same ticket adds `-b`, then `-c`. Ticket worktrees get a read-only `.tracker/` snapshot; tracker changes go in the done reply.
-- The session-start script sets up every one of these worktrees. `docs/agents/issue-tracker.md` covers review, merge and cleanup. Other additional worktrees require maintainer approval. A PR is complete once both issue branches are merged after review and every issue and ticket worktree is removed.
+- The session-start script sets up every one of these worktrees. Remove any finished issue or ticket worktree with `scripts/remove-worktree.sh <worktree>` (run from `main` or the parent worktree); never remove `main` or its locked `.tracker/` checkout. `docs/agents/issue-tracker.md` covers review, merge and cleanup. Other additional worktrees require maintainer approval. A PR is complete once both issue branches are merged after review and every issue and ticket worktree is removed.
 
 **Development and testing.** Prefer a private copy of production data for local testing, including subagent runs; use synthetic data when a copy is unavailable or a targeted fixture is more useful. Set `JOB_FINDER_DATA_DIR` explicitly to the isolated copy or fixture directory before starting the app for testing: the worktree’s `data/` points to shared data. Keep production copies out of git; use synthetic data for committed fixtures.
 
@@ -68,6 +68,6 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level thread (`t3_thread_launch` with `workspaceStrategy.type: "worktree"`), pointing at the spec folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
 
 - The spec-manager runs `/implement-spec` from its issue worktree. Each ticket whose blockers are merged goes to a fresh implementer (`delegate_task`, `isolation: "worktree"`), in parallel where the graph allows.
-- The spec-manager merges each finished ticket branch into the integration branch itself, then removes the ticket's nested `.tracker` and worktree, and its branch.
+- The spec-manager merges each finished ticket branch into the integration branch itself, then removes the ticket worktree with `scripts/remove-worktree.sh <worktree>` and deletes its branch.
 - After the last ticket: `/code-review` over `main...<integration branch>`, then one fresh implementer fixes every finding in its own worktree, squash-merged back. Then PR review per `docs/agents/issue-tracker.md`.
 - Questions go to the coordinator thread first; the coordinator escalates to the maintainer when needed.

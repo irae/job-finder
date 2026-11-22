@@ -2,6 +2,7 @@
 set -euo pipefail
 
 setup=$(cd "$(dirname "$0")/../scripts" && pwd)/setup-worktree.sh
+remove=$(cd "$(dirname "$0")/../scripts" && pwd)/remove-worktree.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
@@ -73,10 +74,89 @@ git -C "$main" worktree remove "$tmp/ticket"
 if (cd "$main" && bash "$setup" feat-26/on-main) >/dev/null; then echo 'setup set up an issue on main' >&2; exit 1; fi
 [ "$(git -C "$main" branch --show-current)" = main ]
 
-# Rehearse the documented maintainer migration in the fixture only.
+# Rehearse migrating main to a real nested .tracker worktree and verify it is locked.
 unlink "$main/.tracker"
 git -C "$main" worktree move "$tmp/canonical" "$main/.tracker"
 (cd "$main" && bash "$setup")
 [ ! -L "$main/.tracker" ]
 [ "$(git -C "$main/.tracker" branch --show-current)" = tracker ]
+if git -C "$main" worktree remove "$main/.tracker" 2>/dev/null; then
+  echo 'canonical tracker worktree was not locked against removal' >&2
+  exit 1
+fi
+
+# Two-step startup: bare setup (as on worktree create) then issue branch argument upgrades detached .tracker.
+git -C "$main" worktree add -q -b t3/two-step "$tmp/two-step" main
+(cd "$tmp/two-step" && bash "$setup") >/dev/null
+[ -z "$(git -C "$tmp/two-step/.tracker" branch --show-current)" ]
+(cd "$tmp/two-step" && bash "$setup" feat-27/two-step) >"$tmp/two-step.log"
+[ "$(git -C "$tmp/two-step" branch --show-current)" = feat-27/two-step ]
+[ "$(git -C "$tmp/two-step/.tracker" branch --show-current)" = tracker-27/two-step ]
+[ "$(git -C "$tmp/two-step/.tracker" rev-parse --abbrev-ref '@{upstream}')" = tracker ]
+grep -q 'Issue worktrees ready' "$tmp/two-step.log"
+
+# remove-worktree.sh refuses main, canonical tracker, and symlinks; removes normal worktrees safely.
+if (cd "$main" && bash "$remove" "$main") 2>/dev/null; then echo 'remove-worktree removed main' >&2; exit 1; fi
+if (cd "$main" && bash "$remove" "$main/.tracker") 2>/dev/null; then echo 'remove-worktree removed canonical tracker' >&2; exit 1; fi
+ln -s "$main/.tracker" "$tmp/tracker-link"
+if (cd "$main" && bash "$remove" "$tmp/tracker-link") 2>/dev/null; then echo 'remove-worktree followed symlink' >&2; exit 1; fi
+unlink "$tmp/tracker-link"
+
+# Dirty nested .tracker refuses removal without forcing.
+touch "$tmp/two-step/.tracker/dirty-note"
+if (cd "$main" && bash "$remove" "$tmp/two-step") 2>/dev/null; then echo 'remove-worktree removed dirty nested tracker' >&2; exit 1; fi
+rm "$tmp/two-step/.tracker/dirty-note"
+(cd "$main" && bash "$remove" "$tmp/two-step")
+[ ! -e "$tmp/two-step" ]
+[ "$(git -C "$main/.tracker" branch --show-current)" = tracker ]
+
+# remove-worktree.sh on a legacy worktree with a .tracker symlink unlinks it without touching main/.tracker.
+git -C "$main" worktree add -q -b chore-28/legacy "$tmp/legacy" main
+ln -s "$main/.tracker" "$tmp/legacy/.tracker"
+(cd "$main" && bash "$remove" "$tmp/legacy")
+[ ! -e "$tmp/legacy" ]
+[ -f "$main/.tracker/.git" ]
+[ "$(git -C "$main/.tracker" branch --show-current)" = tracker ]
+
+# Broken symlink recovery on a linked worktree and on main.
+git -C "$main" worktree add -q -b chore-29/dangling "$tmp/dangling" main
+ln -s "$tmp/does-not-exist" "$tmp/dangling/.tracker"
+(cd "$tmp/dangling" && bash "$setup") >/dev/null
+[ ! -L "$tmp/dangling/.tracker" ]
+[ "$(git -C "$tmp/dangling/.tracker" branch --show-current)" = tracker-29/dangling ]
+(cd "$main" && bash "$remove" "$tmp/dangling")
+
+git -C "$main" worktree unlock "$main/.tracker"
+git -C "$main" worktree remove "$main/.tracker"
+ln -s "$tmp/does-not-exist" "$main/.tracker"
+(cd "$main" && bash "$setup") >/dev/null
+[ ! -L "$main/.tracker" ]
+[ "$(git -C "$main/.tracker" branch --show-current)" = tracker ]
+if git -C "$main" worktree remove "$main/.tracker" 2>/dev/null; then
+  echo 'recovered canonical tracker worktree was not locked' >&2
+  exit 1
+fi
+
+# Unexpected live symlink on main is still refused.
+git -C "$main" worktree unlock "$main/.tracker"
+git -C "$main" worktree remove "$main/.tracker"
+mkdir -p "$tmp/unrelated"
+ln -s "$tmp/unrelated" "$main/.tracker"
+if (cd "$main" && bash "$setup") 2>/dev/null; then
+  echo 'setup unexpectedly replaced a live unrelated symlink' >&2
+  exit 1
+fi
+unlink "$main/.tracker"
+(cd "$main" && bash "$setup") >/dev/null
+
+# Main refuses to create a detached .tracker when tracker is already checked out elsewhere.
+git -C "$main" worktree unlock "$main/.tracker"
+git -C "$main" worktree move "$main/.tracker" "$tmp/elsewhere-tracker"
+if (cd "$main" && bash "$setup") 2>/dev/null; then
+  echo 'setup created detached .tracker on main while tracker was checked out elsewhere' >&2
+  exit 1
+fi
+git -C "$main" worktree move "$tmp/elsewhere-tracker" "$main/.tracker"
+(cd "$main" && bash "$setup") >/dev/null
+
 echo 'Nested tracker setup and cleanup passed'

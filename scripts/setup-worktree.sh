@@ -34,43 +34,86 @@ fi
 if [ "$here" != "$main" ] && [ "$here" != "$tracker" ] && [ -f "$main/.env" ]; then
   link .env "$main/.env"
 fi
+lock_canonical_tracker() {
+  local nested=$1 gitdir
+  gitdir=$(git -C "$nested" rev-parse --path-format=absolute --git-dir)
+  if [ ! -f "$gitdir/locked" ]; then
+    git worktree lock "$nested" --reason "Canonical tracker worktree; do not remove"
+  fi
+}
+
 setup_tracker() {
-  local nested="$here/.tracker" branch companion= old_link=
+  local nested="$here/.tracker" branch companion= old_link= nested_branch
   git show-ref --verify --quiet refs/heads/tracker || return 0
   [ "$here" != "$tracker" ] || return 0
 
   branch=$(git branch --show-current)
   if [[ $branch =~ ^[[:alpha:]][[:alnum:]-]*-([0-9]+)/(.+)$ ]]; then
     companion="tracker-${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
-  elif [ "$here" = "$main" ] && { [ -z "$tracker" ] || [ "$tracker" = "$nested" ]; }; then
+  elif [ "$here" = "$main" ]; then
     companion=tracker
   fi
 
   if [ -L "$nested" ]; then
-    if [ -z "$tracker" ] || [ "$(readlink -f "$nested")" != "$tracker" ]; then
+    if [ ! -e "$nested" ]; then
+      old_link=$(readlink "$nested")
+      unlink "$nested"
+    elif [ -n "$tracker" ] && [ "$(readlink -f "$nested")" = "$tracker" ]; then
+      # Leave a live legacy canonical checkout in place on main until migrated.
+      [ "$here" != "$main" ] || return 0
+      old_link=$(readlink "$nested")
+      unlink "$nested"
+    else
       echo "setup-worktree: refusing to replace unexpected symlink $nested" >&2
       return 1
     fi
-    # Leave the canonical checkout in place until the maintainer migrates it.
-    [ "$here" != "$main" ] || return 0
-    old_link=$(readlink "$nested")
-    unlink "$nested"
   elif [ -e "$nested" ]; then
     if [ ! -f "$nested/.git" ] ||
-      [ "$(git -C "$nested" rev-parse --path-format=absolute --git-common-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ] ||
-      [ "$(git -C "$nested" branch --show-current)" != "$companion" ]; then
+      [ "$(git -C "$nested" rev-parse --path-format=absolute --git-common-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]; then
       echo "setup-worktree: unexpected checkout at $nested; inspect it before rerunning" >&2
       return 1
     fi
-    return 0
+    nested_branch=$(git -C "$nested" branch --show-current)
+    if [ "$nested_branch" = "$companion" ]; then
+      if [ "$here" = "$main" ] && [ "$companion" = tracker ]; then
+        lock_canonical_tracker "$nested"
+      fi
+      return 0
+    fi
+    # Upgrade a clean detached snapshot created on worktree startup to the issue's tracker branch.
+    if [ "$here" != "$main" ] && [ -z "$nested_branch" ] && [ -n "$companion" ]; then
+      if [ -n "$(git -C "$nested" status --porcelain)" ]; then
+        echo "setup-worktree: $nested has local changes; inspect it before switching to $companion" >&2
+        return 1
+      fi
+      if git show-ref --verify --quiet "refs/heads/$companion"; then
+        git -C "$nested" switch "$companion"
+      else
+        git -C "$nested" switch --track -c "$companion" tracker
+      fi
+      return 0
+    fi
+    echo "setup-worktree: unexpected checkout at $nested; inspect it before rerunning" >&2
+    return 1
+  fi
+
+  if [ "$here" = "$main" ] && [ -n "$tracker" ] && [ "$tracker" != "$nested" ]; then
+    echo "setup-worktree: branch 'tracker' is already checked out at $tracker; move or remove it before setting up $nested" >&2
+    if [ -n "$old_link" ] && [ ! -e "$nested" ]; then ln -s "$old_link" "$nested"; fi
+    return 1
   fi
 
   if [ -z "$companion" ]; then
-    git worktree add --detach "$nested" tracker && return 0
+    if git worktree add --detach "$nested" tracker; then return 0; fi
   elif git show-ref --verify --quiet "refs/heads/$companion"; then
-    git worktree add "$nested" "$companion" && return 0
+    if git worktree add "$nested" "$companion"; then
+      if [ "$here" = "$main" ] && [ "$companion" = tracker ]; then
+        lock_canonical_tracker "$nested"
+      fi
+      return 0
+    fi
   else
-    git worktree add --track -b "$companion" "$nested" tracker && return 0
+    if git worktree add --track -b "$companion" "$nested" tracker; then return 0; fi
   fi
 
   if [ -n "$old_link" ] && [ ! -e "$nested" ]; then ln -s "$old_link" "$nested"; fi
