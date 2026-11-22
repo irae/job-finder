@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it';
 import { onMounted, ref } from 'vue';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
+import { refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 import type { ProfileState } from '../src/store/profile.ts';
 
@@ -23,10 +24,17 @@ async function load(init?: RequestInit) {
   catch (error) { failure.value = (error as Error).message; }
 }
 
-function select(event: Event) {
-  const path = (event.target as HTMLSelectElement).value;
-  return load({ method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) })
-    .then(() => { if (failure.value && profile.value) (event.target as HTMLSelectElement).value = profile.value.selected ?? ''; });
+async function select(event: Event) {
+  const input = event.target as HTMLSelectElement;
+  const path = input.value;
+  await load({ method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }) });
+  if (failure.value) {
+    input.value = profile.value?.selected ?? '';
+    return;
+  }
+  showToast('user', `Profile switched to ${path}. Judgments from Prompts using <Profile> are now Stale.`);
+  void refreshStatus();
+  void refreshCounts();
 }
 
 onMounted(() => load());
@@ -34,20 +42,26 @@ onMounted(() => load());
 
 <template>
   <AppLayout>
-    <PageHeader title="Profile">Switching Profile makes Judgments from Prompts that use &lt;Profile&gt; Stale.</PageHeader>
+    <PageHeader title="Profile">Switching the Profile makes Judgments from Prompts that use &lt;Profile&gt; Stale.</PageHeader>
     <p v-if="failure" role="alert">{{ failure }}</p>
     <template v-if="profile">
       <p v-if="!profile.selected" class="summary">No Profile files found. Add a Markdown file to the profile folder in the data directory.</p>
       <template v-else>
-        <p class="summary">
-          <label>Profile file
-            <select :value="profile.selected" @change="select">
-              <option v-for="file in profile.files" :key="file" :value="file">{{ file }}</option>
-            </select>
-          </label>
-        </p>
-        <p class="summary profile-path">{{ profile.selected }}</p>
-        <div class="description-text profile-content" v-html="markdown.render(profile.content ?? '')"></div>
+        <section class="panel" aria-labelledby="selected-profile-title">
+          <h2 id="selected-profile-title" class="panel-title">selected profile</h2>
+          <div class="profile-bar">
+            <label>Profile file
+              <select class="input-sm" :value="profile.selected" @change="select">
+                <option v-for="file in profile.files" :key="file" :value="file">{{ file }}</option>
+              </select>
+            </label>
+            <span class="path">data/profile/{{ profile.selected }} · newest first</span>
+          </div>
+        </section>
+        <section class="panel profile-content" aria-labelledby="profile-content-title">
+          <h2 id="profile-content-title" class="panel-title">content</h2>
+          <div class="description-text" v-html="markdown.render(profile.content ?? '')"></div>
+        </section>
       </template>
     </template>
   </AppLayout>
