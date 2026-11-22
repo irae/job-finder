@@ -422,8 +422,11 @@ button.tag-judge { color: var(--orange-ink); border-color: #bcab92; background: 
 .gauge i { background: var(--row-line); height: 7px; }
 .gauge i > span { height: 100%; display: block; background: var(--level); }
 .gauge.is-stale { opacity: .62; }
-.judgment-panel .gauges { max-width: 510px; margin-top: 14px; }
+.judgment-summary { display: grid; grid-template-columns: minmax(0,1fr) minmax(240px,46%); align-items: start; gap: 8px 24px; }
+.judgment-summary .gauges { max-width: 510px; justify-self: end; margin-top: 14px; }
 .judgment-panel .gauge { font-size: 12px; }
+.gauge-note { text-align: right; margin-top: 3px; }
+@media(max-width:760px) { .judgment-summary { grid-template-columns: minmax(0,1fr); } }
 .jobs-filter .sort-control { margin-left: auto; }
 .jobs-filter .search.edge { margin-left: 0; }
 .jobs-filter select { appearance:none; padding: 5px 26px 5px 8px; background: var(--sheet) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M2 2l4 4 4-4' fill='none' stroke='%23555550' stroke-width='1.5'/%3E%3C/svg%3E") right 8px center no-repeat; }
@@ -668,16 +671,27 @@ function eligibilityPill(job, interactive) {
   const e = eligibility(job); if (!e) return '';
   return interactive ? `<button type="button" class="tag elig tone-${e.tone}" data-filter="@eligibility" data-value="${e.label}" data-label="Eligibility" title="${e.why}">${e.label}</button>` : `<span class="tag elig tone-${e.tone}" title="${e.why}">${e.label}</span>`;
 }
-function gauges(job, prompts, list) {
+const exampleRatings = {
+  'Senior Product Engineer (Incident Response, remote)': [['Frontend depth',88],['Backend depth',76],['Platform experience',94],['Product ownership',81],['Team leadership',62],['Domain experience',32]],
+  'Senior Full-Stack Engineer (React/Next.js) - Media Production': [['Frontend depth',94],['Backend depth',61],['Platform experience',36],['Product ownership',73],['Team leadership',42],['Domain experience',58],['Testing depth',87]],
+};
+function gauges(job, prompts, list, includeExamples = true) {
   const all = lines(job,prompts).filter(l => l.result?.kind === 'score' && l.result.normalized != null && (!list || l.q.showInLists !== false));
   const order = J?.gaugeOrder ?? [];
   const rank = l => order.includes(l.key) ? order.indexOf(l.key) : 999;
   all.sort((a,b) => rank(a)-rank(b));
-  return all.length ? `<div class="gauges" aria-label="Ratings">${all.slice(0,4).map(l => {
-    const n = Math.max(0, Math.min(100, Math.round(l.result.normalized * 100)));
-    const color = n >= 70 ? '#db5b0b' : n >= 40 ? '#a77849' : '#a89a85';
-    return `<div class="gauge ${l.state === 'Stale' ? 'is-stale' : ''}" title="${esc(questionLabel(l.q))}: ${n}/100 · ${esc(l.result.label)}${l.state === 'Stale' ? ' · Stale' : ''}"><span>${esc(questionLabel(l.q))}</span><i aria-hidden="true"><span style="width:${n}%;--level:${color}"></span></i><b>${n}</b></div>`;
-  }).join('')}${all.length > 4 ? `<small class="jpx2-meta">+${all.length-4} more in Detailed</small>` : ''}</div>` : '';
+  const ratings = all.map(l=>({name:questionLabel(l.q), value:Math.max(0,Math.min(100,Math.round(l.result.normalized*100))), label:l.result.label, stale:l.state==='Stale'}));
+  const examples = includeExamples ? exampleRatings[job.title] ?? [] : [];
+  if (!ratings.length && !examples.length) return '';
+  const gauge = ({name,value,label,stale}) => {
+    const color = value >= 70 ? '#db5b0b' : value >= 40 ? '#a77849' : '#a89a85';
+    return `<div class="gauge${stale?' is-stale':''}" title="${esc(name)}: ${value}/100 · ${esc(label)}${stale?' · Stale':''}"><span>${esc(name)}</span><i aria-hidden="true"><span style="width:${value}%;--level:${color}"></span></i><b>${value}</b></div>`;
+  };
+  if (list) {
+    const more = Math.max(0,ratings.length-4) + examples.length;
+    return `<div class="gauges" aria-label="Ratings">${ratings.slice(0,4).map(gauge).join('')}${more ? `<small class="jpx2-meta gauge-note">+${more} on Job detail${examples.length?' · includes demo ratings':''}</small>` : ''}</div>`;
+  }
+  return `<div class="gauges" aria-label="Ratings">${ratings.map(gauge).join('')}${examples.length ? `<small class="jpx2-meta gauge-note">Example ratings · not part of Final Score</small>${examples.map(([name,value])=>gauge({name,value,label:'Layout example'})).join('')}` : ''}</div>`;
 }
 function tagStrip(job, prompts = inUse(), list, filterable = list) {
   if (job.state === 'Not fetched') return `<span class="state-chip">Not fetched · no Job Page yet</span>`;
@@ -731,7 +745,7 @@ function jobRow(job, view, opts = {}) {
       <div class="salary-row"><small>Salary</small> ${job.salary && (job.salary.min != null || job.salary.max != null) ? `<b>${esc(salaryFact(job.salary))}</b>` : '<span class="missing">Not recorded</span>'}</div>
       ${tagStrip(job, prompts, true, !opts.static && view !== 'preview')}
     </div>
-    <div class="job-rail">${opts.static ? '' : `<div class="job-actions">${triageButtons(job)}</div>`}${gauges(job,prompts,true)}</div>
+    <div class="job-rail">${opts.static ? '' : `<div class="job-actions">${triageButtons(job)}</div>`}${gauges(job,prompts,true,view!=='preview')}</div>
   </article>`;
 }
 
@@ -846,7 +860,7 @@ function detailPage(view, id) {
   if (job.state === 'Not fetched') judgment = `<p class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>`;
   else if (job.state === 'Invalid') judgment = `<p class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>`;
   else if (!prompts.length) judgment = `<p class="judgment-unusable missing">No Prompts are in use. Turn on Use in Inbox on the Judgment screen.</p>`;
-  else judgment = (S.mode === 'inbox' ? tagStrip(job,prompts) + gauges(job,prompts,false) : debugTable(job,prompts) + historyTable(job))
+  else judgment = (S.mode === 'inbox' ? `<div class="judgment-summary"><div>${tagStrip(job,prompts)}</div>${gauges(job,prompts,false,!sample)}</div>` : debugTable(job,prompts) + historyTable(job))
     + (job.jevError ? `<p class="err-list" style="margin-top:12px">Last JEV call failed for ${esc(job.jevError.prompt)} · ${fmtDate(job.jevError.at)} ${timeFmt.format(new Date(job.jevError.at))} UTC · ${esc(job.jevError.reason)}. Nothing was saved; the next Preview or Run asks again.</p>` : '');
   const facts = [
     ['Company', job.company?.trim() ? esc(job.company) : ''],
