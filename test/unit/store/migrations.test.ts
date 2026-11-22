@@ -116,3 +116,19 @@ it('008 adds Read and Archived flags to Jobs, off by default, and keeps stars', 
     expect(db.prepare("SELECT starred, read, archived FROM jobs WHERE url = 'https://example.com/b'").get()).toEqual({ starred: 0, read: 0, archived: 0 });
   } finally { db.close(); }
 });
+
+it('010 adds runs and run_calls tables with a run_calls_run index', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const db = openDatabase(dataDir);
+  try {
+    const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(column => column.name);
+    expect(columns('runs')).toEqual(['id', 'kind', 'scope', 'started_at', 'ended_at', 'jobs_count', 'prompts_count',
+      'answered', 'reused', 'failed', 'not_fetched', 'invalid', 'input_tokens', 'output_tokens']);
+    expect(columns('run_calls')).toEqual(['id', 'run_id', 'url', 'prompt_id', 'prompt_title', 'evaluated_at', 'duration_ms',
+      'input_tokens', 'output_tokens', 'outcome']);
+    const index = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'run_calls_run'").get();
+    expect(index).toEqual({ name: 'run_calls_run' });
+    expect((db.prepare("PRAGMA index_info('run_calls_run')").all() as { name: string }[]).map(c => c.name)).toEqual(['run_id', 'id']);
+  } finally { db.close(); }
+});
