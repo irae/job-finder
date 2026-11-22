@@ -49,7 +49,7 @@ test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', a
   expect(card.get('.jpx2-record-tag').text()).toBe('In use');
   const workspace = wrapper.get('.jpx2-workspace');
   expect(Array.from(workspace.element.children).map(element => element.id || element.className)).toEqual(['jpx2-author', 'review']);
-  expect(wrapper.get('#review').text()).toMatch(/try on one job[\s\S]*run on all starred jobs/);
+  expect(wrapper.get('#review').text()).toMatch(/try on one job[\s\S]*jev batch · starred jobs/);
   expect(wrapper.text()).toContain('1 Prompt in use in the Inbox');
   expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
   expect(wrapper.find('.jpx2-question-name').attributes('title')).toBe('Is it remote?');
