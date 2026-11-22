@@ -10,6 +10,7 @@ export function openDatabase(dataDir: string): DatabaseSync {
   mkdirSync(dataDir, { recursive: true });
   const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
   try {
+    db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL');
     db.exec('CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY)');
     const directory = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'migrations');
     for (const name of readdirSync(directory).filter(name => /^\d+.*\.(sql|ts)$/.test(name)).sort()) {

@@ -1,46 +1,220 @@
 import type { DatabaseSync } from 'node:sqlite';
+import type { JevErrorKind } from '../judgment/jev.ts';
 
 export type RunCall = {
   url: string; promptId: number; promptTitle: string; evaluatedAt: string; durationMs: number;
   inputTokens: number | null; outputTokens: number | null; outcome: string;
+  model?: string | null; inputDigest?: string | null; httpStatus?: number | null; errorKind?: JevErrorKind | null;
+  requestBytes?: number | null; retryAfterMs?: number | null;
 };
 export type RunSummary = {
-  kind: 'run' | 'preview' | 'single'; scope: string; startedAt: string; endedAt: string;
+  kind: 'run' | 'batch' | 'preview' | 'single'; scope: string; startedAt: string; endedAt: string;
   jobs: number; prompts: number; answered: number; reused: number; failed: number; notFetched: number; invalid: number;
+  promptId?: number; promptTitle?: string; model?: string;
 };
-export type RecordedRun = RunSummary & { id: number; inputTokens: number; outputTokens: number; calls: (RunCall & { id: number })[] };
+type RunStatus = 'running' | 'stopped' | 'completed';
+export type StopReason = 'completed' | 'user_stopped' | 'server_restarted' | 'consecutive_errors';
+export type StoredRun = Omit<RunSummary, 'endedAt' | 'promptId' | 'promptTitle' | 'model'> & {
+  id: number; endedAt: string | null; status: RunStatus; stopReason: StopReason | null; sessionsCount: number; elapsedMs: number;
+  promptId: number | null; promptTitle: string | null; promptDigest: string | null; promptSnapshot: string | null;
+  profilePath: string | null; model: string | null; inputTokens: number; outputTokens: number;
+};
+export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[] };
+export type RunSelection = 'not-judged' | 'stale' | 'all';
+export type RunStart = {
+  promptId: number; promptTitle: string; promptDigest: string; promptSnapshot: string; profilePath: string | null; model: string;
+  selection: RunSelection; startedAt: string; jobs: number; notFetched: number; invalid: number;
+};
+export type RunEvent = {
+  at: string; level: 'info' | 'warn' | 'error'; kind: 'start' | 'resume' | 'ok' | 'err' | 'wait' | 'prog' | 'stop' | 'done';
+  message: string; url?: string; meta?: Record<string, unknown>;
+};
 
 type RunRow = {
-  id: number; kind: RunSummary['kind']; scope: string; started_at: string; ended_at: string; jobs_count: number; prompts_count: number;
+  id: number; kind: RunSummary['kind']; scope: string; started_at: string; ended_at: string | null; jobs_count: number; prompts_count: number;
   answered: number; reused: number; failed: number; not_fetched: number; invalid: number; input_tokens: number; output_tokens: number;
+  status: RunStatus; stop_reason: StopReason | null; sessions_count: number; elapsed_ms: number;
+  prompt_id: number | null; prompt_title: string | null; prompt_digest: string | null; prompt_snapshot: string | null;
+  profile_path: string | null; model: string | null;
 };
 type CallRow = {
   id: number; run_id: number; url: string; prompt_id: number; prompt_title: string; evaluated_at: string; duration_ms: number;
   input_tokens: number | null; output_tokens: number | null; outcome: string;
+  session_id: number | null; model: string | null; input_digest: string | null; http_status: number | null;
+  error_kind: JevErrorKind | null; request_bytes: number | null;
 };
+
+type Session = { id: number; run_id: number; started_at: string };
+
+function readRun(row: RunRow): StoredRun {
+  return {
+    id: row.id, kind: row.kind, scope: row.scope, startedAt: row.started_at, endedAt: row.ended_at, jobs: row.jobs_count,
+    prompts: row.prompts_count, answered: row.answered, reused: row.reused, failed: row.failed, notFetched: row.not_fetched,
+    invalid: row.invalid, inputTokens: row.input_tokens, outputTokens: row.output_tokens, status: row.status,
+    stopReason: row.stop_reason, sessionsCount: row.sessions_count, elapsedMs: row.elapsed_ms, promptId: row.prompt_id,
+    promptTitle: row.prompt_title, promptDigest: row.prompt_digest, promptSnapshot: row.prompt_snapshot, profilePath: row.profile_path,
+    model: row.model,
+  };
+}
+
+function duration(start: string, end: string) { return Math.max(0, Date.parse(end) - Date.parse(start)) || 0; }
 
 export class RunStore {
   private db: DatabaseSync;
 
-  constructor(db: DatabaseSync) { this.db = db; }
+  constructor(db: DatabaseSync, restartedAt = new Date().toISOString()) {
+    this.db = db;
+    this.recover(restartedAt);
+  }
+
+  findUnfinished(promptId: number, promptDigest: string): StoredRun | null {
+    const row = this.db.prepare(`SELECT * FROM runs WHERE kind = 'run' AND status = 'stopped'
+      AND prompt_id = ? AND prompt_digest = ? ORDER BY id DESC LIMIT 1`).get(promptId, promptDigest) as RunRow | undefined;
+    return row ? readRun(row) : null;
+  }
+
+  private transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  private recover(at: string) {
+    this.transaction(() => {
+      const running = this.db.prepare("SELECT id FROM runs WHERE kind = 'run' AND status = 'running'").all() as { id: number }[];
+      for (const { id } of running) {
+        const sessions = this.db.prepare('SELECT id, run_id, started_at FROM run_sessions WHERE run_id = ? AND ended_at IS NULL')
+          .all(id) as Session[];
+        let elapsed = 0;
+        for (const session of sessions) {
+          const { last } = this.db.prepare(`SELECT max(at) AS last FROM (
+            SELECT max(at) AS at FROM run_events WHERE run_id = ? AND session_id = ?
+            UNION ALL SELECT max(evaluated_at) FROM run_calls WHERE run_id = ? AND session_id = ?)`)
+            .get(id, session.id, id, session.id) as { last: string | null };
+          elapsed += this.closeSession(session, at, 'server_restarted', last ?? session.started_at);
+        }
+        this.closeRun(id, at, 'server_restarted', elapsed);
+        this.recordEvent(id, sessions.at(-1)?.id ?? null, { at, level: 'warn', kind: 'stop', message: 'Server restarted.' });
+      }
+    });
+  }
+
+  private closeRun(id: number, at: string, reason: StopReason, elapsed: number) {
+    this.db.prepare(`UPDATE runs SET status = ?, ended_at = ?, stop_reason = ?, elapsed_ms = elapsed_ms + ? WHERE id = ?`)
+      .run(reason === 'completed' ? 'completed' : 'stopped', at, reason, elapsed, id);
+  }
+
+  private closeSession(session: Session, at: string, reason: StopReason, lastActiveAt = at) {
+    const elapsed = duration(session.started_at, lastActiveAt);
+    this.db.prepare('UPDATE run_sessions SET ended_at = ?, stop_reason = ?, duration_ms = ? WHERE id = ?')
+      .run(at, reason, elapsed, session.id);
+    return elapsed;
+  }
+
+  recordEvent(runId: number, sessionId: number | null, event: RunEvent) {
+    const { lastInsertRowid } = this.db.prepare(`INSERT INTO run_events (run_id, session_id, at, level, kind, url, message, meta_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, sessionId, event.at, event.level, event.kind, event.url ?? null,
+        event.message, event.meta === undefined ? null : JSON.stringify(event.meta));
+    return Number(lastInsertRowid);
+  }
+
+  startSession(start: RunStart) {
+    return this.transaction(() => {
+      const previous = this.findUnfinished(start.promptId, start.promptDigest);
+      const sessionNumber = (previous?.sessionsCount ?? 0) + 1;
+      let runId: number;
+      if (previous) {
+        runId = previous.id;
+        this.db.prepare(`UPDATE runs SET scope = ?, jobs_count = ?, status = 'running', ended_at = NULL, stop_reason = NULL,
+          sessions_count = ?, not_fetched = not_fetched + ?, invalid = invalid + ? WHERE id = ?`)
+          .run(start.selection, start.jobs, sessionNumber, start.notFetched, start.invalid, runId);
+      } else {
+        const { lastInsertRowid } = this.db.prepare(`INSERT INTO runs (kind, scope, status, prompt_id, prompt_title, prompt_digest,
+          prompt_snapshot, profile_path, model, started_at, jobs_count, prompts_count, answered, reused, failed,
+          not_fetched, invalid, input_tokens, output_tokens)
+          VALUES ('run', ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, ?, 0, 0)`)
+          .run(start.selection, start.promptId, start.promptTitle, start.promptDigest, start.promptSnapshot,
+            start.profilePath, start.model, start.startedAt, start.jobs, start.notFetched, start.invalid);
+        runId = Number(lastInsertRowid);
+      }
+      const { lastInsertRowid } = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at, not_fetched, invalid)
+        VALUES (?, ?, ?, ?, ?, ?)`).run(runId, sessionNumber, start.selection, start.startedAt, start.notFetched, start.invalid);
+      const sessionId = Number(lastInsertRowid);
+      this.recordEvent(runId, sessionId, { at: start.startedAt, level: 'info', kind: previous ? 'resume' : 'start',
+        message: `${previous ? 'Resumed' : 'Started'} ${start.promptTitle}` });
+      return { runId, sessionId, sessionNumber, resumed: previous !== null };
+    });
+  }
+
+  triedUrls(runId: number): string[] {
+    return (this.db.prepare(`SELECT DISTINCT url FROM run_calls WHERE run_id = ? AND (http_status IS NULL OR http_status != 429)`)
+      .all(runId) as { url: string }[]).map(row => row.url);
+  }
+
+  private openSession(sessionId: number): Session {
+    const session = this.db.prepare(`SELECT s.id, s.run_id, s.started_at FROM run_sessions s JOIN runs r ON r.id = s.run_id
+      WHERE s.id = ? AND s.ended_at IS NULL AND r.status = 'running'`).get(sessionId) as Session | undefined;
+    if (!session) throw new Error(`Run session ${sessionId} is not open.`);
+    return session;
+  }
+
+  private insertCall(runId: number, sessionId: number | null, call: RunCall) {
+    this.db.prepare(`INSERT INTO run_calls (run_id, session_id, url, prompt_id, prompt_title, evaluated_at, duration_ms,
+      input_tokens, output_tokens, outcome, model, input_digest, http_status, error_kind, request_bytes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, sessionId, call.url, call.promptId, call.promptTitle,
+        call.evaluatedAt, call.durationMs, call.inputTokens, call.outputTokens, call.outcome, call.model ?? null,
+        call.inputDigest ?? null, call.httpStatus ?? null, call.errorKind ?? null, call.requestBytes ?? null);
+  }
+
+  private count(session: Session, answered: number, reused: number, failed: number, inputTokens: number, outputTokens: number) {
+    for (const [table, id] of [['runs', session.run_id], ['run_sessions', session.id]] as const) {
+      this.db.prepare(`UPDATE ${table} SET answered = answered + ?, reused = reused + ?, failed = failed + ?,
+        input_tokens = input_tokens + ?, output_tokens = output_tokens + ? WHERE id = ?`)
+        .run(answered, reused, failed, inputTokens, outputTokens, id);
+    }
+  }
+
+  commitCall(sessionId: number, call: RunCall, event: RunEvent, saveAnswer?: () => void) {
+    return this.transaction(() => {
+      const session = this.openSession(sessionId);
+      saveAnswer?.();
+      this.insertCall(session.run_id, sessionId, call);
+      const eventId = this.recordEvent(session.run_id, sessionId, event);
+      const answered = call.outcome === 'Answered' ? 1 : 0;
+      this.count(session, answered, 0, !answered && call.httpStatus !== 429 ? 1 : 0, call.inputTokens ?? 0, call.outputTokens ?? 0);
+      return eventId;
+    });
+  }
+
+  recordReuse(sessionId: number) {
+    this.transaction(() => this.count(this.openSession(sessionId), 0, 1, 0, 0, 0));
+  }
+
+  finishSession(sessionId: number, at: string, reason: StopReason, message: string = reason) {
+    return this.transaction(() => {
+      const session = this.openSession(sessionId);
+      const elapsed = this.closeSession(session, at, reason);
+      this.closeRun(session.run_id, at, reason, elapsed);
+      return this.recordEvent(session.run_id, sessionId, { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message });
+    });
+  }
 
   record(summary: RunSummary, calls: RunCall[]): number {
     const sum = (key: 'inputTokens' | 'outputTokens') => calls.reduce((total, call) => total + (call[key] ?? 0), 0);
-    this.db.exec('BEGIN');
-    try {
+    return this.transaction(() => {
       const { lastInsertRowid } = this.db.prepare(`INSERT INTO runs (kind, scope, started_at, ended_at, jobs_count, prompts_count,
-        answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens, stop_reason, elapsed_ms, prompt_id, prompt_title, model)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)`)
         .run(summary.kind, summary.scope, summary.startedAt, summary.endedAt, summary.jobs, summary.prompts, summary.answered,
-          summary.reused, summary.failed, summary.notFetched, summary.invalid, sum('inputTokens'), sum('outputTokens'));
-      const insert = this.db.prepare(`INSERT INTO run_calls (run_id, url, prompt_id, prompt_title, evaluated_at, duration_ms,
-        input_tokens, output_tokens, outcome) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-      for (const call of calls) {
-        insert.run(lastInsertRowid, call.url, call.promptId, call.promptTitle, call.evaluatedAt, call.durationMs,
-          call.inputTokens, call.outputTokens, call.outcome);
-      }
-      this.db.exec('COMMIT');
-      return Number(lastInsertRowid);
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+          summary.reused, summary.failed, summary.notFetched, summary.invalid, sum('inputTokens'), sum('outputTokens'),
+          duration(summary.startedAt, summary.endedAt), summary.promptId ?? null, summary.promptTitle ?? null, summary.model ?? null);
+      const runId = Number(lastInsertRowid);
+      for (const call of calls) this.insertCall(runId, null, call);
+      return runId;
+    });
   }
 
   list() {
@@ -51,12 +225,12 @@ export class RunStore {
       list.push({
         id: row.id, url: row.url, promptId: row.prompt_id, promptTitle: row.prompt_title, evaluatedAt: row.evaluated_at,
         durationMs: row.duration_ms, inputTokens: row.input_tokens, outputTokens: row.output_tokens, outcome: row.outcome,
+        sessionId: row.session_id, model: row.model, inputDigest: row.input_digest, httpStatus: row.http_status,
+        errorKind: row.error_kind, requestBytes: row.request_bytes,
       });
     }
     const runs = (this.db.prepare('SELECT * FROM runs ORDER BY id DESC').all() as RunRow[]).map((row): RecordedRun => ({
-      id: row.id, kind: row.kind, scope: row.scope, startedAt: row.started_at, endedAt: row.ended_at, jobs: row.jobs_count,
-      prompts: row.prompts_count, answered: row.answered, reused: row.reused, failed: row.failed, notFetched: row.not_fetched,
-      invalid: row.invalid, inputTokens: row.input_tokens, outputTokens: row.output_tokens, calls: calls.get(row.id) ?? [],
+      ...readRun(row), kind: row.kind === 'batch' ? 'run' : row.kind, calls: calls.get(row.id) ?? [],
     }));
     const allCalls = runs.flatMap(run => run.calls);
     const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM judgments').get() as { count: number };

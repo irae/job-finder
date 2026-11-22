@@ -3,7 +3,7 @@ import type { ProfileStore } from './profile.ts';
 import type { RunCall, RunStore } from './runs.ts';
 import { jobDescription, jobDescriptionReader, type JobDescription } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
-import type { Jev, JevInput } from '../judgment/jev.ts';
+import { JEV_MODEL, type Jev, type JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, promptIssue, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 
 export type JobState = 'Not fetched' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
@@ -19,6 +19,7 @@ type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: 
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall };
+type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 
 export class JudgmentStore {
   private db: DatabaseSync;
@@ -78,6 +79,7 @@ export class JudgmentStore {
     const { outcome, reused, call } = await this.record(target, input, jev);
     this.runs.record({
       kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
+      promptId: target.prompt.id, promptTitle: target.prompt.title, model: call?.model ?? undefined,
       answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
       notFetched: outcome.status === 'Not fetched' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
     }, call ? [call] : []);
@@ -96,15 +98,13 @@ export class JudgmentStore {
   }
 
   private saveAnswer({ url, prompt }: JudgmentTarget, digest: string, answer: SavedAnswer,
-    inputTokens: number | null, outputTokens: number | null) {
-    const evaluatedAt = new Date().toISOString();
+    inputTokens: number | null, outputTokens: number | null, evaluatedAt: string) {
     this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, input_tokens, output_tokens)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(url, prompt.id, JSON.stringify(prompt), digest,
       JSON.stringify(answer), evaluatedAt, inputTokens, outputTokens);
-    return evaluatedAt;
   }
 
-  private async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev): Promise<Recorded> {
+  async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev, commitCall?: CommitCall): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
     const cached = this.savedAnswer(target, input, digest);
@@ -112,20 +112,31 @@ export class JudgmentStore {
 
     const key = JSON.stringify([target.url, target.prompt.id, digest]);
     const pending = this.pending.get(key);
-    if (pending) return { outcome: (await pending).outcome, reused: true };
+    if (pending) {
+      const { outcome } = await pending;
+      if (outcome.status === 'Answered') return { outcome, reused: true };
+      return commitCall ? this.record(target, input, jev, commitCall) : { outcome, reused: false };
+    }
     const started = Date.now();
     const evaluation = evaluate(jev, input).then((result): { outcome: Outcome; call: RunCall } => {
-      const call = (outcome: string, inputTokens: number | null, outputTokens: number | null): RunCall => ({
-        url: target.url, promptId: target.prompt.id, promptTitle: target.prompt.title, evaluatedAt: new Date().toISOString(),
-        durationMs: Date.now() - started, inputTokens, outputTokens, outcome,
-      });
+      const evaluatedAt = new Date().toISOString();
+      const call: RunCall = {
+        url: target.url, promptId: target.prompt.id, promptTitle: target.prompt.title, evaluatedAt,
+        durationMs: Date.now() - started, model: 'answer' in result ? result.answer.model : JEV_MODEL, inputDigest: digest,
+        httpStatus: result.httpStatus, errorKind: result.errorKind, requestBytes: result.requestBytes, retryAfterMs: result.retryAfterMs,
+        inputTokens: 'answer' in result ? result.inputTokens : null, outputTokens: 'answer' in result ? result.outputTokens : null,
+        outcome: 'answer' in result ? 'Answered' : result.reason,
+      };
       if (!('answer' in result)) {
         console.error(`JEV call failed for ${target.url} with Prompt ${target.prompt.id}: ${result.reason}`);
-        return { outcome: result, call: call(result.reason, null, null) };
+        commitCall?.(call);
+        return { outcome: { status: 'Failed', reason: result.reason }, call };
       }
       const { answer, inputTokens, outputTokens } = result;
-      const evaluatedAt = this.saveAnswer(target, digest, answer, inputTokens, outputTokens);
-      return { outcome: { ...input, ...answer, evaluatedAt }, call: call('Answered', inputTokens, outputTokens) };
+      const save = () => this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
+      if (commitCall) commitCall(call, save);
+      else save();
+      return { outcome: { ...input, ...answer, evaluatedAt }, call };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, evaluation);
     return { ...await evaluation, reused: false };
@@ -163,7 +174,7 @@ export class JudgmentStore {
         }
       }
     }
-    this.runs.record({ kind: 'run', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...report }, calls);
+    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...report }, calls);
     return report;
   }
 
