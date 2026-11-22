@@ -24,6 +24,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree; `.tracker/issue-tracker.md` gives their layout. Read only the five most recently modified folders: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders idle for two months move to `.workflow/archive/`; grep there for older work.
 
+**Prototypes.** Build every prototype as self-contained HTML that opens without a server. Keep copies of approved prototypes in `artifacts/approved-prototypes/`, named `YYYY-MM-DD-<mnemonic>.html`.
+
 ## Agent skills
 
 - **Issue tracker**: the nested `.tracker/` worktree. Read the tracker guide before editing or removing a worktree. See `docs/agents/issue-tracker.md`.
