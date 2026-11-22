@@ -57,6 +57,7 @@ const where = computed(() => whereText(props.job));
       <div class="salary-row"><small>Salary</small> <b v-if="salary">{{ salary }}</b><span v-else class="missing">Not recorded</span></div>
       <JudgmentTags :lines="lines" :state="job.state" :final-score="job.finalScore" :name="name"
         :interactive="interactive" :judging="judging" @judge="$emit('judge', 'missing')" />
+      <slot />
     </div>
 
     <div class="job-rail">
