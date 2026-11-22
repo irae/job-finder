@@ -63,7 +63,7 @@ const promptTitle = (id: number) => prompts.value.find(prompt => prompt.id === i
 
 async function runStarredJobs() {
   if (runInProgress.value || !promptsInUse.value.length || !starredCount.value ||
-    !window.confirm(`Run ${plural(promptsInUse.value.length, 'Prompt')} in use on ${plural(starredCount.value, 'Starred Job')}? This may send the description from each Job Page and Profile content to JEV and use API credits.`)) return;
+    !window.confirm(`Start a JEV batch to judge ${plural(starredCount.value, 'Starred Job')} with ${plural(promptsInUse.value.length, 'Prompt')} in use? This may send the description from each Job Page and Profile content to JEV and use API credits.`)) return;
   runError.value = '';
   runReport.value = undefined;
   runInProgress.value = true;
@@ -71,15 +71,15 @@ async function runStarredJobs() {
     const report = await request<RunReport>('/api/judgment/run', 'POST', {});
     runReport.value = report;
     if (report.failed || report.problems.length) {
-      showToast('x', `Run finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
+      showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
     } else {
-      showToast('runs', `Run complete · ${report.answered} answered · ${report.reused} reused`);
+      showToast('runs', `JEV batch complete · ${report.answered} answered · ${report.reused} reused`);
     }
     void refreshCounts();
     void refreshStatus();
   } catch (error) {
-    runError.value = error instanceof Error ? error.message : 'Could not run Judgments.';
-    showToast('x', `Run could not complete · ${runError.value}`);
+    runError.value = error instanceof Error ? error.message : 'Unknown error.';
+    showToast('x', `JEV batch could not complete · ${runError.value}`);
   } finally {
     runInProgress.value = false;
   }
@@ -572,12 +572,12 @@ const previewJob = computed<ListedJob | undefined>(() => {
           </section>
 
           <section class="jpx2-frame jpx2-panel jpx2-starred-run" aria-labelledby="jpx2-run-heading">
-            <h2 id="jpx2-run-heading" class="jpx2-panel-title">run on all starred jobs</h2>
-            <p class="jpx2-help">Judges each Starred Job with each saved Prompt in use. Jobs that are not Starred are never sent to JEV.</p>
+            <h2 id="jpx2-run-heading" class="jpx2-panel-title">jev batch · starred jobs</h2>
+            <p class="jpx2-help">A JEV batch judges each Starred Job with each saved Prompt in use and reuses matching answers.</p>
             <button type="button" class="jpx2-btn jpx2-run" :disabled="runInProgress || !promptsInUse.length || !starredCount" @click="runStarredJobs">
-              {{ runInProgress ? 'Running Judgments…' : 'Run on all Starred Jobs' }}
+              {{ runInProgress ? 'Judging Starred Jobs…' : 'Judge all Starred Jobs' }}
             </button>
-            <p v-if="source !== 'starred'" class="jpx2-help">Star at least one Job to run.</p>
+            <p v-if="source !== 'starred'" class="jpx2-help">Star at least one Job to start a JEV batch.</p>
             <p v-if="runError" class="jpx2-run-issues" role="alert">{{ runError }}</p>
             <template v-if="runReport">
               <div class="run-report" role="status">
@@ -591,10 +591,10 @@ const previewJob = computed<ListedJob | undefined>(() => {
                 </dl>
               </div>
               <p v-for="problem in runReport.problems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
-                <strong>{{ promptTitle(problem.promptId) }} was not run</strong> · {{ problem.reason }}
+                <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}
               </p>
               <div v-if="runReport.failures.length" class="jpx2-run-issues" role="alert">
-                <strong>JEV calls failed</strong> · Nothing was saved for them. Run again to retry.
+                <strong>JEV calls failed</strong> · Nothing was saved for them. Start another JEV batch to retry.
                 <ul class="jpx2-issues-list">
                   <li v-for="failure in runReport.failures" :key="failure.promptId + ':' + failure.url">
                     {{ promptTitle(failure.promptId) }} · {{ failure.url }} · {{ failure.reason }}
