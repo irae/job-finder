@@ -5,7 +5,16 @@ Two self-contained prototypes in this folder, both styled from `ui/jobs.css` and
 - `now.html`: the app with today's features only.
 - `full.html`: the app with all features, as a workable MVP.
 
-Open either file in a browser; the sidebar footer links each one to the other on the same screen. Each file holds real Jobs, Prompts and Judgment answers from a private copy of the live database, taken 2026-11-21. Mocks are listed under "Data and mocks".
+Open either HTML file directly from disk. No server, external assets, or live JEV calls are required. Original posting links intentionally leave the file. Each prototype embeds Jobs, Prompts and Judgment answers from a private copy of the live database taken 2026-11-21. `now.html` is unchanged in the review pass; the notes below describe its original layout and the first pass on `full.html`.
+
+## Full prototype: maintainer review pass
+
+- **Judgment:** moved Preview to the bottom as an Inbox-like list. Sample shows up to 25 Jobs, optionally reserving two slots each for top and bottom scored Jobs; the unfinished option fills the remaining slots with Not judged before Stale. Opening a Preview Job, Previous/Next, and returning to the list keep that Sample in scope. The estimate is for a real Preview; this file only reads saved answers.
+- **Prompt versions:** the Versions dialog recovers a snapshot as a draft; saving allocates a new version number. The initial history is reconstructed from saved Judgment definitions, not a production version log. Rating bar priority and semantic pill styles are saved locally when browser storage is available.
+- **Runs:** kept the diagnosis dashboard, with original mixed logs split by Prompt/version where recoverable. A batch Run starts from Runs, pins one Prompt version, streams counters and a read-only event log, and can stop and resume on the same record. Batch progress and errors are simulated; the file makes no calls and writes no Judgments.
+- **Inbox and Job detail:** blue Unread styling distinct from orange Starred, salary in a fixed spot, aligned Rating stacks capped at four, a fading filter hint, and stronger deal-breaker tags. Eligibility pills derive from saved answers: insufficient evidence is Review. Detailed shows full Questions without expanding them; its Yes / No threshold marker is subdued.
+- **Restored:** keyboard shortcuts and hints, Mark all read for the visible filtered view with Undo, and Stale Jobs sorted after other Jobs.
+- **Offline check:** opened `full.html` via `file://` in Chromium with networking disabled and checked Sample navigation, recovery to a new Prompt version, bar order, bulk read/Undo, and batch stop/resume. The expanded snapshot uses 47 Jobs from the isolated copy. The review pass spent zero additional JEV calls.
 
 ## Dropped as exaggerated
 
