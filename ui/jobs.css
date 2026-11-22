@@ -340,8 +340,11 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 
 @media (max-width: 600px) {
   .jobs-filter .sort-control { margin-left: auto; }
+  /* Keep the three triage buttons on one line beside a 390px-wide row. */
+  .job-actions { margin-left: -7px; }
+  .job-actions .act { padding-inline: 6px; }
   /* Error toasts carry a reason: let it wrap instead of truncating on a phone. */
-  .toast { border-radius: 16px; }
+  .toast { width: max-content; border-radius: 16px; }
   .toast .msg { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .tag { max-width: 100%; white-space: normal; }
   .tag .v { flex: 0 1 auto; }
