@@ -28,14 +28,15 @@ export function judgmentLines(judgments: PromptJudgment[]) {
   return judgments.flatMap(({ prompt, state, answer, staleRatings }) => prompt.questions.map(question => {
     const key = `${prompt.id}:${question.id}`;
     const raw = answer?.answers[question.id];
-    if (!answer) return { key, question, state, text: state, dealBreaker: false, normalized: null, ratingLabel: null };
-    if (!raw || raw.type !== question.kind) return { key, question, state, text: 'not asked in this version', dealBreaker: false, normalized: null, ratingLabel: null };
+    const base = { key, question, state, dealBreaker: false, normalized: null, ratingLabel: null, result: null as Result | null, detail: null as string | null, notAsked: false };
+    if (!answer) return { ...base, text: state };
+    if (!raw || raw.type !== question.kind) return { ...base, text: 'not asked in this version', notAsked: true };
     const { result, detail, dealBreaker } = answerRow(question, raw);
     if (result.kind === 'score' && staleRatings && Object.hasOwn(staleRatings, question.id)) {
       result.normalized = staleRatings[question.id]!;
     }
     return {
-      key, question, state, text: resultText(result, detail), dealBreaker: state === 'Answered' && dealBreaker,
+      ...base, text: resultText(result, detail), dealBreaker: state === 'Answered' && dealBreaker, result, detail,
       normalized: result.kind === 'score' ? result.normalized : null,
       ratingLabel: result.kind === 'score' ? result.label : null,
     };
