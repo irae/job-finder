@@ -108,9 +108,9 @@ test('detail asks for the view\'s saved toggles and sort, and shows the Final Sc
   } });
   const { wrapper } = await mountApp(`/starred/${shown.id}`);
   expect(lastCall(calls, '/api/jobs/')).toBe(`/api/jobs/${shown.id}?view=starred&incomplete=true&sort=posted`);
-  expect(wrapper.find('.detail-navigation a').attributes('href')).toBe(`/starred/${job('b').id}`);
-  const score = wrapper.find('.detail-judgment .final-score');
-  expect(score.text()).toContain('73');
+  expect(wrapper.find('.detail-actions a.act').attributes('href')).toBe(`/starred/${job('b').id}`);
+  const score = wrapper.find('.judgment-head .final');
+  expect(score.find('.n').text()).toBe('73');
   expect(score.classes()).toContain('is-stale');
 });
 

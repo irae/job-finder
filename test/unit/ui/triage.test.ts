@@ -146,7 +146,7 @@ test('opening the posting from the detail page marks it Read', async () => {
     [`/api/jobs/${id}/flags`]: { id, starred: false, archived: false, read: true },
   });
   const { wrapper } = await mountApp(`/inbox/${id}`);
-  await wrapper.find('a.detail-primary').trigger('click');
+  await wrapper.find('a.btn-primary').trigger('click');
   await flushPromises();
   expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { read: true } }]);
 });

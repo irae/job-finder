@@ -1,77 +1,234 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, test, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
+import { beforeEach, afterEach, expect, test, vi } from 'vitest';
+import { setJudgmentMode } from '../../../ui/judgment-mode.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
+beforeEach(() => { localStorage.clear(); setJudgmentMode('inbox'); localStorage.clear(); });
 afterEach(() => vi.unstubAllGlobals());
 
-const question = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', yes: '', no: '', dealBreaker: true, threshold: 0.5, criteria: [] };
+const question = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', displayName: 'Remote', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
+const blocker = { ...question, id: 2, instructions: 'Visa offered?', displayName: 'Visa', dealBreaker: true };
+const rating = (id: number, name: string) => ({
+  ...question, id, kind: 'score' as const, instructions: `Rate ${name} fit`, displayName: name,
+  criteria: [0, 1, 2].map(level => ({ id: id * 10 + level, name: `L${level}`, description: '' })),
+});
+const ratings = ['Seniority', 'Domain', 'Team', 'Pay', 'Growth'].map((name, index) => rating(11 + index, name));
 const prompt = {
-  id: 7, title: 'Remote check', summary: 'Only remote', context: '<Job>', questions: [question],
+  id: 7, title: 'Fit', summary: '', context: '<Job>', questions: [question, blocker, ...ratings],
   archived: false, enabled: true, created: '2026-01-01T00:00:00.000Z', edited: '2026-01-02T00:00:00.000Z',
 };
+const score = (value: number) => ({ type: 'score' as const, score: value, confidence: 0.5, legend: { 0: 'L0', 1: 'L1', 2: 'L2' }, probabilities: { 0: 0.2, 1: 0.3, 2: 0.5 } });
+const answers = {
+  1: { type: 'noul', noul: 0.9 }, 2: { type: 'noul', noul: 0.1 },
+  11: score(2), 12: score(1), 13: score(2), 14: score(0), 15: score(1),
+};
+const answered = { prompt, state: 'Answered', answer: { status: 'Answered', model: 'jev-test', answers }, evaluatedAt: '2026-01-02T00:00:00.000Z' };
 
-const jobUrl = 'https://example.com/jobs/1';
-const detail = (job: object, judgments: object[]) => ({
+const id = 'aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE';
+const jobUrl = 'https://www.example.com/jobs/1';
+const detail = (job: object, judgments: object[], extra: object = {}) => ({
   job: {
-    id: 'aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE', url: jobUrl, title: 'Engineer', company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z',
-    postedAt: null, starred: false, description: '## About\n\nBuild things', state: null, locations: [], remote: null, hybrid: null,
-    salary: null, minYearsExp: null, maxYearsExp: null, ...job,
+    id, url: jobUrl, title: 'Engineer', company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z',
+    postedAt: null, starred: false, read: true, archived: false, description: '## About\n\nBuild things', state: null,
+    locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null,
+    finalScore: null, finalScoreStale: false, ...job,
   },
-  previous: null, next: null, hidden: false, judgments,
-});
-const answered = (answers: object) => ({ status: 'Answered', model: 'jev-test', answers });
-const second = { ...prompt, id: 8, title: 'Seniority', questions: [
-  { ...question, id: 3, instructions: 'Is it senior?', dealBreaker: false },
-  { ...question, id: 4, instructions: 'Is it lead?', dealBreaker: false },
-] };
-const third = { ...prompt, id: 9, title: 'Fresh', questions: [{ ...question, id: 5, instructions: 'Is it new?' }] };
-
-
-test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale answers dimmed', async () => {
-  stubFetch({ '/api/jobs/': detail({}, [
-    { prompt, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.1 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
-    { prompt: second, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
-    { prompt: third, state: 'Not judged', answer: null, evaluatedAt: null },
-  ]) });
-  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const panels = wrapper.findAll('section.panel h2').map(heading => heading.text());
-  expect(panels[0]).toBe('judgment');
-  expect(panels.indexOf('description')).toBeGreaterThan(0);
-  expect(wrapper.text()).not.toContain('Remote check');
-  expect(wrapper.text()).not.toContain('Seniority');
-  const lines = wrapper.findAll('.judgment-lines li');
-  expect(lines.map(line => line.find('.judgment-question').text())).toEqual(['Is it remote?', 'Is it senior?', 'Is it lead?', 'Is it new?']);
-  expect(lines[0]!.text()).toContain('no · 0.10');
-  expect(lines[0]!.text()).toContain('Deal breaker');
-  expect(lines[0]!.classes()).not.toContain('is-stale');
-  expect(lines[1]!.classes()).toContain('is-stale');
-  expect(lines[1]!.text()).toContain('yes · 0.90');
-  expect(lines[1]!.text()).toContain('Stale');
-  expect(lines[2]!.classes()).toContain('is-stale');
-  expect(lines[2]!.text()).toContain('not asked in this version');
-  expect(lines[3]!.text()).toContain('Not judged');
-  expect(wrapper.find('.description-text h2').text()).toBe('About');
+  previous: null, next: null, hidden: false, position: 1, total: 1, judgments, ...extra,
 });
 
-test('Judgment lines outside the Judgment screen show each Question by Display name or its first three words, with the full Question on hover and in a disclosure', async () => {
-  const long = { ...question, id: 2, instructions: 'Does this Job allow working from abroad?', dealBreaker: false };
-  const named = { ...long, id: 3, displayName: 'Abroad' };
-  stubFetch({ '/api/jobs/': detail({}, [
-    { prompt: { ...prompt, questions: [long, named] }, state: 'Not judged', answer: null, evaluatedAt: null },
-  ]) });
-  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const labels = wrapper.findAll('details.judgment-question summary');
-  expect(labels.map(label => label.text())).toEqual(['Does this Job', 'Abroad']);
-  expect(labels.map(label => label.attributes('title'))).toEqual([long.instructions, long.instructions]);
-  expect(wrapper.findAll('details.judgment-question .judgment-full-question').map(full => full.text())).toEqual([long.instructions, long.instructions]);
+const open = (path = `/inbox/${id}`) => mountApp(path);
+
+test('JobDetailPage heads the page with a View breadcrumb and a Company · Arrangement & Locations · Posted summary', async () => {
+  stubFetch({ '/api/jobs/': detail({ company: 'Acme', remote: true, locations: ['Lisbon'], postedAt: '2026-01-05T00:00:00.000Z' }, []) });
+  const { wrapper } = await open('/starred/' + id);
+  expect(wrapper.find('.back-link').exists()).toBe(false);
+  expect(wrapper.find('h1 a.crumb').text()).toBe('Starred');
+  expect(wrapper.find('h1 a.crumb').attributes('href')).toBe('/starred');
+  expect(wrapper.find('h1').text()).toBe('Starred / Engineer');
+  expect(wrapper.find('.page-header .summary').text()).toBe('Acme · Remote · Lisbon · Posted Jan 5, 2026');
 });
 
-test('JobDetailPage says in one line when a Job is Not fetched or Invalid', async () => {
+test('JobDetailPage action bar has the primary posting link, triage buttons, X of Y and Previous / Next', async () => {
+  const calls = stubFetch({
+    '/api/jobs/': detail({ read: false }, [], { previous: 'prev1', next: 'next1', position: 3, total: 12 }),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false },
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const bar = wrapper.find('.detail-actions');
+  const primary = bar.find('a.btn-primary');
+  expect(primary.text()).toContain('Open original posting');
+  expect(primary.attributes('href')).toBe(jobUrl);
+  expect(primary.find('svg.ico').exists()).toBe(true);
+  expect(bar.findAll('button.act').map(button => button.text())).toEqual(['Star', 'Mark unread', 'Archive']);
+  expect(bar.findAll('button.act svg.ico')).toHaveLength(3);
+  expect(bar.find('.spacer').exists()).toBe(true);
+  expect(bar.find('.pos.num').text()).toBe('3 of 12');
+  const navigation = bar.findAll('a.act');
+  expect(navigation.map(link => link.text())).toEqual(['Previous', 'Next']);
+  expect(navigation.map(link => link.attributes('href'))).toEqual(['/inbox/prev1', '/inbox/next1']);
+  expect(calls.some(call => call.url.endsWith('/flags') && call.init?.body === JSON.stringify({ read: true }))).toBe(true);
+
+  primary.element.addEventListener('click', event => event.preventDefault());
+  await primary.trigger('click');
+  await flushPromises();
+  expect(calls.filter(call => call.url.endsWith('/flags') && call.init?.body === JSON.stringify({ read: true })).length).toBeGreaterThan(1);
+});
+
+test('JobDetailPage disables Previous / Next at the ends and shows the Opened directly note instead of X of Y for a hidden Job', async () => {
+  stubFetch({ '/api/jobs/': detail({}, [], { hidden: true, position: null, total: 3 }) });
+  const { wrapper } = await open();
+  expect(wrapper.find('.pos').exists()).toBe(false);
+  expect(wrapper.find('.hidden-note').text()).toBe('Not in this view’s list with its current filters. Opened directly.');
+  expect(wrapper.findAll('.detail-actions span.act[aria-disabled="true"]').map(span => span.text())).toEqual(['Previous', 'Next']);
+});
+
+test('JobDetailPage Judgment panel shows the Final Score and Inbox-like tags beside every saved Rating gauge', async () => {
+  stubFetch({ '/api/jobs/': detail({ finalScore: 84 }, [answered]) });
+  const { wrapper } = await open();
+  const panels = wrapper.findAll('section.panel > h2').map(heading => heading.text());
+  expect(panels).toEqual(['judgment', 'description · from the Job Page', 'job']);
+  const head = wrapper.find('.judgment-head');
+  expect(head.find('.final .n').text()).toBe('84');
+  expect(head.find('.final .of').text()).toBe('/100');
+  expect(head.find('.final-label').text()).toBe('Final Score');
+  expect(head.findAll('.seg button').map(button => button.text())).toEqual(['Inbox-like', 'Detailed']);
+  const summary = wrapper.find('.judgment-summary');
+  expect(summary.find('.deal-strip').text()).toContain('deal breaker');
+  expect(summary.findAll('.gauge')).toHaveLength(5);
+  expect(summary.find('.gauge-note').exists()).toBe(false);
+  expect(wrapper.find('table.debug').exists()).toBe(false);
+});
+
+test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {
+  stubFetch({ '/api/jobs/': detail({ finalScore: 84 }, [answered]) });
+  const { wrapper } = await open();
+  await wrapper.find('.seg [data-mode=detailed]').trigger('click');
+  expect(wrapper.find('.judgment-summary').exists()).toBe(false);
+  expect(wrapper.findAll('table.debug tbody tr')).toHaveLength(7);
+  expect(wrapper.find('.debug-meta').text()).toContain('Fit · Answered');
+  expect(localStorage.getItem('judgment-mode')).toBe('detailed');
+});
+
+test('JobDetailPage labels a Final Score with no answers and a Stale one', async () => {
+  stubFetch({ '/api/jobs/': detail({}, [answered]) });
+  const none = await open();
+  expect(none.wrapper.find('.judgment-head .final-label').text()).toBe('No Final Score');
+  expect(none.wrapper.find('.judgment-head .final').exists()).toBe(false);
+
+  stubFetch({ '/api/jobs/': detail({ finalScore: 70, finalScoreStale: true }, [{ ...answered, state: 'Stale' }]) });
+  const stale = await open();
+  expect(stale.wrapper.find('.judgment-head .final-label').text()).toBe('Final Score · partly Stale');
+  expect(stale.wrapper.find('.judgment-head .final').classes()).toContain('is-stale');
+});
+
+test('JobDetailPage refreshes a Stale Final Score through Click-to-judge, then reloads the Job', async () => {
+  let judged = false;
+  const calls = stubFetch({
+    [`/api/jobs/${id}/judge`]: () => { judged = true; return { judged: 1 }; },
+    '/api/jobs/counts': {},
+    '/api/jobs/': () => judged
+      ? detail({ finalScore: 90 }, [answered])
+      : detail({ finalScore: 70, finalScoreStale: true }, [{ ...answered, state: 'Stale' }]),
+  });
+  const { wrapper } = await open();
+  const refresh = wrapper.get('button.score-refresh');
+  expect(refresh.attributes('aria-label')).toBe('Refresh Stale score 70');
+  await refresh.trigger('click');
+  const post = calls.find(call => call.url === `/api/jobs/${id}/judge`)!;
+  expect(post.init?.method).toBe('POST');
+  expect(JSON.parse(post.init!.body as string)).toEqual({ mode: 'stale' });
+  await flushPromises();
+  expect(wrapper.find('button.score-refresh').exists()).toBe(false);
+  expect(wrapper.find('.judgment-head .final .n').text()).toBe('90');
+  expect(wrapper.find('.judgment-head .final-label').text()).toBe('Final Score');
+});
+
+test('JobDetailPage shows an inline spinner while refreshing and ignores a second click', async () => {
+  let release: (value: unknown) => void = () => {};
+  const calls = stubFetch({
+    [`/api/jobs/${id}/judge`]: () => new Promise(resolve => { release = resolve; }),
+    '/api/jobs/counts': {},
+    '/api/jobs/': detail({ finalScore: 70, finalScoreStale: true }, [{ ...answered, state: 'Stale' }]),
+  });
+  const { wrapper } = await open();
+  await wrapper.get('button.score-refresh').trigger('click');
+  expect(wrapper.find('button.score-refresh').exists()).toBe(false);
+  expect(wrapper.find('.score-judging').text()).toContain('Refreshing…');
+  release({ judged: 1 });
+  await flushPromises();
+  expect(calls.filter(call => call.url.endsWith('/judge'))).toHaveLength(1);
+});
+
+test('JobDetailPage judges a Not judged Job from its tag and reports a failure in a toast, leaving the page unchanged', async () => {
+  const calls = stubFetch({
+    [`/api/jobs/${id}/judge`]: () => new Response(JSON.stringify({ error: 'JEV is down' }), { status: 502 }),
+    '/api/jobs/': detail({}, [{ prompt, state: 'Not judged', answer: null, evaluatedAt: null }]),
+  });
+  const { wrapper } = await open();
+  const button = wrapper.get('.judgment-summary button.tag-judge');
+  expect(button.text()).toBe('Not judged');
+  await button.trigger('click');
+  await flushPromises();
+  expect(JSON.parse(calls.find(call => call.url.endsWith('/judge'))!.init!.body as string)).toEqual({ mode: 'missing' });
+  expect(wrapper.get('.toast .msg').text()).toContain('JEV is down');
+  expect(wrapper.find('button.tag-judge').exists()).toBe(true);
+  expect(wrapper.find('.judge-loader').exists()).toBe(false);
+});
+
+test('JobDetailPage says in one line when a Job is Not fetched or Invalid and hides the mode switch', async () => {
   for (const [state, text] of [['Not fetched', 'Not fetched · '], ['Invalid', 'Invalid · ']] as const) {
     stubFetch({ '/api/jobs/': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
-    const { wrapper } = await mountApp('/starred/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-    expect(wrapper.find('.judgment-lines').exists()).toBe(false);
+    const { wrapper } = await open(`/starred/${id}`);
     expect(wrapper.find('.judgment-unusable').text()).toContain(text);
+    expect(wrapper.find('.judgment-head .seg').exists()).toBe(false);
+    expect(wrapper.find('.gauge').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Is it remote?');
   }
+});
+
+test('JobDetailPage explains when no Prompts are in use and hides the mode switch', async () => {
+  stubFetch({ '/api/jobs/': detail({}, []) });
+  const { wrapper } = await open();
+  expect(wrapper.find('.judgment-unusable').text()).toContain('No Prompts are in use');
+  expect(wrapper.find('.judgment-head .seg').exists()).toBe(false);
+});
+
+test('JobDetailPage renders the description in the sans face under its panel title', async () => {
+  stubFetch({ '/api/jobs/': detail({}, []) });
+  const { wrapper } = await open();
+  expect(wrapper.find('.detail-description .description-text h2').text()).toBe('About');
+});
+
+test('JobDetailPage facts panel lists the compact facts with Triage and a Posting link that marks Read', async () => {
+  const calls = stubFetch({
+    '/api/jobs/': detail({
+      starred: true, archived: true, postedAt: '2026-01-05T00:00:00.000Z', hybrid: true, locations: ['Lisbon'],
+      salary: { min: 100, max: 200, currency: 'EUR', period: 'year', estimated: false }, minYearsExp: 3, maxYearsExp: null, read: false,
+    }, []),
+    [`/api/jobs/${id}/flags`]: { starred: true, read: true, archived: true },
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const facts = Object.fromEntries(wrapper.findAll('.detail-facts dt').map(dt => [dt.text(), dt.element.nextElementSibling!.textContent!.trim()]));
+  expect(facts).toEqual({
+    Company: 'Example', 'Date posted': 'Jan 5, 2026', 'Last seen': 'Jan 1, 2026', Location: 'Hybrid · Lisbon',
+    Salary: '100–200 EUR per year', Experience: '3+ years', Triage: 'Read · Starred · Archived', Posting: 'example.com  (opens in a new tab)',
+  });
+  const link = wrapper.get('.detail-facts a.posting-link');
+  expect(link.attributes('href')).toBe(jobUrl);
+  expect(link.find('svg.ico').exists()).toBe(true);
+  const before = calls.filter(call => call.url.endsWith('/flags')).length;
+  link.element.addEventListener('click', event => event.preventDefault());
+  await link.trigger('click');
+  await flushPromises();
+  expect(calls.filter(call => call.url.endsWith('/flags')).length).toBeGreaterThan(before);
+});
+
+test('JobDetailPage facts show Unread for an unread Job and skip empty facts', async () => {
+  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false } });
+  const { wrapper } = await open();
+  const labels = wrapper.findAll('.detail-facts dt').map(dt => dt.text());
+  expect(labels).toEqual(['Last seen', 'Triage', 'Posting']);
 });

@@ -41,20 +41,20 @@ test('unknown paths, including the old Jobs routes, show Page not found with an 
 });
 
 
-test('detail is reached from the list, Next and Previous stay in the view, Back returns to it', async () => {
+test('detail is reached from the list, Next and Previous stay in the view, the breadcrumb returns to it', async () => {
   const calls = stubFetch({ '/api/jobs': { jobs }, [`/api/jobs/${jobs[0]!.id}?`]: () => detail(0) });
   const { wrapper, router } = await mountApp('/starred');
   await wrapper.findAll('.job-row .job-title a')[0]!.trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe(`/starred/${jobs[0]!.id}`);
   expect(calls.find(call => call.url.startsWith(`/api/jobs/${jobs[0]!.id}?`))!.url).toBe(`/api/jobs/${jobs[0]!.id}?view=starred&incomplete=true&sort=rating`);
-  expect(wrapper.find('h1').text()).toBe('Job 1');
+  expect(wrapper.find('h1').text()).toBe('Starred / Job 1');
 
-  const links = wrapper.findAll('.detail-navigation a');
+  const links = wrapper.findAll('.detail-actions a.act');
   expect(links.map(link => link.text())).toEqual(['Next']);
   expect(links[0]!.attributes('href')).toBe(`/starred/${jobs[1]!.id}`);
 
-  await wrapper.find('a.back-link').trigger('click');
+  await wrapper.find('h1 a.crumb').trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe('/starred');
   expect(wrapper.find('h1').text()).toBe('Starred');
@@ -86,7 +86,7 @@ test('cross-view detail navigation with the same Job ignores the late old view r
   expect(wrapper.text()).toContain('Loading Job');
   await router.push(`/starred/${id}`);
   await flushPromises();
-  const previous = () => wrapper.find('.detail-navigation a').attributes('href');
+  const previous = () => wrapper.find('.detail-actions a.act').attributes('href');
   expect(previous()).toBe(`/starred/${jobs[2]!.id}`);
   finish({ ...detail(0), hidden: true });
   await flushPromises();

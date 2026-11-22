@@ -4,44 +4,34 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { Flags, JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
-import { judgmentLines } from './answers.ts';
+import { judgmentLines, ratingGauges } from './answers.ts';
+import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
-import JudgmentLines from './JudgmentLines.vue';
+import { experienceFact, fmtDate, hostOf, jobName, salaryFact, whereText } from './format.ts';
+import JudgmentDebugTable from './JudgmentDebugTable.vue';
+import { judgmentMode } from './judgment-mode.ts';
+import JudgmentModeSwitch from './JudgmentModeSwitch.vue';
+import JudgmentTags from './JudgmentTags.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, restore, setFlags, settingsQuery, viewSettings } from './triage.ts';
+import RatingGauges from './RatingGauges.vue';
+import { archive, refreshCounts, restore, setFlags, settingsQuery, showToast, viewSettings } from './triage.ts';
 
+type Detail = { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; position: number | null; total: number; judgments: PromptJudgment[] };
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
-  | { status: 'ready'; job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
+  | ({ status: 'ready' } & Detail);
 
 const state = ref<DetailState>({ status: 'loading' });
 const route = useRoute();
 const view = computed(() => route.meta.view as string);
 const jobId = computed(() => route.params.jobId as string);
-const jobsLink = computed(() => `/${view.value}`);
+const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const detailLink = (id: string) => `/${view.value}/${id}`;
-const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
 
 function locationFact(job: JobDetail) {
   const arrangement = job.hybrid ? 'Hybrid' : job.remote ? 'Remote' : null;
-  return [arrangement, job.locations.join(', ')].filter(Boolean).join(' — ')
-    || (job.remote === false ? 'Not remote' : '');
-}
-
-function salaryFact(salary: NonNullable<JobDetail['salary']>) {
-  const { min, max, currency, period, estimated } = salary;
-  const amount = min !== null && max !== null
-    ? `${min.toLocaleString()}–${max.toLocaleString()}`
-    : min !== null ? `From ${min.toLocaleString()}` : `Up to ${max?.toLocaleString()}`;
-  return amount + (currency ? ` ${currency}` : '') + (period ? ` per ${period}` : '') + (estimated ? ' (estimated)' : '');
-}
-
-function experienceFact(job: JobDetail) {
-  const { minYearsExp: min, maxYearsExp: max } = job;
-  if (min !== null && max !== null) return `${min}–${max} years`;
-  if (min !== null) return `${min}+ years`;
-  return max !== null ? `Up to ${max} years` : '';
+  return [arrangement, job.locations.join(', ')].filter(Boolean).join(' · ') || (job.remote === false ? 'Not remote' : '');
 }
 
 const actionError = ref('');
@@ -56,69 +46,114 @@ const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
 const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
 
 let request = 0;
-async function loadJob() {
+async function loadJob(silent = false) {
   const current = ++request;
-  state.value = { status: 'loading' };
+  if (!silent) state.value = { status: 'loading' };
   try {
     const response = await fetch(`/api/jobs/${jobId.value}?view=${view.value}${settingsQuery(viewSettings(view.value))}`);
     if (current !== request) return;
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');
-    const detail = await response.json() as { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; judgments: PromptJudgment[] };
+    const detail = await response.json() as Detail;
     if (current !== request) return;
     state.value = { status: 'ready', ...detail };
-    if (!detail.job.read) await setJobFlags({ read: true });
+    if (!detail.job.read && !silent) await setJobFlags({ read: true });
   } catch {
-    if (current === request) state.value = { status: 'error' };
+    if (current === request && !silent) state.value = { status: 'error' };
   }
 }
 
-onMounted(loadJob);
-watch([jobId, view], loadJob);
+const judging = ref<'missing' | 'stale' | null>(null);
+
+async function judge(mode: 'missing' | 'stale') {
+  const job = readyJob();
+  if (!job || judging.value) return;
+  judging.value = mode;
+  try {
+    const response = await fetch(`/api/jobs/${job.id}/judge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      throw new Error(body?.error ?? 'JEV could not judge this Job');
+    }
+    void refreshCounts();
+    await loadJob(true);
+  } catch (error) {
+    showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : 'JEV could not judge this Job'}`);
+  } finally {
+    judging.value = null;
+  }
+}
+
+const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
+const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.archived && 'Archived'].filter(Boolean).join(' · ');
+
+onMounted(() => loadJob());
+watch([jobId, view], () => loadJob());
 onUnmounted(() => { request++; });
 </script>
 
 <template>
   <AppLayout>
-    <RouterLink class="back-link" :to="jobsLink">‹ Back to Jobs</RouterLink>
-    <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'" />
+    <PageHeader :title="state.status === 'ready' ? (state.job.title?.trim() || 'Title not given') : 'Job'"
+      :crumb-label="viewTitle" :crumb-to="`/${view}`">
+      <template v-if="state.status === 'ready'">{{ [state.job.company?.trim(), whereText(state.job), state.job.postedAt && `Posted ${fmtDate(state.job.postedAt)}`].filter(Boolean).join(' · ') }}</template>
+    </PageHeader>
     <p v-if="state.status === 'loading'" role="status">Loading Job…</p>
     <p v-else-if="state.status === 'missing'" role="status">Job not found. Return to Jobs to choose another.</p>
     <div v-else-if="state.status === 'error'">
       <p role="alert">Couldn’t load Job. Make sure the Job Finder server is running, then try again.</p>
-      <button class="retry" type="button" @click="loadJob">Try again</button>
+      <button class="retry" type="button" @click="loadJob()">Try again</button>
     </div>
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
-        <a class="detail-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })">Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
-        <span class="row-actions">
-          <button class="star-toggle" type="button" :aria-pressed="state.job.starred"
-            :aria-label="`${state.job.starred ? 'Unstar' : 'Star'} ${state.job.title?.trim() || state.job.url}`"
-            @click="setJobFlags({ starred: !readyJob()!.starred })">{{ state.job.starred ? '★' : '☆' }}</button>
-          <button class="read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })">{{ state.job.read ? 'Mark unread' : 'Mark read' }}</button>
-          <button v-if="state.job.archived" type="button" :aria-label="`Restore ${state.job.title?.trim() || state.job.url}`" @click="act(() => restore(readyJob()!))">Restore</button>
-          <button v-else type="button" :aria-label="`Archive ${state.job.title?.trim() || state.job.url}`" @click="act(() => archive(readyJob()!))">Archive</button>
-        </span>
-        <nav class="detail-navigation" aria-label="Job navigation">
-          <RouterLink v-if="state.previous" :to="detailLink(state.previous)">Previous</RouterLink><span v-else aria-disabled="true">Previous</span>
-          <RouterLink v-if="state.next" :to="detailLink(state.next)">Next</RouterLink><span v-else aria-disabled="true">Next</span>
-        </nav>
+        <a class="btn-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })"><AppIcon name="ext" /> Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <button class="act star" type="button" :aria-pressed="state.job.starred" :disabled="state.job.state === 'Invalid'"
+          :title="state.job.state === 'Invalid' ? 'An Invalid Job cannot be Starred' : undefined"
+          :aria-label="`${state.job.starred ? 'Unstar' : 'Star'} ${jobName(state.job)}`"
+          @click="setJobFlags({ starred: !readyJob()!.starred })"><AppIcon name="star" :fill="state.job.starred" /><span>{{ state.job.starred ? 'Starred' : 'Star' }}</span></button>
+        <button class="act read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })"><AppIcon :name="state.job.read ? 'unread' : 'read'" /><span>{{ state.job.read ? 'Mark unread' : 'Mark read' }}</span></button>
+        <button v-if="state.job.archived" class="act" type="button" :aria-label="`Restore ${jobName(state.job)}`" @click="act(() => restore(readyJob()!))"><AppIcon name="restore" /><span>Restore</span></button>
+        <button v-else class="act" type="button" :aria-label="`Archive ${jobName(state.job)}`" @click="act(() => archive(readyJob()!))"><AppIcon name="archive" /><span>Archive</span></button>
+        <span class="spacer"></span>
+        <span v-if="state.position !== null" class="pos num">{{ state.position }} of {{ state.total }}</span>
+        <RouterLink v-if="state.previous" class="act" :to="detailLink(state.previous)"><AppIcon name="left" />Previous</RouterLink>
+        <span v-else class="act" aria-disabled="true"><AppIcon name="left" />Previous</span>
+        <RouterLink v-if="state.next" class="act" :to="detailLink(state.next)">Next<AppIcon name="right" /></RouterLink>
+        <span v-else class="act" aria-disabled="true">Next<AppIcon name="right" /></span>
       </div>
       <p v-if="actionError" role="alert">{{ actionError }}</p>
-      <p v-if="state.hidden" role="status" class="missing">Not in this view’s list with its current filters. Opened directly.</p>
-      <section class="panel detail-judgment" aria-labelledby="judgment-title">
+      <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
+      <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
-        <p v-if="state.job.finalScore !== null" class="final-score" :class="{ 'is-stale': state.job.finalScoreStale }">
-          Final Score <strong>{{ state.job.finalScore }}</strong><span v-if="state.job.finalScoreStale" class="stale">Stale</span>
-        </p>
+        <div class="judgment-head">
+          <template v-if="state.job.finalScore !== null">
+            <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
+            <component :is="state.job.finalScoreStale ? 'button' : 'span'" v-else class="final" :class="{ 'is-stale': state.job.finalScoreStale, 'score-refresh': state.job.finalScoreStale }"
+              :type="state.job.finalScoreStale ? 'button' : undefined"
+              :aria-label="state.job.finalScoreStale ? `Refresh Stale score ${state.job.finalScore}` : undefined"
+              :title="state.job.finalScoreStale ? 'Refresh Stale answers' : undefined"
+              @click="state.job.finalScoreStale && judge('stale')">
+              <span class="n num">{{ state.job.finalScore }}</span><span class="of"> /100</span>
+            </component>
+            <span class="final-label">Final Score{{ state.job.finalScoreStale ? ' · partly Stale' : '' }}</span>
+          </template>
+          <span v-else class="final-label">No Final Score</span>
+          <JudgmentModeSwitch v-if="!state.job.state && state.judgments.length" />
+        </div>
         <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
-        <JudgmentLines v-else :lines="judgmentLines(state.judgments)" />
+        <JudgmentDebugTable v-else-if="judgmentMode === 'detailed'" :judgments="state.judgments" />
+        <div v-else class="judgment-summary">
+          <div><JudgmentTags :lines="lines" :final-score="state.job.finalScore" :name="jobName(state.job)" interactive :judging="judging" @judge="judge" /></div>
+          <RatingGauges :gauges="ratingGauges(lines)" />
+        </div>
       </section>
       <div class="detail-grid">
         <section class="panel detail-description" aria-labelledby="description-title">
-          <h2 id="description-title" class="panel-title">description</h2>
+          <h2 id="description-title" class="panel-title">description · from the Job Page</h2>
           <div v-if="state.job.description" class="description-text" v-html="markdown.render(state.job.description)"></div>
           <p v-else class="missing">No Job Page description.</p>
         </section>
@@ -126,11 +161,13 @@ onUnmounted(() => { request++; });
           <h2 id="facts-title" class="panel-title">job</h2>
           <dl>
             <template v-if="state.job.company?.trim()"><dt>Company</dt><dd>{{ state.job.company }}</dd></template>
-            <template v-if="state.job.postedAt"><dt>Date posted</dt><dd><time :datetime="state.job.postedAt">{{ date.format(new Date(state.job.postedAt)) }}</time></dd></template>
-            <dt>Last seen</dt><dd><time :datetime="state.job.lastSeen">{{ date.format(new Date(state.job.lastSeen)) }}</time></dd>
+            <template v-if="state.job.postedAt"><dt>Date posted</dt><dd><time :datetime="state.job.postedAt">{{ fmtDate(state.job.postedAt) }}</time></dd></template>
+            <dt>Last seen</dt><dd><time :datetime="state.job.lastSeen">{{ fmtDate(state.job.lastSeen) }}</time></dd>
             <template v-if="locationFact(state.job)"><dt>Location</dt><dd>{{ locationFact(state.job) }}</dd></template>
-            <template v-if="state.job.salary"><dt>Salary</dt><dd>{{ salaryFact(state.job.salary) }}</dd></template>
+            <template v-if="state.job.salary && salaryFact(state.job.salary)"><dt>Salary</dt><dd>{{ salaryFact(state.job.salary) }}</dd></template>
             <template v-if="experienceFact(state.job)"><dt>Experience</dt><dd>{{ experienceFact(state.job) }}</dd></template>
+            <dt>Triage</dt><dd>{{ triageFact(state.job) }}</dd>
+            <dt>Posting</dt><dd><a class="posting-link" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })">{{ hostOf(state.job.url) }} <AppIcon name="ext" /><span class="visually-hidden"> (opens in a new tab)</span></a></dd>
           </dl>
         </section>
       </div>
