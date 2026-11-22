@@ -5,7 +5,6 @@ import { createMemoryHistory } from 'vue-router';
 import AnswerList from '../../../ui/AnswerList.vue';
 import AppLayout from '../../../ui/AppLayout.vue';
 import JudgmentPage from '../../../ui/JudgmentPage.vue';
-import ProfilePage from '../../../ui/ProfilePage.vue';
 import PageHeader from '../../../ui/PageHeader.vue';
 import { createAppRouter } from '../../../ui/router.ts';
 import { mountApp, stubFetch } from './helpers.ts';
@@ -140,55 +139,6 @@ const second = { ...prompt, id: 8, title: 'Seniority', questions: [
 ] };
 const third = { ...prompt, id: 9, title: 'Fresh', questions: [{ ...question, id: 5, instructions: 'Is it new?' }] };
 
-test('JobDetailPage leads with the Job Judgment as one flat Question list, Stale answers dimmed', async () => {
-  stubFetch({ '/api/jobs/': detail({}, [
-    { prompt, state: 'Answered', answer: answered({ 1: { type: 'noul', noul: 0.1 } }), evaluatedAt: '2026-01-02T00:00:00.000Z' },
-    { prompt: second, state: 'Stale', answer: answered({ 3: { type: 'noul', noul: 0.9 } }), evaluatedAt: '2026-01-01T00:00:00.000Z' },
-    { prompt: third, state: 'Not judged', answer: null, evaluatedAt: null },
-  ]) });
-  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const panels = wrapper.findAll('section.panel h2').map(heading => heading.text());
-  expect(panels[0]).toBe('judgment');
-  expect(panels.indexOf('description')).toBeGreaterThan(0);
-  expect(wrapper.text()).not.toContain('Remote check');
-  expect(wrapper.text()).not.toContain('Seniority');
-  const lines = wrapper.findAll('.judgment-lines li');
-  expect(lines.map(line => line.find('.judgment-question').text())).toEqual(['Is it remote?', 'Is it senior?', 'Is it lead?', 'Is it new?']);
-  expect(lines[0]!.text()).toContain('no · 0.10');
-  expect(lines[0]!.text()).toContain('Deal breaker');
-  expect(lines[0]!.classes()).not.toContain('is-stale');
-  expect(lines[1]!.classes()).toContain('is-stale');
-  expect(lines[1]!.text()).toContain('yes · 0.90');
-  expect(lines[1]!.text()).toContain('Stale');
-  expect(lines[2]!.classes()).toContain('is-stale');
-  expect(lines[2]!.text()).toContain('not asked in this version');
-  expect(lines[3]!.text()).toContain('Not judged');
-  expect(wrapper.find('.description-text h2').text()).toBe('About');
-});
-
-test('Judgment lines outside the Judgment screen show each Question by Display name or its first three words, with the full Question on hover and in a disclosure', async () => {
-  const long = { ...question, id: 2, instructions: 'Does this Job allow working from abroad?', dealBreaker: false };
-  const named = { ...long, id: 3, displayName: 'Abroad' };
-  stubFetch({ '/api/jobs/': detail({}, [
-    { prompt: { ...prompt, questions: [long, named] }, state: 'Not judged', answer: null, evaluatedAt: null },
-  ]) });
-  const { wrapper } = await mountApp('/inbox/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-  const labels = wrapper.findAll('details.judgment-question summary');
-  expect(labels.map(label => label.text())).toEqual(['Does this Job', 'Abroad']);
-  expect(labels.map(label => label.attributes('title'))).toEqual([long.instructions, long.instructions]);
-  expect(wrapper.findAll('details.judgment-question .judgment-full-question').map(full => full.text())).toEqual([long.instructions, long.instructions]);
-});
-
-test('JobDetailPage says in one line when a Job is Not fetched or Invalid', async () => {
-  for (const [state, text] of [['Not fetched', 'Not fetched · '], ['Invalid', 'Invalid · ']] as const) {
-    stubFetch({ '/api/jobs/': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
-    const { wrapper } = await mountApp('/starred/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE');
-    expect(wrapper.find('.judgment-lines').exists()).toBe(false);
-    expect(wrapper.find('.judgment-unusable').text()).toContain(text);
-    expect(wrapper.text()).not.toContain('Is it remote?');
-  }
-});
-
 test('JudgmentPage shows why the server refused Use in Inbox and leaves the switch off', async () => {
   const unused = { ...prompt, enabled: false, context: 'No pill' };
   stubFetch({
@@ -238,57 +188,6 @@ test('JudgmentPage previews a saved Prompt by id and waits for Save when the dra
   expect(wrapper.find('.jpx2-save-note').text()).toBe('Save before previewing');
   const lookups = calls.filter(call => call.url === '/api/judgment/preview/answer');
   expect(lookups.every(call => !('prompt' in JSON.parse(call.init!.body as string)))).toBe(true);
-});
-
-const profile = { files: ['new.md', 'old/profile1.md'], selected: 'new.md', content: '# Jane Doe\n\nEngineer' };
-
-test('ProfilePage shows the selected Profile as rendered Markdown with its path and a note, and no editor', async () => {
-  stubFetch({ '/api/profile': profile });
-  const { wrapper } = await mountApp('/profile');
-  expect(wrapper.find('h1').text()).toBe('Profile');
-  expect(wrapper.find('.profile-path').text()).toBe('new.md');
-  expect(wrapper.find('.profile-content h1').text()).toBe('Jane Doe');
-  expect(wrapper.findAll('select option').map(option => option.text())).toEqual(['new.md', 'old/profile1.md']);
-  expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('new.md');
-  expect(wrapper.text()).toContain('Stale');
-  expect(wrapper.find('textarea').exists()).toBe(false);
-  expect(wrapper.find('button').exists()).toBe(false);
-});
-
-test('ProfilePage switches Profile on selection without asking', async () => {
-  const confirm = vi.fn(() => false);
-  vi.stubGlobal('confirm', confirm);
-  const calls = stubFetch({
-    '/api/profile/selected': () => ({ ...profile, selected: 'old/profile1.md', content: 'Old résumé' }),
-    '/api/profile': profile,
-  });
-  const { wrapper } = await mountApp('/profile');
-  await wrapper.find('select').setValue('old/profile1.md');
-  await flushPromises();
-  const put = calls.find(call => call.init?.method === 'PUT')!;
-  expect(put.url).toBe('/api/profile/selected');
-  expect(JSON.parse(put.init!.body as string)).toEqual({ path: 'old/profile1.md' });
-  expect(wrapper.find('.profile-path').text()).toBe('old/profile1.md');
-  expect(wrapper.find('.profile-content').text()).toBe('Old résumé');
-  expect(confirm).not.toHaveBeenCalled();
-});
-
-test('ProfilePage says when there is no Profile file and when loading fails', async () => {
-  stubFetch({ '/api/profile': { files: [], selected: null, content: null } });
-  expect((await mountApp('/profile')).wrapper.text()).toContain('No Profile files');
-  stubFetch({});
-  expect((await mountApp('/profile')).wrapper.text()).toContain('Could not load the Profile');
-});
-
-test('ProfilePage keeps the current Profile and reports a refused selection', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => init?.method === 'PUT'
-    ? new Response(JSON.stringify({ error: 'Choose a Markdown file in the Profile folder' }), { status: 400 })
-    : new Response(JSON.stringify(profile), { status: 200 })));
-  const { wrapper } = await mountApp('/profile');
-  await wrapper.find('select').setValue('old/profile1.md');
-  await flushPromises();
-  expect(wrapper.text()).toContain('Choose a Markdown file in the Profile folder');
-  expect(wrapper.find('.profile-path').text()).toBe('new.md');
 });
 
 

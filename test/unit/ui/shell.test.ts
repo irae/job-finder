@@ -1,0 +1,126 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import AppIcon from '../../../ui/AppIcon.vue';
+import AppToast from '../../../ui/AppToast.vue';
+import PageHeader from '../../../ui/PageHeader.vue';
+import { appStatus, dismissToast, showToast, toast } from '../../../ui/triage.ts';
+import { createAppRouter } from '../../../ui/router.ts';
+import { createMemoryHistory } from 'vue-router';
+import { mountApp, stubFetch } from './helpers.ts';
+
+const counts = { inbox: 7, unread: 5, starred: 2, archived: 1 };
+
+beforeEach(() => { appStatus.value = null; });
+afterEach(() => { vi.unstubAllGlobals(); dismissToast(); vi.useRealTimers(); });
+
+test('AppIcon draws the named inline SVG and fills it on request', () => {
+  const plain = mount(AppIcon, { props: { name: 'star' } });
+  expect(plain.find('svg.ico').attributes('aria-hidden')).toBe('true');
+  expect(plain.find('svg').attributes('viewBox')).toBe('0 0 24 24');
+  expect(plain.find('svg path').exists()).toBe(true);
+  expect(plain.find('svg').classes()).not.toContain('fill');
+  expect(mount(AppIcon, { props: { name: 'star', fill: true } }).find('svg').classes()).toContain('fill');
+});
+
+test('the sidebar brand links home to the Inbox', async () => {
+  stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
+  const { wrapper, router } = await mountApp('/profile');
+  const brand = wrapper.find('a.brand');
+  expect(brand.text()).toContain('job-finder');
+  expect(brand.attributes('href')).toBe('/inbox');
+  await brand.trigger('click');
+  await flushPromises();
+  expect(router.currentRoute.value.path).toBe('/inbox');
+});
+
+test('every sidebar item has an icon, Triage items a tabular count, and Runs stays dimmed and disabled', async () => {
+  stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
+  const { wrapper } = await mountApp('/inbox');
+  const items = wrapper.findAll('nav .nav-item');
+  expect(items).toHaveLength(7);
+  for (const item of items) expect(item.find('svg.ico').exists()).toBe(true);
+  expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '1']);
+  const runs = items.at(-1)!;
+  expect(runs.text()).toBe('Runs');
+  expect(runs.attributes('aria-disabled')).toBe('true');
+  expect(runs.element.tagName).not.toBe('A');
+});
+
+test('the sidebar footer names the app and shows the live status with a link to the Profile', async () => {
+  stubFetch({ '/api/jobs/counts': counts, '/api/status': { promptsInUse: 2, selectedProfile: 'new.md', totalJobs: 2431 }, '/api/jobs': { jobs: [] } });
+  const { wrapper } = await mountApp('/inbox');
+  const foot = wrapper.find('.sidebar-foot');
+  expect(foot.find('strong').text()).toBe('job-finder · local');
+  expect(foot.text()).toContain('2 Prompts in use · new.md · 2431 Jobs');
+  const link = foot.find('a');
+  expect(link.text()).toBe('new.md');
+  expect(link.attributes('href')).toBe('/profile');
+});
+
+test('the sidebar footer uses singular words and says when there is no Profile', async () => {
+  stubFetch({ '/api/jobs/counts': counts, '/api/status': { promptsInUse: 1, selectedProfile: null, totalJobs: 1 }, '/api/jobs': { jobs: [] } });
+  const { wrapper } = await mountApp('/inbox');
+  expect(wrapper.find('.sidebar-foot').text()).toContain('1 Prompt in use · no profile · 1 Job');
+});
+
+test('the sidebar footer keeps the app name when the status cannot load', async () => {
+  stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
+  const { wrapper } = await mountApp('/inbox');
+  const foot = wrapper.find('.sidebar-foot');
+  expect(foot.find('strong').text()).toBe('job-finder · local');
+  expect(foot.text()).not.toContain('Prompts in use');
+});
+
+test('PageHeader renders a breadcrumb that links back to its view', async () => {
+  const router = createAppRouter(createMemoryHistory());
+  await router.push('/inbox');
+  const wrapper = mount(PageHeader, {
+    props: { title: 'Engineer', crumbLabel: 'Inbox', crumbTo: '/inbox' }, slots: { default: 'Example · Remote' },
+    global: { plugins: [router] },
+  });
+  const crumbs = wrapper.findAll('h1 .crumb');
+  expect(crumbs[0]!.element.tagName).toBe('A');
+  expect(crumbs[0]!.attributes('href')).toBe('/inbox');
+  expect(crumbs[0]!.text()).toBe('Inbox');
+  expect(crumbs[1]!.text()).toBe('/');
+  expect(wrapper.find('h1').text()).toBe('Inbox / Engineer');
+  expect(wrapper.text()).toContain('Example · Remote');
+});
+
+test('PageHeader without a breadcrumb shows only the title', () => {
+  const wrapper = mount(PageHeader, { props: { title: 'Inbox' } });
+  expect(wrapper.find('.crumb').exists()).toBe(false);
+  expect(wrapper.find('h1').text()).toBe('Inbox');
+});
+
+test('a status toast shows its icon and message without an Undo button', async () => {
+  const wrapper = mount(AppToast);
+  showToast('user', 'Profile switched to old.md');
+  await flushPromises();
+  expect(wrapper.find('.toast svg.ico').exists()).toBe(true);
+  expect(wrapper.find('.toast .msg').text()).toBe('Profile switched to old.md');
+  expect(wrapper.find('.toast button.undo').exists()).toBe(false);
+  await wrapper.find('.toast button.x').trigger('click');
+  expect(wrapper.find('.toast').exists()).toBe(false);
+});
+
+test('an Undo toast runs its undo once and closes', async () => {
+  const undo = vi.fn(async () => {});
+  const wrapper = mount(AppToast);
+  showToast('archive', 'Archived Engineer', undo);
+  await flushPromises();
+  await wrapper.find('.toast button.undo').trigger('click');
+  await flushPromises();
+  expect(undo).toHaveBeenCalledOnce();
+  expect(toast.value).toBeNull();
+});
+
+test('a toast dismisses itself after six seconds', async () => {
+  vi.useFakeTimers();
+  showToast('check', 'Done');
+  vi.advanceTimersByTime(5999);
+  expect(toast.value).not.toBeNull();
+  vi.advanceTimersByTime(1);
+  expect(toast.value).toBeNull();
+});
