@@ -65,9 +65,11 @@ test('a confirmed Run sends no Job list and reports every count, each failure re
   const post = calls.find(call => call.url === '/api/judgment/run')!;
   expect(post.init!.method).toBe('POST');
   expect(JSON.parse(post.init!.body as string)).toEqual({});
-  const status = wrapper.find('.run-report [role="status"]').text();
-  for (const part of ['1 answered', '2 reused', '1 failed', '3 Not fetched', '4 Invalid']) expect(status).toContain(part);
-  const alerts = wrapper.findAll('.run-report [role="alert"]').map(alert => alert.text());
+  const status = wrapper.get('.run-report[role="status"] dl');
+  expect(status.findAll('dt, dd').map(item => item.text())).toEqual(['answered', '1', 'reused', '2', 'failed', '1', 'Not fetched', '3', 'Invalid', '4']);
+  expect(wrapper.get('.toast .msg').text()).toContain('Run finished with problems');
+  expect(calls.slice(calls.indexOf(post) + 1).map(call => call.url)).toEqual(expect.arrayContaining([expect.stringMatching(/^\/api\/jobs\/counts/), '/api/status']));
+  const alerts = wrapper.findAll('#review [role="alert"]').map(alert => alert.text());
   expect(alerts.join(' ')).toContain('Remote');
   expect(alerts.join(' ')).toContain('JEV timed out.');
   expect(alerts.join(' ')).toContain('https://example.com/a');
@@ -86,5 +88,28 @@ test('a refused Run shows the server message as an alert', async () => {
   const { wrapper } = await mountApp('/judgment');
   await runButton(wrapper).trigger('click');
   await flushPromises();
-  expect(wrapper.find('.run-report [role="alert"]').text()).toBe('A Judgment run is already in progress');
+  expect(wrapper.get('#review [role="alert"]').text()).toBe('A Judgment run is already in progress');
+  expect(wrapper.get('.toast .msg').text()).toContain('A Judgment run is already in progress');
+});
+
+test('a clean Run shows a completion toast and stays locked until the report arrives', async () => {
+  vi.stubGlobal('confirm', vi.fn(() => true));
+  let finish!: (value: typeof report) => void;
+  const pending = new Promise<typeof report>(resolve => { finish = resolve; });
+  const calls = stubFetch({
+    '/api/prompts': [prompt(7, 'Remote')],
+    '/api/judgment/preview-jobs': starred,
+    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
+    '/api/judgment/run': () => pending,
+  });
+  const { wrapper } = await mountApp('/judgment');
+  const button = runButton(wrapper);
+  await button.trigger('click');
+  expect((button.element as HTMLButtonElement).disabled).toBe(true);
+  await button.trigger('click');
+  expect(calls.filter(call => call.url === '/api/judgment/run')).toHaveLength(1);
+  finish({ ...report, failed: 0, problems: [], failures: [] });
+  await flushPromises();
+  expect(wrapper.get('.toast .msg').text()).toBe('Run complete · 1 answered · 2 reused');
+  expect((button.element as HTMLButtonElement).disabled).toBe(false);
 });
