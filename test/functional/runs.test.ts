@@ -39,6 +39,9 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
   t.same(first.calls.map((c: { url: string }) => c.url).sort(), [url('later'), url('ok')]);
   t.match(first.calls.find((c: { url: string }) => c.url === url('ok')), { url: url('ok'), promptId: 1, promptTitle: 'Fit', outcome: 'Answered', inputTokens: 100, outputTokens: 7 });
   t.ok(first.calls.every((call: { durationMs: number }) => call.durationMs >= 10));
+  t.match(first.calls.find((c: { url: string }) => c.url === url('ok')), {
+    model: 'jev-test', inputDigest: /^[0-9a-f]{64}$/, requestBytes: 131, httpStatus: null, errorKind: null,
+  });
 
   await run();
   const reused = await get();
@@ -54,7 +57,8 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
   const third = afterFailure.runs[0];
   t.match(third, { failed: 1, reused: 1, answered: 0 });
   t.equal(third.calls.length, 1);
-  t.match(third.calls[0], { url: url('ok'), outcome: 'Could not complete the JEV request.', inputTokens: null, outputTokens: null });
+  t.match(third.calls[0], { url: url('ok'), outcome: 'Could not complete the JEV request.', inputTokens: null, outputTokens: null,
+    errorKind: 'network', httpStatus: null, inputDigest: /^[0-9a-f]{64}$/ });
 
   fail = false;
   const preview = (jobUrl: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 1 } });
