@@ -5,7 +5,13 @@ Two self-contained prototypes in this folder, both styled from `ui/jobs.css` and
 - `now.html`: the app with today's features only.
 - `full.html`: the app with all features, as a workable MVP.
 
-Open either HTML file directly from disk. No server, external assets, or live JEV calls are required. Original posting links intentionally leave the file. Each prototype embeds Jobs, Prompts and Judgment answers from a private copy of the live database taken 2026-11-21. `now.html` is unchanged in the review pass; the notes below describe its original layout and the first pass on `full.html`.
+Open either HTML file directly from disk. No server, external assets, or live JEV calls are required. Original posting links intentionally leave the file. Each prototype embeds Jobs, Prompts and Judgment answers from a private copy of the live database taken 2026-11-21.
+
+## Now prototype: shared visual refinements
+
+- Matched the warm Unread styling, sand Choice pills, fixed salary line, stronger deal-breaker treatment, quiet dotted Not judged state, and right-aligned Rating gauges. Lists cap at four; Job detail shows all saved Ratings.
+- Put the one-Job Preview below the editor, kept the Starred-only Run and read-only Profile, and opened full Questions by default in Detailed. Sample and batch workflows, Prompt versions, and click-to-judge stay in `full.html`.
+- Checked `now.html` from `file://` in Chromium with networking disabled, on desktop and at phone width. No additional JEV calls.
 
 ## Full prototype: maintainer review pass
 

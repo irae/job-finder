@@ -369,6 +369,54 @@ a { color: inherit; }
   .jpx2-metadata, .jpx2-pair { grid-template-columns: minmax(0, 1fr); }
   .runs-table .hide-sm { display: none; }
 }
+.job-row { grid-template-columns: 52px minmax(0, 1fr) minmax(245px, 300px); }
+.job-row.is-unread { box-shadow: inset 3px 0 var(--orange); background: #faf0e4; }
+.job-row.is-unread:hover { background: #f5e7d7; }
+.unread-dot { background: var(--orange-ink); }
+.job-row.is-unread .job-title { color: #543a28; }
+.job-rail { min-width: 0; display:grid; gap: 7px; justify-items: stretch; }
+.job-actions { justify-content: flex-end; flex-wrap: wrap; }
+.salary-row { font-size: 12px; margin-top: 5px; color: var(--muted); }
+.salary-row b { color: var(--ink); }
+.salary-row small { color: var(--quiet); font-size: inherit; }
+.gauges { display: grid; gap: 5px; width: 100%; }
+.gauge { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) minmax(72px, 37%) 3ch; gap: 8px; font-size: 11px; }
+.gauge > span { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gauge b { text-align: right; }
+.gauge i { background: var(--row-line); height: 7px; }
+.gauge i > span { height: 100%; display: block; background: var(--level); }
+.gauge.is-stale { opacity: .62; }
+.judgment-summary { display: grid; grid-template-columns: minmax(0,1fr) minmax(240px,46%); align-items: start; gap: 8px 24px; }
+.judgment-summary .gauges { max-width: 510px; justify-self: end; margin-top: 14px; }
+.judgment-panel .gauge { font-size: 12px; }
+.gauge-note { text-align: right; margin-top: 3px; }
+@media(max-width:760px) { .judgment-summary { grid-template-columns: minmax(0,1fr); } }
+.jobs-filter .sort-control { margin-left: auto; }
+.jobs-filter .search.edge { margin-left: 0; }
+.jobs-filter select { appearance:none; padding: 5px 26px 5px 8px; background: var(--sheet) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M2 2l4 4 4-4' fill='none' stroke='%23555550' stroke-width='1.5'/%3E%3C/svg%3E") right 8px center no-repeat; }
+input[type=checkbox] { appearance: none; width: 16px; height: 16px; flex: 0 0 16px; border: 1px solid #76776d; border-radius: 3px; margin: 0; background: var(--sheet); display: inline-grid; place-items: center; cursor: pointer; }
+input[type=checkbox]:checked { background: var(--orange-ink); border-color: var(--orange-ink); }
+input[type=checkbox]:checked::after { content: ''; width: 7px; height: 4px; border: solid white; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+input[type=checkbox]:disabled { opacity: .5; cursor: default; }
+.pbar > i { background: #aeb0a5; opacity: .60; }
+.threshold-detail { color:var(--quiet); }
+@media(max-width:1050px) { .job-row { grid-template-columns: 45px minmax(0,1fr); } .job-rail { grid-column:2; justify-self:stretch; } .job-rail .gauges { max-width: 400px; } .job-actions { justify-content:flex-start; } }
+@media(max-width:600px) { .jobs-filter .sort-control { margin-left:auto; } .estimate { grid-template-columns:repeat(auto-fit,minmax(70px,1fr)); } .tag { max-width:100%; white-space:normal; } .tag .v { flex: 0 1 auto; } .debug { overflow-wrap:anywhere; } }
+.preview-row .job-row { grid-template-columns: 52px minmax(0,1fr) minmax(245px,300px); }
+.preview-row .job-row:hover { background: var(--row-hover); }
+.preview-row .job-row.is-unread:hover { background: #f5e7d7; }
+@media(max-width:1050px) { .preview-row .job-row { grid-template-columns: 45px minmax(0,1fr); } }
+.jpx2-workspace { grid-template-columns: minmax(0,1fr); }
+#review { scroll-margin-top: 80px; }
+.preview-picker { max-width: 52ch; }
+.tag-choice { color: #60462c; background: #f1e6d6; border-color: #bcab92; }
+.tag-choice .k { color: #664e35; }
+.tag-muted { border-style: dotted; }
+.tag.tag-db { background: #8e2828; border-color: #8e2828; color: white; }
+.tag.tag-db .k { color: inherit; }
+.deal-strip { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.table-scroll { overflow-x: auto; }
+@media(max-width:650px) { .judgment-panel .debug, .judgment-panel .debug tbody, .jpx2-result .debug, .jpx2-result .debug tbody { display:block; } .judgment-panel .debug thead, .jpx2-result .debug thead { display:none; } .judgment-panel .debug tr, .jpx2-result .debug tr { display:grid; grid-template-columns:3ch minmax(0,1fr); border-top:1px solid var(--row-line); } .judgment-panel .debug td, .jpx2-result .debug td { border:0; } .judgment-panel .debug td:nth-child(n+3), .jpx2-result .debug td:nth-child(n+3) { grid-column:2; } }
 </style>
 </head>
 <body>
@@ -416,7 +464,13 @@ const fmtDate = iso => iso ? dateFmt.format(new Date(iso)) : '';
 const host = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const copy = o => JSON.parse(JSON.stringify(o));
-const store = (k, v) => v === undefined ? JSON.parse(localStorage.getItem(`jf36-${VARIANT}-${k}`) ?? 'null') : localStorage.setItem(`jf36-${VARIANT}-${k}`, JSON.stringify(v));
+const offlineMemory = new Map();
+function store(k, v) {
+  const key = `jf36-${VARIANT}-${k}`;
+  if (v !== undefined) { offlineMemory.set(key, v); try { localStorage.setItem(key, JSON.stringify(v)); } catch {} return v; }
+  if (offlineMemory.has(key)) return offlineMemory.get(key);
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); } catch { return null; }
+}
 
 function md(src) {
   const inline = s => esc(s)
@@ -520,19 +574,29 @@ function tag(l) {
   }
   if (r.kind === 'choice') return `<span class="tag tag-choice${stale}" title="${title}\n${esc(r.option)} · ${r.p.toFixed(2)}"><span class="k">${label}</span><span class="v">${esc(r.option)}</span></span>`;
   if (r.normalized === null) return `<span class="tag tag-choice${stale}" title="${title}"><span class="k">${label}</span><span class="v">${esc(r.label)}</span></span>`;
-  const n = Math.round(r.normalized * 100);
-  return `<span class="tag tag-rating${stale}" title="${title}\n${esc(r.label)}"><span class="k">${label}</span><span class="bar"><span style="width:${n}%"></span></span><span class="v">${n}</span></span>`;
+  return '';
+}
+
+function gauges(job, prompts, list) {
+  const ratings = lines(job,prompts).filter(l=>l.result?.kind==='score' && l.result.normalized!=null);
+  const gauge = l=>{
+    const value=Math.max(0,Math.min(100,Math.round(l.result.normalized*100)));
+    const color=value>=70?'#db5b0b':value>=40?'#a77849':'#a89a85';
+    return `<div class="gauge${l.state==='Stale'?' is-stale':''}" title="${esc(questionLabel(l.q))}: ${value}/100 · ${esc(l.result.label)}${l.state==='Stale'?' · Stale':''}"><span>${esc(questionLabel(l.q))}</span><i aria-hidden="true"><span style="width:${value}%;--level:${color}"></span></i><b>${value}</b></div>`;
+  };
+  return ratings.length ? `<div class="gauges" aria-label="Ratings">${(list?ratings.slice(0,4):ratings).map(gauge).join('')}${list&&ratings.length>4?`<small class="jpx2-meta gauge-note">+${ratings.length-4} ${list==='preview'?'in Detailed':'on Job detail'}</small>`:''}</div>` : '';
 }
 
 function tagStrip(job, prompts = inUse()) {
   if (job.state === 'Not fetched') return `<span class="state-chip">Not fetched · no Job Page yet</span>`;
   if (job.state === 'Invalid') return `<span class="state-chip">Invalid · its Job Page has no usable description</span>`;
   if (!prompts.length) return '';
-  const ls = lines(job, prompts);
-  const shown = ls.filter(l => l.result || l.notAsked);
-  const unjudged = ls.filter(l => !l.result && !l.notAsked).length;
-  if (!shown.length) return `<span class="state-chip">Not judged</span>`;
-  return `<div class="tags">${shown.map(tag).join('')}${unjudged ? `<span class="tag tag-muted">${plural(unjudged, 'Question')} not judged</span>` : ''}</div>`;
+  const ls = lines(job,prompts);
+  const blocked = ls.filter(l=>l.dealBreaker);
+  const shown = ls.filter(l=>!l.dealBreaker && (l.notAsked || l.result && !(l.result.kind==='score' && l.result.normalized!=null)));
+  const unjudged = ls.filter(l=>!l.result&&!l.notAsked).length;
+  const pending = unjudged ? `<span class="tag tag-muted">${unjudged===ls.length?'Not judged':`${plural(unjudged,'Question')} not judged`}</span>` : '';
+  return `${blocked.length?`<div class="deal-strip">${blocked.map(tag).join('')}</div>`:''}${shown.length||pending?`<div class="tags">${shown.map(tag).join('')}${pending}</div>`:''}`;
 }
 
 function scoreCell(job, prompts) {
@@ -566,9 +630,10 @@ function jobRow(job, view, opts = {}) {
     <div class="job-body">
       <h3 class="job-title">${job.read ? '' : '<span class="unread-dot" title="Unread"></span><span class="visually-hidden">Unread: </span>'}${opts.static ? esc(jobName(job)) : `<a href="#/${view}/${job.id}">${esc(jobName(job))}</a>`}</h3>
       <div class="job-meta">${meta.map(m => `<span>${m}</span>`).join('')}</div>
+      <div class="salary-row"><small>Salary</small> ${job.salary && (job.salary.min != null || job.salary.max != null) ? `<b>${esc(salaryFact(job.salary))}</b>` : '<span class="missing">Not recorded</span>'}</div>
       ${tagStrip(job, prompts)}
     </div>
-    ${opts.static ? '' : `<div class="job-actions">${triageButtons(job)}</div>`}
+    <div class="job-rail">${opts.static ? '' : `<div class="job-actions">${triageButtons(job)}</div>`}${gauges(job,prompts,opts.static?'preview':true)}</div>
   </article>`;
 }
 
@@ -578,12 +643,12 @@ function debugTable(job, prompts = inUse()) {
     const q = l.q;
     const label = questionLabel(q);
     const full = label !== q.instructions.trim();
-    const qcell = full ? `<details class="q"><summary>${esc(label)}</summary><span class="full-q">${esc(q.instructions)}</span></details>` : esc(label);
+    const qcell = full ? `<b>${esc(label)}</b><span class="full-q">${esc(q.instructions)}</span>` : esc(label);
     let res = '', raw = '';
     if (!l.raw) res = `<span class="missing">${l.notAsked ? 'not asked in this version' : esc(l.state)}</span>`;
     else if (l.raw.type === 'noul') {
       res = l.result.yes ? 'yes' : 'no';
-      raw = `<span class="pbar"><span style="width:${l.raw.noul * 100}%"></span><i style="left:${q.threshold * 100}%"></i></span>p ${l.raw.noul.toFixed(2)} · threshold ${q.threshold.toFixed(2)}`;
+      raw = `<span class="pbar"><span style="width:${l.raw.noul * 100}%"></span><i style="left:${q.threshold * 100}%"></i></span>p ${l.raw.noul.toFixed(2)} <span class="threshold-detail">· threshold ${q.threshold.toFixed(2)}</span>`;
     } else if (l.raw.type === 'choice') {
       res = esc(l.result.option);
       raw = `<div class="dist">${Object.entries(l.raw.probabilities).map(([o, p]) => `<span class="lv"></span><span class="b${o === l.raw.choice ? ' pick' : ''}"><span style="width:${p * 100}%"></span></span><span class="p">${p.toFixed(2)}</span><span class="lbl${o === l.raw.choice ? ' on' : ''}">${esc(o)}</span>`).join('')}</div><div class="jpx2-meta">confidence ${l.raw.confidence?.toFixed(2) ?? '–'}</div>`;
@@ -630,7 +695,7 @@ function listPage(view) {
     <div class="jobs-filter" data-view="${view}">
       <label><input type="checkbox" data-setting="hideDealBreakers" ${settings.hideDealBreakers ? 'checked' : ''}> Hide deal breakers</label>
       <label><input type="checkbox" data-setting="incomplete" ${settings.incomplete ? 'checked' : ''}> Show jobs with incomplete data</label>
-      <label>Sort by <select data-setting="sort">${Object.entries(sorts).map(([k, v]) => `<option value="${k}" ${settings.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="sort-control">Sort by <select data-setting="sort">${Object.entries(sorts).map(([k, v]) => `<option value="${k}" ${settings.sort === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
     </div>
     <section class="panel" aria-labelledby="list-title">
       <h2 class="panel-title" id="list-title">${view} · ${list.length} · by ${sorts[settings.sort].toLowerCase()}</h2>
@@ -662,7 +727,7 @@ function detailPage(view, id) {
   if (job.state === 'Not fetched') judgment = `<p class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>`;
   else if (job.state === 'Invalid') judgment = `<p class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>`;
   else if (!prompts.length) judgment = `<p class="judgment-unusable missing">No Prompts are in use. Turn on Use in Inbox on the Judgment screen.</p>`;
-  else judgment = S.mode === 'inbox' ? tagStrip(job) : debugTable(job);
+  else judgment = S.mode === 'inbox' ? `<div class="judgment-summary"><div>${tagStrip(job)}</div>${gauges(job,prompts,false)}</div>` : debugTable(job);
   const facts = [
     ['Company', job.company?.trim() ? esc(job.company) : ''],
     ['Date posted', fmtDate(job.postedAt)],
@@ -767,35 +832,35 @@ function previewPanel() {
     const groups = prompts.map(p => ({ p, j: job.judgments.find(x => x.promptId === p.id) }));
     result = `<div class="jpx2-result" aria-live="polite">
       <div class="jpx2-result-header"><strong>Preview results</strong>${modeSwitch()}</div>
-      <p class="preview-source">${shown ? `<b>Answered from saved answers</b> · no JEV call, nothing changed since the last Judgment` : `Saved answers for this Job · Run preview to check them against the saved Prompt`}</p>
+      <p class="preview-source">${savedAnswers ? 'Saved answers from the offline snapshot.' : 'No matching saved answers in the offline snapshot.'}</p>
       ${S.mode === 'inbox' ? `<div class="preview-row">${jobRow(job, 'starred', { prompts, static: true })}</div>
           <p class="jpx2-help">${J.previewAll ? 'How this Job reads in the Inbox.' : 'How this Job reads in the Inbox, with this Prompt’s answers only.'}</p>`
         : groups.map(({ p, j }) => `<section class="jpx2-result-group">${prompts.length > 1 ? `<h3 class="jpx2-group-title">${esc(p.title)}</h3>` : ''}
-          ${!j || j.state === 'Not judged' ? '<p class="jpx2-help">Not judged · Run preview to ask JEV.</p>' : debugTable(job, [p])}
+          ${!j || j.state === 'Not judged' ? '<p class="jpx2-help">Not judged · no saved answer in this snapshot.</p>' : debugTable(job, [p])}
           ${j?.answer ? `<details class="jpx2-expanded"><summary class="jpx2-disclosure">Expanded context</summary><pre class="jpx2-expanded-text">${esc(p.context.replace('<Job>', (job.description ?? '').slice(0, 900) + '\n…').replace('<Profile>', DATA.profile.content.slice(0, 400) + '\n…'))}</pre></details>
           <details class="jpx2-expanded"><summary class="jpx2-disclosure">Raw JEV answers</summary><pre class="jpx2-expanded-text">${esc(JSON.stringify(j.answer, null, 2))}</pre></details>` : ''}</section>`).join('')}
     </div>`;
   }
   return `<section class="jpx2-frame jpx2-panel" aria-labelledby="pv-h">
       <h2 class="jpx2-panel-title" id="pv-h">try on one job</h2>
-      <div class="jpx2-field"><label for="pv-job" class="jpx2-label">Preview Job</label>
+      <div class="jpx2-field preview-picker"><label for="pv-job" class="jpx2-label">Preview Job</label>
         <select id="pv-job" class="jpx2-input" data-jf="jobUrl">${jobs.map(j => `<option value="${esc(j.url)}" ${j.url === J.jobUrl ? 'selected' : ''}>${esc(jobName(j))} / ${esc(j.company ?? 'Company not given')}</option>`).join('')}</select>
-        <p class="jpx2-picker-note">${starred.length ? `Previewing your ${plural(starred.length, 'Starred Job')}.` : 'No Starred Jobs yet. Preview uses five Example Jobs.'}</p></div>
+        <p class="jpx2-picker-note">${starred.length ? `Previewing your ${plural(starred.length, 'Starred Job')}.` : 'No Starred Jobs in this snapshot. Star a Job to preview it here.'}</p></div>
       <label class="jpx2-check"><input class="jpx2-check-input" type="checkbox" data-jf="previewAll" ${J.previewAll ? 'checked' : ''}> Preview all Prompts in use</label>
-      ${prompts.some(p => p.context.includes('<Profile>')) ? '<p class="jpx2-help">Prompts with &lt;Profile&gt; send your selected Profile to JEV.</p>' : ''}
+      ${prompts.some(p => p.context.includes('<Profile>')) ? '<p class="jpx2-help">In the app, Prompts with &lt;Profile&gt; use the selected Profile. This file makes no JEV calls.</p>' : ''}
       <button type="button" class="jpx2-btn jpx2-primary jpx2-run" data-jact="preview" ${disabled ? 'disabled' : ''}>${J.running ? 'Running preview…' : 'Run preview'}</button>
       ${dirty ? '<p class="jpx2-save-note">Save before previewing</p>' : ''}
       ${issues.length ? `<div class="jpx2-run-issues"><strong>Before you run</strong><ul class="jpx2-issues-list">${issues.map(i => `<li>${esc(i)}</li>`).join('')}</ul></div>` : ''}
       ${!prompts.length ? `<p class="jpx2-help">${J.previewAll ? 'Turn on Use in Inbox for a saved Prompt.' : 'Restore this Prompt to preview it.'}</p>` : ''}
-      ${result || '<p class="jpx2-help">A preview sends the Job description and your Questions to JEV when there is no matching saved answer. Its answers count in the Inbox like a Run’s.</p>'}
+      ${result || '<p class="jpx2-help">This offline Preview only shows saved answers; it does not send anything to JEV.</p>'}
     </section>
     <section class="jpx2-frame jpx2-panel" aria-labelledby="run-h">
       <h2 class="jpx2-panel-title" id="run-h">run on all starred jobs</h2>
-      <p class="jpx2-help" style="margin-top:0">Judges each Starred Job with each saved Prompt in use, reusing matching saved answers. Jobs that are not Starred are never sent to JEV.</p>
+      <p class="jpx2-help" style="margin-top:0">A Run covers Starred Jobs and saved Prompts in use. Here the Run report is simulated; nothing is sent to JEV.</p>
       <button type="button" class="jpx2-btn jpx2-run" data-jact="run" ${!inUse().length || !starred.length ? 'disabled' : ''}>Run on all Starred Jobs</button>
       ${J.report ? `<div class="run-report" role="status"><strong>${plural(J.report.jobs, 'Job')} × ${plural(J.report.prompts, 'Prompt')}</strong>
         <dl><div><dt>answered</dt><dd>${J.report.answered}</dd></div><div><dt>reused</dt><dd>${J.report.reused}</dd></div><div><dt>failed</dt><dd>${J.report.failed}</dd></div><div><dt>Not fetched</dt><dd>${J.report.notFetched}</dd></div><div><dt>Invalid</dt><dd>${J.report.invalid}</dd></div></dl>
-        <p class="jpx2-help"><a href="#/runs" style="color:var(--orange-ink)">Open this Run on the Runs page</a></p></div>` : ''}
+        <p class="jpx2-help"><a href="#/runs" style="color:var(--orange-ink)">See the Run examples</a></p></div>` : ''}
     </section>`;
 }
 
@@ -861,8 +926,8 @@ function judgmentPage() {
         </section>
         <p class="jpx2-notice" role="status">${esc(J.notice)}</p>
       </div>
-      <div class="jpx2-review" id="review">${previewPanel()}</div>
-    </div>
+      </div>
+    <div id="review">${previewPanel()}</div>
   </div>`;
 }
 
@@ -965,8 +1030,8 @@ function runsPage() {
     </div>
     <section class="panel" aria-labelledby="runs-title">
       <h2 class="panel-title" id="runs-title">runs · ${runs.length}</h2>
-      <table class="runs-table"><thead><tr><th></th><th class="l">Run</th><th class="l">Started (UTC)</th><th>Time</th><th class="hide-sm">Jobs×Prompts</th><th>JEV calls</th><th>Reused</th><th>Errors</th><th class="hide-sm" title="Not fetched / Invalid">NF / Inv</th><th class="hide-sm">In tok</th><th class="hide-sm">Out tok</th><th>Est. cost</th><th class="l">Status</th></tr></thead>
-      <tbody>${body}</tbody></table>
+      <div class="table-scroll"><table class="runs-table"><thead><tr><th></th><th class="l">Run</th><th class="l">Started (UTC)</th><th>Time</th><th class="hide-sm">Jobs×Prompts</th><th>JEV calls</th><th>Reused</th><th>Errors</th><th class="hide-sm" title="Not fetched / Invalid">NF / Inv</th><th class="hide-sm">In tok</th><th class="hide-sm">Out tok</th><th>Est. cost</th><th class="l">Status</th></tr></thead>
+      <tbody>${body}</tbody></table></div>
     </section>
     <p class="fine">Prototype data: Runs are not saved today, only Judgment rows (answers, input and output tokens, evaluation time). Run #3 is a real Run on a private data copy, #2 is rebuilt from real rows, #1 is invented to show failures. Cost = input tokens × $0.042 / 1M; output tokens are free. Usage is not an invoice.</p>`;
 }
@@ -997,7 +1062,7 @@ function render(keepScroll) {
   const r = route();
   const y = scrollY;
   document.getElementById('nav').innerHTML = navHtml(r);
-  document.getElementById('foot').innerHTML = `Prototype · <strong>now</strong> · <a href="full.html${location.hash}">full ↗</a><br>${S.jobs.length} of ${DATA.totals.inbox.toLocaleString()} Inbox Jobs, live copy Nov 21<br>JEV jev-1.14.0`;
+  document.getElementById('foot').innerHTML = `<strong>Offline prototype · now</strong><br>${S.jobs.length} snapshot Jobs · no live JEV calls`;
   const main = document.getElementById('main');
   main.innerHTML = r.page === 'list' ? listPage(r.view) : r.page === 'detail' ? detailPage(r.view, r.id) : r.page === 'judgment' ? judgmentPage() : r.page === 'runs' ? runsPage() : profilePage();
   document.title = `${r.page === 'list' ? views[r.view] : r.page === 'detail' ? jobName(S.jobs.find(j => j.id === r.id) ?? {}) : r.page[0].toUpperCase() + r.page.slice(1)} · Job Finder`;
