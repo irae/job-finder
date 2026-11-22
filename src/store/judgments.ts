@@ -173,15 +173,46 @@ export class JudgmentStore {
     return report;
   }
 
-  triageProjections(includeRatings: boolean) {
+  async runSingle(url: string, description: JobDescription, mode: 'missing' | 'stale', jev: Jev) {
+    const startedAt = new Date().toISOString();
+    const { prompts, forJob } = this.triageProjections(false, url);
+    const { judgments } = forJob(url, true);
+    const profile = this.profile(prompts);
+    const targets = prompts.flatMap((prompt, index) => {
+      if (judgments[index].state !== (mode === 'missing' ? 'Not judged' : 'Stale')) return [];
+      const input = prepare(prompt, description, profile);
+      return 'status' in input ? [] : [{ prompt, input }];
+    });
+    if (!targets.length) return null;
+
+    const calls: RunCall[] = [];
+    const failures: { url: string; promptId: number; reason: string }[] = [];
+    let evaluated = 0;
+    let reused = 0;
+    for (const { prompt, input } of targets) {
+      const result = await this.record({ url, prompt }, input, jev);
+      if (result.call) calls.push(result.call);
+      if (result.outcome.status !== 'Answered') failures.push({ url, promptId: prompt.id, reason: result.outcome.reason });
+      else if (result.reused) reused++;
+      else evaluated++;
+    }
+    this.runs.record({
+      kind: 'single', scope: `Single Job (${mode})`, startedAt, endedAt: new Date().toISOString(),
+      jobs: 1, prompts: targets.length, answered: evaluated, reused, failed: failures.length, notFetched: 0, invalid: 0,
+    }, calls);
+    return { evaluated, reused, failures };
+  }
+
+  triageProjections(includeRatings: boolean, onlyUrl?: string) {
     const prompts = this.inUse();
     const profile = this.profile(prompts);
     const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
     const latestDates = new Map<string, string>();
     if (prompts.length) {
       const rows = this.db.prepare(`SELECT url, prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) ORDER BY id DESC`);
-      for (const row of rows.iterate(JSON.stringify(prompts.map(prompt => prompt.id))) as Iterable<HistoryRow>) {
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${onlyUrl === undefined ? '' : 'AND url = ?'} ORDER BY id DESC`);
+      const ids = JSON.stringify(prompts.map(prompt => prompt.id));
+      for (const row of rows.iterate(ids, ...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<HistoryRow>) {
         let byPrompt = history.get(row.url);
         if (!byPrompt) history.set(row.url, byPrompt = new Map());
         let byDigest = byPrompt.get(row.prompt_id);
@@ -244,8 +275,8 @@ export class JudgmentStore {
       return { triage, judgments, dealBreaker, rawScore };
     };
     const descriptions = new Map<string, JobDescription>();
-    const pages = this.db.prepare('SELECT url, description, status FROM job_pages');
-    for (const page of pages.iterate() as Iterable<{ url: string; description: string | null; status: number }>) {
+    const pages = this.db.prepare(`SELECT url, description, status FROM job_pages ${onlyUrl === undefined ? '' : 'WHERE url = ?'}`);
+    for (const page of pages.iterate(...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<{ url: string; description: string | null; status: number }>) {
       descriptions.set(page.url, jobDescription(page));
     }
     return {
