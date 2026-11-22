@@ -404,6 +404,12 @@ button.tag:hover { border-color: var(--orange-ink); box-shadow: inset 0 -2px 0 v
 .unread-dot { background: var(--orange-ink); }
 .job-row.is-unread .job-title { color: #543a28; }
 .job-row.key-current { outline: 2px solid var(--orange-ink); outline-offset: -2px; }
+button.tag-judge { color: var(--orange-ink); border-color: #bcab92; background: var(--sheet); }
+.judge-loader { width: 9px; height: 9px; border: 1px solid #d9b08c; border-top-color: var(--orange-ink); border-radius: 50%; animation: judge-spin .65s linear infinite; }
+@keyframes judge-spin { to { transform: rotate(1turn); } }
+.job-list.judge-placing { overflow-anchor: none; }
+.judge-gap, .judge-closing { overflow: hidden; }
+@media (prefers-reduced-motion: reduce) { .judge-loader { animation: none; } }
 .job-rail { min-width: 0; display:grid; gap: 7px; justify-items: stretch; }
 .job-actions { justify-content: flex-end; flex-wrap: wrap; }
 .salary-row { font-size: 12px; margin-top: 5px; color: var(--muted); }
@@ -553,6 +559,7 @@ const S = {
   toast: null,
   search: {},
   filters: {},
+  judging: new Set(),
 };
 const views = { inbox: 'Inbox', unread: 'Unread', starred: 'Starred', applied: 'Applied', archived: 'Archived' };
 const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' };
@@ -681,7 +688,13 @@ function tagStrip(job, prompts = inUse(), list, filterable = list) {
   const shown = all.filter(l => !l.dealBreaker && (l.notAsked || l.result && !(l.result.kind === 'score' && l.result.normalized != null)) && (!list || l.q.showInLists !== false) && !(l.result?.kind === 'noul' && (l.result.yes ? l.q.yesStyle : l.q.noStyle) === 'hide'));
   const unjudged = all.filter(l => !l.result && !l.notAsked && (!list || l.q.showInLists !== false)).length;
   const badge = eligibilityPill(job,filterable);
-  return `${blocked.length ? `<div class="deal-strip">${blocked.map(l => tag(l,filterable)).join('')}</div>` : ''}${badge || shown.length || unjudged || (list && job.jevError) ? `<div class="tags">${badge}${shown.map(l => tag(l,filterable)).join('')}${unjudged ? `<span class="tag tag-muted">${all.every(l => !l.result && !l.notAsked) ? 'Not judged' : `${plural(unjudged,'Question')} not judged`}</span>` : ''}${list && job.jevError ? `<span class="tag tag-err" title="${esc(job.jevError.reason)}">JEV call failed</span>` : ''}</div>` : ''}`;
+  const pending = all.every(l => !l.result && !l.notAsked) ? 'Not judged' : `${plural(unjudged,'Question')} not judged`;
+  const judge = !unjudged ? '' : S.judging.has(job.id) && filterable
+    ? '<span class="tag tag-muted" role="status"><span class="judge-loader" aria-hidden="true"></span> Judging…</span>'
+    : filterable ? `<button type="button" class="tag tag-judge" data-judge aria-label="${pending}: Judge ${esc(jobName(job))}" title="Judge this Job · offline simulation">${pending}</button>`
+    : `<span class="tag tag-muted">${pending}</span>`;
+  const simulated = all.some(l => l.judgment?.simulated && l.result) ? '<span class="tag tag-muted">Simulated Judgment</span>' : '';
+  return `${blocked.length ? `<div class="deal-strip">${blocked.map(l => tag(l,filterable)).join('')}</div>` : ''}${badge || shown.length || judge || simulated || (list && job.jevError) ? `<div class="tags">${badge}${shown.map(l => tag(l,filterable)).join('')}${judge}${simulated}${list && job.jevError ? `<span class="tag tag-err" title="${esc(job.jevError.reason)}">JEV call failed</span>` : ''}</div>` : ''}`;
 }
 
 function scoreCell(job, prompts) {
@@ -1392,6 +1405,98 @@ function toast(ic, msg, undo) {
 }
 
 /* ---------- events ---------- */
+function simulateJudgment(job, prompts) {
+  for (const p of prompts) {
+    if (job.judgments.some(j => j.promptId === p.id && j.answer)) continue;
+    const answers = Object.fromEntries(p.questions.map(q => {
+      const seed = (q.id % 997 + [...jobName(job)].reduce((n, c) => n + c.charCodeAt(0), 0)) % 31;
+      if (q.kind === 'noul') return [q.id, {type:'noul', noul: seed / 30}];
+      const names = q.criteria.map(c => c.name);
+      if (q.kind === 'choice') {
+        const choice = names[seed % names.length];
+        return [q.id, {type:'choice', choice, confidence:1, probabilities:Object.fromEntries(names.map(o=>[o,Number(o===choice)]))}];
+      }
+      const score = (0.61 + seed / 150) * (names.length - 1);
+      return [q.id, {type:'score', score, confidence:1, legend:{...names}, probabilities:Object.fromEntries(names.map((_,i)=>[i,Number(i===Math.round(score))]))}];
+    }));
+    const entry = {promptId:p.id, evaluatedAt:new Date().toISOString(), state:'Answered', originalState:'Answered', originalWire:wire(p), simulated:true, answer:{model:'Offline simulation', answers}};
+    job.judgments = [...job.judgments.filter(j=>j.promptId!==p.id),entry];
+  }
+}
+
+let placing = false;
+async function placeJudgedRow(job, view, restoreFocus) {
+  const old = document.querySelector(`.job-list .job-row[data-id="${job.id}"]`)?.parentElement;
+  if (!old || placing) { render(true); return; }
+  const list = old.parentElement;
+  const ordered = viewJobs(view);
+  const idx = ordered.indexOf(job);
+  const scrollToRow = () => {
+    const row = document.querySelector(`.job-list .job-row[data-id="${job.id}"]`);
+    row?.scrollIntoView({block:'nearest'});
+    if (restoreFocus) (row?.querySelector('.job-title a') ?? document.getElementById('main')).focus({preventScroll:true});
+  };
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { render(true); scrollToRow(); return; }
+  placing = true;
+  list.classList.add('judge-placing');
+  try {
+    await old.animate([{opacity:1},{opacity:0}], {duration:120,fill:'forwards'}).finished;
+    if (!old.isConnected) return;
+    const from = old.getBoundingClientRect().height;
+    old.classList.add('judge-closing');
+    const timing = {duration:300,easing:'ease-in-out',fill:'forwards'};
+    const animations = [old.animate([{height:`${from}px`},{height:'0px'}],timing).finished];
+    let gap;
+    if (idx >= 0) {
+      gap = document.createElement('li');
+      gap.className = 'judge-gap';
+      gap.style.visibility = 'hidden';
+      gap.innerHTML = jobRow(job,view);
+      const next = ordered[idx+1];
+      const sibling = next ? list.querySelector(`.job-row[data-id="${next.id}"]`)?.parentElement : null;
+      list.insertBefore(gap,sibling ?? null);
+      const to = gap.getBoundingClientRect().height;
+      animations.push(gap.animate([{height:'0px'},{height:`${to}px`}],timing).finished);
+      const oldAbove = Boolean(old.compareDocumentPosition(gap) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const target = gap.getBoundingClientRect().top + scrollY - (oldAbove ? from : 0);
+      window.scrollTo({top:Math.max(0,target-Math.max(85,(innerHeight-to)/2)),behavior:'smooth'});
+    }
+    await Promise.all(animations);
+    if (!old.isConnected) return;
+    render(true);
+    scrollToRow();
+    document.querySelector(`.job-list .job-row[data-id="${job.id}"]`)?.animate([{opacity:0},{opacity:1}],{duration:170,easing:'ease-out'});
+  } finally { placing = false; }
+}
+
+function judgeFromList(button) {
+  const id = button.closest('.job-row')?.dataset.id;
+  const job = S.jobs.find(j=>j.id===id);
+  if (!job || S.judging.has(id)) return;
+  const failed = job.read;
+  const prompts = inUse().filter(p=>!promptIssues(p).length);
+  const restoreFocus = button.matches(':focus-visible');
+  const loader = document.createElement('span');
+  loader.className = 'tag tag-muted';
+  loader.setAttribute('role','status');
+  loader.innerHTML = '<span class="judge-loader" aria-hidden="true"></span> Judging…';
+  S.judging.add(id);
+  button.replaceWith(loader);
+  setTimeout(()=>{
+    S.judging.delete(id);
+    const page = route();
+    if (failed || !prompts.length) {
+      if (loader.isConnected) { loader.replaceWith(button); if (restoreFocus) button.focus({preventScroll:true}); }
+      else if (page.page==='list') render(true);
+      toast('x', `Couldn’t judge ${jobName(job)} · ${failed ? 'simulated timeout' : 'no valid Prompt in use'}.`);
+      return;
+    }
+    simulateJudgment(job,prompts);
+    if (page.page==='list') void placeJudgedRow(job,page.view,restoreFocus);
+    else if (page.page==='detail' && page.id===id) render(true);
+  },650);
+}
+
 function triage(job, what) {
   if (what === 'star') { if (job.state === 'Invalid') return; job.starred = !job.starred; }
   if (what === 'read') job.read = !job.read;
@@ -1424,6 +1529,8 @@ document.addEventListener('click', e => {
 
   const t = e.target.closest('[data-toast]');
   if (t) { const el = document.getElementById('toast'); if (t.dataset.toast === 'undo') el._undo?.(); el.innerHTML = ''; return; }
+  const judge = e.target.closest('[data-judge]');
+  if (judge) { judgeFromList(judge); return; }
   const mark = e.target.closest('[data-mark-all]');
   if(mark) {
     const jobs = viewJobs(route().view).filter(j=>!j.read);
@@ -1583,6 +1690,7 @@ function judgmentAction(el, e) {
 {
   const byTitle = t => S.jobs.find(j => j.title?.startsWith(t));
   const seeq = byTitle('Senior/Staff Full Stack'); if (seeq) seeq.applied = true;
+  const timeoutExample = byTitle('Senior Software Engineer, Query'); if (timeoutExample) timeoutExample.read = true;
   const tw = byTitle('Principal Engineer, Cloud Security'); if (tw) tw.jevError = { prompt: 'Role shape', at: '2026-11-21T19:12:04.010Z', reason: 'HTTP 429 Too Many Requests' };
   for (const j of S.jobs) if (!j.state && j.description) j.preflight = 0.9 + (j.url.length % 9) / 100;
   const stale = S.jobs.filter(j => !j.state && isIncomplete(j) && !j.starred);
