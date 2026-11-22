@@ -437,7 +437,7 @@ kbd { background: var(--sheet); border: 1px solid var(--line); padding: 0 4px; f
 .tone-negative { --pill-ink:#872525; --pill-bg:#f6dcd9; --pill-line:#b87973; }
 .tone-negative-soft { --pill-ink:#78492a; --pill-bg:#f3e6d7; --pill-line:#bb997b; }
 .tone-neutral { --pill-ink:#52574f; --pill-bg:#eeefe8; --pill-line:#a6aaa0; }
-.tone-neutral-blue { --pill-ink:#284e6b; --pill-bg:#e0ebf5; --pill-line:#91a8be; }
+.tone-neutral-blue { --pill-ink:#60462c; --pill-bg:#f1e6d6; --pill-line:#bcab92; }
 .tag.tag-db { background:#8e2828; color:white; border-color:#8e2828; font-weight:700; }
 .tag.tag-db :is(.k,.near) { color:inherit; }
 .elig { font-weight:700; }
@@ -645,7 +645,7 @@ function tag(l, filterable) {
   return `<span class="tag tag-rating${stale}" title="${title}\n${esc(r.label)}"><span class="k">${label}</span><span class="bar"><span style="width:${n}%"></span></span><span class="v">${n}</span></span>`;
 }
 
-const tones = { auto: 'Automatic', positive: 'Positive · strong', 'positive-soft': 'Positive · soft', negative: 'Negative · strong', 'negative-soft': 'Negative · soft', neutral: 'Neutral · stone', 'neutral-blue': 'Neutral · blue' };
+const tones = { auto: 'Automatic', positive: 'Positive · strong', 'positive-soft': 'Positive · soft', negative: 'Negative · strong', 'negative-soft': 'Negative · soft', neutral: 'Neutral · stone', 'neutral-blue': 'Neutral · sand' };
 const tone = (v, fallback) => `tone-${v && v !== 'auto' && Object.hasOwn(tones, v) ? v : fallback}`;
 function eligibility(job) {
   const ls = lines(job).filter(l => l.result && l.state === 'Answered');
@@ -668,7 +668,7 @@ function gauges(job, prompts, list) {
   all.sort((a,b) => rank(a)-rank(b));
   return all.length ? `<div class="gauges" aria-label="Ratings">${all.slice(0,4).map(l => {
     const n = Math.max(0, Math.min(100, Math.round(l.result.normalized * 100)));
-    const color = n >= 80 ? '#087e91' : n >= 60 ? '#528a9e' : n >= 40 ? '#838899' : '#a9a194';
+    const color = n >= 70 ? '#db5b0b' : n >= 40 ? '#a77849' : '#a89a85';
     return `<div class="gauge ${l.state === 'Stale' ? 'is-stale' : ''}" title="${esc(questionLabel(l.q))}: ${n}/100 · ${esc(l.result.label)}${l.state === 'Stale' ? ' · Stale' : ''}"><span>${esc(questionLabel(l.q))}</span><i aria-hidden="true"><span style="width:${n}%;--level:${color}"></span></i><b>${n}</b></div>`;
   }).join('')}${all.length > 4 ? `<small class="jpx2-meta">+${all.length-4} more in Detailed</small>` : ''}</div>` : '';
 }
