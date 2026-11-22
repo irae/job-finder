@@ -133,6 +133,16 @@ test('JudgmentPage Prompt library shows archived Prompts until Hide archived is 
   expect(titles()).toEqual(['Remote check']);
 });
 
+test('JudgmentPage opens the first Prompt in use rather than an archived one', async () => {
+  stubFetch({
+    '/api/prompts': [{ ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }, { ...prompt, id: 9, title: 'Draft', enabled: false }, prompt],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Remote check');
+  expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
+});
+
 test('JudgmentPage says when the Prompt library cannot load', async () => {
   stubFetch({});
   const router = createAppRouter(createMemoryHistory());

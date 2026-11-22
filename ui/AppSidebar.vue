@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { views } from '../src/jobs/job.ts';
 import { plural } from './format.ts';
@@ -10,11 +10,22 @@ import { appStatus, counts, refreshCounts, refreshStatus } from './triage.ts';
 const route = useRoute();
 const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', archived: 'archive' };
 
-onMounted(() => { void refreshCounts(); void refreshStatus(); });
+const sidebar = ref<HTMLElement>();
+
+// Below 860px the sidebar is a horizontally scrolling bar: keep the current item in view.
+function revealCurrent() {
+  const bar = sidebar.value;
+  const current = bar?.querySelector('[aria-current="page"]');
+  if (!bar || !current || bar.scrollWidth <= bar.clientWidth) return;
+  const [box, item] = [bar.getBoundingClientRect(), current.getBoundingClientRect()];
+  bar.scrollLeft += item.left - box.left - (box.width - item.width) / 2;
+}
+
+onMounted(() => { void refreshCounts(); void refreshStatus(); revealCurrent(); });
 </script>
 
 <template>
-  <header class="sidebar">
+  <header ref="sidebar" class="sidebar">
     <RouterLink class="brand" to="/inbox">
       <span class="brand-mark" aria-hidden="true">J</span>
       <span class="brand-name">job-finder</span>

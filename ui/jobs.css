@@ -63,7 +63,7 @@ a.nav-item:hover { background: var(--row-hover); }
 .nav-item[aria-current='page'] .nav-count { color: var(--orange-ink); }
 .sidebar-foot { margin-top: auto; padding-inline: 6px; color: var(--quiet); font-size: 11px; line-height: 1.5; }
 .sidebar-foot strong { display: block; color: var(--muted); }
-.sidebar-foot a { color: var(--orange-ink); }
+.sidebar-foot a { color: var(--orange-ink); white-space: nowrap; }
 
 .main { min-width: 0; border-left: 1px solid var(--orange); padding: 20px 28px 96px; }
 .page-header { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
@@ -137,8 +137,10 @@ input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 .is-unread .job-title { font-weight: 700; }
 .job-row.is-unread .job-title { color: #543a28; }
 .unread-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--orange-ink); margin-right: 7px; vertical-align: 2px; }
-.job-meta { display: flex; flex-wrap: wrap; gap: 2px 0; margin-top: 2px; font-size: 12px; color: var(--muted); }
-.job-meta > * + *::before { content: '·'; margin: 0 7px; color: var(--line); }
+/* Separators sit in the column gap; clipping the left edge hides the one that would start a wrapped line. */
+.job-meta { display: flex; flex-wrap: wrap; gap: 2px 21px; margin-top: 2px; font-size: 12px; color: var(--muted); clip-path: inset(-6px -6px -6px -4px); }
+.job-meta > * { position: relative; }
+.job-meta > * + *::before { content: '·'; position: absolute; left: -14px; color: var(--line); }
 .posting-link { color: var(--quiet); text-decoration: none; }
 .posting-link:hover, .posting-link:focus-visible { color: var(--orange-ink); text-decoration: underline; text-underline-offset: 2px; }
 .salary-row { font-size: 12px; margin-top: 5px; color: var(--muted); }
@@ -207,7 +209,9 @@ button.score-refresh:is(:hover, :focus-visible) { opacity: 1; color: var(--orang
 button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .score-judging { min-height: 38px; padding-top: 2px; font-size: 10px; color: var(--quiet); }
 .score-judging .judge-loader { display: inline-block; vertical-align: -1px; }
-.judge-loader { width: 9px; height: 9px; border: 1px solid #d9b08c; border-top-color: var(--orange-ink); border-radius: 50%; animation: judge-spin .65s linear infinite; }
+/* The 52px score column is too narrow for an inline "Refreshing…": stack the spinner above the label. */
+.job-row .score-judging { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 4px; font-size: 9px; white-space: nowrap; }
+.judge-loader { display: inline-block; flex: none; vertical-align: -1px; width: 9px; height: 9px; border: 1px solid #d9b08c; border-top-color: var(--orange-ink); border-radius: 50%; animation: judge-spin .65s linear infinite; }
 @keyframes judge-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .judge-loader { animation: none; } }
 
@@ -248,10 +252,10 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .detail-facts dd { margin: 0; overflow-wrap: anywhere; }
 
 /* Detailed (debug) judgment */
-.debug { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; }
+.debug { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; overflow-wrap: normal; }
 .debug th, .debug td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--row-line); }
 .debug th { color: var(--quiet); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; border-top: 0; border-bottom: 1px solid var(--line); }
-.debug td.n { color: var(--orange-ink); font-weight: 700; width: 2.5ch; }
+.debug td.n { color: var(--orange-ink); font-weight: 700; width: 2.5ch; white-space: nowrap; }
 .debug .q summary { cursor: pointer; }
 .debug .full-q { display: block; color: var(--quiet); margin-top: 2px; max-width: 48ch; }
 .debug .prompt { color: var(--quiet); }
@@ -303,7 +307,8 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
   .job-row, .preview-row .job-row { grid-template-columns: 45px minmax(0, 1fr); }
   .job-rail { grid-column: 2; justify-self: stretch; }
   .job-rail .gauges { max-width: 400px; }
-  .job-actions { justify-content: flex-start; }
+  /* Pull the borderless buttons left so their icons line up with the body text above. */
+  .job-actions { justify-content: flex-start; margin-left: -8px; }
 }
 
 @media (max-width: 860px) {
@@ -316,7 +321,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
   .nav-item { border-left: 0; border-bottom: 2px solid transparent; padding: 4px 6px; font-size: 13px; white-space: nowrap; }
   .nav-item[aria-current='page'] { border-bottom-color: var(--orange); }
   .main { border-left: 0; padding: 14px 12px 96px; }
-  .job-actions { grid-column: 2; margin-top: 6px; }
+  .job-actions { margin-top: 6px; }
   .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .detail-actions .spacer { display: none; }
 }
@@ -335,6 +340,9 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 
 @media (max-width: 600px) {
   .jobs-filter .sort-control { margin-left: auto; }
+  /* Error toasts carry a reason: let it wrap instead of truncating on a phone. */
+  .toast { border-radius: 16px; }
+  .toast .msg { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
   .tag { max-width: 100%; white-space: normal; }
   .tag .v { flex: 0 1 auto; }
   .debug { overflow-wrap: anywhere; }
