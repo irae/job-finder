@@ -7,6 +7,25 @@ import { canonical, type JobSubmission, type IntakeResult } from '../intake/mode
 import { jobDescriptionReader } from './description.ts';
 import type { Flags, Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
 
+const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
+const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+function metadata(data: Record<string, unknown>) {
+  const salary = data.salary && typeof data.salary === 'object' && !Array.isArray(data.salary)
+    ? data.salary as Record<string, unknown> : {};
+  const min = number(salary.min);
+  const max = number(salary.max);
+  const locations = Array.isArray(data.locations) ? data.locations.map(string).filter((value): value is string => value !== null) : [];
+  const location = string(data.location);
+  if (location) locations.unshift(location);
+  return {
+    locations,
+    remote: typeof data.remote === 'boolean' ? data.remote : null,
+    hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
+    salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
+  };
+}
+
 export class JobStore {
   private rawDir: string;
   private db: DatabaseSync;
@@ -20,18 +39,22 @@ export class JobStore {
   list(): StoredJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
-        SELECT url, title, company, last_seen, starred, read, archived,
+        SELECT url, title, company, last_seen, starred, read, archived, data,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
         FROM jobs
       )
-      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived,
+      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, data,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
       ORDER BY url`,
-    ).all() as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id'> & { starred: number; read: number; archived: number })[])
-      .map(job => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1 }));
+    ).all() as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; data: string })[])
+      .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, ...metadata(JSON.parse(data)) }));
+  }
+
+  count(): number {
+    return (this.db.prepare('SELECT count(*) AS total FROM jobs').get() as { total: number }).total;
   }
 
   setFlags(url: string, flags: Partial<Flags>): Flags | 'not-found' | 'invalid' {
@@ -50,19 +73,8 @@ export class JobStore {
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
     const description = jobDescriptionReader(this.db)(url);
     const data = JSON.parse(row.data) as Record<string, unknown>;
-    const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
-    const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
-    const salary = data.salary && typeof data.salary === 'object' && !Array.isArray(data.salary)
-      ? data.salary as Record<string, unknown> : {};
-    const min = number(salary.min);
-    const max = number(salary.max);
-    const locations = Array.isArray(data.locations) ? data.locations.map(string).filter((value): value is string => value !== null) : [];
-    if (string(data.location)) locations.unshift(string(data.location)!);
     return {
-      ...job, description: description!.text, locations,
-      remote: typeof data.remote === 'boolean' ? data.remote : null,
-      hybrid: typeof data.hybrid === 'boolean' ? data.hybrid : null,
-      salary: min !== null || max !== null ? { min, max, currency: string(salary.currency), period: string(salary.period), estimated: salary.estimated === true } : null,
+      ...job, description: description!.text,
       minYearsExp: number(data.minYearsExp), maxYearsExp: number(data.maxYearsExp),
     };
   }

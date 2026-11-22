@@ -1,14 +1,15 @@
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { createApp } from '../../src/app.ts';
-import { testApp } from './helpers.ts';
+import { setJobFlags, testApp } from './helpers.ts';
 
 const app = testApp(t);
+const noMetadata = { locations: [], remote: null, hybrid: null, salary: null };
 const notFetched = { state: 'Not fetched', incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
@@ -16,7 +17,7 @@ t.test('GET /api/jobs returns an empty collection before Intake', async t => {
   const response = await getJobs();
   t.equal(response.statusCode, 200);
   t.equal(response.headers['content-type'], 'application/json');
-  t.same(response.json(), { jobs: [] });
+  t.same(response.json(), { jobs: [], total: 0, hasMore: false, nextOffset: null, inbox: { total: 0, unread: 0 } });
 });
 
 t.test('inherited object names are not accepted as sorts', async t => {
@@ -53,13 +54,40 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     const response = await getJobs('?incomplete=true&sort=posted');
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
-    t.same(response.json(), { jobs: [
-      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, ...notFetched },
-      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, ...notFetched },
-      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, ...notFetched })),
+    t.same(response.json(), { total: 6, hasMore: false, nextOffset: null, inbox: { total: 6, unread: 6 }, jobs: [
+      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, ...noMetadata, ...notFetched },
+      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, ...noMetadata, remote: true, ...notFetched },
+      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, ...noMetadata, ...notFetched })),
     ] });
     t.same((await getJobs()).json(), before);
   } finally { db.close(); }
+});
+
+t.test('GET /api/jobs pages the sorted view and reports independent Inbox totals', async t => {
+  const app = testApp(t);
+  const urls = Array.from({ length: 53 }, (_, i) => `https://example.com/paged/${String(i).padStart(2, '0')}`);
+  const request = (url: string) => inject(app.handler, url);
+  t.equal((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: {
+    source: 'synthetic', jobs: urls.map(url => ({ url })),
+  } })).statusCode, 200);
+  await setJobFlags(app, urls[51]!, { read: true });
+  await setJobFlags(app, urls[52]!, { archived: true });
+
+  const first = (await request('/api/jobs?view=unread&incomplete=true')).json();
+  t.match(first, { total: 51, hasMore: true, nextOffset: 50, inbox: { total: 52, unread: 51 } });
+  t.same(first.jobs.map(({ url }: { url: string }) => url), urls.slice(0, 50));
+  const last = (await request('/api/jobs?view=unread&incomplete=true&offset=50&limit=2')).json();
+  t.match(last, { total: 51, hasMore: false, nextOffset: null, inbox: { total: 52, unread: 51 } });
+  t.same(last.jobs.map(({ url }: { url: string }) => url), [urls[50]]);
+  const middle = (await request('/api/jobs?incomplete=true&offset=1&limit=2')).json();
+  t.match(middle, { total: 52, hasMore: true, nextOffset: 3 });
+  t.same(middle.jobs.map(({ url }: { url: string }) => url), urls.slice(1, 3));
+  t.same((await request('/api/jobs?incomplete=true&offset=99')).json(), {
+    jobs: [], total: 52, hasMore: false, nextOffset: null, inbox: { total: 52, unread: 51 },
+  });
+  for (const query of ['limit=0', 'limit=-1', 'limit=1.5', 'limit=1e2', 'limit=', 'offset=-1', 'offset=1.5', 'offset=abc', 'offset=9007199254740992']) {
+    t.equal((await request(`/api/jobs?${query}`)).statusCode, 400, query);
+  }
 });
 
 t.test('GET /api/jobs/:id projects stored fields and follows list order', async t => {
@@ -71,16 +99,45 @@ t.test('GET /api/jobs/:id projects stored fields and follows list order', async 
   ] } });
   const lookup = (url: string) => inject(isolated.handler, { method: 'GET', url: `/api/jobs/${encodeJobId(url)}?incomplete=true` });
   const list = (await inject(isolated.handler, { method: 'GET', url: '/api/jobs?incomplete=true' })).json().jobs.map(({ judgments, ...row }: { judgments: unknown }) => row);
+  t.match(list[0], { locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true } });
+  t.match(list[1], { locations: [], remote: null, hybrid: null, salary: null });
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');
-  t.same(first.json(), { job: { ...list[0], description: null, state: 'Not fetched', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: encodeJobId(urls[1]!), hidden: false, judgments: [] });
+  t.same(first.json(), { job: { ...list[0], description: null, state: 'Not fetched', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: encodeJobId(urls[1]!), hidden: false, position: 1, total: 4, judgments: [] });
   for (let i = 1; i < urls.length; i++) {
     const result = (await lookup(urls[i]!)).json();
-    t.same(result, { job: { ...list[i], description: null, state: 'Not fetched', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: encodeJobId(urls[i - 1]!), next: urls[i + 1] ? encodeJobId(urls[i + 1]!) : null, hidden: false, judgments: [] });
+    t.same(result, { job: { ...list[i], description: null, state: 'Not fetched', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: encodeJobId(urls[i - 1]!), next: urls[i + 1] ? encodeJobId(urls[i + 1]!) : null, hidden: false, position: i + 1, total: 4, judgments: [] });
   }
+  const hidden = await inject(isolated.handler, `/api/jobs/${encodeJobId(urls[0]!)}?view=starred&incomplete=true`);
+  t.match(hidden.json(), { hidden: true, position: null, total: 0, previous: null, next: null });
   t.equal((await lookup('https://example.com/missing')).statusCode, 404);
   t.same((await inject(isolated.handler, { method: 'GET', url: '/api/job' })).statusCode, 404);
+});
+
+t.test('GET /api/status reports the selected Profile, Prompts in use and all stored Jobs', async t => {
+  const app = testApp(t);
+  const status = () => inject(app.handler, '/api/status');
+  const empty = await status();
+  t.equal(empty.statusCode, 200);
+  t.same(empty.json(), { promptsInUse: 0, selectedProfile: null, totalJobs: 0 });
+
+  const root = join(app.dataDir, 'profile');
+  mkdirSync(root, { recursive: true });
+  writeFileSync(join(root, 'synthetic.md'), '# Synthetic Profile');
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/profile/selected', payload: { path: 'synthetic.md' } })).statusCode, 200);
+  const draft = {
+    title: 'Fit', summary: '', context: '<Job>', archived: false,
+    questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+  };
+  for (const [id, enabled] of [[1, true], [2, false]]) {
+    t.equal((await inject(app.handler, { method: 'PUT', url: `/api/prompts/${id}`, payload: { ...draft, id, enabled } })).statusCode, 200);
+  }
+  const url = 'https://example.com/archived';
+  t.equal((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }] } })).statusCode, 200);
+  await setJobFlags(app, url, { archived: true });
+  t.same((await status()).json(), { promptsInUse: 1, selectedProfile: 'synthetic.md', totalJobs: 1 });
+  t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, archived: 1 });
 });
 
 t.test('GET /api/jobs reports a storage error without exposing database details', async t => {

@@ -50,7 +50,15 @@ for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']
       t.same(fallback.json().results, [{ promptId: 1, outcome: null }]);
       t.equal(calls, 0);
     } else {
-      t.match(fallback.json().results, [{ promptId: 1, outcome: { status: 'Answered' } }]);
+      t.match(fallback.json().results, [{ promptId: 1, outcome: {
+        status: 'Answered', evaluatedAt: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+      } }]);
+      const saved = await inject(app.handler, {
+        method: 'POST', url: '/api/judgment/preview/answer', payload: { jobUrl: example, promptId: 'all' },
+      });
+      t.equal(saved.statusCode, 200);
+      t.same(saved.json(), fallback.json());
+      t.same((await ask(example, 'all')).json(), fallback.json());
       t.equal(calls, 1);
     }
   });
