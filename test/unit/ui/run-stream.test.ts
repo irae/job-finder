@@ -1,0 +1,158 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { activeRun, connectIfRunning, lastRun, logs, resetRunStream, sidebarRun, startRunWithStream, stopRun, streamState } from '../../../ui/run-stream.ts';
+
+class FakeEventSource extends EventTarget {
+  static sources: FakeEventSource[] = [];
+  closed = false;
+
+  constructor(readonly url: string) {
+    super();
+    FakeEventSource.sources.push(this);
+  }
+
+  close() { this.closed = true; }
+
+  send(type: string, data: unknown) {
+    this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+  }
+}
+
+const run = {
+  id: 7, promptId: 2, promptTitle: 'Example Prompt', selection: 'all', status: 'running',
+  sessionsCount: 1, processed: 0, total: 1500, answered: 0, reused: 0, failed: 0,
+  inputTokens: 0, outputTokens: 0, elapsedMs: 0, waitingRetry: null,
+} as const;
+
+beforeEach(() => { vi.stubGlobal('EventSource', FakeEventSource); });
+afterEach(() => {
+  resetRunStream();
+  FakeEventSource.sources = [];
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+test('shares one feed across callers and closes an idle probe', () => {
+  connectIfRunning();
+  connectIfRunning();
+  expect(FakeEventSource.sources).toHaveLength(1);
+  const source = FakeEventSource.sources[0]!;
+  expect(source.url).toBe('/api/runs/stream');
+  expect(streamState.value).toBe('connecting');
+  source.send('state', { active: true, run });
+  expect(streamState.value).toBe('streaming');
+  expect(activeRun.value).toEqual(run);
+  expect(sidebarRun.value).toEqual(run);
+  connectIfRunning();
+  expect(FakeEventSource.sources).toHaveLength(1);
+
+  resetRunStream();
+  expect(source.closed).toBe(true);
+  connectIfRunning();
+  const idle = FakeEventSource.sources[1]!;
+  idle.send('state', { active: false, run: null });
+  expect(idle.closed).toBe(true);
+  expect(streamState.value).toBe('idle');
+  expect(activeRun.value).toBeNull();
+});
+
+test('opens the waiting feed before posting Start, replacing any pending idle probe', async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json({ run, resumed: false }, { status: 202 }));
+  vi.stubGlobal('fetch', fetch);
+  connectIfRunning();
+  const starting = startRunWithStream(2, 'all');
+  const [probe, waiting] = FakeEventSource.sources;
+  expect(probe!.closed).toBe(true);
+  expect(waiting!.url).toBe('/api/runs/stream?wait=true');
+  connectIfRunning();
+  expect(FakeEventSource.sources).toHaveLength(2);
+  expect(fetch).not.toHaveBeenCalled();
+
+  waiting!.dispatchEvent(new Event('open'));
+  await starting;
+  expect(streamState.value).toBe('waiting');
+  expect(fetch).toHaveBeenCalledWith('/api/runs/start', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"promptId":2,"selection":"all"}',
+  });
+  waiting!.send('state', { active: true, run });
+  expect(streamState.value).toBe('streaming');
+  expect(sidebarRun.value).toEqual(run);
+});
+
+test.each([
+  [409, 'Parallel runs are disabled for now'],
+  [400, 'The Prompt requires a Profile'],
+])('closes the waiting feed and surfaces the server message on HTTP %s', async (status, error) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error }, { status })));
+  const starting = startRunWithStream(2, 'stale');
+  const waiting = FakeEventSource.sources[0]!;
+  waiting.dispatchEvent(new Event('open'));
+  await expect(starting).rejects.toThrow(error);
+  expect(waiting.closed).toBe(true);
+  expect(streamState.value).toBe('error');
+});
+
+test('does not post Start when the stream fails to open', async () => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  const starting = startRunWithStream(2, 'not-judged');
+  const waiting = FakeEventSource.sources[0]!;
+  waiting.dispatchEvent(new Event('error'));
+  await expect(starting).rejects.toThrow('Could not open the Run stream');
+  expect(fetch).not.toHaveBeenCalled();
+  expect(waiting.closed).toBe(true);
+});
+
+test('keeps only the newest 1,000 formatted lines and the final snapshot after completion', () => {
+  connectIfRunning();
+  const source = FakeEventSource.sources[0]!;
+  source.send('state', { active: true, run });
+  for (let n = 1; n <= 1001; n++) {
+    source.send('log', {
+      event: { at: '2026-11-22T10:20:30.000Z', kind: 'ok', message: `Job ${n}` },
+      run: { ...run, processed: n },
+    });
+  }
+  const final = { ...run, processed: 1001, status: 'completed' };
+  source.send('end', { active: false, run: final });
+  expect(logs.value).toHaveLength(1000);
+  expect(logs.value[0]).toBe('10:20:30 OK Job 2');
+  expect(logs.value.at(-1)).toBe('10:20:30 OK Job 1001');
+  expect(lastRun.value).toEqual(final);
+  expect(activeRun.value).toBeNull();
+  expect(sidebarRun.value).toBeNull();
+  expect(source.closed).toBe(true);
+  expect(streamState.value).toBe('idle');
+});
+
+test('keeps live progress separate from throttled sidebar progress and shows stopping immediately', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-22T10:20:30Z'));
+  const fetch = vi.fn().mockResolvedValue(Response.json({ stopping: true, runId: 7 }, { status: 202 }));
+  vi.stubGlobal('fetch', fetch);
+  connectIfRunning();
+  const source = FakeEventSource.sources[0]!;
+  source.send('state', { active: true, run });
+  const progress = (processed: number, status = 'running') => source.send('log', {
+    event: { at: '2026-11-22T10:20:30.000Z', kind: 'prog', message: 'Progress' },
+    run: { ...run, processed, status },
+  });
+  progress(5);
+  await vi.advanceTimersByTimeAsync(9999);
+  expect(activeRun.value?.processed).toBe(5);
+  expect(sidebarRun.value?.processed).toBe(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sidebarRun.value?.processed).toBe(5);
+  progress(10);
+  expect(sidebarRun.value?.processed).toBe(5);
+
+  await stopRun();
+  expect(fetch).toHaveBeenCalledWith('/api/runs/stop', { method: 'POST' });
+  progress(10, 'stopping');
+  expect(sidebarRun.value).toMatchObject({ status: 'stopping', processed: 10 });
+  const final = { ...run, status: 'stopped', processed: 10 };
+  source.send('end', { active: false, run: final });
+  expect(sidebarRun.value).toBeNull();
+  expect(lastRun.value).toEqual(final);
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(sidebarRun.value).toBeNull();
+});
