@@ -1,5 +1,6 @@
 import Router from 'find-my-way';
 import { json } from './routes/http.ts';
+import { postJudgeJob } from './routes/judge-job.ts';
 import { postIntake } from './routes/intake.ts';
 import { getJobPageBackfill } from './routes/job-pages.ts';
 import { getJobCounts, getJobDetail, getJobs, putFlags } from './routes/jobs.ts';
@@ -35,6 +36,7 @@ export function createRouter(
     selectedProfile: profiles.selected()?.path ?? null,
     totalJobs: store.count(),
   }), 'Could not load status'));
+  router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
   router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
   const profile = profileRoutes(profiles);
   router.on('GET', '/api/profile', profile.get);

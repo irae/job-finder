@@ -36,20 +36,20 @@ export class JobStore {
     mkdirSync(this.rawDir, { recursive: true });
   }
 
-  list(): StoredJob[] {
+  list(url?: string): StoredJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
         SELECT url, title, company, last_seen, starred, read, archived, data,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
-        FROM jobs
+        FROM jobs ${url === undefined ? '' : 'WHERE url = ?'}
       )
       SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, data,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
       ORDER BY url`,
-    ).all() as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; data: string })[])
+    ).all(...(url === undefined ? [] : [url])) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; data: string })[])
       .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, ...metadata(JSON.parse(data)) }));
   }
 
