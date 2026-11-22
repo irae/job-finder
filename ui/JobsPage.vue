@@ -1,68 +1,115 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import type { ListedJob as BaseJob } from '../src/jobs/job.ts';
 import type { Prompt } from '../src/judgment/prompt.ts';
 import type { CompactJudgment } from '../src/store/judgments.ts';
-import { judgmentLines, judgmentSummary } from './answers.ts';
+import { judgmentLines } from './answers.ts';
 import AppLayout from './AppLayout.vue';
-import JudgmentLines from './JudgmentLines.vue';
+import { jobName, plural } from './format.ts';
+import JobRow from './JobRow.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, changes, restore, saveViewSettings, setFlags, settingsQuery, sorts, viewSettings } from './triage.ts';
+import { archive, changes, refreshCounts, restore, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
 
 type ListedJob = BaseJob & { judgments: CompactJudgment[] };
-type JobsState =
-  | { status: 'loading' }
-  | { status: 'error' }
-  | { status: 'ready'; jobs: ListedJob[]; prompts: Prompt[] };
+type Page = { jobs: ListedJob[]; total: number; hasMore: boolean; nextOffset: number | null; inbox: { total: number; unread: number }; prompts: Prompt[] };
+type JobsState = { status: 'loading' } | { status: 'error' } | ({ status: 'ready' } & Page);
+type Mode = 'missing' | 'stale';
 
+const pageSize = 50;
 const state = ref<JobsState>({ status: 'loading' });
+const more = ref<'idle' | 'loading' | 'error'>('idle');
+const judging = reactive<Record<string, Mode>>({});
 const route = useRoute();
 const view = computed(() => route.meta.view as string);
 const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const settings = ref(viewSettings(view.value));
-const filterQuery = () => `view=${view.value}${settingsQuery(settings.value)}`;
+const list = ref<HTMLOListElement | null>(null);
+const sentinel = ref<HTMLElement | null>(null);
 
 function setFilter() {
   saveViewSettings(view.value, settings.value);
   void loadJobs();
 }
 
-function stateLabel(job: ListedJob) {
-  const state = job.state === 'Invalid' ? 'Invalid · its Job Page has no usable description'
-    : job.state === 'Not fetched' ? 'Not fetched · no Job Page yet' : job.incomplete ? 'Not judged' : '';
-  return [state, view.value === 'archived' && !job.archived ? 'Not archived' : ''].filter(Boolean).join(' · ');
-}
 const starError = ref('');
-
 async function act(action: () => Promise<void>) {
   starError.value = '';
   try { await action(); }
   catch (error) { starError.value = error instanceof Error ? error.message : 'Could not update Job'; }
 }
-const newestPosted = computed(() => state.value.status === 'ready'
-  ? state.value.jobs.reduce<string | null>((newest, job) => job.postedAt && (!newest || job.postedAt > newest) ? job.postedAt : newest, null) : null);
-const postedDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
+async function fetchPage(offset: number, limit: number): Promise<Page> {
+  const response = await fetch(`/api/jobs?view=${view.value}${settingsQuery(settings.value)}&limit=${limit}&offset=${offset}`);
+  if (!response.ok) throw new Error('Could not load Jobs');
+  const body = await response.json() as Partial<Page> & { jobs: ListedJob[] };
+  if (!Array.isArray(body.jobs)) throw new Error('Expected a Jobs collection');
+  const total = body.total ?? offset + body.jobs.length;
+  return {
+    jobs: body.jobs, total, hasMore: body.hasMore ?? false, nextOffset: body.nextOffset ?? null,
+    inbox: body.inbox ?? { total, unread: body.jobs.filter(job => !job.read).length }, prompts: body.prompts ?? [],
+  };
+}
+
+// Every reload bumps `request`, so a slower earlier reload or next page never overwrites a newer list.
 let request = 0;
 async function loadJobs(silent = false) {
   const current = ++request;
-  if (!silent || state.value.status !== 'ready') state.value = { status: 'loading' };
+  more.value = 'idle';
+  const ready = state.value.status === 'ready' ? state.value : null;
+  // A silent refresh reloads the whole loaded window so rows and scroll depth stay where they were.
+  const limit = silent && ready ? Math.max(pageSize, ready.jobs.length) : pageSize;
+  if (!silent || !ready) state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/jobs?${filterQuery()}`);
-    if (!response.ok) throw new Error('Could not load Jobs');
-    const { jobs, prompts = [] } = await response.json() as { jobs: ListedJob[]; prompts?: Prompt[] };
-    if (!Array.isArray(jobs)) throw new Error('Expected a Jobs collection');
-    if (current === request) state.value = { status: 'ready', jobs, prompts };
+    const page = await fetchPage(0, limit);
+    if (current === request) state.value = { status: 'ready', ...page };
   } catch {
     if (current === request) state.value = { status: 'error' };
   }
 }
 
-onMounted(() => loadJobs());
+async function loadMore() {
+  const ready = state.value.status === 'ready' ? state.value : null;
+  if (!ready?.hasMore || ready.nextOffset === null || more.value === 'loading' || placing) return;
+  const current = request;
+  more.value = 'loading';
+  try {
+    const page = await fetchPage(ready.nextOffset, pageSize);
+    if (current !== request || state.value.status !== 'ready') return;
+    const known = new Set(state.value.jobs.map(job => job.id));
+    state.value = { ...state.value, ...page, jobs: [...state.value.jobs, ...page.jobs.filter(job => !known.has(job.id))] };
+    more.value = 'idle';
+    await nextTick();
+    rewatch();
+  } catch {
+    if (current === request) more.value = 'error';
+  }
+}
+
+// Auto-scroll: load the next page once the bottom of the list comes within ~400 px.
+let observer: IntersectionObserver | null = null;
+function rewatch() {
+  if (!observer || !sentinel.value) return;
+  observer.unobserve(sentinel.value);
+  observer.observe(sentinel.value);
+}
+
+onMounted(() => {
+  if (typeof IntersectionObserver === 'function') {
+    observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting) && more.value === 'idle') void loadMore();
+    }, { rootMargin: '400px 0px' });
+    if (sentinel.value) observer.observe(sentinel.value);
+  }
+  void loadJobs();
+});
+watch(sentinel, (element, previous) => {
+  if (previous) observer?.unobserve(previous);
+  if (element) observer?.observe(element);
+});
 watch(view, () => { settings.value = viewSettings(view.value); void loadJobs(); });
 watch(changes, () => loadJobs(true));
-onUnmounted(() => { request++; });
+onUnmounted(() => { request++; observer?.disconnect(); });
 
 function lines(job: ListedJob) {
   if (state.value.status !== 'ready') return [];
@@ -72,80 +119,178 @@ function lines(job: ListedJob) {
     return judgment ? [{ ...judgment, prompt }] : [];
   }));
 }
+
+async function judge(job: ListedJob, mode: Mode) {
+  if (judging[job.id]) return;
+  judging[job.id] = mode;
+  const name = jobName(job);
+  try {
+    const response = await fetch(`/api/jobs/${job.id}/judge`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: string } | null;
+      throw new Error(body?.error ?? 'JEV could not judge this Job');
+    }
+  } catch (error) {
+    delete judging[job.id];
+    showToast('x', `Couldn’t judge ${name} · ${error instanceof Error ? error.message : 'JEV could not judge this Job'}`);
+    return;
+  }
+  void refreshCounts();
+  const current = ++request;
+  more.value = 'idle';
+  const loaded = state.value.status === 'ready' ? state.value.jobs.length : 0;
+  let page: Page;
+  try { page = await fetchPage(0, Math.max(pageSize, loaded)); }
+  catch {
+    delete judging[job.id];
+    if (current === request) void loadJobs(true);
+    return;
+  }
+  if (current !== request) { delete judging[job.id]; return; }
+  await placeJudgedRow(job.id, name, page, current);
+}
+
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const canAnimate = (element: Element) => typeof element.animate === 'function';
+
+// Shows the refreshed window, moving the judged row to its new sorted place:
+// fade out, collapse the old slot while a gap opens at the new one, scroll there, then fade the row in.
+let placing = false;
+async function placeJudgedRow(id: string, name: string, page: Page, current: number) {
+  const items = () => [...(list.value?.children ?? [])] as HTMLElement[];
+  const old = items().find(item => item.dataset.id === id);
+  const index = page.jobs.findIndex(job => job.id === id);
+  const apply = async () => {
+    delete judging[id];
+    if (current !== request) return false;
+    state.value = { status: 'ready', ...page };
+    await nextTick();
+    if (index < 0) showToast('check', `Judged ${name} · it moved outside the loaded Jobs in this view`);
+    return true;
+  };
+  const row = () => items().find(item => item.dataset.id === id);
+  const restoreFocus = Boolean(old?.contains(document.activeElement));
+  const focusRow = () => {
+    const placed = row();
+    placed?.scrollIntoView?.({ block: 'nearest' });
+    if (restoreFocus) placed?.querySelector<HTMLElement>('.job-title a')?.focus({ preventScroll: true });
+  };
+  if (!old || !list.value || placing || reducedMotion() || !canAnimate(old)) {
+    if (await apply()) focusRow();
+    return;
+  }
+  placing = true;
+  const listElement = list.value;
+  listElement.classList.add('judge-placing');
+  const running: Animation[] = [];
+  let gap: HTMLElement | null = null;
+  try {
+    const fade = old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 230, fill: 'forwards' });
+    running.push(fade);
+    await fade.finished;
+    if (!old.isConnected) return;
+    const from = old.getBoundingClientRect().height;
+    old.classList.add('judge-closing');
+    const timing: KeyframeAnimationOptions = { duration: 640, easing: 'ease-in-out', fill: 'forwards' };
+    const moves: Promise<unknown>[] = [];
+    if (index >= 0) {
+      gap = old.cloneNode(true) as HTMLElement;
+      gap.className = 'judge-gap';
+      gap.style.visibility = 'hidden';
+      gap.removeAttribute('data-id');
+      const nextId = page.jobs.slice(index + 1).find(job => job.id !== id)?.id;
+      listElement.insertBefore(gap, items().find(item => item.dataset.id === nextId) ?? null);
+      const bounds = gap.getBoundingClientRect();
+      const oldAbove = Boolean(old.compareDocumentPosition(gap) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const target = bounds.top + scrollY - (oldAbove ? from : 0) - Math.max(85, (innerHeight - bounds.height) / 2);
+      const maxTop = document.documentElement.scrollHeight - innerHeight - from;
+      const opening = gap.animate([{ height: '0px' }, { height: `${bounds.height}px` }], timing);
+      running.push(opening);
+      moves.push(opening.finished);
+      window.scrollTo?.({ top: Math.max(0, Math.min(target, maxTop)), behavior: 'smooth' });
+    }
+    const closing = old.animate([{ height: `${from}px` }, { height: '0px' }], timing);
+    running.push(closing);
+    moves.push(closing.finished);
+    await Promise.all(moves);
+  } catch {
+    // An interrupted animation still ends with the refreshed list below.
+  } finally {
+    gap?.remove();
+    const applied = await apply();
+    for (const animation of running) animation.cancel();
+    old.classList.remove('judge-closing');
+    listElement.classList.remove('judge-placing');
+    placing = false;
+    if (applied && index >= 0) {
+      focusRow();
+      row()?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, easing: 'ease-out' });
+    }
+  }
+}
 </script>
 
 <template>
   <AppLayout>
     <PageHeader :title="viewTitle">
       <template v-if="state.status === 'ready'">
-        {{ state.jobs.length }} {{ state.jobs.length === 1 ? 'Job' : 'Jobs' }}<template v-if="newestPosted">
-          · newest posted <time :datetime="newestPosted">{{ postedDate.format(new Date(newestPosted)) }}</time>
-        </template>
+        <strong>{{ state.inbox.unread }} unread</strong> of {{ state.inbox.total }} in Inbox · {{ plural(state.total, 'Job') }} in this view
       </template>
       <template v-else>Jobs received through Intake</template>
     </PageHeader>
 
-      <div class="jobs-filter">
-        <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers</label>
-        <label><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
-        <label>Sort by <select v-model="settings.sort" class="jobs-sort" :disabled="state.status === 'loading'" @change="setFilter">
-          <option v-for="(label, sort) in sorts" :key="sort" :value="sort">{{ label }}</option>
-        </select></label>
+    <div class="jobs-filter" :data-view="view">
+      <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers</label>
+      <label><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
+      <label class="sort-control">Sort by <select v-model="settings.sort" class="jobs-sort" :disabled="state.status === 'loading'" @change="setFilter">
+        <option v-for="(label, sort) in sorts" :key="sort" :value="sort">{{ label }}</option>
+      </select></label>
+    </div>
+    <p v-if="starError" role="alert">{{ starError }}</p>
+    <section class="panel" aria-labelledby="list-title">
+      <h2 id="list-title" class="panel-title">
+        {{ view }}<template v-if="state.status === 'ready'"> · {{ state.total }} · by {{ sorts[settings.sort].toLowerCase() }}</template>
+      </h2>
+      <p v-if="state.status === 'loading'" class="panel-message" role="status">Loading Jobs…</p>
+      <div v-else-if="state.status === 'error'" class="panel-message">
+        <p role="alert"><strong>Couldn’t load Jobs.</strong> Make sure the Job Finder server is running, then try again.</p>
+        <button class="retry" type="button" @click="loadJobs()">Try again</button>
       </div>
-      <p v-if="starError" role="alert">{{ starError }}</p>
-      <section class="panel" aria-labelledby="list-title">
-        <h2 id="list-title" class="panel-title">
-          all jobs<template v-if="state.status === 'ready' && state.jobs.length"> · {{ state.jobs.length }} · by {{ sorts[settings.sort].toLowerCase() }}</template>
-        </h2>
-        <p v-if="state.status === 'loading'" class="panel-message" role="status">Loading Jobs…</p>
-        <div v-else-if="state.status === 'error'" class="panel-message">
-          <p role="alert"><strong>Couldn’t load Jobs.</strong> Make sure the Job Finder server is running, then try again.</p>
-          <button class="retry" type="button" @click="loadJobs()">Try again</button>
+      <div v-else-if="!state.jobs.length" class="panel-message" role="status">
+        <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
+        <p v-else-if="view === 'unread'"><strong>Nothing unread.</strong> Every Inbox Job has been opened or marked Read.</p>
+        <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
+        <p v-else-if="view === 'archived'"><strong>No Archived Jobs yet.</strong> Archive a Job to see it here.</p>
+        <p v-else><strong>No Jobs yet.</strong> Jobs will appear here after they’re submitted through Intake. Reload this page to check for new Jobs.</p>
+      </div>
+      <template v-else>
+        <ol ref="list" class="job-list">
+          <li v-for="job in state.jobs" :key="job.id" :data-id="job.id">
+            <JobRow :job="job" :lines="lines(job)" :view="view" :judging="judging[job.id] ?? null"
+              @star="act(() => setFlags(job, { starred: !job.starred }))"
+              @read="act(() => setFlags(job, { read: !job.read }))"
+              @posting="act(() => setFlags(job, { read: true }))"
+              @archive="act(() => archive(job))"
+              @restore="act(() => restore(job))"
+              @judge="mode => judge(job, mode)">
+              <span v-if="view === 'archived' && !job.archived" class="state-chip">Not archived</span>
+            </JobRow>
+          </li>
+        </ol>
+        <div v-if="state.hasMore" ref="sentinel" class="load-more">
+          <span v-if="more === 'loading'" role="status"><span class="judge-loader" aria-hidden="true"></span> Loading more Jobs…</span>
+          <template v-else-if="more === 'error'">
+            <span role="alert">Couldn’t load more Jobs.</span>
+            <button class="retry" type="button" @click="loadMore()">Try again</button>
+          </template>
+          <template v-else>
+            <span>Showing {{ state.jobs.length }} of {{ state.total }}</span>
+            <button class="act load-more-button" type="button" @click="loadMore()">Load more</button>
+          </template>
         </div>
-        <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-          <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
-          <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
-          <p v-else-if="view === 'archived'"><strong>No Archived Jobs yet.</strong> Archive a Job to see it here.</p>
-          <p v-else><strong>No Jobs yet.</strong> Jobs will appear here after they’re submitted through Intake. Reload this page to check for new Jobs.</p>
-        </div>
-        <table v-else class="jobs-table" role="table" aria-labelledby="list-title">
-          <thead role="rowgroup">
-            <tr role="row">
-              <th role="columnheader" scope="col">Title and posting link</th>
-              <th role="columnheader" scope="col" class="company-heading">Company</th>
-              <th role="columnheader" scope="col" class="posted-heading" :aria-sort="settings.sort === 'posted' ? 'descending' : undefined">Date posted</th>
-            </tr>
-          </thead>
-          <tbody role="rowgroup">
-            <tr v-for="job in state.jobs" :key="job.url" role="row" :class="{ 'is-unread': !job.read }">
-              <td class="job-title" role="cell">
-                <button class="star-toggle" type="button" :aria-pressed="job.starred"
-                  :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${job.title?.trim() || job.url}`" @click="act(() => setFlags(job, { starred: !job.starred }))">{{ job.starred ? '★' : '☆' }}</button>
-                <span v-if="job.finalScore !== null" class="final-score" :class="{ 'is-stale': job.finalScoreStale }" :title="job.finalScoreStale ? 'Final Score, partly from Stale answers' : 'Final Score'">{{ job.finalScore }}</span>
-                <RouterLink class="detail-link" :to="`/${view}/${job.id}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() || 'Title not given' }}</RouterLink>
-                <a class="posting-link posting-url" :href="job.url" target="_blank" rel="noreferrer" @click="act(() => setFlags(job, { read: true }))">
-                  {{ job.url }}<span class="visually-hidden"> (opens in a new tab)</span>
-                </a>
-                <span v-if="stateLabel(job)" class="job-state">{{ stateLabel(job) }}</span>
-                <span class="row-actions">
-                  <button class="read-toggle" type="button" @click="act(() => setFlags(job, { read: !job.read }))">{{ job.read ? 'Mark unread' : 'Mark read' }}</button>
-                  <button v-if="job.archived" type="button" :aria-label="`Restore ${job.title?.trim() || job.url}`" @click="act(() => restore(job))">Restore</button>
-                  <button v-else type="button" :aria-label="`Archive ${job.title?.trim() || job.url}`" @click="act(() => archive(job))">Archive</button>
-                </span>
-                <JudgmentLines v-if="view === 'starred'" :lines="lines(job)" />
-                <span v-else-if="judgmentSummary(job.judgments)" class="judgment-summary">{{ judgmentSummary(job.judgments) }}</span>
-              </td>
-              <td class="company" role="cell">
-                <span :class="{ missing: !job.company?.trim() }">{{ job.company?.trim() || 'Company not given' }}</span>
-              </td>
-              <td class="posted" role="cell">
-                <span class="posted-label" aria-hidden="true">Date posted </span>
-                <time v-if="job.postedAt" :datetime="job.postedAt">{{ postedDate.format(new Date(job.postedAt)) }}</time>
-                <span v-else class="missing">Not provided</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </section>
+      </template>
+    </section>
   </AppLayout>
 </template>

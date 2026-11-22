@@ -7,9 +7,11 @@ import { mountApp, stubFetch } from './helpers.ts';
 const job = (name: string, fields: object = {}) => ({
   id: encodeJobId(`https://example.com/${name}`), url: `https://example.com/${name}`, title: name, company: 'Example',
   lastSeen: '2026-01-01T00:00:00.000Z', postedAt: null, starred: false, read: true, archived: false,
+  locations: [], remote: null, hybrid: null, salary: null,
   state: null, incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [], ...fields,
 });
 const lastCall = (calls: { url: string }[], prefix: string) => calls.filter(call => call.url.startsWith(prefix)).at(-1)!.url;
+const page = '&limit=50&offset=0';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); localStorage.clear(); });
 
@@ -17,7 +19,7 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating in 
   vi.stubEnv('PROD', true);
   const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a')] } });
   const first = await mountApp('/inbox');
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&sort=rating');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&sort=rating${page}`);
   expect((first.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('rating');
   await first.wrapper.find('input.hide-deal-breakers').setValue(true);
   await flushPromises();
@@ -25,18 +27,18 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating in 
   await flushPromises();
   await first.wrapper.find('select.jobs-sort').setValue('lastSeen');
   await flushPromises();
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen${page}`);
   expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox&incomplete=inbox');
-  expect(first.wrapper.find('a.detail-link').attributes('href')).toBe(`/inbox/${job('a').id}`);
+  expect(first.wrapper.find('.job-title a').attributes('href')).toBe(`/inbox/${job('a').id}`);
   first.wrapper.unmount();
 
   const starred = await mountApp('/starred');
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=starred&sort=rating');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=starred&sort=rating${page}`);
   expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
   starred.wrapper.unmount();
 
   const again = await mountApp('/inbox');
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen${page}`);
   expect((again.wrapper.find('input.hide-deal-breakers').element as HTMLInputElement).checked).toBe(true);
   expect((again.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('lastSeen');
 });
@@ -45,12 +47,12 @@ test('outside production, Show jobs with incomplete data starts on in each view 
   localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: false, sort: 'rating' }));
   const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a')] } });
   const inbox = await mountApp('/inbox');
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&incomplete=true&sort=rating');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&incomplete=true&sort=rating${page}`);
   expect((inbox.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(true);
   expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?incomplete=inbox,unread,archived');
   inbox.wrapper.unmount();
   const starred = await mountApp('/starred');
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=starred&sort=rating');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=starred&sort=rating${page}`);
   expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
 });
 
@@ -72,21 +74,29 @@ test('rows show the Final Score, dimmed when Stale, and label Jobs with incomple
     job('waiting', { incomplete: true }), job('broken', { state: 'Invalid', incomplete: true, starred: true }),
   ] } });
   const { wrapper } = await mountApp('/starred');
-  const rows = wrapper.findAll('tbody tr');
-  expect(rows[0]!.find('.final-score').text()).toBe('88');
-  expect(rows[0]!.find('.final-score').classes()).not.toContain('is-stale');
-  expect(rows[1]!.find('.final-score').classes()).toContain('is-stale');
-  expect(rows[2]!.find('.final-score').exists()).toBe(false);
-  expect(rows[2]!.find('.job-state').text()).toBe('Not judged');
-  expect(rows[3]!.find('.job-state').text()).toBe('Invalid · its Job Page has no usable description');
-  expect(rows[0]!.find('.job-state').exists()).toBe(false);
+  const rows = wrapper.findAll('.job-list .job-row');
+  expect(rows[0]!.find('.score-num').text()).toBe('Final Score 88');
+  expect(rows[0]!.find('.score').classes()).not.toContain('is-stale');
+  expect(rows[1]!.find('.score').classes()).toContain('is-stale');
+  expect(rows[2]!.find('.score').classes()).toContain('none');
+  expect(rows[3]!.find('.state-chip').text()).toBe('Invalid · its Job Page has no usable description');
+  expect(rows[0]!.find('.state-chip').exists()).toBe(false);
+});
+
+test('Stale Jobs stay ranked in the mix in the order the server sorted them', async () => {
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [
+    job('fresh-high', { finalScore: 90 }), job('stale-mid', { finalScore: 75, finalScoreStale: true }), job('fresh-low', { finalScore: 40 }),
+  ] } });
+  const { wrapper } = await mountApp('/inbox');
+  expect(wrapper.findAll('.job-row .job-title a').map(link => link.text())).toEqual(['fresh-high', 'stale-mid', 'fresh-low']);
+  expect(wrapper.findAll('.job-row')[1]!.find('button.score-refresh').exists()).toBe(true);
 });
 
 test('the debug Archived list labels Jobs that are not Archived', async () => {
   stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('kept', { archived: true }), job('live'), job('new', { state: 'Not fetched', incomplete: true })] } });
   const { wrapper } = await mountApp('/archived');
-  expect(wrapper.findAll('tbody tr').map(row => row.find('.job-state').exists() ? row.find('.job-state').text() : null))
-    .toEqual([null, 'Not archived', 'Not fetched · no Job Page yet · Not archived']);
+  expect(wrapper.findAll('.job-row').map(row => row.findAll('.state-chip').map(chip => chip.text())))
+    .toEqual([[], ['Not archived'], ['Not fetched · no Job Page yet', 'Not archived']]);
 });
 
 test('detail asks for the view\'s saved toggles and sort, and shows the Final Score in its Judgment', async () => {
@@ -102,4 +112,101 @@ test('detail asks for the view\'s saved toggles and sort, and shows the Final Sc
   const score = wrapper.find('.detail-judgment .final-score');
   expect(score.text()).toContain('73');
   expect(score.classes()).toContain('is-stale');
+});
+
+test('lists Jobs as rows with the true totals in the header summary and panel title', async () => {
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a', { read: false }), job('b')], total: 120, hasMore: true, nextOffset: 2, inbox: { total: 2400, unread: 37 } } });
+  const { wrapper } = await mountApp('/unread');
+  expect(wrapper.find('table').exists()).toBe(false);
+  expect(wrapper.findAll('ol.job-list > li > article.job-row').map(row => row.find('.job-title a').text())).toEqual(['a', 'b']);
+  expect(wrapper.find('.page-header .summary').text()).toBe('37 unread of 2400 in Inbox · 120 Jobs in this view');
+  expect(wrapper.find('.page-header .summary strong').text()).toBe('37 unread');
+  expect(wrapper.find('#list-title').text()).toBe('unread · 120 · by rating');
+  expect(wrapper.find('.jobs-filter .sort-control select.jobs-sort').exists()).toBe(true);
+  expect(wrapper.findAll('select.jobs-sort option').map(option => option.text())).toEqual(['Rating', 'Last seen', 'Posted date', 'Last judged']);
+});
+
+const many = (from: number, count: number) => Array.from({ length: count }, (_, i) => job(`job-${from + i}`));
+const pageOf = (offset: number, limit: number, total: number) => {
+  const jobs = many(offset, Math.max(0, Math.min(limit, total - offset)));
+  const hasMore = offset + jobs.length < total;
+  return { jobs, total, hasMore, nextOffset: hasMore ? offset + jobs.length : null, inbox: { total, unread: 0 } };
+};
+const paged = (total: number, fail?: () => boolean) => (url: string) => {
+  const params = new URL(url, 'http://localhost').searchParams;
+  if (fail?.()) return new Response('{}', { status: 500 });
+  return pageOf(Number(params.get('offset')), Number(params.get('limit')), total);
+};
+function stubPagedFetch(total: number, fail?: () => boolean) {
+  const calls = stubFetch({ '/api/jobs/counts': {} });
+  const counts = fetch;
+  const handler = paged(total, fail);
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (!url.startsWith('/api/jobs?')) return counts(url, init);
+    calls.push({ url, init });
+    const body = handler(url);
+    return body instanceof Response ? body : new Response(JSON.stringify(body), { status: 200 });
+  }));
+  return calls;
+}
+const pageCalls = (calls: { url: string }[]) => calls.filter(call => call.url.startsWith('/api/jobs?'))
+  .map(call => { const params = new URL(call.url, 'http://localhost').searchParams; return `${params.get('offset')}+${params.get('limit')}`; });
+
+class FakeObserver {
+  static last: FakeObserver;
+  observed = new Set<Element>();
+  constructor(public callback: IntersectionObserverCallback, public options?: IntersectionObserverInit) { FakeObserver.last = this; }
+  observe(element: Element) { this.observed.add(element); }
+  unobserve(element: Element) { this.observed.delete(element); }
+  disconnect() { this.observed.clear(); }
+  intersect() { this.callback([...this.observed].map(target => ({ target, isIntersecting: true }) as IntersectionObserverEntry), this as never); }
+}
+
+test('a long view loads 50 Jobs at a time as the bottom of the list scrolls near, keeping the true total', async () => {
+  vi.stubGlobal('IntersectionObserver', FakeObserver);
+  const calls = stubPagedFetch(120);
+  const { wrapper } = await mountApp('/inbox');
+  expect(pageCalls(calls)).toEqual(['0+50']);
+  expect(wrapper.findAll('.job-row')).toHaveLength(50);
+  expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating');
+  expect(FakeObserver.last.options?.rootMargin).toContain('400px');
+  expect([...FakeObserver.last.observed]).toEqual([wrapper.find('.load-more').element]);
+
+  FakeObserver.last.intersect();
+  FakeObserver.last.intersect();
+  await wrapper.vm.$nextTick();
+  expect(wrapper.find('.load-more [role="status"]').text()).toBe('Loading more Jobs…');
+  await flushPromises();
+  expect(pageCalls(calls)).toEqual(['0+50', '50+50']);
+  expect(wrapper.findAll('.job-row')).toHaveLength(100);
+  expect(wrapper.find('.load-more').text()).toContain('Showing 100 of 120');
+
+  FakeObserver.last.intersect();
+  await flushPromises();
+  expect(pageCalls(calls)).toEqual(['0+50', '50+50', '100+50']);
+  expect(wrapper.findAll('.job-row .job-title a').at(-1)!.text()).toBe('job-119');
+  expect(wrapper.find('.load-more').exists()).toBe(false);
+  expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating');
+});
+
+test('Load more fetches the next page, a failed page keeps the loaded rows with an inline retry, and changing sort starts over', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  let failing = false;
+  const calls = stubPagedFetch(120, () => failing);
+  const { wrapper } = await mountApp('/inbox');
+  failing = true;
+  await wrapper.find('button.load-more-button').trigger('click');
+  await flushPromises();
+  expect(wrapper.findAll('.job-row')).toHaveLength(50);
+  expect(wrapper.find('.load-more [role="alert"]').text()).toBe('Couldn’t load more Jobs.');
+  failing = false;
+  await wrapper.find('.load-more button.retry').trigger('click');
+  await flushPromises();
+  expect(pageCalls(calls)).toEqual(['0+50', '50+50', '50+50']);
+  expect(wrapper.findAll('.job-row')).toHaveLength(100);
+
+  await wrapper.find('select.jobs-sort').setValue('posted');
+  await flushPromises();
+  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&incomplete=true&sort=posted&limit=50&offset=0');
+  expect(wrapper.findAll('.job-row')).toHaveLength(50);
 });
