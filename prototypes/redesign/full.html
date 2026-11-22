@@ -404,7 +404,13 @@ button.tag:hover { border-color: var(--orange-ink); box-shadow: inset 0 -2px 0 v
 .unread-dot { background: var(--orange-ink); }
 .job-row.is-unread .job-title { color: #543a28; }
 .job-row.key-current { outline: 2px solid var(--orange-ink); outline-offset: -2px; }
-button.tag-judge { color: var(--orange-ink); border-color: #bcab92; background: var(--sheet); }
+button.tag-judge { color: var(--quiet); border: 1px dotted var(--quiet); background: transparent; font-style: italic; }
+button.tag-judge:is(:hover,:focus-visible) { color: var(--orange-ink); border-style: solid; border-color: var(--orange-ink); background: var(--orange-wash); box-shadow: none; }
+button.score-refresh { padding: 0; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button.score-refresh:is(:hover,:focus-visible) { opacity: 1; color: var(--orange-ink); }
+button.score-refresh:is(:hover,:focus-visible) .score-num { color: inherit; }
+.score-judging { min-height: 38px; padding-top: 2px; font-size: 10px; color: var(--quiet); }
+.score-judging .judge-loader { display: inline-block; vertical-align: -1px; }
 .judge-loader { width: 9px; height: 9px; border: 1px solid #d9b08c; border-top-color: var(--orange-ink); border-radius: 50%; animation: judge-spin .65s linear infinite; }
 @keyframes judge-spin { to { transform: rotate(1turn); } }
 .job-list.judge-placing { overflow-anchor: none; }
@@ -562,7 +568,7 @@ const S = {
   toast: null,
   search: {},
   filters: {},
-  judging: new Set(),
+  judging: new Map(),
 };
 const views = { inbox: 'Inbox', unread: 'Unread', starred: 'Starred', applied: 'Applied', archived: 'Archived' };
 const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' };
@@ -703,7 +709,7 @@ function tagStrip(job, prompts = inUse(), list, filterable = list) {
   const unjudged = all.filter(l => !l.result && !l.notAsked && (!list || l.q.showInLists !== false)).length;
   const badge = eligibilityPill(job,filterable);
   const pending = all.every(l => !l.result && !l.notAsked) ? 'Not judged' : `${plural(unjudged,'Question')} not judged`;
-  const judge = !unjudged ? '' : S.judging.has(job.id) && filterable
+  const judge = !unjudged ? '' : S.judging.get(job.id)==='missing' && filterable
     ? '<span class="tag tag-muted" role="status"><span class="judge-loader" aria-hidden="true"></span> Judging…</span>'
     : filterable ? `<button type="button" class="tag tag-judge" data-judge aria-label="${pending}: Judge ${esc(jobName(job))}" title="Judge this Job · offline simulation">${pending}</button>`
     : `<span class="tag tag-muted">${pending}</span>`;
@@ -711,10 +717,15 @@ function tagStrip(job, prompts = inUse(), list, filterable = list) {
   return `${blocked.length ? `<div class="deal-strip">${blocked.map(l => tag(l,filterable)).join('')}</div>` : ''}${badge || shown.length || judge || simulated || (list && job.jevError) ? `<div class="tags">${badge}${shown.map(l => tag(l,filterable)).join('')}${judge}${simulated}${list && job.jevError ? `<span class="tag tag-err" title="${esc(job.jevError.reason)}">JEV call failed</span>` : ''}</div>` : ''}`;
 }
 
-function scoreCell(job, prompts) {
+const scoreLoader = '<span class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>';
+function scoreCell(job, prompts, interactive) {
   const { score, stale } = finalScore(job, prompts);
   if (score === null) return `<div class="score none" title="No Final Score"><div class="score-num">–</div><div class="score-bar"></div></div>`;
-  return `<div class="score${stale ? ' is-stale' : ''}" title="Final Score${stale ? ', partly from Stale answers' : ''}"><div class="score-num num"><span class="visually-hidden">Final Score </span>${score}</div><div class="score-bar"><span style="width:${score}%"></span></div>${stale ? '<div class="score-label">stale</div>' : ''}</div>`;
+  if (stale && interactive && S.judging.get(job.id)==='stale') return scoreLoader;
+  const body = `<span class="score-num num" style="display:block"><span class="visually-hidden">Final Score </span>${score}</span><span class="score-bar" style="display:block"><span style="width:${score}%"></span></span>${stale ? '<span class="score-label" style="display:block">stale</span>' : ''}`;
+  return stale && interactive
+    ? `<button type="button" class="score is-stale score-refresh" data-judge="stale" aria-label="Refresh Stale score ${score} for ${esc(jobName(job))}" title="Refresh Stale answers · offline simulation">${body}</button>`
+    : `<div class="score${stale ? ' is-stale' : ''}" title="Final Score${stale ? ', partly from Stale answers' : ''}">${body}</div>`;
 }
 
 function whereText(job) {
@@ -738,7 +749,7 @@ function jobRow(job, view, opts = {}) {
     `<a class="posting-link" href="${esc(job.url)}" target="_blank" rel="noreferrer" data-act="posting">${esc(host(job.url))} ${icon('ext')}</a>`,
   ].filter(Boolean);
   return `<article class="job-row${job.read ? '' : ' is-unread'}${S.cursor === job.id ? ' key-current' : ''}" data-id="${job.id}">
-    ${scoreCell(job, prompts)}
+    ${scoreCell(job, prompts, !opts.static && view!=='preview')}
     <div class="job-body">
       <h3 class="job-title">${job.read ? '' : '<span class="unread-dot" title="Unread"></span><span class="visually-hidden">Unread: </span>'}${opts.static ? esc(jobName(job)) : `<a href="#/${view}/${job.id}">${esc(jobName(job))}</a>`}</h3>
       <div class="job-meta">${meta.map(m => `<span>${m}</span>`).join('')}</div>
@@ -888,8 +899,8 @@ function detailPage(view, id) {
     ${keyHint(true,back)}
     <section class="panel judgment-panel" aria-labelledby="judgment-title">
       <h2 class="panel-title" id="judgment-title">judgment</h2>
-      <div class="judgment-head">
-        ${score !== null ? `<span class="final${stale ? ' is-stale' : ''}"><span class="n num">${score}</span><span class="of"> /100</span></span><span class="final-label">Final Score${stale ? ' · partly Stale' : ''}</span>` : `<span class="final-label">No Final Score</span>`}
+      <div class="judgment-head" data-id="${job.id}">
+        ${score !== null ? `${stale && !sample ? S.judging.get(job.id)==='stale' ? scoreLoader : `<button type="button" class="final is-stale score-refresh" data-judge="stale" aria-label="Refresh Stale score ${score}" title="Refresh Stale answers · offline simulation"><span class="n num">${score}</span><span class="of"> /100</span></button>` : `<span class="final${stale ? ' is-stale' : ''}"><span class="n num">${score}</span><span class="of"> /100</span></span>`}<span class="final-label">Final Score${stale ? ' · partly Stale' : ''}</span>` : `<span class="final-label">No Final Score</span>`}
         ${!job.state && prompts.length ? modeSwitch() : ''}
       </div>
       ${judgment}
@@ -1421,7 +1432,6 @@ function toast(ic, msg, undo) {
 /* ---------- events ---------- */
 function simulateJudgment(job, prompts) {
   for (const p of prompts) {
-    if (job.judgments.some(j => j.promptId === p.id && j.answer)) continue;
     const answers = Object.fromEntries(p.questions.map(q => {
       const seed = (q.id % 997 + [...jobName(job)].reduce((n, c) => n + c.charCodeAt(0), 0)) % 31;
       if (q.kind === 'noul') return [q.id, {type:'noul', noul: seed / 30}];
@@ -1436,6 +1446,21 @@ function simulateJudgment(job, prompts) {
     const entry = {promptId:p.id, evaluatedAt:new Date().toISOString(), state:'Answered', originalState:'Answered', originalWire:wire(p), simulated:true, answer:{model:'Offline simulation', answers}};
     job.judgments = [...job.judgments.filter(j=>j.promptId!==p.id),entry];
   }
+}
+
+function scrollToPlacement(top, keepGoing) {
+  const start = scrollY;
+  const at = performance.now();
+  return new Promise(resolve=>{
+    const frame = now=>{
+      if (!keepGoing()) { resolve(); return; }
+      const t = Math.min(1,(now-at)/900);
+      const eased = t*t*(3-2*t);
+      window.scrollTo({top:start+(top-start)*eased,behavior:'instant'});
+      if(t<1) requestAnimationFrame(frame); else resolve();
+    };
+    requestAnimationFrame(frame);
+  });
 }
 
 let placing = false;
@@ -1454,12 +1479,12 @@ async function placeJudgedRow(job, view, restoreFocus) {
   placing = true;
   list.classList.add('judge-placing');
   try {
-    await old.animate([{opacity:1},{opacity:0}], {duration:120,fill:'forwards'}).finished;
+    await old.animate([{opacity:1},{opacity:0}], {duration:230,fill:'forwards'}).finished;
     if (!old.isConnected) return;
     const from = old.getBoundingClientRect().height;
     old.classList.add('judge-closing');
-    const timing = {duration:300,easing:'ease-in-out',fill:'forwards'};
-    const animations = [old.animate([{height:`${from}px`},{height:'0px'}],timing).finished];
+    const timing = {duration:640,easing:'ease-in-out',fill:'forwards'};
+    const animations = [];
     let gap;
     if (idx >= 0) {
       gap = document.createElement('li');
@@ -1469,45 +1494,48 @@ async function placeJudgedRow(job, view, restoreFocus) {
       const next = ordered[idx+1];
       const sibling = next ? list.querySelector(`.job-row[data-id="${next.id}"]`)?.parentElement : null;
       list.insertBefore(gap,sibling ?? null);
-      const to = gap.getBoundingClientRect().height;
-      animations.push(gap.animate([{height:'0px'},{height:`${to}px`}],timing).finished);
+      const bounds = gap.getBoundingClientRect();
       const oldAbove = Boolean(old.compareDocumentPosition(gap) & Node.DOCUMENT_POSITION_FOLLOWING);
-      const target = gap.getBoundingClientRect().top + scrollY - (oldAbove ? from : 0);
-      window.scrollTo({top:Math.max(0,target-Math.max(85,(innerHeight-to)/2)),behavior:'smooth'});
+      const target = bounds.top + scrollY - (oldAbove ? from : 0) - Math.max(85,(innerHeight-bounds.height)/2);
+      const maxTop = document.documentElement.scrollHeight - innerHeight - from;
+      animations.push(gap.animate([{height:'0px'},{height:`${bounds.height}px`}],timing).finished);
+      animations.push(scrollToPlacement(Math.max(0,Math.min(target,maxTop)),()=>old.isConnected));
     }
+    animations.push(old.animate([{height:`${from}px`},{height:'0px'}],timing).finished);
     await Promise.all(animations);
     if (!old.isConnected) return;
     render(true);
     scrollToRow();
-    document.querySelector(`.job-list .job-row[data-id="${job.id}"]`)?.animate([{opacity:0},{opacity:1}],{duration:170,easing:'ease-out'});
+    document.querySelector(`.job-list .job-row[data-id="${job.id}"]`)?.animate([{opacity:0},{opacity:1}],{duration:280,easing:'ease-out'});
   } finally { placing = false; }
 }
 
 function judgeFromList(button) {
-  const id = button.closest('.job-row')?.dataset.id;
+  const id = button.closest('[data-id]')?.dataset.id;
   const job = S.jobs.find(j=>j.id===id);
   if (!job || S.judging.has(id)) return;
-  const failed = job.read;
-  const prompts = inUse().filter(p=>!promptIssues(p).length);
+  const stale = button.dataset.judge==='stale';
+  const failed = !stale && job.read;
+  const prompts = copy(inUse().filter(p=>!promptIssues(p).length && lines(job,[p]).some(l=>l.state===(stale?'Stale':'Not judged'))));
   const restoreFocus = button.matches(':focus-visible');
   const loader = document.createElement('span');
-  loader.className = 'tag tag-muted';
+  loader.className = stale ? 'score-judging' : 'tag tag-muted';
   loader.setAttribute('role','status');
-  loader.innerHTML = '<span class="judge-loader" aria-hidden="true"></span> Judging…';
-  S.judging.add(id);
+  loader.innerHTML = `<span class="judge-loader" aria-hidden="true"></span> ${stale?'Refreshing…':'Judging…'}`;
+  S.judging.set(id,stale?'stale':'missing');
   button.replaceWith(loader);
   setTimeout(()=>{
     S.judging.delete(id);
     const page = route();
     if (failed || !prompts.length) {
       if (loader.isConnected) { loader.replaceWith(button); if (restoreFocus) button.focus({preventScroll:true}); }
-      else if (page.page==='list') render(true);
+      else if (page.page==='list' || (page.page==='detail' && page.id===id)) render(true);
       toast('x', `Couldn’t judge ${jobName(job)} · ${failed ? 'simulated timeout' : 'no valid Prompt in use'}.`);
       return;
     }
     simulateJudgment(job,prompts);
     if (page.page==='list') void placeJudgedRow(job,page.view,restoreFocus);
-    else if (page.page==='detail' && page.id===id) render(true);
+    else if (page.page==='detail' && page.id===id) { render(true); if(restoreFocus) document.querySelector('.judgment-head button')?.focus({preventScroll:true}); }
   },650);
 }
 
