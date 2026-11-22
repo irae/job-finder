@@ -91,8 +91,6 @@
   border-left-color: var(--orange);
 }
 
-.jpx2-record.is-archived { border: 1px dashed var(--line); border-left-width: 3px; }
-.jpx2-record.is-archived[aria-pressed="true"] { border-left-color: var(--orange); }
 .jpx2-record.is-archived .jpx2-record-title { color: var(--quiet); }
 .jpx2-record-title {
   max-width: 100%;
@@ -106,9 +104,7 @@
 }
 
 .jpx2-meta,
-.jpx2-help,
-.jpx2-answer-label,
-.jpx2-effect {
+.jpx2-help {
   color: var(--quiet);
   font-size: 12px;
 }
@@ -223,7 +219,7 @@
   background: var(--orange-wash);
   font-weight: 700;
 }
-.jpx2-pill-btn { cursor: pointer; }
+.jpx2-pill-btn { cursor: pointer; min-height: 26px; padding: 0 8px; }
 .jpx2-pill-btn:hover { background: var(--paper); }
 
 .jpx2-source,
@@ -238,15 +234,13 @@
 }
 .jpx2-source,
 .jpx2-markdown {
-  min-height: 96px;
+  min-height: 80px;
   padding: 9px;
   border: 1px solid var(--line);
 }
-.jpx2-markdown { display: block; resize: vertical; }
+.jpx2-markdown { display: block; width: 100%; resize: vertical; }
 
-.jpx2-question-list,
-.jpx2-answer-list,
-.jpx2-effect-list {
+.jpx2-question-list {
   padding: 0;
   margin: 0;
   list-style: none;
@@ -320,24 +314,18 @@
 .jpx2-check {
   display: flex;
   gap: 7px;
-  align-items: flex-start;
+  align-items: center;
   min-height: 24px;
   margin-top: 6px;
   font-size: 12px;
+  cursor: pointer;
 }
 .jpx2-check-input {
   flex: 0 0 15px;
   width: 15px;
   height: 15px;
-  margin: 2px 0 0;
+  margin: 0;
   accent-color: var(--orange-ink);
-}
-
-.jpx2-rule-note {
-  border-left: 2px solid var(--orange);
-  padding: 5px 8px;
-  background: var(--orange-wash);
-  color: var(--orange-ink);
 }
 
 .jpx2-criterion {
@@ -401,24 +389,8 @@
   padding: 9px 0 5px;
   font-size: 13px;
 }
-.jpx2-answer {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  align-items: baseline;
-  gap: 5px;
-  padding: 7px 0;
-  border-bottom: 1px solid var(--row-line);
-}
-.jpx2-answer-copy { display: grid; gap: 2px; min-width: 0; font-size: 13px; }
-.jpx2-flag { color: var(--orange-ink); font-size: 11px; }
-.jpx2-meter { width: min(100%, 160px); height: 12px; }
-.jpx2-meter::-webkit-meter-bar { background: var(--jpx2-tint); border-color: var(--line); }
-.jpx2-meter::-webkit-meter-optimum-value { background: var(--orange-ink); }
-.jpx2-meter::-moz-meter-bar { background: var(--orange-ink); }
 .jpx2-result-group { padding: 8px 0 5px; border-top: 1px solid var(--row-line); }
 .jpx2-group-title { margin: 0; color: var(--ink); font-size: 13px; }
-.jpx2-inbox-group { padding: 7px 0 7px 10px; border-left: 1px solid var(--line); }
-.jpx2-inbox-answer { display: grid; gap: 2px; padding: 5px 0; }
 
 .jpx2-expanded { margin-top: 6px; }
 .jpx2-disclosure {
@@ -432,14 +404,8 @@
   overflow: auto;
   padding: 8px;
   border: 1px solid var(--line);
+  font-size: 11.5px;
 }
-.jpx2-effect {
-  display: grid;
-  gap: 2px;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--row-line);
-}
-.jpx2-effect strong { color: var(--ink); }
 
 @media (max-width: 700px) {
   .jpx2-register { grid-template-columns: minmax(0, 1fr); }
@@ -449,7 +415,6 @@
   .jpx2-input,
   .jpx2-markdown { font-size: 16px; }
   .jpx2-btn,
-  .jpx2-pill-btn,
   .jpx2-input { min-height: 36px; }
   .jpx2-notice:empty { display: none; }
 }

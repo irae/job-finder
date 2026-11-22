@@ -136,7 +136,8 @@ onMounted(async () => {
     prompts.value = library.value;
     if (library.value.length) {
       drafts.value = {};
-      openPrompt(library.value[0]);
+      openPrompt(library.value.find(prompt => prompt.enabled && !prompt.archived)
+        ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
   if (picker.status === 'fulfilled') {

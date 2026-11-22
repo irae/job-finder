@@ -2,7 +2,6 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createMemoryHistory } from 'vue-router';
-import AnswerList from '../../../ui/AnswerList.vue';
 import AppLayout from '../../../ui/AppLayout.vue';
 import JudgmentPage from '../../../ui/JudgmentPage.vue';
 import PageHeader from '../../../ui/PageHeader.vue';
@@ -32,21 +31,6 @@ test('AppLayout shows navigation, the page content, and the count on each view',
   expect(wrapper.text()).toContain('Page body');
   expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Archived', 'Profile', 'Judgment']);
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
-});
-
-test('AnswerList shows each answer, its detail and the deal breaker flag', () => {
-  const wrapper = mount(AnswerList, { props: { rows: [
-    { question, result: { kind: 'noul', yes: false }, dealBreaker: true, detail: '0.12' },
-    { question: { ...question, id: 2, instructions: 'Is it fun?', dealBreaker: false }, result: { kind: 'noul', yes: true }, dealBreaker: false, detail: '0.90' },
-  ] as never } });
-  const items = wrapper.findAll('li');
-  expect(items).toHaveLength(2);
-  expect(items[0]!.text()).toContain('Is it remote?');
-  expect(items[0]!.text()).toContain('no · 0.12');
-  expect(items[0]!.text()).toContain('Deal breaker');
-  expect(items[1]!.text()).toContain('yes · 0.90');
-  expect(items[1]!.text()).not.toContain('Deal breaker');
-  expect(items[0]!.find('.jpx2-answer-label').attributes('title')).toBe('Is it remote?');
 });
 
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
@@ -147,6 +131,16 @@ test('JudgmentPage Prompt library shows archived Prompts until Hide archived is 
   expect(wrapper.get('.jpx2-record.is-archived .jpx2-record-tag.is-archived').text()).toBe('Archived');
   await hide.setValue(true);
   expect(titles()).toEqual(['Remote check']);
+});
+
+test('JudgmentPage opens the first Prompt in use rather than an archived one', async () => {
+  stubFetch({
+    '/api/prompts': [{ ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }, { ...prompt, id: 9, title: 'Draft', enabled: false }, prompt],
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Remote check');
+  expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
 });
 
 test('JudgmentPage says when the Prompt library cannot load', async () => {

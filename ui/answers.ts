@@ -1,5 +1,5 @@
 import type { PromptJudgment } from '../src/store/judgments.ts';
-import { isDealBreaker, resolveAnswer, type Answer, type PromptDraft, type Question, type Result } from '../src/judgment/prompt.ts';
+import { isDealBreaker, resolveAnswer, type Answer, type Question, type Result } from '../src/judgment/prompt.ts';
 
 function answerRow(question: Question, raw: Answer) {
   const result = resolveAnswer(raw, question);
@@ -11,14 +11,7 @@ function answerRow(question: Question, raw: Answer) {
 export const questionLabel = (question: Question) =>
   question.displayName?.trim() || question.instructions.trim().split(/\s+/).slice(0, 3).join(' ');
 
-export function answerRows(answers: Record<number, Answer>, prompt: PromptDraft) {
-  return prompt.questions.flatMap(question => {
-    const raw = answers[question.id];
-    return raw ? [answerRow(question, raw)] : [];
-  });
-}
-
-export function resultText(result: Result, detail: string | null) {
+function resultText(result: Result, detail: string | null) {
   if (result.kind === 'noul') return `${result.yes ? 'yes' : 'no'} · ${detail}`;
   if (result.kind === 'choice') return `${result.option} · ${detail}`;
   return `${result.label} · ${result.normalized?.toFixed(2) ?? 'Single level'}`;
@@ -41,14 +34,6 @@ export function judgmentLines(judgments: PromptJudgment[]) {
       ratingLabel: result.kind === 'score' ? result.label : null,
     };
   }));
-}
-
-export function judgmentSummary(judgments: Pick<PromptJudgment, 'state'>[]) {
-  const states = ['Answered', 'Stale', 'Not judged', 'Not fetched', 'Invalid'] as const;
-  return states.flatMap(state => {
-    const count = judgments.filter(judgment => judgment.state === state).length;
-    return count ? [`${state}${state === 'Not fetched' || state === 'Invalid' ? '' : ` ${count}`}`] : [];
-  }).join(' · ');
 }
 
 export type EligibilityTone = 'negative' | 'positive' | 'neutral-blue';
