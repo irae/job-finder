@@ -35,6 +35,19 @@ test('the sidebar groups Triage with a count per view and Tuning with Runs dimme
   expect(runs.element.tagName).not.toBe('A');
 });
 
+test('switching list views shows fresh sidebar counts without reloading the app', async () => {
+  let unread = 5;
+  stubFetch({ '/api/jobs/counts': () => ({ ...counts, unread }), '/api/jobs': { jobs: [] } });
+  const { wrapper, router } = await mountApp('/inbox');
+  expect(wrapper.get('nav a[href="/unread"]').text()).toBe('Unread 5');
+  for (const view of ['/unread', '/starred', '/archived', '/inbox']) {
+    unread++;
+    await router.push(view);
+    await flushPromises();
+    expect(wrapper.get('nav a[href="/unread"]').text()).toBe(`Unread ${unread}`);
+  }
+});
+
 test('Archive takes the Job out of the list and an Undo toast puts it back', async () => {
   let archived = false;
   const calls = stubFetch({
