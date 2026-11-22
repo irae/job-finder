@@ -48,7 +48,7 @@ _Avoid_: New, unseen
 A Job whose detail page or posting the person opened, or that they marked Read. Only the person changes it: starring, archiving, restoring and new Judgments leave it as it was.
 
 **Starred**:
-A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a Run judges. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
+A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a JEV batch judges. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
 _Avoid_: Saved, favorite
 
 **Incomplete**:
@@ -80,6 +80,10 @@ _Avoid_: Reviewer, fallback
 **Prompt**:
 An Input the person writes: a context template and an ordered list of Questions. A Prompt is not itself a Judgment, and archiving one keeps it readable and restorable.
 _Avoid_: Question text, template
+
+**Unique Prompt**:
+The identity of a saved Prompt together with its Job-independent Inputs: its JEV-facing definition, the Judge, and the Profile when used. Runs match and resume automatically by Unique Prompt.
+_Avoid_: Prompt hash, prompt version
 
 **Context template**:
 The Markdown part of a Prompt that builds what JEV reads about a Job, with a Job placeholder and an optional Profile placeholder.
@@ -128,11 +132,15 @@ _Avoid_: Sample, fixture
 
 **Sample**:
 A set of Jobs to judge together, either picked by hand or drawn at random.
-_Avoid_: Batch, subset
+_Avoid_: Subset
+
+**JEV batch**:
+Judging every Starred Job with every Prompt in use from the Judgment screen, reusing matching saved answers. How the person checks tuned Prompts on the Jobs they picked.
+_Avoid_: Starred Run, dry run, test run
 
 **Run**:
-Judging every Starred Job with every Prompt in use, reusing matching saved answers. How the person checks a tuned Prompt on the Jobs they picked.
-_Avoid_: Dry Run, batch, test run
+Judging a chosen selection of eligible Inbox Jobs with one saved Prompt on the Runs screen, one at a time, reusing matching saved answers and resuming an unfinished Run automatically by Unique Prompt.
+_Avoid_: Bulk run, batch run, dry run, test run
 
 **Final Score**:
 The average of a Job's Rating answers across every Prompt in use, used to rank Jobs. Stale answers count and are marked Stale.
