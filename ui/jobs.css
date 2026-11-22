@@ -163,7 +163,9 @@ input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 .gauge i { background: var(--row-line); height: 7px; }
 .gauge i > span { height: 100%; display: block; background: var(--level); }
 .gauge.is-stale { opacity: .62; }
+.note { color: var(--quiet); font-size: 11px; }
 .gauge-note { text-align: right; margin-top: 3px; }
+.debug .note { margin-top: 3px; }
 
 /* answers as tags */
 .tags { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 7px; }
@@ -199,7 +201,8 @@ input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 /* click to judge */
 button.tag-judge { color: var(--quiet); border: 1px dotted var(--quiet); background: transparent; font: inherit; font-size: 11.5px; line-height: 19px; font-style: italic; cursor: pointer; }
 button.tag-judge:is(:hover, :focus-visible) { color: var(--orange-ink); border-style: solid; border-color: var(--orange-ink); background: var(--orange-wash); box-shadow: none; }
-button.score-refresh { padding: 0; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+button.score-refresh { display: block; padding: 0; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+.score > span { display: block; }
 button.score-refresh:is(:hover, :focus-visible) { opacity: 1; color: var(--orange-ink); }
 button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .score-judging { min-height: 38px; padding-top: 2px; font-size: 10px; color: var(--quiet); }
