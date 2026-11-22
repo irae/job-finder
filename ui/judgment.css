@@ -91,6 +91,9 @@
   border-left-color: var(--orange);
 }
 
+.jpx2-record.is-archived { border: 1px dashed var(--line); border-left-width: 3px; }
+.jpx2-record.is-archived[aria-pressed="true"] { border-left-color: var(--orange); }
+.jpx2-record.is-archived .jpx2-record-title { color: var(--quiet); }
 .jpx2-record-title {
   max-width: 100%;
   font-weight: 700;
@@ -118,11 +121,11 @@
   font-size: 11px;
 }
 
+.jpx2-record-tag.is-archived { color: var(--quiet); border-style: dashed; }
+
 .jpx2-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .jpx2-author,
@@ -277,12 +280,14 @@
   line-height: 1.75;
 }
 
-.jpx2-question-summary { display: grid; gap: 3px; min-width: 0; }
+.jpx2-question-summary { display: grid; gap: 2px; min-width: 0; }
 .jpx2-question-name { font-size: 13px; }
+.jpx2-question-full { font-size: 12px; color: var(--muted); }
 .jpx2-question-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 12px;
+  margin-top: 2px;
   color: var(--quiet);
   font-size: 11px;
 }
@@ -368,8 +373,15 @@
 }
 .jpx2-notice { padding-inline: 0; }
 
-.jpx2-station { scroll-margin-top: 55px; }
-.jpx2-run { margin-top: 6px; }
+#review { scroll-margin-top: 80px; }
+.jpx2-station > .jpx2-field { max-width: 52ch; }
+.jpx2-run { margin-top: 8px; }
+.jpx2-starred-run > .jpx2-help:first-of-type { margin-top: 0; }
+.jpx2-root .jpx2-run-issues[role="alert"] {
+  border-left: 3px solid var(--red);
+  color: var(--red);
+  background: var(--red-wash);
+}
 .jpx2-run-issues {
   padding: 8px;
   margin-top: 8px;
@@ -429,13 +441,7 @@
 }
 .jpx2-effect strong { color: var(--ink); }
 
-@media (max-width: 1100px) and (min-width: 861px) {
-  .jpx2-workspace { gap: 12px; }
-  .jpx2-metadata { grid-template-columns: 1fr; }
-}
-
 @media (max-width: 700px) {
-  .jpx2-workspace { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .jpx2-register { grid-template-columns: minmax(0, 1fr); }
   .jpx2-mobile-jump { display: inline; margin-left: auto; font-size: 12px; }
   .jpx2-metadata,
