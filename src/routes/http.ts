@@ -7,7 +7,7 @@ export function respond(res: ServerResponse, status: number, body: unknown) {
 
 export class RequestError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, readonly details?: Record<string, unknown>) {
     super(message);
     this.status = status;
   }
@@ -33,7 +33,7 @@ export function json<T extends unknown[]>(handler: (req: IncomingMessage, ...arg
       respond(res, 200, await handler(req, ...args));
     }
     catch (error) {
-      if (error instanceof RequestError) respond(res, error.status, { error: error.message });
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: failure });
     }
   };
