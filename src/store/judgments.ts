@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { ProfileStore } from './profile.ts';
+import type { RunCall, RunStore } from './runs.ts';
 import { jobDescription, jobDescriptionReader, type JobDescription } from './description.ts';
 import { evaluate, inputDigest, prepare, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
 import type { Jev, JevInput } from '../judgment/jev.ts';
@@ -17,15 +18,18 @@ type JudgmentRow = { outcome: string; evaluated_at: string; definition: string }
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
+type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall };
 
 export class JudgmentStore {
   private db: DatabaseSync;
   private profiles: ProfileStore;
-  private pending = new Map<string, Promise<Outcome>>();
+  private runs: RunStore;
+  private pending = new Map<string, Promise<{ outcome: Outcome; call: RunCall }>>();
 
-  constructor(db: DatabaseSync, profiles: ProfileStore) {
+  constructor(db: DatabaseSync, profiles: ProfileStore, runs: RunStore) {
     this.db = db;
     this.profiles = profiles;
+    this.runs = runs;
   }
 
   prompts(): Prompt[] {
@@ -74,7 +78,15 @@ export class JudgmentStore {
   }
 
   async runPreview(target: JudgmentTarget, description: JobDescription, jev: Jev): Promise<Outcome> {
-    return (await this.record(target, prepare(target.prompt, description, this.profile([target.prompt])), jev)).outcome;
+    const startedAt = new Date().toISOString();
+    const input = prepare(target.prompt, description, this.profile([target.prompt]));
+    const { outcome, reused, call } = await this.record(target, input, jev);
+    this.runs.record({
+      kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
+      answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
+      notFetched: outcome.status === 'Not fetched' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
+    }, call ? [call] : []);
+    return outcome;
   }
 
   previewAnswer(target: JudgmentTarget, description: JobDescription) {
@@ -95,7 +107,7 @@ export class JudgmentStore {
       JSON.stringify(answer), new Date().toISOString(), inputTokens, outputTokens);
   }
 
-  private async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev) {
+  private async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
     const cached = this.savedAnswer(target, input, digest);
@@ -103,21 +115,28 @@ export class JudgmentStore {
 
     const key = JSON.stringify([target.url, target.prompt.id, digest]);
     const pending = this.pending.get(key);
-    if (pending) return { outcome: await pending, reused: true };
-    const evaluation = evaluate(jev, input).then((result): Outcome => {
+    if (pending) return { outcome: (await pending).outcome, reused: true };
+    const started = Date.now();
+    const evaluation = evaluate(jev, input).then(result => {
+      const call = (outcome: string, inputTokens: number | null, outputTokens: number | null): RunCall => ({
+        url: target.url, promptId: target.prompt.id, promptTitle: target.prompt.title, evaluatedAt: new Date().toISOString(),
+        durationMs: Date.now() - started, inputTokens, outputTokens, outcome,
+      });
       if (!('answer' in result)) {
         console.error(`JEV call failed for ${target.url} with Prompt ${target.prompt.id}: ${result.reason}`);
-        return result;
+        return { outcome: result as Outcome, call: call(result.reason, null, null) };
       }
       const { answer, inputTokens, outputTokens } = result;
       this.saveAnswer(target, digest, answer, inputTokens, outputTokens);
-      return { ...input, ...answer };
+      return { outcome: { ...input, ...answer } as Outcome, call: call('Answered', inputTokens, outputTokens) };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, evaluation);
-    return { outcome: await evaluation, reused: false };
+    return { ...await evaluation, reused: false };
   }
 
   async run(jev: Jev) {
+    const startedAt = new Date().toISOString();
+    const calls: RunCall[] = [];
     const prompts = this.inUse();
     const jobs = this.starred().map(job => job.url);
     const readDescription = jobDescriptionReader(this.db);
@@ -139,7 +158,8 @@ export class JudgmentStore {
           else if (input.status === 'Invalid') report.invalid++;
           continue;
         }
-        const { outcome, reused } = await this.record({ url, prompt }, input, jev);
+        const { outcome, reused, call } = await this.record({ url, prompt }, input, jev);
+        if (call) calls.push(call);
         if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
         else {
           report.failed++;
@@ -147,6 +167,7 @@ export class JudgmentStore {
         }
       }
     }
+    this.runs.record({ kind: 'run', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...report }, calls);
     return report;
   }
 
