@@ -4,7 +4,6 @@ set -euo pipefail
 here=$(git rev-parse --show-toplevel)
 list=$(git worktree list --porcelain)
 main=$(awk '/^worktree / {print substr($0, 10); exit}' <<<"$list")
-tracker=$(awk '/^worktree / {w=substr($0, 10)} $0=="branch refs/heads/tracker" {print w}' <<<"$list")
 
 issue=${1:-}
 if [ -n "$issue" ]; then
@@ -30,101 +29,49 @@ if [ "$here" != "$main" ]; then
   link node_modules "$main/node_modules"
   link data "$main/data"
   link artifacts "$main/artifacts"
+  if [ -f "$main/.env" ]; then link .env "$main/.env"; fi
 fi
-if [ "$here" != "$main" ] && [ "$here" != "$tracker" ] && [ -f "$main/.env" ]; then
-  link .env "$main/.env"
-fi
-lock_canonical_tracker() {
-  local nested=$1 gitdir
-  gitdir=$(git -C "$nested" rev-parse --path-format=absolute --git-dir)
-  if [ ! -f "$gitdir/locked" ]; then
-    git worktree lock "$nested" --reason "Canonical tracker worktree; do not remove"
-  fi
-}
 
-setup_tracker() {
-  local nested="$here/.tracker" branch companion= old_link= nested_branch
-  git show-ref --verify --quiet refs/heads/tracker || return 0
-  [ "$here" != "$tracker" ] || return 0
-
-  branch=$(git branch --show-current)
-  if [[ $branch =~ ^[[:alpha:]][[:alnum:]-]*-([0-9]+)/(.+)$ ]]; then
-    companion="tracker-${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
-  elif [ "$here" = "$main" ]; then
-    companion=tracker
-  fi
-
-  if [ -L "$nested" ]; then
-    if [ ! -e "$nested" ]; then
-      old_link=$(readlink "$nested")
-      unlink "$nested"
-    elif [ -n "$tracker" ] && [ "$(readlink -f "$nested")" = "$tracker" ]; then
-      # Leave a live legacy canonical checkout in place on main until migrated.
-      [ "$here" != "$main" ] || return 0
-      old_link=$(readlink "$nested")
-      unlink "$nested"
-    else
-      echo "setup-worktree: refusing to replace unexpected symlink $nested" >&2
-      return 1
-    fi
-  elif [ -e "$nested" ]; then
-    if [ ! -f "$nested/.git" ] ||
-      [ "$(git -C "$nested" rev-parse --path-format=absolute --git-common-dir)" != "$(git rev-parse --path-format=absolute --git-common-dir)" ]; then
-      echo "setup-worktree: unexpected checkout at $nested; inspect it before rerunning" >&2
-      return 1
-    fi
-    nested_branch=$(git -C "$nested" branch --show-current)
-    if [ "$nested_branch" = "$companion" ]; then
-      if [ "$here" = "$main" ] && [ "$companion" = tracker ]; then
-        lock_canonical_tracker "$nested"
-      fi
-      return 0
-    fi
-    # Upgrade a clean detached snapshot created on worktree startup to the issue's tracker branch.
-    if [ "$here" != "$main" ] && [ -z "$nested_branch" ] && [ -n "$companion" ]; then
-      if [ -n "$(git -C "$nested" status --porcelain)" ]; then
-        echo "setup-worktree: $nested has local changes; inspect it before switching to $companion" >&2
-        return 1
-      fi
-      if git show-ref --verify --quiet "refs/heads/$companion"; then
-        git -C "$nested" switch "$companion"
-      else
-        git -C "$nested" switch --track -c "$companion" tracker
-      fi
-      return 0
-    fi
-    echo "setup-worktree: unexpected checkout at $nested; inspect it before rerunning" >&2
+install_denylist_hook() {
+  local h
+  h=$(git rev-parse --path-format=absolute --git-path hooks)/pre-commit
+  if [ -e "$h" ] && ! grep -qE 'tracker-hook|denylist-hook' "$h"; then
+    echo "setup-worktree: $h exists and is not managed by setup-worktree; leaving it alone" >&2
     return 1
   fi
-
-  if [ "$here" = "$main" ] && [ -n "$tracker" ] && [ "$tracker" != "$nested" ]; then
-    echo "setup-worktree: branch 'tracker' is already checked out at $tracker; move or remove it before setting up $nested" >&2
-    if [ -n "$old_link" ] && [ ! -e "$nested" ]; then ln -s "$old_link" "$nested"; fi
-    return 1
-  fi
-
-  if [ -z "$companion" ]; then
-    if git worktree add --detach "$nested" tracker; then return 0; fi
-  elif git show-ref --verify --quiet "refs/heads/$companion"; then
-    if git worktree add "$nested" "$companion"; then
-      if [ "$here" = "$main" ] && [ "$companion" = tracker ]; then
-        lock_canonical_tracker "$nested"
-      fi
-      return 0
-    fi
-  else
-    if git worktree add --track -b "$companion" "$nested" tracker; then return 0; fi
-  fi
-
-  if [ -n "$old_link" ] && [ ! -e "$nested" ]; then ln -s "$old_link" "$nested"; fi
-  return 1
+  mkdir -p "$(dirname "$h")"
+  cat > "$h" <<'EOF'
+#!/usr/bin/env bash
+# denylist-hook: rejects staged added lines matching the denylist named by git config tracker.denylist (!pattern lines allowlist)
+list=$(git config --get tracker.denylist || true)
+[ -n "$list" ] && [ -f "$list" ] || exit 0
+added=$(git diff --cached --no-color --no-ext-diff -U0 --diff-filter=ACMR | awk '
+  /^\+\+\+ / {f = substr($0, 7); next}
+  /^\+/ {print f "\t" substr($0, 2)}')
+[ -n "$added" ] || exit 0
+filtered=$added
+while IFS= read -r p || [ -n "$p" ]; do
+  case $p in "!"*) filtered=$(sed -E "s|${p#!}||Ig" <<<"$filtered") ;; esac
+done < "$list"
+bad=0
+while IFS= read -r p || [ -n "$p" ]; do
+  case $p in ""|"#"*|"!"*) continue ;; esac
+  hits=$(grep -iE -e "$p" <<<"$filtered" || true)
+  [ -n "$hits" ] || continue
+  while IFS=$'\t' read -r f l; do
+    echo "denylist: $f: $l   [matches: $p]" >&2
+  done <<<"$hits"
+  bad=1
+done < "$list"
+[ "$bad" = 0 ] || { echo "denylist: commit rejected" >&2; exit 1; }
+EOF
+  chmod +x "$h"
 }
 
-setup_tracker
 denylist=$HOME/.config/job-finder/denylist
-if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then git config tracker.denylist "$denylist"; fi
-if git show-ref --verify --quiet refs/heads/tracker && [ -x "$here/.tracker/tracker" ]; then
-  (cd "$here/.tracker" && ./tracker install-hook >/dev/null)
+if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then
+  git config tracker.denylist "$denylist"
+  install_denylist_hook
 fi
 
 for d in "$main"/.workflow/*/; do
@@ -137,9 +84,9 @@ current=$(git branch --show-current)
 if [ "$here" = "$main" ]; then
   echo "On main: the place to plan, grill, review, answer questions and do upkeep."
 elif [[ $issue == *.* ]]; then
-  echo "Ticket worktree ready: $here on $issue. .tracker/ is a read-only snapshot; put any tracker changes in your done reply."
+  echo "Ticket worktree ready: $here on $issue."
 elif [ -n "$issue" ]; then
-  echo "Issue worktrees ready: $here on $issue, with .tracker/ on $(git -C "$here/.tracker" branch --show-current). Edit and commit issue files in .tracker/."
+  echo "Issue worktree ready: $here on $issue."
 else
   echo "In a worktree on ${current:-a detached HEAD}: any task is safe here. Move to main only for docs other agents need right away."
   echo "Working an issue? Rerun with its branch: scripts/setup-worktree.sh <type>-<id>/<mnemonic>"
