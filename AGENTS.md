@@ -69,5 +69,5 @@ Once the maintainer approves the tickets, the coordinator launches a spec-manage
 
 - The spec-manager runs `/implement-spec` from its issue worktree. Each ticket whose blockers are merged goes to a fresh implementer (`delegate_task`, `isolation: "worktree"`), in parallel where the graph allows.
 - The spec-manager merges each finished ticket branch into the integration branch itself, then removes the ticket worktree with `scripts/remove-worktree.sh <worktree>` and deletes its branch.
-- After the last ticket: `/code-review` over `main...<integration branch>`, then one fresh implementer fixes every finding in its own worktree, squash-merged back. Then PR review per `docs/agents/issue-tracker.md`.
+- After the last ticket: `/code-review` over `main...<integration branch>`, then one fresh implementer fixes the findings in its own worktree. Keep the fix commits on their branch for the maintainer’s review. Squash-merge them into the integration branch only after the maintainer confirms their review round is complete and approves the merge. Then follow PR review per `docs/agents/issue-tracker.md`; merging into `main` or `tracker` also requires maintainer approval.
 - Questions go to the coordinator thread first; the coordinator escalates to the maintainer when needed.

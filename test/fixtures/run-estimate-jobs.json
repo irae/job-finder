@@ -1,0 +1,20 @@
+{
+  "source": "synthetic",
+  "jobs": [
+    {
+      "url": "https://example.com/fresh"
+    },
+    {
+      "url": "https://example.com/stale"
+    },
+    {
+      "url": "https://example.com/missing"
+    },
+    {
+      "url": "https://example.com/invalid"
+    },
+    {
+      "url": "https://example.com/archived"
+    }
+  ]
+}

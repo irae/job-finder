@@ -76,6 +76,23 @@ test('JobDetailPage action bar has the primary posting link, triage buttons, X o
   expect(calls.filter(call => call.url.endsWith('/flags') && call.init?.body === JSON.stringify({ read: true })).length).toBeGreaterThan(1);
 });
 
+test('JobDetailPage refreshes sidebar counts when navigating to another read Job', async () => {
+  let inbox = 2;
+  stubFetch({
+    '/api/jobs/': detail({}, [], { next: 'next1' }),
+    '/api/jobs/next1': detail({ id: 'next1', title: 'Next Engineer' }, []),
+    '/api/jobs/counts': () => ({ inbox }),
+  });
+  const { wrapper } = await open();
+  const count = () => wrapper.get('a[href="/inbox"] .nav-count').text();
+  expect(count()).toBe('2');
+  inbox = 3;
+  await wrapper.get('a[href="/inbox/next1"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('h1').text()).toContain('Next Engineer');
+  expect(count()).toBe('3');
+});
+
 test('JobDetailPage disables Previous / Next at the ends and shows the Opened directly note instead of X of Y for a hidden Job', async () => {
   stubFetch({ '/api/jobs/': detail({}, [], { hidden: true, position: null, total: 3 }) });
   const { wrapper } = await open();

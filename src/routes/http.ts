@@ -24,13 +24,15 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
   catch { throw new RequestError(400, 'Invalid JSON'); }
 }
 
-export function json<T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown, failure: string) {
+export function json<T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown, failure: string,
+  { status = 200 } = {},
+) {
   return async (req: IncomingMessage, res: ServerResponse, ...args: T) => {
     try {
       if (req.method !== 'GET' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
         throw new RequestError(415, 'Expected application/json');
       }
-      respond(res, 200, await handler(req, ...args));
+      respond(res, status, await handler(req, ...args));
     }
     catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });

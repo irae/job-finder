@@ -31,7 +31,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
   const wrapper = mount(AppLayout, { slots: { default: '<p>Page body</p>' }, global: { plugins: [router] } });
   await flushPromises();
   expect(wrapper.text()).toContain('Page body');
-  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Archived', 'Profile', 'Judgment']);
+  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Archived', 'Profile', 'Judgment', 'Runs']);
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
 });
 
@@ -49,7 +49,7 @@ test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', a
   expect(card.get('.jpx2-record-tag').text()).toBe('In use');
   const workspace = wrapper.get('.jpx2-workspace');
   expect(Array.from(workspace.element.children).map(element => element.id || element.className)).toEqual(['jpx2-author', 'review']);
-  expect(wrapper.get('#review').text()).toMatch(/try on one job[\s\S]*run on all starred jobs/);
+  expect(wrapper.get('#review').text()).toMatch(/try on one job[\s\S]*jev batch · starred jobs/);
   expect(wrapper.text()).toContain('1 Prompt in use in the Inbox');
   expect((wrapper.find('input[placeholder="Name this Prompt"]').element as HTMLInputElement).value).toBe('Remote check');
   expect(wrapper.find('.jpx2-question-name').attributes('title')).toBe('Is it remote?');

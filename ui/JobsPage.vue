@@ -104,7 +104,11 @@ watch(sentinel, (element, previous) => {
   if (previous) observer?.unobserve(previous);
   if (element) observer?.observe(element);
 });
-watch(view, () => { settings.value = viewSettings(view.value); void loadJobs(); });
+watch(view, () => {
+  settings.value = viewSettings(view.value);
+  void loadJobs();
+  void refreshCounts();
+});
 watch(changes, () => loadJobs(true));
 onUnmounted(() => { request++; observer?.disconnect(); });
 

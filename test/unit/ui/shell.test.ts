@@ -34,7 +34,7 @@ test('the sidebar brand links home to the Inbox', async () => {
   expect(router.currentRoute.value.path).toBe('/inbox');
 });
 
-test('every sidebar item has an icon, Triage items a tabular count, and Runs stays dimmed and disabled', async () => {
+test('every sidebar item has an icon, Triage items a tabular count, and Runs links to its page', async () => {
   stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const items = wrapper.findAll('nav .nav-item');
@@ -43,8 +43,8 @@ test('every sidebar item has an icon, Triage items a tabular count, and Runs sta
   expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '1']);
   const runs = items.at(-1)!;
   expect(runs.text()).toBe('Runs');
-  expect(runs.attributes('aria-disabled')).toBe('true');
-  expect(runs.element.tagName).not.toBe('A');
+  expect(runs.attributes('href')).toBe('/runs');
+  expect(runs.attributes('aria-disabled')).toBeUndefined();
 });
 
 test('the sidebar footer names the app and shows the live status with a link to the Profile', async () => {

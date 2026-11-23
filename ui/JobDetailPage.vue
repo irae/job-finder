@@ -85,7 +85,10 @@ const lines = computed(() => state.value.status === 'ready' ? judgmentLines(stat
 const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
 onMounted(() => loadJob());
-watch([jobId, view], () => loadJob());
+watch([jobId, view], () => {
+  void refreshCounts();
+  void loadJob();
+});
 onUnmounted(() => { request++; });
 </script>
 

@@ -118,9 +118,8 @@ it('008 adds Read and Archived flags to Jobs, off by default, and keeps stars', 
 });
 
 it('010 adds runs and run_calls tables with a run_calls_run index', () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
-  made.push(dataDir);
-  const db = openDatabase(dataDir);
+  const db = new DatabaseSync(':memory:');
+  db.exec(migration('010_runs.sql'));
   try {
     const columns = (table: string) => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map(column => column.name);
     expect(columns('runs')).toEqual(['id', 'kind', 'scope', 'started_at', 'ended_at', 'jobs_count', 'prompts_count',
@@ -130,5 +129,55 @@ it('010 adds runs and run_calls tables with a run_calls_run index', () => {
     const index = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'run_calls_run'").get();
     expect(index).toEqual({ name: 'run_calls_run' });
     expect((db.prepare("PRAGMA index_info('run_calls_run')").all() as { name: string }[]).map(c => c.name)).toEqual(['run_id', 'id']);
+  } finally { db.close(); }
+});
+
+it('012 preserves session telemetry and backfills only the known original inputs', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(migration('010_runs.sql'));
+    db.exec(migration('011_runs_streaming.sql'));
+    db.exec(`INSERT INTO runs (id, kind, scope, started_at, jobs_count, prompts_count, answered, reused, failed,
+        not_fetched, invalid, input_tokens, output_tokens, prompt_snapshot, profile_path, sessions_count)
+      VALUES (8, 'run', 'all', 'x', 3, 1, 2, 1, 0, 0, 0, 5, 2, '{"title":"Fit"}', 'original.md', 2);
+      INSERT INTO run_sessions (run_id, session_number, selection, started_at, answered, reused)
+      VALUES (8, 1, 'all', 'x', 1, 1), (8, 2, 'all', 'y', 1, 0);`);
+    db.exec(migration('012_run_session_inputs.sql'));
+    expect(db.prepare('SELECT answered, reused, prompt_snapshot, profile_path FROM run_sessions ORDER BY id').all()).toEqual([
+      { answered: 1, reused: 1, prompt_snapshot: '{"title":"Fit"}', profile_path: 'original.md' },
+      { answered: 1, reused: 0, prompt_snapshot: null, profile_path: null },
+    ]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { db.close(); }
+});
+
+it('011 preserves legacy telemetry and enables file-backed WAL', () => {
+  const dataDir = at002();
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec(migration('010_runs.sql'));
+  before.exec(`INSERT INTO migrations VALUES ('010_runs.sql');
+    INSERT INTO runs VALUES (8, 'run', 'Starred', '2026-01-01T00:00:00.100Z', '2026-01-01T00:00:01.250Z', 1, 1, 1, 0, 0, 0, 0, 5, 2);
+    INSERT INTO run_calls VALUES (12, 8, 'https://example.com/job', 3, 'Fit', 'x', 90, 5, 2, 'Answered');`);
+  const oldRun = before.prepare('SELECT * FROM runs').get();
+  const oldCall = before.prepare('SELECT * FROM run_calls').get();
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+    expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
+    expect(db.prepare('SELECT * FROM runs').get()).toEqual({ ...oldRun, status: 'completed', stop_reason: 'completed',
+      sessions_count: 1, elapsed_ms: 1150, prompt_id: null, prompt_title: null, prompt_digest: null, prompt_snapshot: null,
+      profile_path: null, model: null });
+    expect(db.prepare('SELECT * FROM run_calls').get()).toEqual({ ...oldCall, session_id: null, model: null, input_digest: null,
+      http_status: null, error_kind: null, request_bytes: null });
+    db.exec(`UPDATE runs SET ended_at = NULL WHERE id = 8;
+      INSERT INTO run_sessions (id, run_id, session_number, selection, started_at) VALUES (4, 8, 1, 'all', 'x');
+      INSERT INTO run_events (run_id, session_id, at, level, kind, message) VALUES (8, 4, 'x', 'info', 'start', 'Start');
+      UPDATE run_calls SET session_id = 4 WHERE id = 12;`);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    expect(() => db.exec('UPDATE run_calls SET run_id = 999')).toThrow(/FOREIGN KEY/);
+    expect(db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'run%' ORDER BY name`).all())
+      .toEqual(['run_calls_run', 'run_calls_run_url', 'run_events_run', 'run_sessions_run', 'runs_unfinished_unique_prompt'].map(name => ({ name })));
   } finally { db.close(); }
 });

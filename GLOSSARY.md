@@ -116,7 +116,7 @@ _Avoid_: Config, settings
 A Judgment made against an Input version that is no longer current. Its answers still show, dimmed, and still count for the Final Score and for completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
 
 **Answered**:
-A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept, current or Stale: a JEV call that fails saves nothing, so the Prompt stays Not judged for that Job and the next Preview or Run asks again.
+A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept as Judgments, current or Stale. A failed JEV call saves no Judgment. A later Preview or new Run can ask again, but resuming the same Run skips Jobs that already had a non-429 attempt.
 
 **Not judged**:
 A Job that has a usable description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed.

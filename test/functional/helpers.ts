@@ -14,8 +14,8 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }, opti
       ...options,
       jev: options.jev ?? (async () => { throw new Error('Unexpected JEV call in test'); }),
     });
-    t.teardown(() => {
-      try { app.close(); }
+    t.teardown(async () => {
+      try { await app.close(); }
       finally { rmSync(dataDir, { recursive: true, force: true }); }
     });
     return { ...app, dataDir };
@@ -25,7 +25,7 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }, opti
   }
 }
 
-export function fixture(name: 'jobs'): string {
+export function fixture(name: 'jobs' | 'run-estimate-jobs' | 'run-queue-jobs'): string {
   return readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8');
 }
 

@@ -219,6 +219,14 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   t.same(calls.slice(3).sort(), ['failure', 'new evidence']);
 });
 
+t.test('JEV batch rejects explicit Job lists using JEV batch terminology', async t => {
+  const app = testApp(t);
+  const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/run',
+    payload: { jobs: ['https://example.com/job'] } });
+  t.equal(response.statusCode, 400);
+  t.same(response.json(), { error: 'A JEV batch takes no Job list. It judges every Starred Job.' });
+});
+
 t.test('previews only starred Jobs when any exist, otherwise the examples, and judges nothing instead of substituting a sample', async t => {
   const calls: string[] = [];
   const app = testApp(t, {
