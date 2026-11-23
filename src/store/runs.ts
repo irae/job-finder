@@ -172,11 +172,11 @@ export class RunStore {
         call.inputDigest ?? null, call.httpStatus ?? null, call.errorKind ?? null, call.requestBytes ?? null);
   }
 
-  private count(session: Session, answered: number, reused: number, failed: number, inputTokens: number, outputTokens: number) {
+  private count(session: Session, delta: { answered: number; reused: number; failed: number; inputTokens: number; outputTokens: number }) {
     for (const [table, id] of [['runs', session.run_id], ['run_sessions', session.id]] as const) {
-      this.db.prepare(`UPDATE ${table} SET answered = answered + ?, reused = reused + ?, failed = failed + ?,
-        input_tokens = input_tokens + ?, output_tokens = output_tokens + ? WHERE id = ?`)
-        .run(answered, reused, failed, inputTokens, outputTokens, id);
+      this.db.prepare(`UPDATE ${table} SET answered = answered + $answered, reused = reused + $reused, failed = failed + $failed,
+        input_tokens = input_tokens + $inputTokens, output_tokens = output_tokens + $outputTokens WHERE id = $id`)
+        .run({ ...delta, id });
     }
   }
 
@@ -187,11 +187,10 @@ export class RunStore {
       this.insertCall(session.run_id, sessionId, call);
       this.recordEvent(session.run_id, sessionId, event);
       const answered = call.outcome === 'Answered' ? 1 : 0;
-      const failed = !answered && call.httpStatus !== 429 ? 1 : 0;
-      const inputTokens = call.inputTokens ?? 0;
-      const outputTokens = call.outputTokens ?? 0;
-      this.count(session, answered, 0, failed, inputTokens, outputTokens);
-      return { answered, failed, inputTokens, outputTokens };
+      const delta = { answered, reused: 0, failed: !answered && call.httpStatus !== 429 ? 1 : 0,
+        inputTokens: call.inputTokens ?? 0, outputTokens: call.outputTokens ?? 0 };
+      this.count(session, delta);
+      return delta;
     });
   }
 
@@ -199,7 +198,7 @@ export class RunStore {
     this.transaction(() => {
       const session = this.openSession(sessionId);
       this.recordEvent(session.run_id, sessionId, { at, level: 'info', kind: 'reuse', url, message: 'Reused Judgment.' });
-      this.count(session, 0, 1, 0, 0, 0);
+      this.count(session, { answered: 0, reused: 1, failed: 0, inputTokens: 0, outputTokens: 0 });
     });
   }
 

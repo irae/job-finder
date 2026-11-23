@@ -46,8 +46,8 @@ function closeStream(state: 'idle' | 'error') {
   streamState.value = state;
 }
 
-function openStream(wait = false) {
-  const feed = source = new EventSource(`/api/runs/stream${wait ? '?wait=true' : ''}`);
+function openStream(startKey?: string) {
+  const feed = source = new EventSource(`/api/runs/stream${startKey ? `?wait=true&startKey=${startKey}` : ''}`);
   streamState.value = 'connecting';
   feed.addEventListener('state', (message: MessageEvent<string>) => {
     if (source !== feed) return;
@@ -85,7 +85,8 @@ export async function startRunWithStream(promptId: number, selection: RunSelecti
   if (typeof EventSource === 'undefined') throw new Error('This browser does not support Run streaming');
   if (activeRun.value || pendingStart) throw new Error('Parallel runs are disabled for now');
   closeStream('idle');
-  const feed = pendingStart = openStream(true);
+  const startKey = crypto.getRandomValues(new Uint32Array(4)).join('-');
+  const feed = pendingStart = openStream(startKey);
   try {
     await new Promise<void>((resolve, reject) => {
       rejectOpen = reject;
@@ -97,12 +98,9 @@ export async function startRunWithStream(promptId: number, selection: RunSelecti
       }, { once: true });
     });
     if (source !== feed) throw new Error('Could not open the Run stream');
-    await postRun('start', { promptId, selection });
+    await postRun('start', { promptId, selection, startKey });
   } catch (error) {
-    if (error instanceof RunRequestError && error.status === 409 && pendingStart === feed && (!source || source === feed)) {
-      feed.close();
-      openStream();
-    } else if (source === feed) closeStream('error');
+    if (source === feed && !(error instanceof RunRequestError && error.status === 409)) closeStream('error');
     throw error;
   } finally {
     if (pendingStart === feed) pendingStart = null;
@@ -113,9 +111,12 @@ class RunRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function postRun(action: 'start' | 'stop', body?: { promptId: number; selection: RunSelection }) {
+async function postRun(action: 'start' | 'stop', start?: { promptId: number; selection: RunSelection; startKey: string }) {
   const response = await fetch(`/api/runs/${action}`, {
-    method: 'POST', ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    method: 'POST', ...(start && {
+      headers: { 'Content-Type': 'application/json', 'X-Run-Start-Key': start.startKey },
+      body: JSON.stringify({ promptId: start.promptId, selection: start.selection }),
+    }),
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null) as { error?: string } | null;

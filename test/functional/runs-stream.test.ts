@@ -8,7 +8,7 @@ import type { AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { inject } from 'light-my-request';
 import t from 'tap';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { fixture, seedJobPage, setJobFlags, testApp } from './helpers.ts';
 
 const prompt = {
   id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true,
@@ -26,10 +26,13 @@ function gate() {
 async function setup(test: Pick<typeof t, 'teardown'>, labels: string[], options: AppOptions) {
   const app = testApp(test, options);
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
-  await request({ method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) } });
+  const batch = JSON.parse(fixture('run-queue-jobs')) as { source: string; jobs: { url: string }[] };
+  const urls = new Set(labels.map(url));
+  await request({ method: 'POST', url: '/api/intake', payload: { ...batch, jobs: batch.jobs.filter(job => urls.has(job.url)) } });
   for (const label of labels) seedJobPage(app, url(label), label);
   await request({ method: 'PUT', url: '/api/prompts/1', payload: prompt });
-  const start = () => request({ method: 'POST', url: '/api/runs/start', payload: { promptId: 1, selection: 'all' } });
+  const start = (selection = 'all', startKey?: string) => request({ method: 'POST', url: '/api/runs/start',
+    headers: startKey ? { 'x-run-start-key': startKey } : undefined, payload: { promptId: 1, selection } });
   const stop = () => request({ method: 'POST', url: '/api/runs/stop' });
   return { ...app, request, start, stop };
 }
@@ -38,7 +41,7 @@ async function listen(test: Pick<typeof t, 'teardown'>, app: Awaited<ReturnType<
   app.server.listen(0, '127.0.0.1');
   await once(app.server, 'listening');
   test.teardown(() => { app.server.close(); app.server.closeAllConnections(); });
-  return (wait = false) => fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/runs/stream${wait ? '?wait=true' : ''}`,
+  return (wait = false, startKey?: string) => fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/runs/stream${wait ? '?wait=true' : ''}${startKey ? `&startKey=${startKey}` : ''}`,
     { signal: AbortSignal.timeout(5000) });
 }
 
@@ -64,7 +67,7 @@ t.test('estimates eligible Inbox Jobs and distinguishes missing and stale Judgme
   const app = testApp(t, { jev: async () => answer });
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
   const labels = ['fresh', 'stale', 'missing', 'invalid', 'archived'];
-  await request({ method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) } });
+  await request({ method: 'POST', url: '/api/intake', payload: fixture('run-estimate-jobs') });
   for (const label of labels.filter(label => label !== 'missing')) seedJobPage(app, url(label), label === 'invalid' ? ' ' : label);
   await setJobFlags(app, url('archived'), { archived: true });
   await request({ method: 'PUT', url: '/api/prompts/1', payload: prompt });
@@ -155,14 +158,74 @@ async function collect(feed: ReturnType<typeof frames>) {
   return packets;
 }
 
-t.test('429 retries the same Job, Stop aborts its wait, and Resume does not skip that Job', async t => {
+t.test('concurrent waiting feeds follow only the Run decided by their Start POST', async t => {
+  const release = gate();
+  t.teardown(release.resolve);
+  const app = await setup(t, ['a'], { jev: async () => { await release.promise; return answer; } });
+  const stream = await listen(t, app);
+  const winner = frames(await stream(true));
+  const started = await app.start();
+  t.equal(started.statusCode, 202);
+  const { run } = started.json();
+  const waiting = frames(await stream(true, 'next'));
+  const loser = frames(await stream(true, 'loser'));
+  try {
+    t.match((await waiting.next()).value, { event: ': waiting' });
+    t.match((await loser.next()).value, { event: ': waiting' });
+    t.equal((await app.start('all', 'loser')).statusCode, 409);
+    release.resolve();
+    t.match((await collect(winner)).at(-1), { event: 'event: end', data: { run: { id: run.id, status: 'completed' } } });
+    const lost = await collect(loser);
+    t.match(lost[0], { event: 'event: state', data: { active: true, run: { id: run.id } } });
+    t.match(lost.at(-2), { event: 'event: log', data: { event: { kind: 'done' } } });
+    t.match(lost.at(-1), { event: 'event: end', data: { run: { id: run.id, status: 'completed', answered: 1 } } });
+    t.equal((await app.start('all', 'not-connected')).statusCode, 503);
+    const next = await app.start('all', 'next');
+    t.equal(next.statusCode, 202);
+    if (next.statusCode !== 202) return;
+    const id = next.json().run.id;
+    t.not(id, run.id);
+    const packets = await collect(waiting);
+    t.match(packets[0], { event: 'event: state', data: { active: true, run: { id } } });
+    t.match(packets[1], { event: 'event: log', data: { event: { kind: 'start' } } });
+    t.match(packets.at(-1), { event: 'event: end', data: { run: { id, status: 'completed', reused: 1 } } });
+  } finally { release.resolve(); await waiting.return(undefined); await loser.return(undefined); }
+});
+
+t.test('a stale zero-match Start leaves the stopped Run resumable in another Selection', async t => {
+  let waiting = true;
+  const app = await setup(t, ['a'], {
+    jev: async () => {
+      if (waiting) throw new JevError('HTTP 429', 123, 'http', 429);
+      return answer;
+    },
+    runTiming: { sleep: async (_ms, signal) => {
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    } },
+  });
+  const stream = await listen(t, app);
+  const feed = frames(await stream(true));
+  const { run } = (await app.start()).json();
+  for await (const packet of feed) {
+    if (packet.data?.event?.kind === 'wait') t.equal((await app.stop()).statusCode, 202);
+    if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 0 });
+  }
+  const estimate = (selection: string) => app.request(`/api/runs/estimate?promptId=1&selection=${selection}`);
+  t.match((await estimate('not-judged')).json(), { matchingJobs: 1, resumableRun: { id: run.id } });
+  waiting = false;
+  t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('a'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
+  t.equal((await app.start('not-judged')).statusCode, 400);
+  t.match((await estimate('all')).json(), { matchingJobs: 1, resumableRun: { id: run.id, sessionsCount: 1 } });
+});
+
+t.test('oversized Retry-After falls back to backoff, normal Retry-After is honored, and Stop preserves 429-only Jobs', async t => {
   t.capture(console, 'error');
   const delays: number[] = [];
   const calls: string[] = [];
   const app = await setup(t, ['a', 'b'], {
     jev: async input => {
       calls.push(input.state);
-      if (calls.length <= 2) throw new JevError('HTTP 429', 123, 'http', 429, calls.length === 2 ? 120_000 : null);
+      if (calls.length <= 2) throw new JevError('HTTP 429', 123, 'http', 429, calls.length === 2 ? 120_000 : 8_640_000_000_000_000);
       return answer;
     },
     runTiming: { now: () => Date.parse('2026-11-22T01:00:00Z'), sleep: async (ms, signal) => {
@@ -175,10 +238,13 @@ t.test('429 retries the same Job, Stop aborts its wait, and Resume does not skip
   const id = (await app.start()).json().run.id;
   let waits = 0;
   for await (const packet of feed) {
-    if (packet.data?.event?.kind === 'wait' && ++waits === 2) {
-      t.equal(packet.data.event.meta.delayMs, 120_000);
-      t.match(packet.data.run, { processed: 0, failed: 0, waitingRetry: { retryAt: '2026-11-22T01:02:00.000Z' } });
-      t.equal((await app.stop()).statusCode, 202);
+    if (packet.data?.event?.kind === 'wait') {
+      if (++waits === 1) t.equal(packet.data.event.meta.delayMs, 2000);
+      if (waits === 2) {
+        t.equal(packet.data.event.meta.delayMs, 120_000);
+        t.match(packet.data.run, { processed: 0, failed: 0, waitingRetry: { retryAt: '2026-11-22T01:02:00.000Z' } });
+        t.equal((await app.stop()).statusCode, 202);
+      }
     }
     if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 0, waitingRetry: null });
   }

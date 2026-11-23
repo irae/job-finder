@@ -62,7 +62,11 @@ test('opens the waiting feed before posting Start, replacing any pending idle pr
   const starting = startRunWithStream(2, 'all');
   const [probe, waiting] = FakeEventSource.sources;
   expect(probe!.closed).toBe(true);
-  expect(waiting!.url).toBe('/api/runs/stream?wait=true');
+  const url = new URL(waiting!.url, 'http://localhost');
+  expect(url.pathname).toBe('/api/runs/stream');
+  expect(url.searchParams.get('wait')).toBe('true');
+  const startKey = url.searchParams.get('startKey');
+  expect(startKey).toBeTruthy();
   connectIfRunning();
   expect(FakeEventSource.sources).toHaveLength(2);
   expect(fetch).not.toHaveBeenCalled();
@@ -71,7 +75,7 @@ test('opens the waiting feed before posting Start, replacing any pending idle pr
   await starting;
   expect(streamState.value).toBe('waiting');
   expect(fetch).toHaveBeenCalledWith('/api/runs/start', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"promptId":2,"selection":"all"}',
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Run-Start-Key': startKey }, body: '{"promptId":2,"selection":"all"}',
   });
   waiting!.send('state', { active: true, run });
   expect(streamState.value).toBe('streaming');
@@ -89,23 +93,31 @@ test('closes the waiting feed and surfaces a validation error without reconnecti
   expect(streamState.value).toBe('error');
 });
 
-test.each([true, false])('reattaches after losing Start with winner state already received: %s', async receivedWinner => {
+test.each([true, false])('retains the winner final stats and log when 409 arrives before end: %s', async responseFirst => {
   let respond!: (response: Response) => void;
   const response = new Promise<Response>(resolve => { respond = resolve; });
-  vi.stubGlobal('fetch', vi.fn().mockReturnValue(response));
+  const fetch = vi.fn().mockReturnValue(response);
+  vi.stubGlobal('fetch', fetch);
   const starting = startRunWithStream(2, 'all');
   const waiting = FakeEventSource.sources[0]!;
   waiting.dispatchEvent(new Event('open'));
-  if (receivedWinner) waiting.send('state', { active: true, run });
-  respond(Response.json({ error: 'Parallel runs are disabled for now' }, { status: 409 }));
-  await expect(starting).rejects.toThrow('Parallel runs are disabled for now');
+  await Promise.resolve();
+  expect(fetch).toHaveBeenCalledOnce();
+  const conflict = async () => {
+    respond(Response.json({ error: 'Parallel runs are disabled for now' }, { status: 409 }));
+    await expect(starting).rejects.toThrow('Parallel runs are disabled for now');
+  };
+  if (responseFirst) await conflict();
+  waiting.send('state', { active: true, run });
+  const final = { ...run, status: 'completed', processed: 1500 };
+  waiting.send('log', { event: { at: '2026-11-22T10:20:30.000Z', kind: 'done', message: 'Run completed.' }, run });
+  waiting.send('end', { active: false, run: final });
+  if (!responseFirst) await conflict();
+  expect(FakeEventSource.sources).toHaveLength(1);
   expect(waiting.closed).toBe(true);
-  expect(FakeEventSource.sources.map(feed => feed.url)).toEqual(['/api/runs/stream?wait=true', '/api/runs/stream']);
-  expect(streamState.value).toBe('connecting');
-  FakeEventSource.sources[1]!.send('state', { active: true, run });
-  expect(activeRun.value).toEqual(run);
-  expect(sidebarRun.value).toEqual(run);
-  expect(streamState.value).toBe('streaming');
+  expect(lastRun.value).toEqual(final);
+  expect(logs.value).toEqual(['10:20:30 DONE Run completed.']);
+  expect(activeRun.value).toBeNull();
 });
 
 test('does not post Start when the stream fails to open', async () => {

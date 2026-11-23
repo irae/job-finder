@@ -90,7 +90,7 @@ test('confirms the estimate, starts through the waiting feed, and keeps the term
   expect(RunFeed.feeds).toHaveLength(1);
   await form.trigger('submit');
   const feed = RunFeed.feeds[1]!;
-  expect(feed.url).toBe('/api/runs/stream?wait=true');
+  expect(feed.url).toMatch(/^\/api\/runs\/stream\?wait=true&startKey=.+$/);
   expect(calls.some(call => call.url === '/api/runs/start')).toBe(false);
   feed.dispatchEvent(new Event('open'));
   await flushPromises();

@@ -15,11 +15,14 @@ export function estimateRun(runner: RunRunner) {
 
 export const startRun = (runner: RunRunner) => json(async req => {
   const body = await readJson(req);
-  return runner.start(isObject(body) ? body.promptId : null, isObject(body) ? body.selection : null);
+  const key = req.headers['x-run-start-key'];
+  return runner.start(isObject(body) ? body.promptId : null, isObject(body) ? body.selection : null,
+    typeof key === 'string' ? key : undefined);
 }, 'Could not start Run', { status: 202 });
 
 export const stopRun = (runner: RunRunner) => json(() => runner.stop(), 'Could not stop Run', { status: 202, requireJson: false });
 
 export const streamRuns = (runner: RunRunner) => (_req: IncomingMessage, res: ServerResponse,
   _params: unknown, _context: unknown, query: Record<string, unknown>,
-) => runner.subscribe(res, { wait: query.wait === 'true' });
+) => runner.subscribe(res, { wait: query.wait === 'true',
+  startKey: query.wait === 'true' && typeof query.startKey === 'string' ? query.startKey : undefined });

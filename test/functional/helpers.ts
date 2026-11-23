@@ -25,7 +25,7 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }, opti
   }
 }
 
-export function fixture(name: 'jobs'): string {
+export function fixture(name: 'jobs' | 'run-estimate-jobs' | 'run-queue-jobs'): string {
   return readFileSync(new URL(`../fixtures/${name}.json`, import.meta.url), 'utf8');
 }
 

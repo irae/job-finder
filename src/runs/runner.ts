@@ -40,7 +40,7 @@ export class RunRunner {
   private active: Active | null = null;
   private task: Promise<void> | undefined;
   private closed = false;
-  private streams = new Map<ServerResponse, NodeJS.Timeout | undefined>();
+  private streams = new Map<ServerResponse, { timer: NodeJS.Timeout; startKey?: string } | undefined>();
   private now: () => number;
   private sleep: NonNullable<RunTiming['sleep']>;
 
@@ -102,11 +102,21 @@ export class RunRunner {
         processed: previous.answered + previous.reused + previous.failed, stopReason: previous.stopReason } };
   }
 
-  start(promptId: unknown, selection: unknown) {
+  start(promptId: unknown, selection: unknown, startKey?: string) {
     if (this.closed) throw new RequestError(503, 'Runs are shutting down');
-    if (this.active) throw new RequestError(409, 'Parallel runs are disabled for now');
+    const waiting = startKey === undefined ? undefined
+      : [...this.streams].find(([res, wait]) => wait?.startKey === startKey && !res.destroyed)?.[0];
+    if (startKey !== undefined && !waiting) throw new RequestError(503, 'The waiting Run stream is no longer connected');
+    if (this.active) {
+      if (waiting) {
+        this.attach(waiting);
+        frame(waiting, 'state', { active: true, run: this.snapshot(this.active) });
+      }
+      throw new RequestError(409, 'Parallel runs are disabled for now');
+    }
     const { prompt, queue, previous, issues, promptDigest, profile, notFetched, invalid, selection: scope } = this.plan(promptId, selection);
     if (issues.length) throw new RequestError(400, issues.join(' '));
+    if (!queue.length) throw new RequestError(400, 'No matching Jobs for this Run');
     const started = this.now();
     const processed = previous ? previous.answered + previous.reused + previous.failed : 0;
     const total = processed + queue.length;
@@ -122,9 +132,8 @@ export class RunRunner {
       elapsedMs: previous?.elapsedMs ?? 0, waitingRetry: null,
     };
     const active = this.active = { run, sessionId, started, elapsedBefore: run.elapsedMs, stop: new AbortController() };
-    for (const [res, timer] of this.streams) {
-      clearTimeout(timer);
-      this.streams.set(res, undefined);
+    for (const [res, wait] of this.streams) {
+      if (res === waiting || wait?.startKey === undefined) this.attach(res);
     }
     this.state();
     this.log(active, event);
@@ -169,8 +178,9 @@ export class RunRunner {
             const at = new Date(now).toISOString();
             let event: RunEvent;
             if (call.httpStatus === 429) {
-              delay = call.retryAfterMs == null ? ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000)
-                : Math.max(1000, call.retryAfterMs);
+              const requested = call.retryAfterMs == null ? NaN : Math.max(1000, call.retryAfterMs);
+              delay = Number.isFinite(new Date(now + requested).getTime()) ? requested
+                : ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000);
               const retryAt = new Date(now + delay).toISOString();
               event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
                 meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };
@@ -236,7 +246,8 @@ export class RunRunner {
     run.waitingRetry = null;
     const snapshot = this.snapshot(active, now);
     this.active = null;
-    for (const res of this.streams.keys()) {
+    for (const [res, wait] of this.streams) {
+      if (wait) continue;
       this.streams.delete(res);
       frame(res, 'end', { active: false, run: snapshot });
       res.end();
@@ -262,15 +273,20 @@ export class RunRunner {
   private state() {
     if (!this.active) return;
     const run = this.snapshot(this.active);
-    for (const res of this.streams.keys()) frame(res, 'state', { active: true, run });
+    for (const [res, wait] of this.streams) if (!wait) frame(res, 'state', { active: true, run });
   }
 
   private log(active: Active, event: RunEvent) {
     const run = this.snapshot(active);
-    for (const res of this.streams.keys()) frame(res, 'log', { event, run });
+    for (const [res, wait] of this.streams) if (!wait) frame(res, 'log', { event, run });
   }
 
-  subscribe(res: ServerResponse, { wait }: { wait: boolean }) {
+  private attach(res: ServerResponse) {
+    clearTimeout(this.streams.get(res)?.timer);
+    this.streams.set(res, undefined);
+  }
+
+  subscribe(res: ServerResponse, { wait, startKey }: { wait: boolean; startKey?: string }) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
     const idle = () => {
       this.streams.delete(res);
@@ -279,22 +295,22 @@ export class RunRunner {
     };
     if (this.closed || (!this.active && !wait)) return idle();
     res.once('close', () => {
-      clearTimeout(this.streams.get(res));
+      clearTimeout(this.streams.get(res)?.timer);
       this.streams.delete(res);
     });
-    if (this.active) {
-      this.streams.set(res, undefined);
+    if (this.active && startKey === undefined) {
+      this.attach(res);
       frame(res, 'state', { active: true, run: this.snapshot(this.active) });
     } else {
-      this.streams.set(res, globalThis.setTimeout(idle, 30_000));
+      this.streams.set(res, { timer: globalThis.setTimeout(idle, 30_000), startKey });
       res.write(': waiting\n\n');
     }
   }
 
   async close() {
     this.closed = true;
-    for (const [res, timer] of this.streams) {
-      clearTimeout(timer);
+    for (const [res, wait] of this.streams) {
+      clearTimeout(wait?.timer);
       res.end();
     }
     this.streams.clear();
