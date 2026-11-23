@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue';
+import { refreshCounts, showToast } from './triage.ts';
 
 import type { ActiveRunSnapshot } from '../src/runs/runner.ts';
 import type { RunSelection } from '../src/store/runs.ts';
@@ -28,7 +29,7 @@ function updateRun(run: ActiveRunSnapshot) {
   const previous = activeRun.value;
   activeRun.value = run;
   const remaining = 10_000 - (Date.now() - sidebarUpdatedAt);
-  if (previous?.id !== run.id || (previous.status === 'stopping') !== (run.status === 'stopping') || remaining <= 0) {
+  if (previous?.id !== run.id || previous.status !== run.status || remaining <= 0) {
     publishSidebar();
   } else {
     sidebarTimer ??= setTimeout(publishSidebar, remaining);
@@ -70,6 +71,8 @@ function openStream(startKey?: string) {
     const { run } = JSON.parse(message.data) as { active: false; run: ActiveRunSnapshot };
     lastRun.value = run;
     closeStream('idle');
+    void refreshCounts();
+    showToast('runs', `Run #${run.id} ${run.status === 'completed' ? 'completed' : 'stopped'}.`);
   });
   feed.addEventListener('error', () => {
     if (source === feed) closeStream('error');
@@ -98,7 +101,7 @@ export async function startRunWithStream(promptId: number, selection: RunSelecti
       }, { once: true });
     });
     if (source !== feed) throw new Error('Could not open the Run stream');
-    await postRun('start', { promptId, selection, startKey });
+    await postRun('start', { promptId, selection }, startKey);
   } catch (error) {
     if (source === feed && !(error instanceof RunRequestError && error.status === 409)) closeStream('error');
     throw error;
@@ -111,12 +114,12 @@ class RunRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-async function postRun(action: 'start' | 'stop', start?: { promptId: number; selection: RunSelection; startKey: string }) {
+async function postRun(action: 'start' | 'stop',
+  body: { promptId: number; selection: RunSelection } | { runId: number; sessionsCount: number }, startKey?: string,
+) {
   const response = await fetch(`/api/runs/${action}`, {
-    method: 'POST', ...(start && {
-      headers: { 'Content-Type': 'application/json', 'X-Run-Start-Key': start.startKey },
-      body: JSON.stringify({ promptId: start.promptId, selection: start.selection }),
-    }),
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...(startKey && { 'X-Run-Start-Key': startKey }) },
+    body: JSON.stringify(body),
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null) as { error?: string } | null;
@@ -124,8 +127,8 @@ async function postRun(action: 'start' | 'stop', start?: { promptId: number; sel
   }
 }
 
-export function stopRun() {
-  return postRun('stop');
+export function stopRun({ id, sessionsCount }: Pick<ActiveRunSnapshot, 'id' | 'sessionsCount'>) {
+  return postRun('stop', { runId: id, sessionsCount });
 }
 
 export function clearLastRun() {

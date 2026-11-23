@@ -87,10 +87,10 @@ it('rolls back the Judgment and paid call if its event cannot be persisted', asy
   const jev = async () => ({ model: 'stub', answers: { 1: { type: 'noul', noul: 0.9 } } });
   const cyclic: Record<string, unknown> = {};
   cyclic.self = cyclic;
-  await expect(judgments.record(target, input, jev, (call, save) => store.commitCall(sessionId, call,
-    { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered', meta: cyclic }, save))).rejects.toThrow(/circular/);
+  await expect(judgments.record(target, input, jev, { commitCall: (call, save) => store.commitCall(sessionId, call,
+    { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered', meta: cyclic }, save) })).rejects.toThrow(/circular/);
   expect(store.list()).toMatchObject({ totals: { calls: 0, judgmentRows: 0 }, runs: [{ answered: 0, calls: [] }] });
-  await expect(judgments.record(target, input, jev, (call, save) => store.commitCall(sessionId, call,
-    { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered' }, save))).resolves.toMatchObject({ reused: false });
+  await expect(judgments.record(target, input, jev, { commitCall: (call, save) => store.commitCall(sessionId, call,
+    { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered' }, save) })).resolves.toMatchObject({ reused: false });
   expect(store.list()).toMatchObject({ totals: { calls: 1, judgmentRows: 1 }, runs: [{ answered: 1 }] });
 });

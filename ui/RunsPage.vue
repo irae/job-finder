@@ -6,11 +6,11 @@ import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import { plural } from './format.ts';
 import { activeRun, lastRun, logs, startRunWithStream, stopRun, streamState, type ActiveRunSnapshot, type RunSelection } from './run-stream.ts';
-import { dismissToast, refreshCounts, showToast, toast } from './triage.ts';
+import { dismissToast, toast } from './triage.ts';
 
 type Estimate = ReturnType<RunRunner['estimate']>;
 const selections = { 'not-judged': 'Not judged', stale: 'Stale', all: 'All' } satisfies Record<RunSelection, string>;
-const statuses = { running: 'Running', stopping: 'Stopping…', stopped: 'Stopped', completed: 'Completed' };
+const statuses = { running: 'Running', stopping: 'Stopping…', stopped: 'Stopped', completed: 'Completed', 'finalization-failed': 'Finalization failed' };
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const dollars = (usd: number) => `$${usd.toFixed(4)}`;
 const prompts = shallowRef<Prompt[]>([]);
@@ -65,8 +65,6 @@ watch(lastRun, result => {
   finishedHere.value = result;
   if (!result) return;
   actionError.value = '';
-  void refreshCounts();
-  showToast('runs', `Run #${result.id} ${result.status === 'completed' ? 'completed' : 'stopped'}.`);
 });
 
 async function start() {
@@ -90,12 +88,13 @@ async function start() {
   }
 }
 
-async function stop() {
-  if (!activeRun.value || stopping.value || activeRun.value.status === 'stopping') return;
+async function stop(event: MouseEvent) {
+  if (stopping.value) return;
+  const { runId, sessionsCount } = (event.currentTarget as HTMLButtonElement).dataset;
   stopping.value = true;
   actionError.value = '';
   try {
-    await stopRun();
+    await stopRun({ id: Number(runId), sessionsCount: Number(sessionsCount) });
   } catch (error) {
     actionError.value = error instanceof Error ? error.message : 'Could not stop the Run';
     stopping.value = false;
@@ -106,9 +105,10 @@ const now = ref(Date.now());
 let receivedAt = now.value;
 watch(activeRun, (snapshot, previous, onCleanup) => {
   now.value = receivedAt = Date.now();
-  if (!snapshot || previous?.id !== snapshot.id) stopping.value = false;
+  if (!snapshot || previous?.id !== snapshot.id || previous.sessionsCount !== snapshot.sessionsCount) stopping.value = false;
   if (!snapshot) return;
   if (previous?.id !== snapshot.id) finishedHere.value = null;
+  if (snapshot.status === 'finalization-failed') return;
   const timer = setInterval(() => { now.value = Date.now(); }, 1000);
   onCleanup(() => clearInterval(timer));
 }, { immediate: true });
@@ -121,7 +121,7 @@ function duration(ms: number) {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
-const elapsed = computed(() => (run.value?.elapsedMs ?? 0) + (activeRun.value ? Math.max(0, now.value - receivedAt) : 0));
+const elapsed = computed(() => (run.value?.elapsedMs ?? 0) + (activeRun.value && activeRun.value.status !== 'finalization-failed' ? Math.max(0, now.value - receivedAt) : 0));
 const eta = computed(() => {
   const current = activeRun.value;
   if (current?.status !== 'running') return '';
@@ -178,6 +178,7 @@ watch(logs, async () => {
           <h3 id="run-title">Run #{{ run.id }} · {{ run.promptTitle }} · {{ selections[run.selection] }}</h3>
           <span class="run-note"><strong class="run-status" :class="run.status">{{ statuses[run.status] }}</strong> · {{ plural(run.sessionsCount, 'session') }}</span>
         </div>
+        <p v-if="run.status === 'finalization-failed'" class="run-error" role="alert">Could not save the Run’s final status. Restart the server to recover the Run.</p>
         <p v-if="run.waitingRetry" class="run-note">429 wait · Retrying in {{ retrySeconds }}s</p>
         <dl class="stat-strip">
           <div class="stat"><dt class="k">Progress</dt><dd class="v">{{ number.format(run.processed) }} / {{ number.format(run.total) }} <small>{{ run.total ? Math.round(run.processed / run.total * 100) : 0 }}%</small></dd></div>
@@ -189,7 +190,9 @@ watch(logs, async () => {
           <div class="stat"><dt class="k">Run time</dt><dd class="v">{{ duration(elapsed) }} <small v-if="eta">{{ eta }}</small></dd></div>
         </dl>
         <textarea ref="logArea" aria-label="Run event and error log" wrap="off" readonly :value="logs.join('\n')" />
-        <button v-if="activeRun" class="btn-primary run-stop" type="button" :disabled="stopping || run.status === 'stopping'" @click="stop">
+        <button v-if="run.status === 'running' || run.status === 'stopping'" :key="`${run.id}:${run.sessionsCount}`"
+          class="btn-primary run-stop" type="button" :data-run-id="run.id" :data-sessions-count="run.sessionsCount"
+          :disabled="stopping || run.status === 'stopping'" @click="stop">
           {{ stopping || run.status === 'stopping' ? 'Stopping…' : 'Stop Run' }}
         </button>
       </section>

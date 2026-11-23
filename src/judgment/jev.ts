@@ -33,11 +33,11 @@ export async function callJev(input: JevInput, onHttpStatus?: (status: number) =
   if (!process.env.TYPESAFE_API_KEY) {
     try { process.loadEnvFile(new URL('../../.env', import.meta.url)); }
     catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new JevError('Could not load .env for JEV.', requestBytes);
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new JevError('Could not load .env for JEV.', { requestBytes });
     }
   }
   const key = process.env.TYPESAFE_API_KEY;
-  if (!key) throw new JevError('JEV is not configured: set TYPESAFE_API_KEY.', requestBytes);
+  if (!key) throw new JevError('JEV is not configured: set TYPESAFE_API_KEY.', { requestBytes });
   let httpStatus: number | null = null;
   try {
     const response = await fetch('https://api.typesafe.ai/v1/systemone', {
@@ -53,17 +53,17 @@ export async function callJev(input: JevInput, onHttpStatus?: (status: number) =
       await response.body?.cancel().catch(() => {});
       const hint = httpStatus === 413 ? ' Request too large.'
         : httpStatus === 400 || httpStatus === 422 ? ' JEV rejected the request.' : '';
-      throw new JevError(`JEV returned HTTP ${httpStatus}.${hint}`, requestBytes, 'http', httpStatus,
-        httpStatus === 429 ? retryAfter(response.headers.get('Retry-After')) : null);
+      throw new JevError(`JEV returned HTTP ${httpStatus}.${hint}`, { requestBytes, errorKind: 'http', httpStatus,
+        retryAfterMs: httpStatus === 429 ? retryAfter(response.headers.get('Retry-After')) : null });
     }
     return await response.json();
   } catch (error) {
     if (error instanceof JevError) throw error;
-    if (isJevTimeout(error)) throw new JevError('JEV timed out.', requestBytes, 'timeout', httpStatus);
+    if (isJevTimeout(error)) throw new JevError('JEV timed out.', { requestBytes, errorKind: 'timeout', httpStatus });
     if (httpStatus !== null && error instanceof SyntaxError) {
-      throw new JevError('JEV returned invalid or incomplete answers.', requestBytes, 'invalid_response', httpStatus);
+      throw new JevError('JEV returned invalid or incomplete answers.', { requestBytes, errorKind: 'invalid_response', httpStatus });
     }
-    throw new JevError('Could not complete the JEV request.', requestBytes, 'network', httpStatus);
+    throw new JevError('Could not complete the JEV request.', { requestBytes, errorKind: 'network', httpStatus });
   }
 }
 
@@ -73,8 +73,8 @@ export class JevError extends Error {
   readonly httpStatus: number | null;
   readonly retryAfterMs: number | null;
 
-  constructor(message: string, requestBytes = 0, errorKind: JevErrorKind | null = null,
-    httpStatus: number | null = null, retryAfterMs: number | null = null) {
+  constructor(message: string, { requestBytes = 0, errorKind = null, httpStatus = null, retryAfterMs = null }:
+    Partial<Pick<JevError, 'requestBytes' | 'errorKind' | 'httpStatus' | 'retryAfterMs'>> = {}) {
     super(message);
     this.requestBytes = requestBytes;
     this.errorKind = errorKind;

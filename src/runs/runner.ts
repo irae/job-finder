@@ -15,7 +15,7 @@ export type ActiveRunSnapshot = {
   promptId: number;
   promptTitle: string;
   selection: RunSelection;
-  status: 'running' | 'stopping' | 'stopped' | 'completed';
+  status: 'running' | 'stopping' | 'stopped' | 'completed' | 'finalization-failed';
   sessionsCount: number;
   processed: number;
   total: number;
@@ -30,7 +30,7 @@ export type ActiveRunSnapshot = {
 
 export type RunTiming = { now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
 type RunJob = ReturnType<typeof eligibleForJudgment>['jobs'][number];
-type Active = { run: ActiveRunSnapshot; sessionId: number; started: number; elapsedBefore: number; stop: AbortController };
+type Active = { run: ActiveRunSnapshot; sessionId: number; started: number; elapsedBefore: number; ended?: number; stop: AbortController };
 
 function frame(res: ServerResponse, name: string, data: unknown) {
   res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -141,16 +141,24 @@ export class RunRunner {
     return { run: { ...run }, resumed };
   }
 
-  stop() {
+  stop(runId: number, sessionsCount: number) {
     const active = this.active;
     if (!active) throw new RequestError(409, 'No Run is active');
+    if (active.run.id !== runId || active.run.sessionsCount !== sessionsCount) {
+      throw new RequestError(409, 'The displayed Run session is no longer active');
+    }
+    if (active.run.status === 'finalization-failed') throw new RequestError(503, 'Restart the server to recover the Run');
+    this.requestStop(active);
+    return { stopping: true, runId };
+  }
+
+  private requestStop(active: Active) {
     if (!active.stop.signal.aborted) {
       active.run.status = 'stopping';
       active.run.waitingRetry = null;
       active.stop.abort();
       this.state();
     }
-    return { stopping: true, runId: active.run.id };
   }
 
   private async execute(active: Active, prompt: Prompt, profile: string, queue: RunJob[]) {
@@ -169,38 +177,41 @@ export class RunRunner {
         let retries = 0;
         for (;;) {
           let delay: number | undefined;
-          const result = await this.judgments.record({ url, prompt }, input, this.jev, (call, saveAnswer) => {
-            if (reusedBurst) {
-              this.progress(active);
+          const result = await this.judgments.record({ url, prompt }, input, this.jev, {
+            stop: stop.signal,
+            beforeCall: () => {
+              if (reusedBurst) this.progress(active);
               reusedBurst = false;
-            }
-            const now = this.now();
-            const at = new Date(now).toISOString();
-            let event: RunEvent;
-            if (call.httpStatus === 429) {
-              const requested = call.retryAfterMs == null ? NaN : Math.max(1000, call.retryAfterMs);
-              delay = Number.isFinite(new Date(now + requested).getTime()) ? requested
-                : ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000);
-              const retryAt = new Date(now + delay).toISOString();
-              event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
-                meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };
-              if (!stop.signal.aborted) run.waitingRetry = { retryAt };
-            } else {
-              const answered = call.outcome === 'Answered';
-              const { durationMs, inputTokens, outputTokens } = call;
-              const tokens = answered ? ` · ${inputTokens ?? '—'} in / ${outputTokens ?? '—'} out` : '';
-              event = { at, level: answered ? 'info' : 'error', kind: answered ? 'ok' : 'err', url,
-                message: `${label}: ${call.outcome} · ${durationMs} ms${tokens}`, meta: { durationMs, inputTokens, outputTokens } };
-            }
-            const delta = this.runs.commitCall(sessionId, call, event, saveAnswer);
-            run.answered += delta.answered;
-            run.failed += delta.failed;
-            run.processed += delta.answered + delta.failed;
-            run.inputTokens += delta.inputTokens;
-            run.outputTokens += delta.outputTokens;
-            consecutiveErrors = delta.answered ? 0 : consecutiveErrors + delta.failed;
-            this.log(active, event);
-          }, stop.signal);
+            },
+            commitCall: (call, saveAnswer) => {
+              const now = this.now();
+              const at = new Date(now).toISOString();
+              let event: RunEvent;
+              if (call.httpStatus === 429) {
+                const requested = call.retryAfterMs == null ? NaN : Math.max(1000, call.retryAfterMs);
+                delay = Number.isFinite(new Date(now + requested).getTime()) ? requested
+                  : ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000);
+                const retryAt = new Date(now + delay).toISOString();
+                event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
+                  meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };
+                if (!stop.signal.aborted) run.waitingRetry = { retryAt };
+              } else {
+                const answered = call.outcome === 'Answered';
+                const { durationMs, inputTokens, outputTokens } = call;
+                const tokens = answered ? ` · ${inputTokens ?? '—'} in / ${outputTokens ?? '—'} out` : '';
+                event = { at, level: answered ? 'info' : 'error', kind: answered ? 'ok' : 'err', url,
+                  message: `${label}: ${call.outcome} · ${durationMs} ms${tokens}`, meta: { durationMs, inputTokens, outputTokens } };
+              }
+              const delta = this.runs.commitCall(sessionId, call, event, saveAnswer);
+              run.answered += delta.answered;
+              run.failed += delta.failed;
+              run.processed += delta.answered + delta.failed;
+              run.inputTokens += delta.inputTokens;
+              run.outputTokens += delta.outputTokens;
+              consecutiveErrors = delta.answered ? 0 : consecutiveErrors + delta.failed;
+              this.log(active, event);
+            },
+          });
           if (delay === undefined || stop.signal.aborted) {
             if (result.reused) {
               this.runs.recordReuse(sessionId, url, new Date(this.now()).toISOString());
@@ -238,10 +249,24 @@ export class RunRunner {
     }
     const now = this.now();
     const at = new Date(now).toISOString();
+    active.ended = now;
     try {
       this.runs.finishSession(sessionId, at, reason, message);
-      this.log(active, { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message });
-    } catch (error) { console.error('Could not finalize Run:', error); }
+    } catch (error) {
+      console.error('Could not finalize Run:', error);
+      reason = 'internal_error';
+      message = 'Stopped after a finalization error.';
+      try {
+        this.runs.finishSession(sessionId, at, reason, message);
+      } catch (error) {
+        console.error('Could not persist Run stop:', error);
+        run.status = 'finalization-failed';
+        run.waitingRetry = null;
+        this.state();
+        return;
+      }
+    }
+    this.log(active, { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message });
     run.status = reason === 'completed' ? 'completed' : 'stopped';
     run.waitingRetry = null;
     const snapshot = this.snapshot(active, now);
@@ -266,8 +291,8 @@ export class RunRunner {
     this.log(active, event);
   }
 
-  private snapshot({ run, started, elapsedBefore }: Active, now = this.now()): ActiveRunSnapshot {
-    return { ...run, elapsedMs: elapsedBefore + Math.max(0, now - started) };
+  private snapshot({ run, started, elapsedBefore, ended }: Active, now = this.now()): ActiveRunSnapshot {
+    return { ...run, elapsedMs: elapsedBefore + Math.max(0, (ended ?? now) - started) };
   }
 
   private state() {
@@ -314,7 +339,7 @@ export class RunRunner {
       res.end();
     }
     this.streams.clear();
-    if (this.active) this.stop();
+    if (this.active && this.active.ended === undefined) this.requestStop(this.active);
     await this.task;
   }
 }

@@ -176,8 +176,13 @@ test('an active Run on Inbox updates only the throttled sidebar and shares its f
   expect(wrapper.get('h1').text()).toBe('Runs');
   expect(wrapper.get('.run-live').text()).toContain('3 / 5 60%');
   expect(RunFeed.feeds).toHaveLength(1);
+  await wrapper.get('nav a[href="/inbox"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('.run-live').exists()).toBe(false);
+  const beforeCompletion = calls.length;
   feed.send('end', { active: false, run: { ...running, status: 'completed', processed: 5 } });
   await flushPromises();
+  expect(calls.slice(beforeCompletion).map(call => call.url.split('?')[0])).toEqual(['/api/jobs/counts']);
   expect(wrapper.find('.sidebar-run').exists()).toBe(false);
   expect(wrapper.get('nav a[href="/runs"]').classes()).not.toContain('nav-run-active');
   expect(wrapper.get('.toast').text()).toContain('Run #7 completed.');

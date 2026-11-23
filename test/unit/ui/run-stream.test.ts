@@ -1,3 +1,4 @@
+// @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { activeRun, connectIfRunning, lastRun, logs, resetRunStream, sidebarRun, startRunWithStream, stopRun, streamState } from '../../../ui/run-stream.ts';
 
@@ -23,7 +24,10 @@ const run = {
   inputTokens: 0, outputTokens: 0, elapsedMs: 0, waitingRetry: null,
 } as const;
 
-beforeEach(() => { vi.stubGlobal('EventSource', FakeEventSource); });
+beforeEach(() => {
+  vi.stubGlobal('EventSource', FakeEventSource);
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({})));
+});
 afterEach(() => {
   resetRunStream();
   FakeEventSource.sources = [];
@@ -174,8 +178,10 @@ test('keeps live progress separate from throttled sidebar progress and shows sto
   progress(10);
   expect(sidebarRun.value?.processed).toBe(5);
 
-  await stopRun();
-  expect(fetch).toHaveBeenCalledWith('/api/runs/stop', { method: 'POST' });
+  await stopRun({ id: run.id, sessionsCount: 2 });
+  expect(fetch).toHaveBeenCalledWith('/api/runs/stop', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"runId":7,"sessionsCount":2}',
+  });
   progress(10, 'stopping');
   expect(sidebarRun.value).toMatchObject({ status: 'stopping', processed: 10 });
   const final = { ...run, status: 'stopped', processed: 10 };

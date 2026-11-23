@@ -2,7 +2,7 @@ import type { RunStore } from '../store/runs.ts';
 import type { RunRunner } from '../runs/runner.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { isObject } from '../judgment/prompt.ts';
-import { json, readJson } from './http.ts';
+import { json, readJson, RequestError } from './http.ts';
 
 export const getRuns = (runs: RunStore) => json(() => runs.list(), 'Could not read Runs');
 
@@ -20,7 +20,14 @@ export const startRun = (runner: RunRunner) => json(async req => {
     typeof key === 'string' ? key : undefined);
 }, 'Could not start Run', { status: 202 });
 
-export const stopRun = (runner: RunRunner) => json(() => runner.stop(), 'Could not stop Run', { status: 202, requireJson: false });
+export const stopRun = (runner: RunRunner) => json(async req => {
+  const body = await readJson(req);
+  if (!isObject(body) || typeof body.runId !== 'number' || !Number.isSafeInteger(body.runId)
+    || typeof body.sessionsCount !== 'number' || !Number.isSafeInteger(body.sessionsCount)) {
+    throw new RequestError(400, 'Expected a Run ID and session number');
+  }
+  return runner.stop(body.runId, body.sessionsCount);
+}, 'Could not stop Run', { status: 202 });
 
 export const streamRuns = (runner: RunRunner) => (_req: IncomingMessage, res: ServerResponse,
   _params: unknown, _context: unknown, query: Record<string, unknown>,

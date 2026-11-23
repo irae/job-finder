@@ -33,7 +33,8 @@ async function setup(test: Pick<typeof t, 'teardown'>, labels: string[], options
   await request({ method: 'PUT', url: '/api/prompts/1', payload: prompt });
   const start = (selection = 'all', startKey?: string) => request({ method: 'POST', url: '/api/runs/start',
     headers: startKey ? { 'x-run-start-key': startKey } : undefined, payload: { promptId: 1, selection } });
-  const stop = () => request({ method: 'POST', url: '/api/runs/stop' });
+  const stop = (run?: { id: number; sessionsCount: number }) => request({ method: 'POST', url: '/api/runs/stop',
+    payload: run && { runId: run.id, sessionsCount: run.sessionsCount } });
   return { ...app, request, start, stop };
 }
 
@@ -97,10 +98,13 @@ t.test('estimates eligible Inbox Jobs and distinguishes missing and stale Judgme
 t.test('streams from start, locks only Runs, drains on Stop, and resumes without retrying finished calls', async t => {
   const release = gate();
   const entered = gate();
+  const enteredAgain = gate();
+  const releaseAgain = gate();
   const called: string[] = [];
   const app = await setup(t, ['a', 'b', 'c'], { jev: async input => {
     called.push(input.state);
     if (input.state === 'a') { entered.resolve(); await release.promise; }
+    if (input.state === 'c') { enteredAgain.resolve(); await releaseAgain.promise; }
     return answer;
   } });
   const stream = await listen(t, app);
@@ -128,19 +132,27 @@ t.test('streams from start, locks only Runs, drains on Stop, and resumes without
     t.equal((await app.request({ method: 'POST', url: '/api/judgment/run', payload: {} })).statusCode, 200);
     const reconnect = frames(await stream());
     t.match((await reconnect.next()).value, { event: 'event: state', data: { active: true, run: { id: run.id } } });
-    t.match((await app.stop()).json(), { stopping: true, runId: run.id });
+    t.equal((await app.stop()).statusCode, 415);
+    t.equal((await app.stop({ ...run, id: run.id + 1 })).statusCode, 409);
+    t.match((await app.stop(run)).json(), { stopping: true, runId: run.id });
     t.match((await reconnect.next()).value, { event: 'event: state', data: { run: { status: 'stopping' } } });
     release.resolve();
     t.match((await reconnect.next()).value, { event: 'event: log', data: { event: { kind: 'ok' }, run: { answered: 1 } } });
     t.match((await reconnect.next()).value, { event: 'event: log', data: { event: { kind: 'stop' } } });
     t.match((await reconnect.next()).value, { event: 'event: end', data: { active: false, run: { status: 'stopped', processed: 1 } } });
     t.equal((await reconnect.next()).done, true);
-    t.equal((await app.stop()).statusCode, 409);
+    t.equal((await app.stop(run)).statusCode, 409);
     t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 2, resumableRun: { id: run.id } });
     const second = frames(await stream(true));
     t.match((await app.start()).json(), { resumed: true, run: { id: run.id, sessionsCount: 2, processed: 1, total: 3 } });
+    await enteredAgain.promise;
+    t.equal((await app.stop(run)).statusCode, 409, 'a delayed Stop cannot stop a newer session of the same Run');
+    t.match((await second.next()).value, { event: ': waiting' });
+    t.match((await second.next()).value, { event: 'event: state' });
+    t.match((await second.next()).value, { data: { event: { kind: 'resume' } } });
+    t.match((await second.next()).value, { data: { event: { kind: 'prog' }, run: { processed: 2, reused: 1 } } });
+    releaseAgain.resolve();
     const resumedPackets = await collect(second);
-    t.match(resumedPackets.find(packet => packet.data?.event?.kind === 'prog'), { data: { run: { processed: 2, reused: 1 } } });
     t.match(resumedPackets.at(-1), { event: 'event: end', data: { run: { status: 'completed', answered: 2, reused: 1, failed: 0 } } });
     t.same(called, ['a', 'b', 'c']);
     const history = (await app.request('/api/runs')).json();
@@ -149,7 +161,7 @@ t.test('streams from start, locks only Runs, drains on Stop, and resumes without
     t.equal(result.calls.length, 2);
     t.match(result.calls[0], { url: url('a'), outcome: 'Answered', model: 'jev-test', requestBytes: /^[1-9]\d*$/ });
     t.not(result.calls[0].sessionId, result.calls[1].sessionId);
-  } finally { release.resolve(); await first.return(undefined); }
+  } finally { release.resolve(); releaseAgain.resolve(); await first.return(undefined); }
 });
 
 async function collect(feed: ReturnType<typeof frames>) {
@@ -196,7 +208,7 @@ t.test('a stale zero-match Start leaves the stopped Run resumable in another Sel
   let waiting = true;
   const app = await setup(t, ['a'], {
     jev: async () => {
-      if (waiting) throw new JevError('HTTP 429', 123, 'http', 429);
+      if (waiting) throw new JevError('HTTP 429', { requestBytes: 123, errorKind: 'http', httpStatus: 429 });
       return answer;
     },
     runTiming: { sleep: async (_ms, signal) => {
@@ -207,7 +219,7 @@ t.test('a stale zero-match Start leaves the stopped Run resumable in another Sel
   const feed = frames(await stream(true));
   const { run } = (await app.start()).json();
   for await (const packet of feed) {
-    if (packet.data?.event?.kind === 'wait') t.equal((await app.stop()).statusCode, 202);
+    if (packet.data?.event?.kind === 'wait') t.equal((await app.stop(run)).statusCode, 202);
     if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 0 });
   }
   const estimate = (selection: string) => app.request(`/api/runs/estimate?promptId=1&selection=${selection}`);
@@ -225,7 +237,8 @@ t.test('oversized Retry-After falls back to backoff, normal Retry-After is honor
   const app = await setup(t, ['a', 'b'], {
     jev: async input => {
       calls.push(input.state);
-      if (calls.length <= 2) throw new JevError('HTTP 429', 123, 'http', 429, calls.length === 2 ? 120_000 : 8_640_000_000_000_000);
+      if (calls.length <= 2) throw new JevError('HTTP 429', { requestBytes: 123, errorKind: 'http', httpStatus: 429,
+        retryAfterMs: calls.length === 2 ? 120_000 : 8_640_000_000_000_000 });
       return answer;
     },
     runTiming: { now: () => Date.parse('2026-11-22T01:00:00Z'), sleep: async (ms, signal) => {
@@ -235,7 +248,8 @@ t.test('oversized Retry-After falls back to backoff, normal Retry-After is honor
   });
   const stream = await listen(t, app);
   const feed = frames(await stream(true));
-  const id = (await app.start()).json().run.id;
+  const { run } = (await app.start()).json();
+  const { id } = run;
   let waits = 0;
   for await (const packet of feed) {
     if (packet.data?.event?.kind === 'wait') {
@@ -243,7 +257,7 @@ t.test('oversized Retry-After falls back to backoff, normal Retry-After is honor
       if (waits === 2) {
         t.equal(packet.data.event.meta.delayMs, 120_000);
         t.match(packet.data.run, { processed: 0, failed: 0, waitingRetry: { retryAt: '2026-11-22T01:02:00.000Z' } });
-        t.equal((await app.stop()).statusCode, 202);
+        t.equal((await app.stop(run)).statusCode, 202);
       }
     }
     if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 0, waitingRetry: null });
@@ -276,7 +290,7 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
   const app = await setup(t, ['a', 'b'], {
     jev: async input => {
       calls.push(input.state);
-      if (shouldWait && input.state.startsWith('b')) throw new JevError('HTTP 429', 123, 'http', 429);
+      if (shouldWait && input.state.startsWith('b')) throw new JevError('HTTP 429', { requestBytes: 123, errorKind: 'http', httpStatus: 429 });
       return answer;
     },
     runTiming: { sleep: async (_ms, signal) => {
@@ -297,7 +311,7 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
   const first = frames(await stream(true));
   const { run } = (await app.start()).json();
   for await (const packet of first) {
-    if (packet.data?.event?.kind === 'wait') t.equal((await app.stop()).statusCode, 202);
+    if (packet.data?.event?.kind === 'wait') t.equal((await app.stop(run)).statusCode, 202);
     if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 1, total: 2, reused: 1 });
   }
 
@@ -321,6 +335,61 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
       FROM run_sessions WHERE run_id = ? ORDER BY session_number`).all(run.id).map(row => ({ ...row })), [
       { profile_path: 'first.md', threshold: 0.5 }, { profile_path: 'second.md', threshold: 0.8 },
     ]);
+  } finally { db.close(); }
+});
+
+t.test('failed finalization persists an internal stop so Start resumes without repeated attempts', async t => {
+  t.capture(console, 'error');
+  const entered = gate();
+  const release = gate();
+  const calls: string[] = [];
+  const app = await setup(t, ['a', 'b'], { jev: async input => {
+    calls.push(input.state);
+    if (input.state === 'a') {
+      entered.resolve();
+      await release.promise;
+      throw new Error('Synthetic JEV failure');
+    }
+    return answer;
+  } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  try {
+    db.exec(`CREATE TRIGGER reject_user_stop BEFORE UPDATE ON runs WHEN NEW.stop_reason = 'user_stopped'
+      BEGIN SELECT RAISE(ABORT, 'synthetic finalization failure'); END`);
+    const stream = await listen(t, app);
+    const feed = frames(await stream(true));
+    const { run } = (await app.start()).json();
+    await entered.promise;
+    t.equal((await app.stop(run)).statusCode, 202);
+    release.resolve();
+    t.match((await collect(feed)).at(-1), { event: 'event: end', data: { run: { status: 'stopped', failed: 1 } } });
+    t.match((await app.request('/api/runs')).json().runs[0], { status: 'stopped', stopReason: 'internal_error' });
+    const resumed = frames(await stream(true));
+    t.match((await app.start()).json(), { resumed: true, run: { id: run.id, processed: 1 } });
+    t.match((await collect(resumed)).at(-1), { event: 'event: end', data: { run: { status: 'completed', answered: 1, failed: 1 } } });
+    t.same(calls, ['a', 'b']);
+  } finally { release.resolve(); db.close(); }
+});
+
+t.test('an unwritable final status is not published as terminal and keeps Start locked', async t => {
+  t.capture(console, 'error');
+  const app = await setup(t, ['a'], { jev: async () => answer });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  try {
+    db.exec(`CREATE TRIGGER reject_finalization BEFORE UPDATE ON runs WHEN NEW.ended_at IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'synthetic finalization failure'); END`);
+    const stream = await listen(t, app);
+    const feed = frames(await stream(true));
+    const { run } = (await app.start()).json();
+    let failure;
+    for await (const packet of feed) {
+      if (packet.event === 'event: end') break;
+      if (packet.data?.run?.status === 'finalization-failed') { failure = packet; break; }
+    }
+    t.match(failure, { event: 'event: state', data: { active: true, run: { id: run.id, answered: 1 } } });
+    t.match((await app.request('/api/runs')).json().runs[0], { status: 'running', answered: 1 });
+    t.equal((await app.start()).statusCode, 409);
+    t.equal((await app.stop(run)).statusCode, 503);
   } finally { db.close(); }
 });
 

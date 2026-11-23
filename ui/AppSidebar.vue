@@ -50,7 +50,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       </div>
     </nav>
     <RouterLink v-if="sidebarRun" to="/runs" class="sidebar-run">
-      <strong>{{ sidebarRun.status === 'stopping' ? 'Stopping…' : sidebarRun.waitingRetry ? '429 wait' : 'Running' }}</strong>
+      <strong>{{ sidebarRun.status === 'finalization-failed' ? 'Finalization failed' : sidebarRun.status === 'stopping' ? 'Stopping…' : sidebarRun.waitingRetry ? '429 wait' : 'Running' }}</strong>
       · {{ sidebarRun.processed.toLocaleString() }} / {{ sidebarRun.total.toLocaleString() }}
       ({{ sidebarRun.total ? Math.round(sidebarRun.processed / sidebarRun.total * 100) : 0 }}%)
       <br>{{ sidebarRun.promptTitle }}<template v-if="sidebarRun.failed"> · {{ plural(sidebarRun.failed, 'error') }}</template>

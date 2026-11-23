@@ -105,7 +105,7 @@ export class JudgmentStore {
   }
 
   async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev,
-    commitCall?: CommitCall, stop?: AbortSignal,
+    { commitCall, stop, beforeCall }: { commitCall?: CommitCall; stop?: AbortSignal; beforeCall?: () => void } = {},
   ): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
@@ -117,8 +117,9 @@ export class JudgmentStore {
     if (pending) {
       const { outcome } = await pending;
       if (outcome.status === 'Answered') return { outcome, reused: true };
-      return commitCall && !stop?.aborted ? this.record(target, input, jev, commitCall, stop) : { outcome, reused: false };
+      return commitCall && !stop?.aborted ? this.record(target, input, jev, { commitCall, stop, beforeCall }) : { outcome, reused: false };
     }
+    beforeCall?.();
     const started = Date.now();
     const evaluation = evaluate(jev, input).then((result): { outcome: Outcome; call: RunCall } => {
       const evaluatedAt = new Date().toISOString();
