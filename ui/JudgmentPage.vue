@@ -1,5 +1,13 @@
+<script lang="ts">
+import type { Router } from 'vue-router';
+
+type ReturnState = { router: Router; selectedId: number; previewAll: boolean; allStarred: boolean; jobUrl: string | undefined; stop: () => void };
+let returnState: ReturnState | null = null;
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
@@ -46,9 +54,9 @@ const hideArchived = ref(false);
 const library = computed(() => (unsavedPrompt.value ? [...prompts.value, unsavedPrompt.value] : prompts.value)
   .filter(prompt => !hideArchived.value || !prompt.archived));
 const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
+const router = useRouter();
 const previewAll = ref(false);
-const allStarred = ref(localStorage.getItem('judgment-all-starred') === 'true');
-watch(allStarred, value => localStorage.setItem('judgment-all-starred', String(value)));
+const allStarred = ref(false);
 const jobUrl = ref<string>();
 const loading = ref(true);
 const saving = ref(false);
@@ -96,7 +104,18 @@ async function request<T>(url: string, method = 'GET', data?: unknown): Promise<
   return response.json();
 }
 
+onUnmounted(() => {
+  returnState?.stop();
+  if (router.currentRoute.value.meta.view !== 'judgment') { returnState = null; return; }
+  const stop = router.beforeEach(next => {
+    if (next.meta.view !== 'judgment') { returnState = null; stop(); }
+  });
+  returnState = { router, selectedId: selectedId.value, previewAll: previewAll.value, allStarred: allStarred.value, jobUrl: jobUrl.value, stop };
+});
+
 onMounted(async () => {
+  const restored = returnState?.router === router ? returnState : null;
+  if (restored) { restored.stop(); returnState = null; }
   loading.value = true;
   notice.value = '';
   const [library, picker] = await Promise.allSettled([
@@ -107,15 +126,18 @@ onMounted(async () => {
     prompts.value = library.value;
     if (library.value.length) {
       drafts.value = {};
-      openPrompt(library.value.find(prompt => prompt.enabled && !prompt.archived)
+      const prior = restored ? library.value.find(prompt => prompt.id === restored.selectedId) : undefined;
+      openPrompt(prior ?? library.value.find(prompt => prompt.enabled && !prompt.archived)
         ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
+      if (restored) previewAll.value = restored.previewAll;
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
   if (picker.status === 'fulfilled') {
     jobs.value = picker.value.jobs;
     source.value = picker.value.source;
-    jobUrl.value = picker.value.jobs[0]?.url;
-    if (picker.value.source !== 'starred') allStarred.value = false;
+    jobUrl.value = (restored?.jobUrl && picker.value.jobs.some(job => job.url === restored.jobUrl) ? restored.jobUrl : undefined)
+      ?? picker.value.jobs[0]?.url;
+    allStarred.value = Boolean(restored?.allStarred && picker.value.source === 'starred');
   } else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
   loading.value = false;
 });
@@ -261,11 +283,14 @@ const targetJobs = computed(() => {
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
 });
-const previewKey = computed(() => JSON.stringify([
+const runScope = computed(() => JSON.stringify([
   allStarred.value,
-  allStarred.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
   previewAll.value,
   previewPrompts.value.map(prompt => [prompt.id, prompt.context, jevQuestions(prompt), promptIssues(prompt)]),
+]));
+const previewKey = computed(() => JSON.stringify([
+  runScope.value,
+  allStarred.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
@@ -273,10 +298,9 @@ const previewError = ref('');
 
 watch(previewKey, async (key, _, onCleanup) => {
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
-  if (promptId === undefined || !previewPrompts.value.length) return;
+  if (promptId === undefined || !previewPrompts.value.length || !targetJobs.value.length) return;
   const batch = allStarred.value;
   const url = jobUrl.value;
-  if (batch ? source.value !== 'starred' || !jobs.value.length : url === undefined) return;
   let current = true;
   onCleanup(() => { current = false; });
   const { results } = await request<PreviewResults>(
@@ -297,9 +321,10 @@ async function runPreview() {
   const batch = allStarred.value;
   const url = jobUrl.value;
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
-  if (running.value || promptId === undefined || (batch ? source.value !== 'starred' || !jobs.value.length : url === undefined)) return;
+  if (running.value || promptId === undefined || !targetJobs.value.length) return;
   running.value = true;
   previewError.value = '';
+  const scope = runScope.value;
   const key = previewKey.value;
   lastRun.value = undefined;
   try {
@@ -309,7 +334,14 @@ async function runPreview() {
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
-      lastRun.value = { key, outcomes, problems: report.problems };
+      const picker = await request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/preview-jobs').catch(() => null);
+      if (picker) {
+        jobs.value = picker.jobs;
+        source.value = picker.source;
+        if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
+        if (picker.source !== 'starred') allStarred.value = false;
+      }
+      if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
       if (report.failed || report.problems.length) {
         showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
       } else {
@@ -325,7 +357,7 @@ async function runPreview() {
     void refreshCounts();
     void refreshStatus();
   } catch (error) {
-    previewError.value = error instanceof Error ? error.message : (batch ? 'Unknown error.' : 'Could not run preview.');
+    previewError.value = error instanceof Error ? error.message : 'Could not run preview.';
     if (batch) showToast('x', `JEV batch could not complete · ${previewError.value}`);
   } finally {
     running.value = false;
@@ -360,7 +392,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   };
   return { job: listed, groups, lines };
 }));
-const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)));
+const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)) || runProblems.value.length > 0);
 const previewCounts = computed(() => {
   const totals = { answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0 };
   for (const row of previewRows.value) {
@@ -609,7 +641,7 @@ const jobNote = computed(() => !jobs.value.length
               </template>
               <template v-if="judgmentMode === 'inbox'">
                 <div class="preview-row">
-                  <JobRow v-for="row in previewRows" :key="row.job.url" :job="row.job" :lines="row.lines" view="judgment" static :link="Boolean(row.job.id)" />
+                  <JobRow v-for="row in previewRows" :key="row.job.url" :job="row.job" :lines="row.lines" view="judgment" static link />
                 </div>
                 <p class="jpx2-help">{{ previewRows.length > 1
                   ? (previewAll ? 'How these Jobs read in the Inbox.' : 'How these Jobs read in the Inbox, with this Prompt’s answers only.')
@@ -621,6 +653,9 @@ const jobNote = computed(() => !jobs.value.length
                     <RouterLink v-if="row.job.id" :to="`/judgment/${row.job.id}`">{{ jobName(row.job) }}</RouterLink>
                     <template v-else>{{ jobName(row.job) }}</template>
                   </h3>
+                  <p v-else-if="row.job.id" class="jpx2-job-heading">
+                    <RouterLink :to="`/judgment/${row.job.id}`">{{ jobName(row.job) }}</RouterLink>
+                  </p>
                   <section v-for="group in row.groups" :key="group.prompt.id" class="jpx2-result-group">
                     <component :is="previewRows.length > 1 ? 'h4' : 'h3'" v-if="row.groups.length > 1" class="jpx2-group-title">{{ group.prompt.title || 'Untitled Prompt' }}</component>
                     <JudgmentDebugTable :judgments="[group.judgment]" />

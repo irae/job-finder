@@ -179,8 +179,8 @@ export class JudgmentStore {
         }
       }
     }
-    const only = prompts.length === 1 ? { promptId: prompts[0]!.id, promptTitle: prompts[0]!.title } : {};
-    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...only, ...report }, calls);
+    const singlePrompt = prompts.length === 1 ? { promptId: prompts[0]!.id, promptTitle: prompts[0]!.title } : {};
+    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...singlePrompt, ...report }, calls);
     return { ...report, results };
   }
 

@@ -131,21 +131,24 @@ test('a one-Job preview shows the same counters in the results bar', async () =>
   expect(wrapper.get('.jpx2-result article.job-row h3 a').attributes('href')).toBe('/judgment/id-a');
 });
 
-test('a Starred Job opens under /judgment, steps through Starred Jobs, and the breadcrumb returns to the same results', async () => {
+test('a Starred Job opens under /judgment, steps through all Starred Jobs regardless of Starred filters, and the breadcrumb restores preview state', async () => {
+  localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'posted' }));
   const detail = { job: { ...pickerJob('A'), lastSeen: '2026-01-01T00:00:00.000Z', starred: true, read: true, archived: false,
     description: null, state: null, finalScore: null, finalScoreStale: false, minYearsExp: null, maxYearsExp: null },
   previous: null, next: 'id-b', hidden: false, position: 1, total: 2, judgments: [] };
   const calls = stubFetch(handlers({
-    '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) }] },
+    '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 8, outcome: answered(0.9) }] },
     '/api/jobs/id-a?': detail,
   }));
   const { wrapper, router } = await mountApp('/judgment');
+  await wrapper.findAll('.jpx2-record')[1]!.trigger('click');
   await allStarred(wrapper).setValue(true);
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
   await flushPromises();
   await wrapper.get('.jpx2-result article.job-row h3 a').trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe('/judgment/id-a');
-  expect(calls.find(call => call.url.startsWith('/api/jobs/id-a?'))!.url).toBe('/api/jobs/id-a?view=starred&incomplete=true&sort=rating');
+  expect(calls.find(call => call.url.startsWith('/api/jobs/id-a?'))!.url).toBe('/api/jobs/id-a?view=starred&incomplete=true&sort=posted');
   expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('Judgment');
   expect(wrapper.findAll('.detail-actions a').find(link => link.text() === 'Next')!.attributes('href')).toBe('/judgment/id-b');
   const crumb = wrapper.findAll('a').find(link => link.attributes('href') === '/judgment' && link.text() === 'Judgment' && !link.classes('nav-item'))!;
@@ -153,5 +156,38 @@ test('a Starred Job opens under /judgment, steps through Starred Jobs, and the b
   await flushPromises();
   expect(router.currentRoute.value.path).toBe('/judgment');
   expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(true);
+  expect((wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.element as HTMLInputElement).checked).toBe(true);
+  expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Senior');
   expect(wrapper.findAll('.jpx2-result article.job-row')).toHaveLength(2);
+
+  await router.push('/inbox');
+  await flushPromises();
+  await router.push('/judgment');
+  await flushPromises();
+  expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(false);
+});
+
+test('Detailed mode links a single Starred Job, an all-blocked batch still shows counters and rows, and a batch refreshes the Starred list', async () => {
+  let starredJobs = [pickerJob('A')];
+  stubFetch(handlers({
+    '/api/judgment/preview-jobs': () => ({ source: 'starred', jobs: starredJobs }),
+    '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) }] },
+    '/api/judgment/starred-batch': () => {
+      starredJobs = [pickerJob('A'), pickerJob('B')];
+      return {
+        jobs: 2, prompts: 1, answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0,
+        failures: [], problems: [{ promptId: 7, reason: 'Missing Profile content.' }], results: [],
+      };
+    },
+  }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
+  await flushPromises();
+  await wrapper.get('.jpx2-result button[data-mode="detailed"]').trigger('click');
+  expect(wrapper.get('.jpx2-job-heading a').attributes('href')).toBe('/judgment/id-a');
+  await wrapper.get('.jpx2-result button[data-mode="inbox"]').trigger('click');
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
 });
