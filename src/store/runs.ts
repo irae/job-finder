@@ -13,7 +13,7 @@ export type RunSummary = {
   promptId?: number; promptTitle?: string; model?: string;
 };
 type RunStatus = 'running' | 'stopped' | 'completed';
-export type StopReason = 'completed' | 'user_stopped' | 'server_restarted' | 'consecutive_errors';
+export type StopReason = 'completed' | 'user_stopped' | 'server_restarted' | 'consecutive_errors' | 'internal_error';
 export type StoredRun = Omit<RunSummary, 'endedAt' | 'promptId' | 'promptTitle' | 'model'> & {
   id: number; endedAt: string | null; status: RunStatus; stopReason: StopReason | null; sessionsCount: number; elapsedMs: number;
   promptId: number | null; promptTitle: string | null; promptDigest: string | null; promptSnapshot: string | null;

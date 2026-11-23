@@ -104,7 +104,9 @@ export class JudgmentStore {
       JSON.stringify(answer), evaluatedAt, inputTokens, outputTokens);
   }
 
-  async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev, commitCall?: CommitCall): Promise<Recorded> {
+  async record(target: JudgmentTarget, input: ReturnType<typeof prepare>, jev: Jev,
+    commitCall?: CommitCall, stop?: AbortSignal,
+  ): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
     const cached = this.savedAnswer(target, input, digest);
@@ -115,7 +117,7 @@ export class JudgmentStore {
     if (pending) {
       const { outcome } = await pending;
       if (outcome.status === 'Answered') return { outcome, reused: true };
-      return commitCall ? this.record(target, input, jev, commitCall) : { outcome, reused: false };
+      return commitCall && !stop?.aborted ? this.record(target, input, jev, commitCall, stop) : { outcome, reused: false };
     }
     const started = Date.now();
     const evaluation = evaluate(jev, input).then((result): { outcome: Outcome; call: RunCall } => {

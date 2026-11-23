@@ -1,23 +1,9 @@
 import { shallowRef } from 'vue';
 
-export type RunSelection = 'not-judged' | 'stale' | 'all';
-export type ActiveRunSnapshot = {
-  id: number;
-  promptId: number;
-  promptTitle: string;
-  selection: RunSelection;
-  status: 'running' | 'stopping' | 'stopped' | 'completed';
-  sessionsCount: number;
-  processed: number;
-  total: number;
-  answered: number;
-  reused: number;
-  failed: number;
-  inputTokens: number;
-  outputTokens: number;
-  elapsedMs: number;
-  waitingRetry: { retryAt: string } | null;
-};
+import type { ActiveRunSnapshot } from '../src/runs/runner.ts';
+import type { RunSelection } from '../src/store/runs.ts';
+
+export type { ActiveRunSnapshot, RunSelection };
 
 export const activeRun = shallowRef<ActiveRunSnapshot | null>(null);
 export const lastRun = shallowRef<ActiveRunSnapshot | null>(null);
