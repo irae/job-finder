@@ -44,8 +44,18 @@ export class RunRunner {
   private now: () => number;
   private sleep: NonNullable<RunTiming['sleep']>;
 
-  constructor(private db: DatabaseSync, private runs: RunStore, private judgments: JudgmentStore, private candidates: CandidateStore,
-    private jev: Jev, timing: RunTiming = {}) {
+  private db: DatabaseSync;
+  private runs: RunStore;
+  private judgments: JudgmentStore;
+  private candidates: CandidateStore;
+  private jev: Jev;
+
+  constructor(db: DatabaseSync, runs: RunStore, judgments: JudgmentStore, candidates: CandidateStore, jev: Jev, timing: RunTiming = {}) {
+    this.db = db;
+    this.runs = runs;
+    this.judgments = judgments;
+    this.candidates = candidates;
+    this.jev = jev;
     this.now = timing.now ?? Date.now;
     this.sleep = timing.sleep ?? (async (ms, signal) => {
       while (ms > 2_147_483_647) {

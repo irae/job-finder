@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import send from 'send';
 import { createRouter } from './router.ts';
 import { openDatabase } from './store/database.ts';
 import { JobPageStore } from './store/job-pages.ts';
@@ -19,6 +20,7 @@ export type AppOptions = {
   runTiming?: RunTiming;
   readCandidateFile?: (path: string) => Promise<string>;
   logJudgmentAction?: (message: string) => void;
+  uiDir?: string;
 };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
@@ -33,7 +35,14 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
     jev, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
   );
-  const handler = (req: IncomingMessage, res: ServerResponse) => router.lookup(req, res);
+  const handler = (req: IncomingMessage, res: ServerResponse) => {
+    const path = req.url?.split('?', 1)[0] ?? '/';
+    if (!options.uiDir || path === '/api' || path.startsWith('/api/')
+        || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      return router.lookup(req, res);
+    }
+    send(req, path.startsWith('/assets/') ? path : '/index.html', { root: options.uiDir }).pipe(res);
+  };
   let closing: Promise<void> | undefined;
   return { handler, server: createServer(handler), close: () => closing ??= runner.close().finally(() => db.close()) };
 }

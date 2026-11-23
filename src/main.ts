@@ -1,9 +1,12 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 
 const { dataDir, port } = loadConfig();
-const app = createApp(dataDir);
-app.server.listen(port, '127.0.0.1', () => {
+const ui = new URL('../ui/dist/', import.meta.url);
+const app = createApp(dataDir, { uiDir: existsSync(new URL('index.html', ui)) ? fileURLToPath(ui) : undefined });
+app.server.listen(port, process.env.JOB_FINDER_HOST ?? '127.0.0.1', () => {
   const address = app.server.address();
-  if (address && typeof address !== 'string') console.log(`Intake listening at http://127.0.0.1:${address.port}/api/intake`);
+  if (address && typeof address !== 'string') console.log(`Job Finder listening on ${address.address} port ${address.port}`);
 });
