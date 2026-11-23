@@ -9,18 +9,23 @@ import type { ExampleJob } from './routes/judgment.ts';
 import { ProfileStore } from './store/profile.ts';
 import { JudgmentStore } from './store/judgments.ts';
 import { RunStore } from './store/runs.ts';
+import { RunRunner, type RunTiming } from './runs/runner.ts';
 
-export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; exampleJobs?: () => ExampleJob[]; showAllJobsInArchive?: boolean };
+export type AppOptions = { fetchPage?: PageFetcher; jev?: Jev; exampleJobs?: () => ExampleJob[]; showAllJobsInArchive?: boolean; runTiming?: RunTiming };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
   const profiles = new ProfileStore(db, dataDir);
   const runs = new RunStore(db);
+  const judgments = new JudgmentStore(db, profiles, runs);
+  const jev = options.jev ?? callJev;
+  const runner = new RunRunner(db, runs, judgments, profiles, jev, options.runTiming);
   const router = createRouter(
-    new JobStore(db, dataDir), new JobPageStore(db, dataDir), new JudgmentStore(db, profiles, runs), profiles, runs,
-    options.jev ?? callJev, options.fetchPage, options.exampleJobs,
+    new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, profiles, runs, runner,
+    jev, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1',
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => router.lookup(req, res);
-  return { handler, server: createServer(handler), close: () => db.close() };
+  let closing: Promise<void> | undefined;
+  return { handler, server: createServer(handler), close: () => closing ??= runner.close().finally(() => db.close()) };
 }

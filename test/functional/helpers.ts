@@ -14,8 +14,8 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }, opti
       ...options,
       jev: options.jev ?? (async () => { throw new Error('Unexpected JEV call in test'); }),
     });
-    t.teardown(() => {
-      try { app.close(); }
+    t.teardown(async () => {
+      try { await app.close(); }
       finally { rmSync(dataDir, { recursive: true, force: true }); }
     });
     return { ...app, dataDir };

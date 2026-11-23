@@ -11,12 +11,13 @@ import type { JudgmentStore } from './store/judgments.ts';
 import type { Jev } from './judgment/jev.ts';
 import { profileRoutes } from './routes/profile.ts';
 import type { ProfileStore } from './store/profile.ts';
-import { getRuns } from './routes/runs.ts';
+import type { RunRunner } from './runs/runner.ts';
+import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 
 export function createRouter(
-  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, profiles: ProfileStore, runs: RunStore, jev: Jev, fetchPage?: PageFetcher,
+  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, profiles: ProfileStore, runs: RunStore, runner: RunRunner, jev: Jev, fetchPage?: PageFetcher,
   examples?: () => ExampleJob[], showAllInArchive = false,
 ) {
   const router = Router({
@@ -48,6 +49,10 @@ export function createRouter(
   router.on('POST', '/api/judgment/preview/answer', judgment.previewAnswer);
   router.on('POST', '/api/judgment/run', judgment.run);
   router.on('GET', '/api/runs', getRuns(runs));
+  router.on('GET', '/api/runs/estimate', estimateRun(runner));
+  router.on('POST', '/api/runs/start', startRun(runner));
+  router.on('POST', '/api/runs/stop', stopRun(runner));
+  router.on('GET', '/api/runs/stream', streamRuns(runner));
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
   return router;
 }

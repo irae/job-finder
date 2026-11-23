@@ -1,0 +1,299 @@
+import type { ServerResponse } from 'node:http';
+import type { DatabaseSync } from 'node:sqlite';
+import { setImmediate, setTimeout } from 'node:timers/promises';
+import { inputDigest, prepare, uniquePromptDigest } from '../judgment/evaluate.ts';
+import { JEV_MODEL, type Jev } from '../judgment/jev.ts';
+import { promptIssues, type Prompt } from '../judgment/prompt.ts';
+import { RequestError } from '../routes/http.ts';
+import { eligibleForJudgment } from '../store/description.ts';
+import type { JudgmentStore } from '../store/judgments.ts';
+import type { ProfileStore } from '../store/profile.ts';
+import type { RunEvent, RunSelection, RunStore, StopReason } from '../store/runs.ts';
+
+export type ActiveRunSnapshot = {
+  id: number;
+  promptId: number;
+  promptTitle: string;
+  selection: RunSelection;
+  status: 'running' | 'stopping' | 'stopped' | 'completed';
+  sessionsCount: number;
+  processed: number;
+  total: number;
+  answered: number;
+  reused: number;
+  failed: number;
+  inputTokens: number;
+  outputTokens: number;
+  elapsedMs: number;
+  waitingRetry: { retryAt: string } | null;
+};
+
+export type RunTiming = { now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
+type RunJob = ReturnType<typeof eligibleForJudgment>['jobs'][number];
+type Active = { run: ActiveRunSnapshot; sessionId: number; started: number; elapsedBefore: number; stop: AbortController };
+
+function frame(res: ServerResponse, name: string, data: unknown) {
+  res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+export class RunRunner {
+  private active: Active | null = null;
+  private task: Promise<void> | undefined;
+  private closed = false;
+  private streams = new Map<ServerResponse, NodeJS.Timeout | undefined>();
+  private now: () => number;
+  private sleep: NonNullable<RunTiming['sleep']>;
+
+  constructor(private db: DatabaseSync, private runs: RunStore, private judgments: JudgmentStore, private profiles: ProfileStore,
+    private jev: Jev, timing: RunTiming = {}) {
+    this.now = timing.now ?? Date.now;
+    this.sleep = timing.sleep ?? ((ms, signal) => setTimeout(ms, undefined, { signal }));
+  }
+
+  private plan(promptId: unknown, selection: unknown) {
+    if (typeof promptId !== 'number' || !Number.isSafeInteger(promptId) ||
+      (selection !== 'not-judged' && selection !== 'stale' && selection !== 'all')) {
+      throw new RequestError(400, 'Expected a saved Prompt ID and a selection (not-judged, stale, or all)');
+    }
+    const prompt = this.judgments.prompts().find(prompt => prompt.id === promptId);
+    if (!prompt) throw new RequestError(404, 'Prompt not found');
+    if (prompt.archived) throw new RequestError(400, 'Archived Prompts cannot be used in a Run');
+    const profile = prompt.context.includes('<Profile>') ? this.profiles.selected() : null;
+    const content = profile?.content ?? '';
+    const issues = promptIssues(prompt);
+    if (prompt.context.includes('<Profile>') && !content.trim()) issues.push('Missing Profile content.');
+    const promptDigest = uniquePromptDigest(prompt, content);
+    const previous = this.runs.findUnfinished(promptId, promptDigest);
+    const tried = new Set(previous ? this.runs.triedUrls(previous.id) : []);
+    const { jobs, notFetched, invalid } = eligibleForJudgment(this.db);
+    const latest = this.db.prepare(`SELECT input_digest FROM judgments WHERE url = ? AND prompt_id = ?
+      AND json_extract(outcome, '$.status') = 'Answered' ORDER BY id DESC LIMIT 1`);
+    const queue = issues.length ? [] : jobs.filter(job => {
+      if (tried.has(job.url)) return false;
+      if (selection === 'all') return true;
+      const row = latest.get(job.url, promptId) as { input_digest: string } | undefined;
+      if (selection === 'not-judged') return !row;
+      if (!row) return false;
+      const input = prepare(prompt, job.description, content);
+      return !('status' in input) && row.input_digest !== inputDigest(prompt, input);
+    });
+    const scope: RunSelection = selection;
+    return { prompt, selection: scope, promptDigest, profile, previous, queue, issues,
+      eligibleJobs: jobs.length, notFetched, invalid };
+  }
+
+  estimate(promptId: unknown, selection: unknown) {
+    const plan = this.plan(promptId, selection);
+    const { avg } = this.db.prepare(`SELECT AVG(input_tokens) AS avg FROM judgments WHERE prompt_id = ?
+      AND json_extract(outcome, '$.status') = 'Answered'`).get(plan.prompt.id) as { avg: number | null };
+    const avgInputTokens = avg ?? 3000;
+    const matchingJobs = plan.queue.length;
+    const estimatedInputTokens = avgInputTokens * matchingJobs;
+    const { previous, eligibleJobs, notFetched, invalid, issues } = plan;
+    return { promptId: plan.prompt.id, promptTitle: plan.prompt.title, selection: plan.selection, eligibleJobs, matchingJobs,
+      notFetched, invalid, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
+      issues, resumableRun: previous && { id: previous.id, sessionsCount: previous.sessionsCount,
+        processed: previous.answered + previous.reused + previous.failed, stopReason: previous.stopReason } };
+  }
+
+  start(promptId: unknown, selection: unknown) {
+    if (this.closed) throw new RequestError(503, 'Runs are shutting down');
+    if (this.active) throw new RequestError(409, 'Parallel runs are disabled for now');
+    const { prompt, queue, previous, issues, promptDigest, profile, notFetched, invalid, selection: scope } = this.plan(promptId, selection);
+    if (issues.length) throw new RequestError(400, issues.join(' '));
+    const started = this.now();
+    const processed = previous ? previous.answered + previous.reused + previous.failed : 0;
+    const total = processed + queue.length;
+    const startedAt = new Date(started).toISOString();
+    const { runId, sessionId, sessionNumber, resumed } = this.runs.startSession({
+      promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt), profilePath: profile?.path ?? null,
+      model: JEV_MODEL, selection: scope, startedAt, jobs: total, notFetched, invalid,
+    });
+    const run: ActiveRunSnapshot = {
+      id: runId, promptId: prompt.id, promptTitle: prompt.title, selection: scope, status: 'running',
+      sessionsCount: sessionNumber, processed, total, answered: previous?.answered ?? 0, reused: previous?.reused ?? 0,
+      failed: previous?.failed ?? 0, inputTokens: previous?.inputTokens ?? 0, outputTokens: previous?.outputTokens ?? 0,
+      elapsedMs: previous?.elapsedMs ?? 0, waitingRetry: null,
+    };
+    const active = this.active = { run, sessionId, started, elapsedBefore: run.elapsedMs, stop: new AbortController() };
+    for (const [res, timer] of this.streams) {
+      clearTimeout(timer);
+      this.streams.set(res, undefined);
+    }
+    this.state();
+    this.log(active, { at: startedAt, level: 'info', kind: resumed ? 'resume' : 'start',
+      message: `${resumed ? 'Resumed' : 'Started'} ${prompt.title}` });
+    this.task = this.execute(active, prompt, profile?.content ?? '', queue);
+    return { run: { ...run }, resumed };
+  }
+
+  stop() {
+    const active = this.active;
+    if (!active) throw new RequestError(409, 'No Run is active');
+    if (!active.stop.signal.aborted) {
+      active.run.status = 'stopping';
+      active.run.waitingRetry = null;
+      active.stop.abort();
+      this.state();
+    }
+    return { stopping: true, runId: active.run.id };
+  }
+
+  private async execute(active: Active, prompt: Prompt, profile: string, queue: RunJob[]) {
+    const { run, sessionId, stop } = active;
+    let reason: StopReason = 'completed';
+    let message = 'Run completed.';
+    try {
+      await setImmediate();
+      let consecutiveErrors = 0;
+      let reusedBurst = false;
+      for (const { url, title, company, description } of queue) {
+        await setImmediate();
+        if (stop.signal.aborted) break;
+        const input = prepare(prompt, description, profile);
+        const label = [title, company].filter(Boolean).join(' · ') || url;
+        let retries = 0;
+        for (;;) {
+          let delay: number | undefined;
+          const result = await this.judgments.record({ url, prompt }, input, this.jev, (call, saveAnswer) => {
+            if (reusedBurst) {
+              this.progress(active);
+              reusedBurst = false;
+            }
+            const now = this.now();
+            const at = new Date(now).toISOString();
+            let event: RunEvent;
+            if (call.httpStatus === 429) {
+              delay = call.retryAfterMs == null ? ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000)
+                : Math.min(60_000, Math.max(1000, call.retryAfterMs));
+              const retryAt = new Date(now + delay).toISOString();
+              event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
+                meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };
+              this.runs.commitCall(sessionId, call, event);
+              if (!stop.signal.aborted) run.waitingRetry = { retryAt };
+            } else {
+              const answered = call.outcome === 'Answered';
+              const { durationMs, inputTokens, outputTokens } = call;
+              const tokens = answered ? ` · ${inputTokens ?? '—'} in / ${outputTokens ?? '—'} out` : '';
+              event = { at, level: answered ? 'info' : 'error', kind: answered ? 'ok' : 'err', url,
+                message: `${label}: ${call.outcome} · ${durationMs} ms${tokens}`, meta: { durationMs, inputTokens, outputTokens } };
+              this.runs.commitCall(sessionId, call, event, saveAnswer);
+              run.processed++;
+              run[answered ? 'answered' : 'failed']++;
+              run.inputTokens += call.inputTokens ?? 0;
+              run.outputTokens += call.outputTokens ?? 0;
+              consecutiveErrors = answered ? 0 : consecutiveErrors + 1;
+            }
+            this.log(active, event);
+          }, stop.signal);
+          if (delay === undefined || stop.signal.aborted) {
+            if (result.reused) {
+              this.runs.recordReuse(sessionId);
+              run.reused++;
+              run.processed++;
+              reusedBurst = true;
+            }
+            if (delay === undefined && (result.reused || result.call) && run.processed % 25 === 0) {
+              this.progress(active);
+              reusedBurst = false;
+            }
+            break;
+          }
+          try { await this.sleep(delay, stop.signal); }
+          catch (error) { if (!stop.signal.aborted) throw error; }
+          if (stop.signal.aborted) break;
+          run.waitingRetry = null;
+          this.state();
+        }
+        if (consecutiveErrors >= 10) {
+          reason = 'consecutive_errors';
+          message = 'Stopped after 10 consecutive JEV errors.';
+          break;
+        }
+      }
+      if (reusedBurst) this.progress(active);
+      if (stop.signal.aborted) {
+        reason = 'user_stopped';
+        message = 'Stopped by user.';
+      }
+    } catch (error) {
+      reason = 'internal_error';
+      message = 'Stopped after an internal error.';
+      console.error('Run failed:', error);
+    }
+    const now = this.now();
+    const at = new Date(now).toISOString();
+    try {
+      this.runs.finishSession(sessionId, at, reason, message);
+      this.log(active, { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message });
+    } catch (error) { console.error('Could not finalize Run:', error); }
+    run.status = reason === 'completed' ? 'completed' : 'stopped';
+    run.waitingRetry = null;
+    const snapshot = this.snapshot(active, now);
+    this.active = null;
+    for (const res of this.streams.keys()) {
+      this.streams.delete(res);
+      frame(res, 'end', { active: false, run: snapshot });
+      res.end();
+    }
+  }
+
+  private progress(active: Active) {
+    const { run, started, elapsedBefore } = active;
+    const now = this.now();
+    const seconds = (elapsedBefore + Math.max(0, now - started)) / 1000;
+    const rate = seconds > 0 ? run.processed / seconds : 0;
+    const eta = rate > 0 ? `${Math.ceil((run.total - run.processed) / rate)}s` : '—';
+    const event: RunEvent = { at: new Date(now).toISOString(), kind: 'prog', level: 'info',
+      message: `${run.processed}/${run.total} · ${run.answered} answered · ${run.reused} reused · ${run.failed} failed · ${rate.toFixed(1)}/s · ETA ${eta}` };
+    this.runs.recordEvent(run.id, active.sessionId, event);
+    this.log(active, event);
+  }
+
+  private snapshot({ run, started, elapsedBefore }: Active, now = this.now()): ActiveRunSnapshot {
+    return { ...run, elapsedMs: elapsedBefore + Math.max(0, now - started) };
+  }
+
+  private state() {
+    if (!this.active) return;
+    const run = this.snapshot(this.active);
+    for (const res of this.streams.keys()) frame(res, 'state', { active: true, run });
+  }
+
+  private log(active: Active, event: RunEvent) {
+    const run = this.snapshot(active);
+    for (const res of this.streams.keys()) frame(res, 'log', { event, run });
+  }
+
+  subscribe(res: ServerResponse, { wait }: { wait: boolean }) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });
+    const idle = () => {
+      this.streams.delete(res);
+      frame(res, 'state', { active: false, run: null });
+      res.end();
+    };
+    if (this.closed || (!this.active && !wait)) return idle();
+    res.once('close', () => {
+      clearTimeout(this.streams.get(res));
+      this.streams.delete(res);
+    });
+    if (this.active) {
+      this.streams.set(res, undefined);
+      frame(res, 'state', { active: true, run: this.snapshot(this.active) });
+    } else {
+      this.streams.set(res, globalThis.setTimeout(idle, 30_000));
+      res.write(': waiting\n\n');
+    }
+  }
+
+  async close() {
+    this.closed = true;
+    for (const [res, timer] of this.streams) {
+      clearTimeout(timer);
+      res.end();
+    }
+    this.streams.clear();
+    if (this.active) this.stop();
+    await this.task;
+  }
+}

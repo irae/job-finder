@@ -1,0 +1,255 @@
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { JevError } from '../../src/judgment/jev.ts';
+import type { AppOptions } from '../../src/app.ts';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+
+const prompt = {
+  id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true,
+  questions: [{ id: 10, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const url = (label: string) => `https://example.com/${label}`;
+const answer = { model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.9 } }, usage: { input_tokens: 100, output_tokens: 7 } };
+
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { resolve, promise };
+}
+
+async function setup(test: Pick<typeof t, 'teardown'>, labels: string[], options: AppOptions) {
+  const app = testApp(test, options);
+  const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
+  await request({ method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) } });
+  for (const label of labels) seedJobPage(app, url(label), label);
+  await request({ method: 'PUT', url: '/api/prompts/1', payload: prompt });
+  const start = () => request({ method: 'POST', url: '/api/runs/start', payload: { promptId: 1, selection: 'all' } });
+  const stop = () => request({ method: 'POST', url: '/api/runs/stop' });
+  return { ...app, request, start, stop };
+}
+
+async function listen(test: Pick<typeof t, 'teardown'>, app: Awaited<ReturnType<typeof setup>>) {
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  test.teardown(() => { app.server.close(); app.server.closeAllConnections(); });
+  return (wait = false) => fetch(`http://127.0.0.1:${(app.server.address() as AddressInfo).port}/api/runs/stream${wait ? '?wait=true' : ''}`,
+    { signal: AbortSignal.timeout(5000) });
+}
+
+async function* frames(response: Response) {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let pending = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return;
+      pending += value;
+      let end: number;
+      while ((end = pending.indexOf('\n\n')) !== -1) {
+        const [event, data] = pending.slice(0, end).split('\n');
+        pending = pending.slice(end + 2);
+        yield { event, data: data ? JSON.parse(data.slice(6)) : null };
+      }
+    }
+  } finally { await reader.cancel(); }
+}
+
+t.test('estimates eligible Inbox Jobs and distinguishes missing and stale Judgments', async t => {
+  const app = testApp(t, { jev: async () => answer });
+  const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
+  const labels = ['fresh', 'stale', 'missing', 'invalid', 'archived'];
+  await request({ method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) } });
+  for (const label of labels.filter(label => label !== 'missing')) seedJobPage(app, url(label), label === 'invalid' ? ' ' : label);
+  await setJobFlags(app, url('archived'), { archived: true });
+  await request({ method: 'PUT', url: '/api/prompts/1', payload: prompt });
+  const estimate = (selection: string) => request(`/api/runs/estimate?promptId=1&selection=${selection}`);
+  const first = await estimate('all');
+  t.equal(first.statusCode, 200);
+  if (first.statusCode !== 200) return;
+  t.match(first.json(), { eligibleJobs: 2, matchingJobs: 2, notFetched: 1, invalid: 1, avgInputTokens: 3000,
+    estimatedInputTokens: 6000, issues: [], resumableRun: null });
+  t.ok(Math.abs(first.json().estimatedCostUsd - 0.000252) < 1e-12);
+  await setJobFlags(app, url('stale'), { starred: true });
+  await request({ method: 'POST', url: '/api/judgment/run', payload: {} });
+  seedJobPage(app, url('stale'), 'updated');
+  t.match((await estimate('not-judged')).json(), { matchingJobs: 1, avgInputTokens: 100 });
+  t.match((await estimate('stale')).json(), { matchingJobs: 1, avgInputTokens: 100 });
+  t.equal((await estimate('wrong')).statusCode, 400);
+  await request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, context: '<Job>\n<Profile>' } });
+  t.match((await estimate('all')).json(), { issues: ['Missing Profile content.'] });
+  const start = (promptId: unknown) => request({ method: 'POST', url: '/api/runs/start', payload: { promptId, selection: 'all' } });
+  t.equal((await start(1)).statusCode, 400);
+  t.equal((await start('1')).statusCode, 400);
+  t.equal((await start(999)).statusCode, 404);
+  await request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, archived: true } });
+  t.equal((await estimate('all')).statusCode, 400);
+});
+
+t.test('streams from start, locks only Runs, drains on Stop, and resumes without retrying finished calls', async t => {
+  const release = gate();
+  const entered = gate();
+  const called: string[] = [];
+  const app = await setup(t, ['a', 'b', 'c'], { jev: async input => {
+    called.push(input.state);
+    if (input.state === 'a') { entered.resolve(); await release.promise; }
+    return answer;
+  } });
+  const stream = await listen(t, app);
+  const idle = await stream();
+  t.match(idle.headers.get('content-type'), /text\/event-stream/);
+  t.equal(await idle.text(), 'event: state\ndata: {"active":false,"run":null}\n\n');
+  const pending = await stream(true);
+  if (!pending.ok) { t.fail('Expected a waiting stream'); await pending.body?.cancel(); return; }
+  const first = frames(pending);
+  t.match((await first.next()).value, { event: ': waiting' });
+  try {
+    const started = await app.start();
+    t.equal(started.statusCode, 202);
+    if (started.statusCode !== 202) return;
+    const { run } = started.json();
+    t.match((await first.next()).value, { event: 'event: state', data: { active: true, run: { id: run.id, total: 3 } } });
+    t.match((await first.next()).value, { event: 'event: log', data: { event: { kind: 'start' } } });
+    await entered.promise;
+    const locked = await app.start();
+    t.equal(locked.statusCode, 409);
+    t.same(locked.json(), { error: 'Parallel runs are disabled for now' });
+    await setJobFlags(app, url('b'), { starred: true });
+    t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('b'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
+    t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: url('b') } })).statusCode, 200);
+    t.equal((await app.request({ method: 'POST', url: '/api/judgment/run', payload: {} })).statusCode, 200);
+    const reconnect = frames(await stream());
+    t.match((await reconnect.next()).value, { event: 'event: state', data: { active: true, run: { id: run.id } } });
+    t.match((await app.stop()).json(), { stopping: true, runId: run.id });
+    t.match((await reconnect.next()).value, { event: 'event: state', data: { run: { status: 'stopping' } } });
+    release.resolve();
+    t.match((await reconnect.next()).value, { event: 'event: log', data: { event: { kind: 'ok' }, run: { answered: 1 } } });
+    t.match((await reconnect.next()).value, { event: 'event: log', data: { event: { kind: 'stop' } } });
+    t.match((await reconnect.next()).value, { event: 'event: end', data: { active: false, run: { status: 'stopped', processed: 1 } } });
+    t.equal((await reconnect.next()).done, true);
+    t.equal((await app.stop()).statusCode, 409);
+    t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 2, resumableRun: { id: run.id } });
+    const second = frames(await stream(true));
+    t.match((await app.start()).json(), { resumed: true, run: { id: run.id, sessionsCount: 2, processed: 1, total: 3 } });
+    const resumedPackets = await collect(second);
+    t.match(resumedPackets.find(packet => packet.data?.event?.kind === 'prog'), { data: { run: { processed: 2, reused: 1 } } });
+    t.match(resumedPackets.at(-1), { event: 'event: end', data: { run: { status: 'completed', answered: 2, reused: 1, failed: 0 } } });
+    t.same(called, ['a', 'b', 'c']);
+    const history = (await app.request('/api/runs')).json();
+    const result = history.runs.find((item: { id: number }) => item.id === run.id);
+    t.match(result, { sessionsCount: 2, status: 'completed', stopReason: 'completed', inputTokens: 200, outputTokens: 14 });
+    t.equal(result.calls.length, 2);
+    t.match(result.calls[0], { url: url('a'), outcome: 'Answered', model: 'jev-test', requestBytes: /^[1-9]\d*$/ });
+    t.not(result.calls[0].sessionId, result.calls[1].sessionId);
+  } finally { release.resolve(); await first.return(undefined); }
+});
+
+async function collect(feed: ReturnType<typeof frames>) {
+  const packets = [];
+  for await (const packet of feed) packets.push(packet);
+  return packets;
+}
+
+t.test('429 retries the same Job, Stop aborts its wait, and Resume does not skip that Job', async t => {
+  t.capture(console, 'error');
+  const delays: number[] = [];
+  const calls: string[] = [];
+  const app = await setup(t, ['a', 'b'], {
+    jev: async input => {
+      calls.push(input.state);
+      if (calls.length <= 2) throw new JevError('HTTP 429', 123, 'http', 429, calls.length === 2 ? 250 : null);
+      return answer;
+    },
+    runTiming: { now: () => Date.parse('2026-11-22T01:00:00Z'), sleep: async (ms, signal) => {
+      delays.push(ms);
+      if (delays.length === 2) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    } },
+  });
+  const stream = await listen(t, app);
+  const feed = frames(await stream(true));
+  const id = (await app.start()).json().run.id;
+  for await (const packet of feed) {
+    if (packet.data?.event?.kind === 'wait' && packet.data.event.meta.delayMs === 1000) {
+      t.match(packet.data.run, { processed: 0, failed: 0, waitingRetry: { retryAt: '2026-11-22T01:00:01.000Z' } });
+      t.equal((await app.stop()).statusCode, 202);
+    }
+    if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 0, waitingRetry: null });
+  }
+  t.same(delays, [2000, 1000]);
+  const resumed = frames(await stream(true));
+  t.match((await app.start()).json(), { resumed: true, run: { id, total: 2 } });
+  const packets = await collect(resumed);
+  t.match(packets.at(-1), { event: 'event: end', data: { run: { status: 'completed', answered: 2, failed: 0 } } });
+  t.same(calls, ['a', 'a', 'a', 'b']);
+
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'), { readOnly: true });
+  try {
+    t.same(db.prepare('SELECT selection, answered, failed, stop_reason FROM run_sessions ORDER BY id').all().map(row => ({ ...row })), [
+      { selection: 'all', answered: 0, failed: 0, stop_reason: 'user_stopped' },
+      { selection: 'all', answered: 2, failed: 0, stop_reason: 'completed' },
+    ]);
+    t.same(db.prepare('SELECT kind FROM run_events ORDER BY id').all().map(row => row.kind),
+      ['start', 'wait', 'wait', 'stop', 'resume', 'ok', 'ok', 'done']);
+    t.same(db.prepare('SELECT http_status, error_kind, request_bytes FROM run_calls ORDER BY id LIMIT 2').all().map(row => ({ ...row })),
+      Array.from({ length: 2 }, () => ({ http_status: 429, error_kind: 'http', request_bytes: 123 })));
+    t.equal(db.prepare('SELECT COUNT(*) AS n FROM judgments').get()?.n, 2);
+  } finally { db.close(); }
+});
+
+t.test('closing the app ends an idle waiting stream', async t => {
+  const app = await setup(t, ['a'], {});
+  const stream = await listen(t, app);
+  const feed = frames(await stream(true));
+  t.match((await feed.next()).value, { event: ': waiting' });
+  await app.close();
+  t.equal((await feed.next()).done, true);
+});
+
+t.test('an Answered Job resets the error streak; a Prompt edit starts a new Run after the circuit breaker', async t => {
+  t.capture(console, 'error');
+  const labels = Array.from({ length: 27 }, (_, i) => String(i).padStart(2, '0'));
+  let failing = true;
+  const app = await setup(t, labels, { jev: async input => {
+    if (failing && input.state !== '09') throw new Error('Synthetic network failure');
+    return answer;
+  } });
+  const stream = await listen(t, app);
+  const first = frames(await stream(true));
+  const { run } = (await app.start()).json();
+  const packets = await collect(first);
+  t.match(packets.at(-1), { event: 'event: end', data: { run: { status: 'stopped', processed: 20, answered: 1, failed: 19 } } });
+  t.match((await app.request('/api/runs')).json().runs[0], { stopReason: 'consecutive_errors' });
+  t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 7, resumableRun: { id: run.id } });
+  await app.request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, context: 'Updated: <Job>' } });
+  t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 27, resumableRun: null });
+  failing = false;
+  const second = frames(await stream(true));
+  const next = (await app.start()).json();
+  t.match(next, { resumed: false, run: { sessionsCount: 1, total: 27 } });
+  t.not(next.run.id, run.id);
+  const freshPackets = await collect(second);
+  t.match(freshPackets.filter(packet => packet.data?.event?.kind === 'prog'), [
+    { data: { event: { message: /^25\/27 · 25 answered · 0 reused · 0 failed · .*\/s · ETA/ }, run: { processed: 25 } } },
+  ]);
+  t.match(freshPackets.at(-1), { data: { run: { status: 'completed', answered: 27, failed: 0 } } });
+});
+
+t.test('a telemetry write failure rolls back the corresponding Judgment', async t => {
+  t.capture(console, 'error');
+  const app = await setup(t, ['a'], { jev: async () => answer });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  try {
+    db.exec(`CREATE TRIGGER reject_call BEFORE INSERT ON run_calls BEGIN SELECT RAISE(ABORT, 'synthetic write failure'); END`);
+    const stream = await listen(t, app);
+    const feed = frames(await stream(true));
+    t.equal((await app.start()).statusCode, 202);
+    t.match((await collect(feed)).at(-1), { event: 'event: end', data: { run: { status: 'stopped', answered: 0 } } });
+    const history = (await app.request('/api/runs')).json();
+    t.match(history, { totals: { judgmentRows: 0, calls: 0 }, runs: [{ calls: [], answered: 0 }] });
+    t.same(db.prepare('SELECT kind FROM run_events ORDER BY id').all().map(row => row.kind), ['start', 'stop']);
+  } finally { db.close(); }
+});
