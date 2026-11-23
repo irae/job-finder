@@ -24,6 +24,7 @@ type DetailState =
 const state = ref<DetailState>({ status: 'loading' });
 const route = useRoute();
 const view = computed(() => route.meta.view as string);
+const listView = computed(() => (route.meta.listView as string | undefined) ?? view.value);
 const jobId = computed(() => route.params.jobId as string);
 const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const detailLink = (id: string) => `/${view.value}/${id}`;
@@ -50,7 +51,7 @@ async function loadJob(silent = false) {
   const current = ++request;
   if (!silent) state.value = { status: 'loading' };
   try {
-    const response = await fetch(`/api/jobs/${jobId.value}?view=${view.value}${settingsQuery(viewSettings(view.value))}`);
+    const response = await fetch(`/api/jobs/${jobId.value}?view=${listView.value}${settingsQuery(viewSettings(listView.value))}`);
     if (current !== request) return;
     if (response.status === 404) { state.value = { status: 'missing' }; return; }
     if (!response.ok) throw new Error('Could not load Job');

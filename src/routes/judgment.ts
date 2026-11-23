@@ -10,8 +10,8 @@ import { json as route, readJson, RequestError } from './http.ts';
 
 export type ExampleJob = Job & Partial<Omit<PreviewJob, keyof Job>> & { page: string };
 
-function previewJob({ url, title, company, locations = [], remote = null, hybrid = null, salary = null, postedAt = null }: Job & Partial<PreviewJob>): PreviewJob {
-  return { url, title, company, locations, remote, hybrid, salary, postedAt };
+function previewJob({ id, url, title, company, locations = [], remote = null, hybrid = null, salary = null, postedAt = null }: Job & Partial<PreviewJob>): PreviewJob {
+  return { ...(id ? { id } : {}), url, title, company, locations, remote, hybrid, salary, postedAt };
 }
 
 const json = <T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) => route(handler, 'Judgment request failed');
@@ -22,19 +22,24 @@ function readExampleJobs(): ExampleJob[] {
 
 export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, examples: () => ExampleJob[] = readExampleJobs) {
   let running = false;
+  function savedPrompts(promptId: unknown) {
+    const prompts = promptId === 'all' ? store.inUse() : store.prompts().filter(prompt => prompt.id === promptId);
+    if (!prompts.length) {
+      throw new RequestError(promptId === 'all' ? 400 : 404, promptId === 'all' ? 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt.' : 'Prompt not found. Save it first.');
+    }
+    if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
+    return prompts;
+  }
+  const isPromptId = (promptId: unknown) => promptId === 'all' || Number.isInteger(promptId);
   async function previewInput(req: IncomingMessage) {
     const body = await readJson(req);
-    if (!isObject(body) || typeof body.jobUrl !== 'string' || (body.promptId !== 'all' && !Number.isInteger(body.promptId))) {
+    if (!isObject(body) || typeof body.jobUrl !== 'string' || !isPromptId(body.promptId)) {
       throw new RequestError(400, 'Expected a saved Prompt ID (or "all") and a preview Job URL');
     }
     if (Object.keys(body).some(key => key !== 'promptId' && key !== 'jobUrl')) {
       throw new RequestError(400, 'Preview judges saved Prompts only. Save the Prompt, then send its ID.');
     }
-    const prompts = body.promptId === 'all' ? store.inUse() : store.prompts().filter(prompt => prompt.id === body.promptId);
-    if (!prompts.length) {
-      throw new RequestError(body.promptId === 'all' ? 400 : 404, body.promptId === 'all' ? 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt.' : 'Prompt not found. Save it first.');
-    }
-    if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
+    const prompts = savedPrompts(body.promptId);
     const starred = jobs.starred();
     const example = starred.length ? undefined : examples().find(example => example.url === body.jobUrl)?.page;
     const page: JobDescription | null | undefined = starred.length
@@ -42,6 +47,15 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
       : example === undefined ? undefined : example.trim() ? { state: null, text: example } : { state: 'Invalid', text: null };
     if (!page) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
     return { url: body.jobUrl, prompts, page };
+  }
+  async function starredBatchInput(req: IncomingMessage) {
+    const body = await readJson(req);
+    if (!isObject(body) || Object.keys(body).some(key => key !== 'promptId')) throw new RequestError(400, 'A JEV batch takes no Job list. It judges every Starred Job.');
+    if (!isPromptId(body.promptId)) throw new RequestError(400, 'Expected a saved Prompt ID (or "all")');
+    const prompts = savedPrompts(body.promptId);
+    const starred = jobs.starred();
+    if (!starred.length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');
+    return { prompts, urls: starred.map(job => job.url) };
   }
   return {
     prompts: json(() => store.prompts()),
@@ -65,22 +79,26 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
     preview: json(async req => {
       const { url, prompts, page } = await previewInput(req);
       const results = [];
-      for (const prompt of prompts) results.push({ promptId: prompt.id, outcome: await store.runPreview({ url, prompt }, page, jev) });
+      for (const prompt of prompts) results.push({ promptId: prompt.id, ...await store.runPreview({ url, prompt }, page, jev) });
       return { results };
     }),
     previewAnswer: json(async req => {
       const { url, prompts, page } = await previewInput(req);
       return { results: prompts.map(prompt => ({ promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, page) })) };
     }),
-    run: json(async req => {
-      const body = await readJson(req);
-      if (!isObject(body) || Object.keys(body).length) throw new RequestError(400, 'A JEV batch takes no Job list. It judges every Starred Job.');
-      const starred = jobs.starred();
-      if (!starred.length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');
+    starredBatch: json(async req => {
+      const { prompts, urls } = await starredBatchInput(req);
       if (running) throw new RequestError(409, 'A JEV batch is already in progress');
       running = true;
-      try { return await store.run(starred.map(job => job.url), jev); }
+      try { return await store.starredBatch(urls, prompts, jev); }
       finally { running = false; }
+    }),
+    starredBatchAnswer: json(async req => {
+      const { prompts, urls } = await starredBatchInput(req);
+      return { results: urls.flatMap(url => {
+        const page = store.description(url)!;
+        return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, page) }));
+      }) };
     }),
   };
 }

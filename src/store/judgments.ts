@@ -73,7 +73,7 @@ export class JudgmentStore {
       ORDER BY id DESC LIMIT 1`);
   }
 
-  async runPreview(target: JudgmentTarget, description: JobDescription, jev: Jev): Promise<Outcome> {
+  async runPreview(target: JudgmentTarget, description: JobDescription, jev: Jev): Promise<{ outcome: Outcome; reused: boolean }> {
     const startedAt = new Date().toISOString();
     const input = prepare(target.prompt, description, this.profile([target.prompt]));
     const { outcome, reused, call } = await this.record(target, input, jev);
@@ -83,7 +83,7 @@ export class JudgmentStore {
       answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
       notFetched: outcome.status === 'Not fetched' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
     }, call ? [call] : []);
-    return outcome;
+    return { outcome, reused };
   }
 
   previewAnswer(target: JudgmentTarget, description: JobDescription) {
@@ -145,10 +145,10 @@ export class JudgmentStore {
     return { ...await evaluation, reused: false };
   }
 
-  async run(jobs: string[], jev: Jev) {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
-    const prompts = this.inUse();
+    const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
     const readDescription = jobDescriptionReader(this.db);
     const profile = this.profile(prompts);
     const problems: { promptId: number; reason: string }[] = [];
@@ -164,12 +164,14 @@ export class JudgmentStore {
       for (const prompt of ready) {
         const input = prepare(prompt, description, profile);
         if ('status' in input) {
+          results.push({ url, promptId: prompt.id, outcome: input, reused: false });
           if (input.status === 'Not fetched') report.notFetched++;
           else if (input.status === 'Invalid') report.invalid++;
           continue;
         }
         const { outcome, reused, call } = await this.record({ url, prompt }, input, jev);
         if (call) calls.push(call);
+        results.push({ url, promptId: prompt.id, outcome, reused });
         if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
         else {
           report.failed++;
@@ -177,8 +179,9 @@ export class JudgmentStore {
         }
       }
     }
-    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...report }, calls);
-    return report;
+    const only = prompts.length === 1 ? { promptId: prompts[0]!.id, promptTitle: prompts[0]!.title } : {};
+    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...only, ...report }, calls);
+    return { ...report, results };
   }
 
   async runSingle(url: string, description: JobDescription, mode: 'missing' | 'stale', jev: Jev) {

@@ -187,7 +187,7 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
     [job.url.split('/').at(-1), (await inject(app.handler, `/api/jobs/${encodeJobId(job.url)}`)).json().judgments[0].state])));
   await save(prompt);
   t.same(await urls(), [below!.url, equal!.url, failure!.url, unfetched!.url]);
-  const run = await inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
+  const run = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   t.equal(run.statusCode, 200);
   t.match(run.json(), { jobs: 5, prompts: 1, answered: 2, reused: 0, failed: 1, notFetched: 1, invalid: 1,
     failures: [{ url: failure!.url, reason: 'Could not complete the JEV request.' }] });
@@ -215,13 +215,13 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);
   t.equal((await urls()).length, 4);
   t.equal(calls.length, 3);
-  await inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   t.same(calls.slice(3).sort(), ['failure', 'new evidence']);
 });
 
 t.test('JEV batch rejects explicit Job lists using JEV batch terminology', async t => {
   const app = testApp(t);
-  const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/run',
+  const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch',
     payload: { jobs: ['https://example.com/job'] } });
   t.equal(response.statusCode, 400);
   t.same(response.json(), { error: 'A JEV batch takes no Job list. It judges every Starred Job.' });
@@ -295,7 +295,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
     (await inject(app.handler, `/api/jobs/${encodeJobId(urls[index]!)}?incomplete=true${filtered ? '&hideDealBreakers=true' : ''}`)).json();
   t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['Not judged']);
   for (const url of urls.slice(0, 4)) await setJobFlags(app, url, { starred: true });
-  await inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
   db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[4], 'http', 200, urls[4], 'text/plain', 'job-pages/x', '2026-01-01', 'new', 'selector');
   t.equal(calls.length, 3);

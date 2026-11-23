@@ -80,7 +80,7 @@ t.test('estimates eligible Inbox Jobs and distinguishes Not judged and Stale Jud
     estimatedInputTokens: 6000, issues: [], resumableRun: null });
   t.ok(Math.abs(first.json().estimatedCostUsd - 0.000252) < 1e-12);
   await setJobFlags(app, url('stale'), { starred: true });
-  await request({ method: 'POST', url: '/api/judgment/run', payload: {} });
+  await request({ method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   seedJobPage(app, url('stale'), 'updated');
   t.match((await estimate('not-judged')).json(), { matchingJobs: 1, avgInputTokens: 100 });
   t.match((await estimate('stale')).json(), { matchingJobs: 1, avgInputTokens: 100 });
@@ -181,7 +181,7 @@ t.test('streams from start, locks only Runs, drains on Stop, and resumes without
     await setJobFlags(app, url('b'), { starred: true });
     t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('b'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
     t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: url('b') } })).statusCode, 200);
-    t.equal((await app.request({ method: 'POST', url: '/api/judgment/run', payload: {} })).statusCode, 200);
+    t.equal((await app.request({ method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } })).statusCode, 200);
     const reconnect = frames(await stream());
     t.match((await reconnect.next()).value, { event: 'event: state', data: { active: true, run: { id: run.id } } });
     t.equal((await app.stop()).statusCode, 415);

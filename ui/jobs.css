@@ -276,13 +276,10 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 
 .preview-row { margin: 8px -13px 0; border-block: 1px solid var(--row-line); }
 .preview-row .job-row { border: 0; grid-template-columns: 52px minmax(0, 1fr) minmax(245px, 300px); }
+.preview-row .job-row + .job-row { border-top: 1px solid var(--row-line); }
 .preview-source { font-size: 11.5px; color: var(--quiet); margin: 6px 0 0; }
 .preview-source b { color: var(--green); font-weight: 700; }
 .preview-picker { max-width: 52ch; }
-.run-report { font-size: 12px; margin-top: 8px; }
-.run-report dl { display: grid; grid-template-columns: repeat(3, max-content); gap: 2px 16px; margin: 6px 0 0; }
-.run-report dt { color: var(--quiet); }
-.run-report dd { margin: 0 0 4px; font-weight: 700; }
 
 .run-monitor { padding: 12px; scroll-margin-top: 78px; }
 .run-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
