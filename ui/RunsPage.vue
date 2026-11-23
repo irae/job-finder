@@ -8,7 +8,7 @@ import { plural } from './format.ts';
 import { activeRun, lastRun, logs, startRunWithStream, stopRun, streamState, type ActiveRunSnapshot, type RunSelection } from './run-stream.ts';
 import { dismissToast, toast } from './triage.ts';
 
-type Estimate = ReturnType<RunRunner['estimate']>;
+type Estimate = Awaited<ReturnType<RunRunner['estimate']>>;
 const selections = { 'not-judged': 'Not judged', stale: 'Stale', all: 'All' } satisfies Record<RunSelection, string>;
 const statuses = { running: 'Running', stopping: 'Stopping…', stopped: 'Stopped', completed: 'Completed', 'finalization-failed': 'Finalization failed' };
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });

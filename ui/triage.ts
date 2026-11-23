@@ -79,9 +79,11 @@ export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale')
     const response = await fetch(`/api/jobs/${job.id}/judge`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
     });
-    if (response.ok) return true;
-    const body = await response.json().catch(() => null);
-    throw new Error(typeof body?.error === 'string' ? body.error : fallback);
+    const body = await response.json().catch(() => null) as { error?: string; problems?: { reason: string }[] } | null;
+    if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : fallback);
+    const reasons = [...new Set(body?.problems?.map(problem => problem.reason))];
+    if (reasons.length) showToast('x', `Skipped Prompts for ${jobName(job)} · ${reasons.join(' ')}`);
+    return true;
   } catch (error) {
     showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : fallback}`);
     return false;

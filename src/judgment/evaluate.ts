@@ -1,35 +1,9 @@
-import { createHash } from 'node:crypto';
-import { JEV_MODEL, JevError, isJevTimeout, jevRequestBody, readJevResponse, type Jev, type JevErrorKind, type JevInput } from './jev.ts';
-import { jevQuestions, promptIssue, type Answer, type PromptDraft } from './prompt.ts';
-import type { JobDescription } from '../store/description.ts';
+import type { Unanswered } from './inputs.ts';
+import { JevError, isJevTimeout, jevRequestBody, readJevResponse, type Jev, type JevErrorKind, type JevInput } from './jev.ts';
+import type { Answer } from './prompt.ts';
 
 export type SavedAnswer = { status: 'Answered'; answers: Record<number, Answer>; model: string };
-export type Unanswered = { status: 'Not fetched' | 'Invalid' | 'Not judged' | 'Failed'; reason: string };
 export type Outcome = Unanswered | (SavedAnswer & JevInput & { evaluatedAt: string });
-
-export function prepare(prompt: PromptDraft, description: JobDescription, profile: string): JevInput | Unanswered {
-  if (description.state) {
-    return { status: description.state, reason: description.state === 'Invalid'
-      ? 'The Job Page has no usable description.' : 'The Job Page has not been fetched yet.' };
-  }
-  const issue = promptIssue(prompt);
-  if (issue) return { status: 'Not judged', reason: issue };
-  if (prompt.context.includes('<Profile>') && !profile.trim()) return { status: 'Not judged', reason: 'Missing Profile content.' };
-  return {
-    state: prompt.context.replace(/<Job>|<Profile>/g, pill => pill === '<Job>' ? description.text : profile),
-    questions: jevQuestions(prompt),
-  };
-}
-
-export function inputDigest(prompt: PromptDraft, input: JevInput) {
-  return createHash('sha256').update(JSON.stringify([JEV_MODEL, prompt.context, input])).digest('hex');
-}
-
-export function uniquePromptDigest(prompt: PromptDraft, profile: string) {
-  return createHash('sha256').update(JSON.stringify([
-    JEV_MODEL, prompt.context, jevQuestions(prompt), prompt.context.includes('<Profile>') ? profile : '',
-  ])).digest('hex');
-}
 
 type Evaluation = { httpStatus: number | null; retryAfterMs: number | null; requestBytes: number } & (
   { status: 'Failed'; reason: string; errorKind: JevErrorKind | null }

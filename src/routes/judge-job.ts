@@ -12,17 +12,20 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, jev: Jev)
     const mode = body.mode === undefined ? 'missing' : body.mode;
     if (mode !== 'missing' && mode !== 'stale') throw new RequestError(400, 'Expected mode to be missing or stale');
     const url = decodeJobId(id);
-    const page = url ? judgments.description(url) : null;
-    if (!page) throw new RequestError(404, 'Job not found');
-    if (page.state === 'Not fetched') throw new RequestError(409, 'Not fetched: the Job has no Job Page yet.');
-    if (page.state === 'Invalid') throw new RequestError(409, 'Invalid: the Job Page has no usable description.');
-    const report = await judgments.runSingle(url, page, mode, jev);
-    if (!report) throw new RequestError(400, `No valid Prompts in use are ${mode === 'missing' ? 'Not judged' : 'Stale'} for this Job.`);
+    const evidence = url ? judgments.evidence(url) : null;
+    if (!evidence) throw new RequestError(404, 'Job not found');
+    if (evidence.description.state === 'Not fetched') throw new RequestError(409, 'Not fetched: the Job has no Job Page yet.');
+    if (evidence.description.state === 'Invalid') throw new RequestError(409, 'Invalid: the Job Page has no usable description.');
+    const report = await judgments.runSingle(url, evidence, mode, jev);
     if (!report.evaluated && !report.reused) {
-      throw new RequestError(502, 'JEV could not answer any qualifying Prompts.', { failures: report.failures });
+      if (report.failures.length) {
+        throw new RequestError(502, 'JEV could not answer any qualifying Prompts.', { failures: report.failures, problems: report.problems });
+      }
+      const reasons = [...new Set(report.problems.map(problem => problem.reason))];
+      throw new RequestError(400, reasons.join(' ') || `No valid Prompts in use are ${mode === 'missing' ? 'Not judged' : 'Stale'} for this Job.`);
     }
     const [stored] = jobs.list(url);
-    const projection = judgments.triageProjections(true, url).forJob(url, true);
+    const projection = (await judgments.triageProjections(true, url)).forJob(url, true);
     const job = { ...stored, ...projection.triage, judgments: projection.judgments };
     return { job, judgments: job.judgments, ...report };
   }, 'Could not judge Job');

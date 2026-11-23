@@ -43,7 +43,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       </div>
       <div class="nav-group">
         <p class="nav-label">Tuning</p>
-        <RouterLink class="nav-item" to="/profile" :aria-current="route.meta.view === 'profile' ? 'page' : undefined"><AppIcon name="user" />Profile</RouterLink>
+        <RouterLink class="nav-item" to="/candidate" :aria-current="route.meta.view === 'candidate' ? 'page' : undefined"><AppIcon name="user" />Candidate</RouterLink>
         <RouterLink class="nav-item" to="/judgment" :aria-current="route.meta.view === 'judgment' ? 'page' : undefined"><AppIcon name="judgment" />Judgment</RouterLink>
         <RouterLink class="nav-item" to="/runs" :class="{ 'nav-run-active': sidebarRun }"
           :aria-current="route.meta.view === 'runs' ? 'page' : undefined"><AppIcon name="runs" />Runs</RouterLink>
@@ -59,7 +59,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       <strong>job-finder · local</strong>
       <template v-if="appStatus">
         {{ plural(appStatus.promptsInUse, 'Prompt') }} in use ·
-        <RouterLink v-if="appStatus.selectedProfile" to="/profile">{{ appStatus.selectedProfile }}</RouterLink><template v-else>no profile</template>
+        <RouterLink v-if="appStatus.selectedProfile" to="/candidate">{{ appStatus.selectedProfile }}</RouterLink><template v-else>no profile</template>
         · {{ plural(appStatus.totalJobs, 'Job') }}
       </template>
     </div>

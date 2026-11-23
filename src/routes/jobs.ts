@@ -23,8 +23,8 @@ function settings(params: URLSearchParams) {
   };
 }
 
-function triage(store: JobStore, judgments: JudgmentStore, includeRatings: boolean) {
-  const { prompts, forJob } = judgments.triageProjections(includeRatings);
+async function triage(store: JobStore, judgments: JudgmentStore, includeRatings: boolean) {
+  const { prompts, forJob } = await judgments.triageProjections(includeRatings);
   const jobs = store.list().map(job => {
     const { triage, dealBreaker, rawScore } = forJob(job.url);
     return { job: { ...job, ...triage } satisfies ListedJob, dealBreaker, rawScore };
@@ -32,7 +32,7 @@ function triage(store: JobStore, judgments: JudgmentStore, includeRatings: boole
   return { jobs, prompts, forJob };
 }
 
-type TriageRow = ReturnType<typeof triage>['jobs'][number];
+type TriageRow = Awaited<ReturnType<typeof triage>>['jobs'][number];
 
 function inView({ job }: TriageRow, view: View) {
   switch (view) {
@@ -59,11 +59,11 @@ function compare(sort: Sort) {
 }
 
 export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
-  return json((req, { id = '' }: { id?: string }) => {
+  return json(async (req, { id = '' }: { id?: string }) => {
     const { view, settings: chosen } = settings(query(req));
     const url = decodeJobId(id);
     if (!url) throw new RequestError(404, 'Job not found');
-    const { jobs, prompts, forJob } = triage(store, judgments, true);
+    const { jobs, prompts, forJob } = await triage(store, judgments, true);
     const target = jobs.find(({ job }) => job.url === url);
     if (!target) throw new RequestError(404, 'Job not found');
     const showAll = view === 'archived' && showAllInArchive;
@@ -108,12 +108,12 @@ function pageParam(params: URLSearchParams, key: string, fallback: number, min: 
 }
 
 export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
-  return json(req => {
+  return json(async req => {
     const params = query(req);
     const { view, settings: chosen } = settings(params);
     const limit = pageParam(params, 'limit', 50, 1);
     const offset = pageParam(params, 'offset', 0, 0);
-    const { jobs, prompts, forJob } = triage(store, judgments, true);
+    const { jobs, prompts, forJob } = await triage(store, judgments, true);
     const showAll = view === 'archived' && showAllInArchive;
     const ordered = jobs.filter(row => visible(row, view, chosen, showAll)).sort(compare(chosen.sort));
     const page = ordered.slice(offset, offset + limit);
@@ -132,11 +132,11 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
 }
 
 export function getJobCounts(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
-  return json(req => {
+  return json(async req => {
     const params = query(req);
     const on = (toggle: string) => new Set(params.get(toggle)?.split(','));
     const [hideDealBreakers, incomplete] = [on('hideDealBreakers'), on('incomplete')];
-    const { jobs } = triage(store, judgments, false);
+    const { jobs } = await triage(store, judgments, false);
     return Object.fromEntries(views.map(view => {
       const chosen = { hideDealBreakers: hideDealBreakers.has(view), incomplete: incomplete.has(view) };
       const showAll = view === 'archived' && showAllInArchive;

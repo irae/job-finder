@@ -1,13 +1,13 @@
 import type { ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate, setTimeout } from 'node:timers/promises';
-import { inputDigest, prepare, uniquePromptDigest } from '../judgment/evaluate.ts';
+import { inputDigest, prepareInput, readinessIssues, uniquePromptDigest, type CandidateDocuments } from '../judgment/inputs.ts';
 import { JEV_MODEL, type Jev } from '../judgment/jev.ts';
-import { promptIssues, type Prompt } from '../judgment/prompt.ts';
+import type { Prompt } from '../judgment/prompt.ts';
 import { RequestError } from '../routes/http.ts';
 import { eligibleForJudgment } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
-import type { ProfileStore } from '../store/profile.ts';
+import type { CandidateStore } from '../store/candidate.ts';
 import type { RunEvent, RunSelection, RunStore, StopReason } from '../store/runs.ts';
 
 export type ActiveRunSnapshot = {
@@ -44,7 +44,7 @@ export class RunRunner {
   private now: () => number;
   private sleep: NonNullable<RunTiming['sleep']>;
 
-  constructor(private db: DatabaseSync, private runs: RunStore, private judgments: JudgmentStore, private profiles: ProfileStore,
+  constructor(private db: DatabaseSync, private runs: RunStore, private judgments: JudgmentStore, private candidates: CandidateStore,
     private jev: Jev, timing: RunTiming = {}) {
     this.now = timing.now ?? Date.now;
     this.sleep = timing.sleep ?? (async (ms, signal) => {
@@ -56,7 +56,7 @@ export class RunRunner {
     });
   }
 
-  private plan(promptId: unknown, selection: unknown) {
+  private async plan(promptId: unknown, selection: unknown) {
     if (typeof promptId !== 'number' || !Number.isSafeInteger(promptId) ||
       (selection !== 'not-judged' && selection !== 'stale' && selection !== 'all')) {
       throw new RequestError(400, 'Expected a saved Prompt ID and a selection (not-judged, stale, or all)');
@@ -64,11 +64,9 @@ export class RunRunner {
     const prompt = this.judgments.prompts().find(prompt => prompt.id === promptId);
     if (!prompt) throw new RequestError(404, 'Prompt not found');
     if (prompt.archived) throw new RequestError(400, 'Archived Prompts cannot be used in a Run');
-    const profile = prompt.context.includes('<Profile>') ? this.profiles.selected() : null;
-    const content = profile?.content ?? '';
-    const issues = promptIssues(prompt);
-    if (prompt.context.includes('<Profile>') && !content.trim()) issues.push('Missing Profile content.');
-    const promptDigest = uniquePromptDigest(prompt, content);
+    const candidate = await this.judgments.candidate([prompt]);
+    const issues = readinessIssues(prompt, candidate);
+    const promptDigest = uniquePromptDigest(prompt, candidate);
     const previous = this.runs.findUnfinished(promptId, promptDigest);
     const processed = new Set(previous ? this.runs.processedUrls(previous.id) : []);
     const { jobs, notFetched, invalid } = eligibleForJudgment(this.db);
@@ -80,16 +78,16 @@ export class RunRunner {
       const row = latest.get(job.url, promptId) as { input_digest: string } | undefined;
       if (selection === 'not-judged') return !row;
       if (!row) return false;
-      const input = prepare(prompt, job.description, content);
+      const input = prepareInput(prompt, job, candidate);
       return !('status' in input) && row.input_digest !== inputDigest(prompt, input);
     });
     const scope: RunSelection = selection;
-    return { prompt, selection: scope, promptDigest, profile, previous, queue, issues,
+    return { prompt, selection: scope, promptDigest, candidate, previous, queue, issues,
       eligibleJobs: jobs.length, notFetched, invalid };
   }
 
-  estimate(promptId: unknown, selection: unknown) {
-    const plan = this.plan(promptId, selection);
+  async estimate(promptId: unknown, selection: unknown) {
+    const plan = await this.plan(promptId, selection);
     const { avg } = this.db.prepare(`SELECT AVG(input_tokens) AS avg FROM judgments WHERE prompt_id = ?
       AND json_extract(outcome, '$.status') = 'Answered'`).get(plan.prompt.id) as { avg: number | null };
     const avgInputTokens = avg ?? 3000;
@@ -102,19 +100,10 @@ export class RunRunner {
         processed: previous.answered + previous.reused + previous.failed, stopReason: previous.stopReason } };
   }
 
-  start(promptId: unknown, selection: unknown, startKey?: string) {
-    if (this.closed) throw new RequestError(503, 'Runs are shutting down');
-    const waiting = startKey === undefined ? undefined
-      : [...this.streams].find(([res, wait]) => wait?.startKey === startKey && !res.destroyed)?.[0];
-    if (startKey !== undefined && !waiting) throw new RequestError(503, 'The waiting Run stream is no longer connected');
-    if (this.active) {
-      if (waiting) {
-        this.attach(waiting);
-        frame(waiting, 'state', { active: true, run: this.snapshot(this.active) });
-      }
-      throw new RequestError(409, 'Parallel runs are disabled for now');
-    }
-    const { prompt, queue, previous, issues, promptDigest, profile, notFetched, invalid, selection: scope } = this.plan(promptId, selection);
+  async start(promptId: unknown, selection: unknown, startKey?: string) {
+    this.startable(startKey);
+    const { prompt, queue, previous, issues, promptDigest, candidate, notFetched, invalid, selection: scope } = await this.plan(promptId, selection);
+    const waiting = this.startable(startKey);
     if (issues.length) throw new RequestError(400, issues.join(' '));
     if (!queue.length) throw new RequestError(400, 'No matching Jobs for this Run');
     const started = this.now();
@@ -122,7 +111,8 @@ export class RunRunner {
     const total = processed + queue.length;
     const startedAt = new Date(started).toISOString();
     const { runId, sessionId, sessionNumber, resumed, event } = this.runs.startSession({
-      promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt), profilePath: profile?.path ?? null,
+      promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt),
+      profilePath: candidate.profile ? this.candidates.selectedProfile() : null,
       model: JEV_MODEL, selection: scope, startedAt, jobs: total, notFetched, invalid,
     });
     const run: ActiveRunSnapshot = {
@@ -137,8 +127,23 @@ export class RunRunner {
     }
     this.state();
     this.log(active, event);
-    this.task = this.execute(active, prompt, profile?.content ?? '', queue);
+    this.task = this.execute(active, prompt, candidate, queue);
     return { run: { ...run }, resumed };
+  }
+
+  private startable(startKey?: string) {
+    if (this.closed) throw new RequestError(503, 'Runs are shutting down');
+    const waiting = startKey === undefined ? undefined
+      : [...this.streams].find(([res, wait]) => wait?.startKey === startKey && !res.destroyed)?.[0];
+    if (startKey !== undefined && !waiting) throw new RequestError(503, 'The waiting Run stream is no longer connected');
+    if (this.active) {
+      if (waiting) {
+        this.attach(waiting);
+        frame(waiting, 'state', { active: true, run: this.snapshot(this.active) });
+      }
+      throw new RequestError(409, 'Parallel runs are disabled for now');
+    }
+    return waiting;
   }
 
   stop(runId: number, sessionsCount: number) {
@@ -161,7 +166,7 @@ export class RunRunner {
     }
   }
 
-  private async execute(active: Active, prompt: Prompt, profile: string, queue: RunJob[]) {
+  private async execute(active: Active, prompt: Prompt, candidate: CandidateDocuments, queue: RunJob[]) {
     const { run, sessionId, stop } = active;
     let reason: StopReason = 'completed';
     let message = 'Run completed.';
@@ -169,10 +174,11 @@ export class RunRunner {
       await setImmediate();
       let consecutiveErrors = 0;
       let reusedBurst = false;
-      for (const { url, title, company, description } of queue) {
+      for (const job of queue) {
+        const { url, title, company } = job;
         await setImmediate();
         if (stop.signal.aborted) break;
-        const input = prepare(prompt, description, profile);
+        const input = prepareInput(prompt, job, candidate);
         const label = [title, company].filter(Boolean).join(' · ') || url;
         let retries = 0;
         for (;;) {

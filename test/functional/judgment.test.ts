@@ -153,10 +153,10 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   await save({ ...draft, title: 'Mixed', context: `Changed ${draft.context}` });
   t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
   t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview/answer')).json().results, [{ promptId: draft.id, outcome: null }]);
-  t.match(errors().map(call => call.args.join(' ')), [/JEV call failed for https:\/\/example\.com\/sample.*JEV returned invalid or incomplete answers\./]);
+  t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: invalid_response']);
   unlinkSync(profileFile);
   await inject(app.handler, '/api/profile');
-  t.same((await preview()).json(), { status: 'Not judged', reason: 'Missing Profile content.' });
+  t.same((await preview()).json(), { status: 'Not judged', reason: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' });
   t.equal(calls.length, 2);
   await save({ ...draft, title: 'Mixed', questions: [], enabled: false });
   t.same((await preview()).json(), { status: 'Not judged', reason: 'Add a question.' });
@@ -191,7 +191,7 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   t.equal(run.statusCode, 200);
   t.match(run.json(), { jobs: 5, prompts: 1, answered: 2, reused: 0, failed: 1, notFetched: 1, invalid: 1,
     failures: [{ url: failure!.url, reason: 'Could not complete the JEV request.' }] });
-  t.same(errors().map(call => call.args.join(' ')), [`JEV call failed for ${failure!.url} with Prompt ${prompt.id}: Could not complete the JEV request.`]);
+  t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: network']);
   t.same(await states(), { failure: 'Not judged', unfetched: 'Not fetched', below: 'Answered', equal: 'Answered', invalid: 'Invalid' });
   t.same(await urls(), [equal!.url, failure!.url, unfetched!.url]);
   t.equal((await urls(false)).length, 4);

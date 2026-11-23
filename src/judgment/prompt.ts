@@ -1,3 +1,5 @@
+import { usesPill } from './pills.ts';
+
 export type Criterion = { id: number; name: string; description: string };
 export type Question = {
   id: number; kind: 'noul' | 'score' | 'choice'; instructions: string; displayName?: string; yes: string; no: string;
@@ -72,7 +74,7 @@ export function questionIssue(question: Question) {
 
 export function promptIssues(prompt: PromptDraft) {
   return [
-    !prompt.context.includes('<Job>') ? 'Insert the Job pill.' : '',
+    !usesPill(prompt.context, '<Job>') ? 'Insert the Job pill.' : '',
     !prompt.questions.length ? 'Add a question.' : '',
     ...prompt.questions.map((question, index) => {
       const issue = questionIssue(question);
@@ -80,8 +82,6 @@ export function promptIssues(prompt: PromptDraft) {
     }),
   ].filter(Boolean);
 }
-
-export const promptIssue = (prompt: PromptDraft) => promptIssues(prompt)[0] ?? '';
 
 export function jevQuestions(prompt: PromptDraft) {
   return Object.fromEntries(prompt.questions.map(question => [question.id, jevQuestion(question)]));

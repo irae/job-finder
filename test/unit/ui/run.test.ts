@@ -122,6 +122,18 @@ test('a refused JEV batch shows the server message as an alert', async () => {
   expect(wrapper.get('.toast .msg').text()).toBe('JEV batch could not complete · A JEV batch is already in progress');
 });
 
+test('a one-Job preview surfaces a blocked Prompt as an alert, not a failed JEV call', async () => {
+  const reason = 'Missing Candidate Preferences content. Select a non-blank Markdown file in Candidate Preferences, or add preferences.md in the data directory and click Refresh.';
+  stubFetch(handlers({ '/api/judgment/preview': { results: [
+    { promptId: 7, reused: false, outcome: { status: 'Not judged', reason } },
+  ] } }));
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('#review [role="alert"]').text()).toBe(`No JEV call was made · ${reason}`);
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+});
+
 test('a one-Job preview shows the same counters in the results bar', async () => {
   stubFetch(handlers({ '/api/judgment/preview': { results: [{ promptId: 7, reused: false, outcome: answered(0.9) }] } }));
   const { wrapper } = await mountApp('/judgment');

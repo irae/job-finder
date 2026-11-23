@@ -21,6 +21,6 @@ it('selects Inbox Jobs with usable Job Pages and counts only Inbox exclusions', 
         VALUES (?, 'http', ?, ?, 'x', 'x', ?)`).run(url, status, url, description);
     }
     expect(eligibleForJudgment(db)).toEqual({ jobs: [{ url: 'https://example.com/eligible', title: null, company: null,
-      description: { state: null, text: 'Description' } }], notFetched: 1, invalid: 2 });
+      description: { state: null, text: 'Description' }, intake: { description: 'Intake' } }], notFetched: 1, invalid: 2 });
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
 });

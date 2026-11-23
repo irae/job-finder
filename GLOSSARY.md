@@ -19,7 +19,7 @@ One opening, identified by its posting URL. The same posting URL submitted twice
 _Avoid_: Posting, listing, opening
 
 **Job Page**:
-A cached copy of a Job's own description page, kept so Judgments never need to fetch it again. Its description, extracted from a successful fetch, is the only text a Judgment reads about the Job.
+A cached copy of a Job's own description page, kept so Judgments never need to fetch it again. It is the only source of the Job description for Judgment; a Prompt may also include separate Job Metadata from Intake.
 _Avoid_: Description, snapshot, cache
 
 **Not fetched**:
@@ -61,9 +61,17 @@ _Avoid_: Deleted, dismissed, hidden
 
 ### Judging jobs
 
+**Candidate**:
+The person being matched to Jobs, as the app knows them: their Profile, what they bring to a Job, and their Candidate Preferences, what they want from it.
+_Avoid_: User, applicant
+
 **Profile**:
-The person's skills, experience, and preferences that every Judgment compares a Job against.
+The person's skills and experience that a Judgment compares a Job against when its Prompt uses it.
 _Avoid_: CV, resume
+
+**Candidate Preferences**:
+What the person wants from their next Job, such as a pay range or work arrangement, kept as one Markdown document apart from the Profile and read only by Prompts that use it.
+_Avoid_: Taste, requirements, wishlist
 
 **Eligible**:
 A Job that could hire the person remotely from where they live, or that offers visa sponsorship. Remote only within another country is not Eligible.
@@ -82,12 +90,16 @@ An Input the person writes: a context template and an ordered list of Questions.
 _Avoid_: Question text, template
 
 **Unique Prompt**:
-The identity of a saved Prompt together with its Job-independent Inputs: its JEV-facing definition, the Judge, and the Profile when used. Runs match and resume automatically by Unique Prompt.
+The identity of a saved Prompt together with its Job-independent Inputs: its JEV-facing definition, the Judge, and each Candidate document (Profile or Candidate Preferences) it uses. Runs match and resume automatically by Unique Prompt.
 _Avoid_: Prompt hash, prompt version
 
 **Context template**:
-The Markdown part of a Prompt that builds what JEV reads about a Job, with a Job placeholder and an optional Profile placeholder.
+The Markdown part of a Prompt that builds what JEV reads about a Job, with a required Job pill and optional Job Metadata, Profile, and Candidate Preferences pills.
 _Avoid_: Question text, body
+
+**Job Metadata**:
+The structured details from a Job's latest Intake submission, such as title, salary, locations and work arrangement, that a Prompt can include with its Job Metadata placeholder. It is Intake evidence, read alongside the Job Page, not a replacement for it.
+_Avoid_: Intake description, posting data
 
 **Question**:
 One typed ask in a Prompt: Yes / No, Rating, or Single choice. Each carries its own instructions and answer criteria.
@@ -109,7 +121,7 @@ The answers to one Prompt's Questions for one Job, resolved into certain results
 _Avoid_: Score, evaluation, rating
 
 **Input**:
-Anything fixed that a Judgment depends on besides the Job itself: the Prompt, the Profile, the Judge. Each Input carries a version.
+Anything fixed that a Judgment depends on besides the Job itself: the Prompt, the Judge, and the Profile or Candidate Preferences when the template uses them. Each Input carries a version.
 _Avoid_: Config, settings
 
 **Stale**:

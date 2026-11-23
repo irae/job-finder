@@ -9,16 +9,16 @@ import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
 import type { JudgmentStore } from './store/judgments.ts';
 import type { Jev } from './judgment/jev.ts';
-import { profileRoutes } from './routes/profile.ts';
-import type { ProfileStore } from './store/profile.ts';
+import { candidateRoutes } from './routes/candidate.ts';
+import type { CandidateStore } from './store/candidate.ts';
 import type { RunRunner } from './runs/runner.ts';
 import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 
 export function createRouter(
-  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, profiles: ProfileStore, runs: RunStore, runner: RunRunner, jev: Jev, fetchPage?: PageFetcher,
-  examples?: () => ExampleJob[], showAllInArchive = false,
+  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev, fetchPage?: PageFetcher,
+  examples?: () => ExampleJob[], showAllInArchive = false, logJudgmentAction?: (message: string) => void,
 ) {
   const router = Router({
     maxParamLength: Infinity,
@@ -28,20 +28,23 @@ export function createRouter(
     },
   });
   router.on('POST', '/api/intake', postIntake(store));
-  const judgment = judgmentRoutes(judgments, store, jev, examples);
+  const judgment = judgmentRoutes(judgments, store, jev, examples, logJudgmentAction);
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
   router.on('GET', '/api/status', json(() => ({
     promptsInUse: judgments.inUse().length,
-    selectedProfile: profiles.selected()?.path ?? null,
+    selectedProfile: candidates.selectedProfile(),
     totalJobs: store.count(),
   }), 'Could not load status'));
   router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
   router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
-  const profile = profileRoutes(profiles);
-  router.on('GET', '/api/profile', profile.get);
-  router.on('PUT', '/api/profile/selected', profile.select);
+  const candidate = candidateRoutes(candidates);
+  router.on('GET', '/api/profile', candidate.profile);
+  router.on('PUT', '/api/profile/selected', candidate.select);
+  router.on('GET', '/api/candidate/preferences', candidate.preferences);
+  router.on('PUT', '/api/candidate/preferences/selected', candidate.selectPreferences);
+  router.on('POST', '/api/candidate/refresh', candidate.refresh);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
   router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);

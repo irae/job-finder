@@ -29,7 +29,7 @@ test('the sidebar groups Triage with a count per view and links to all Tuning pa
   const groups = wrapper.findAll('nav .nav-group');
   expect(groups.map(group => group.find('.nav-label').text())).toEqual(['Triage', 'Tuning']);
   expect(groups[0]!.findAll('a').map(link => link.text())).toEqual(['Inbox 7', 'Unread 5', 'Starred 2', 'Archived 1']);
-  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Profile', 'Judgment', 'Runs']);
+  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Candidate', 'Judgment', 'Runs']);
 });
 
 test('switching list views shows fresh sidebar counts without reloading the app', async () => {
@@ -285,6 +285,17 @@ test('a judged Job that moves past the loaded Jobs leaves the list with a quiet 
   await flushPromises();
   expect(titles(wrapper)).toEqual(['Job 1', 'Job 3']);
   expect(wrapper.find('.toast').text()).toContain('Judged Job 2');
+});
+
+test('a successful judge still reports when missing Candidate Preferences skip a Prompt', async () => {
+  const { before } = judgeFixture(
+    () => ({ evaluated: 1, problems: [{ promptId: 2, reason: 'Missing Candidate Preferences content.' }] }),
+    () => [before[0]!, listed(2, { finalScore: 70 }), before[2]!],
+  );
+  const { wrapper } = await mountApp('/inbox');
+  await wrapper.find('button.tag-judge').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('.toast').text()).toContain('Missing Candidate Preferences content.');
 });
 
 test('a failed judge keeps the row unchanged, restores Not judged, and shows an error toast', async () => {

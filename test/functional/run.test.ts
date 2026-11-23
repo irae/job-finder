@@ -84,9 +84,9 @@ t.test('the report counts answered, reused, failed, Not fetched and Invalid, log
   t.match(report, { jobs: 5, answered: 1, reused: 1, failed: 1, notFetched: 1, invalid: 1 });
   t.same(report.failures, [{ url: url('boom'), promptId: 91, reason: 'Could not complete the JEV request.' }]);
   t.same(report.problems.map((problem: { promptId: number; reason: string }) => [problem.promptId, problem.reason]),
-    [[92, 'Missing Profile content.'], [93, 'Add a question.']]);
+    [[92, 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.'], [93, 'Add a question.']]);
   t.same(calls.sort(), ['boom', 'fresh', 'reused']);
-  t.same(errors().map(call => call.args.join(' ')), [`JEV call failed for ${url('boom')} with Prompt 91: Could not complete the JEV request.`]);
+  t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: network']);
 
   const again = (await run()).json();
   t.match(again, { answered: 0, reused: 2, failed: 1, notFetched: 1, invalid: 1 });

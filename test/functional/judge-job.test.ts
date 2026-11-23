@@ -20,10 +20,10 @@ function setup(t: Parameters<typeof testApp>[0], options?: Parameters<typeof tes
   const judge = (payload: object = {}, url = jobUrl) => inject(app.handler, {
     method: 'POST', url: `/api/jobs/${encodeJobId(url)}/judge`, payload,
   });
-  const intake = async () => {
+  const intake = async (company = 'Original Company') => {
     const response = await inject(app.handler, {
       method: 'POST', url: '/api/intake', payload: {
-        source: 'synthetic', jobs: [{ url: jobUrl, locations: ['Test City'], remote: true, hybrid: false,
+        source: 'synthetic', jobs: [{ url: jobUrl, company, locations: ['Test City'], remote: true, hybrid: false,
           salary: { min: 100, currency: 'USD' } }],
       },
     });
@@ -101,6 +101,39 @@ t.test('stale mode refreshes only Stale Prompts; requests without qualifying Pro
     { promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' },
   ] } });
   t.match((await get('/api/runs')).runs[0], { scope: 'Single Job (stale)', prompts: 1, answered: 1 });
+});
+
+t.test('stale mode selects and judges against the same Job evidence when Intake changes during Candidate loading', async t => {
+  let start!: () => void;
+  let finish!: () => void;
+  const reading = new Promise<void>(resolve => { start = resolve; });
+  const release = new Promise<void>(resolve => { finish = resolve; });
+  const states: string[] = [];
+  const { judge, intake, fetchPage, save } = setup(t, {
+    readCandidateFile: async () => { start(); await release; return 'Remote preferred'; },
+    jev: async ({ state }) => { states.push(state); return answer; },
+  });
+
+  await intake();
+  fetchPage();
+  await save({ ...prompt, context: '<Job>\n<JobMetadata>' });
+  t.equal((await judge()).statusCode, 200);
+  await intake('New Company');
+  await save({ ...prompt, id: 2, context: '<Job>\n<CandidatePreferences>' });
+
+  const judging = judge({ mode: 'stale' });
+  await reading;
+  try {
+    await intake();
+  } finally { finish(); }
+  const response = await judging;
+  t.equal(response.statusCode, 200, response.body);
+  t.match(response.json(), { evaluated: 1, reused: 0, judgments: [
+    { promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' },
+  ] });
+  t.equal(states.length, 2);
+  t.match(states[0], /Company: "Original Company"/);
+  t.match(states[1], /Company: "New Company"/);
 });
 
 t.test('when every JEV call fails, the run is logged but no Judgment is saved', async t => {

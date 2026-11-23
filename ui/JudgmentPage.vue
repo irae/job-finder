@@ -10,6 +10,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
+import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, questionLabel } from './answers.ts';
@@ -79,9 +80,10 @@ const previewPrompts = computed(() => previewAll.value
   : saved.value && !saved.value.archived ? [saved.value] : []);
 const runIssues = computed(() => promptIssues(draft.value));
 const previewIssues = computed(() => previewAll.value ? [] : previewPrompts.value.flatMap(prompt => promptIssues(prompt)));
-const previewNeedsProfile = computed(() => previewPrompts.value.some(prompt => prompt.context.includes('<Profile>')));
+const previewDocuments = computed(() => PILLS.filter(pill => pill.scope === 'candidate' &&
+  previewPrompts.value.some(prompt => usesPill(prompt.context, pill.token))).map(pill => pill.label));
 
-const contextParts = computed(() => draft.value.context.split(/(<Job>|<Profile>)/g));
+const contextParts = computed(() => splitContext(draft.value.context));
 
 function openPrompt(prompt: Prompt) {
   drafts.value[prompt.id] ??= copy(prompt);
@@ -214,7 +216,7 @@ async function showPills() {
   contextMode.value?.focus();
 }
 
-async function insertPill(pill: '<Job>' | '<Profile>') {
+async function insertPill(pill: PillToken) {
   const field = markdown.value;
   if (!field) return;
   const text = draft.value.context;
@@ -486,15 +488,14 @@ const jobNote = computed(() => !jobs.value.length
             <h2 id="jpx2-context-heading" class="jpx2-panel-title">context template</h2>
             <div v-if="!draft.archived" class="jpx2-toolbar jpx2-context-tools">
               <span class="jpx2-meta">Insert at cursor</span>
-              <button type="button" class="jpx2-pill jpx2-pill-btn" @mousedown.prevent @click="insertPill('<Job>')">+ Job</button>
-              <button type="button" class="jpx2-pill jpx2-pill-btn" @mousedown.prevent @click="insertPill('<Profile>')">+ Profile</button>
+              <button v-for="pill in PILLS" :key="pill.token" type="button" class="jpx2-pill jpx2-pill-btn" @mousedown.prevent @click="insertPill(pill.token)">+ {{ pill.label }}</button>
               <button v-if="editingMarkdown" type="button" class="jpx2-btn jpx2-edge" @click="showPills">Show pills</button>
               <button v-else ref="contextMode" type="button" class="jpx2-btn jpx2-edge" @click="editContext">Edit Markdown</button>
             </div>
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
-            <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="part === '<Job>' || part === '<Profile>'" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the description from the Job's Job Page. Profile is optional. Both are saved as literal placeholders.</p>
+            <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="isPill(part)" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
+            <p class="jpx2-help">Job inserts the description from the Job's Job Page. Job Metadata inserts the details from its latest Intake submission. Profile and Candidate Preferences insert the corresponding Candidate documents. Only Job is required. All are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">
@@ -605,7 +606,7 @@ const jobNote = computed(() => !jobs.value.length
             <label class="jpx2-check">
               <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
             </label>
-            <p v-if="previewNeedsProfile" class="jpx2-help">Prompts with &lt;Profile&gt; send your saved Profile to JEV when you run the preview.</p>
+            <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? (allStarred ? 'Judging Starred Jobs…' : 'Running preview…') : 'Run preview' }}</button>
             <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
@@ -633,6 +634,9 @@ const jobNote = computed(() => !jobs.value.length
                 <template v-for="group in row.groups" :key="group.prompt.id">
                   <p v-if="group.outcome?.status === 'Failed'" class="jpx2-run-issues" role="alert">
                     <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
+                  </p>
+                  <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
+                    <strong>No JEV call was made</strong> · <template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
                   </p>
                   <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">
                     <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.status }} · {{ group.outcome.reason }}

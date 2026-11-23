@@ -55,7 +55,7 @@ test('the sidebar footer names the app and shows the live status with a link to 
   expect(foot.text()).toContain('2 Prompts in use · new.md · 2431 Jobs');
   const link = foot.find('a');
   expect(link.text()).toBe('new.md');
-  expect(link.attributes('href')).toBe('/profile');
+  expect(link.attributes('href')).toBe('/candidate');
 });
 
 test('the sidebar footer uses singular words and says when there is no Profile', async () => {

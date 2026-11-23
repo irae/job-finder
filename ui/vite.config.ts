@@ -12,7 +12,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [vue(), {
     name: 'job-finder-http',
     configureServer(server) {
-      const app = createApp(dataDir);
+      const app = createApp(dataDir, { logJudgmentAction: console.info });
       server.httpServer?.once('close', app.close);
       server.middlewares.use((req, res, next) => {
         if (req.url?.startsWith('/api/')) app.handler(req, res);

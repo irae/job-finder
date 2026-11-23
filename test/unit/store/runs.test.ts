@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { openDatabase } from '../../../src/store/database.ts';
 import { RunStore } from '../../../src/store/runs.ts';
 import { JudgmentStore } from '../../../src/store/judgments.ts';
-import { ProfileStore } from '../../../src/store/profile.ts';
+import { CandidateStore } from '../../../src/store/candidate.ts';
 
 let dir: string;
 let db: ReturnType<typeof openDatabase>;
@@ -76,7 +76,7 @@ it('commits each attempt without counting rate limits as failures, then accumula
 
 it('rolls back the Judgment and paid call if its event cannot be persisted', async () => {
   const store = new RunStore(db);
-  const judgments = new JudgmentStore(db, new ProfileStore(db, dir), store);
+  const judgments = new JudgmentStore(db, new CandidateStore(db, dir), store);
   const prompt = judgments.savePrompt({ id: 3, title: 'Fit', summary: '', context: '<Job>', enabled: true, archived: false,
     questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }] })!;
   const { sessionId } = store.startSession({ promptId: 3, promptTitle: 'Fit', promptDigest: 'digest', promptSnapshot: '{}',
