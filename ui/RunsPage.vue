@@ -6,7 +6,7 @@ import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import { plural } from './format.ts';
 import { activeRun, lastRun, logs, startRunWithStream, stopRun, streamState, type ActiveRunSnapshot, type RunSelection } from './run-stream.ts';
-import { refreshCounts, showToast } from './triage.ts';
+import { dismissToast, refreshCounts, showToast, toast } from './triage.ts';
 
 type Estimate = ReturnType<RunRunner['estimate']>;
 const selections = { 'not-judged': 'Not judged', stale: 'Stale', all: 'All' } satisfies Record<RunSelection, string>;
@@ -78,6 +78,7 @@ async function start() {
     resumeNote.value,
   ].filter(Boolean).join('\n');
   if (!window.confirm(details)) return;
+  if (plan.resumableRun && toast.value?.message === `Run #${plan.resumableRun.id} stopped.`) dismissToast();
   actionError.value = '';
   starting.value = true;
   try {
