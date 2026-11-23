@@ -70,7 +70,7 @@ export class RunStore {
   findUnfinished(promptId: number, promptDigest: string): StoredRun | null {
     const row = this.db.prepare(`SELECT * FROM runs WHERE kind = 'run' AND status = 'stopped'
       AND prompt_id = ? AND prompt_digest = ? ORDER BY id DESC LIMIT 1`).get(promptId, promptDigest) as RunRow | undefined;
-    return row ? readRun(row) : null;
+    return row && row.answered + row.reused + row.failed < row.jobs_count ? readRun(row) : null;
   }
 
   private transaction<T>(work: () => T): T {
@@ -207,7 +207,9 @@ export class RunStore {
       const session = this.openSession(sessionId);
       const elapsed = this.closeSession(session, at, reason);
       this.closeRun(session.run_id, at, reason, elapsed);
-      return this.recordEvent(session.run_id, sessionId, { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message });
+      const event: RunEvent = { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message };
+      this.recordEvent(session.run_id, sessionId, event);
+      return event;
     });
   }
 

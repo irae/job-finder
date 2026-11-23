@@ -25,11 +25,11 @@ export async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 export function json<T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown, failure: string,
-  { status = 200, requireJson = true } = {},
+  { status = 200 } = {},
 ) {
   return async (req: IncomingMessage, res: ServerResponse, ...args: T) => {
     try {
-      if (requireJson && req.method !== 'GET' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+      if (req.method !== 'GET' && req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
         throw new RequestError(415, 'Expected application/json');
       }
       respond(res, status, await handler(req, ...args));

@@ -250,14 +250,15 @@ export class RunRunner {
     const now = this.now();
     const at = new Date(now).toISOString();
     active.ended = now;
+    let event: RunEvent;
     try {
-      this.runs.finishSession(sessionId, at, reason, message);
+      event = this.runs.finishSession(sessionId, at, reason, message);
     } catch (error) {
       console.error('Could not finalize Run:', error);
       reason = 'internal_error';
       message = 'Stopped after a finalization error.';
       try {
-        this.runs.finishSession(sessionId, at, reason, message);
+        event = this.runs.finishSession(sessionId, at, reason, message);
       } catch (error) {
         console.error('Could not persist Run stop:', error);
         run.status = 'finalization-failed';
@@ -266,7 +267,7 @@ export class RunRunner {
         return;
       }
     }
-    this.log(active, { at, level: 'info', kind: reason === 'completed' ? 'done' : 'stop', message });
+    this.log(active, event);
     run.status = reason === 'completed' ? 'completed' : 'stopped';
     run.waitingRetry = null;
     const snapshot = this.snapshot(active, now);

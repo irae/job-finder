@@ -64,7 +64,7 @@ async function* frames(response: Response) {
   } finally { await reader.cancel(); }
 }
 
-t.test('estimates eligible Inbox Jobs and distinguishes missing and stale Judgments', async t => {
+t.test('estimates eligible Inbox Jobs and distinguishes Not judged and Stale Judgments', async t => {
   const app = testApp(t, { jev: async () => answer });
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
   const labels = ['fresh', 'stale', 'missing', 'invalid', 'archived'];
@@ -94,6 +94,58 @@ t.test('estimates eligible Inbox Jobs and distinguishes missing and stale Judgme
   await request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, archived: true } });
   t.equal((await estimate('all')).statusCode, 400);
 });
+
+t.test('Stale Run selection uses the newest digest but restored inputs are Answered in the Inbox', async t => {
+  const calls: string[] = [];
+  const app = await setup(t, ['a'], { jev: async ({ state }) => { calls.push(state); return answer; } });
+  await setJobFlags(app, url('a'), { starred: true });
+  const preview = () => app.request({ method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: url('a') } });
+  t.equal((await preview()).statusCode, 200);
+  seedJobPage(app, url('a'), 'b');
+  t.equal((await preview()).statusCode, 200);
+  seedJobPage(app, url('a'), 'a');
+  t.match((await app.request(`/api/jobs/${encodeJobId(url('a'))}?view=inbox`)).json(), { judgments: [{ state: 'Answered' }] });
+  t.match((await app.request('/api/runs/estimate?promptId=1&selection=stale')).json(), { matchingJobs: 1 });
+  const stream = await listen(t, app);
+  const feed = frames(await stream(true));
+  t.equal((await app.start('stale')).statusCode, 202);
+  t.match((await collect(feed)).at(-1), { data: { run: { status: 'completed', reused: 1 } } });
+  t.same(calls, ['a', 'b']);
+});
+
+for (const stopOnFinalCall of [false, true]) {
+  t.test(`a drained Run is not resumable after ${stopOnFinalCall ? 'Stop on the final call' : 'the tenth consecutive error'}`, async t => {
+    t.capture(console, 'error');
+    const entered = gate();
+    const release = gate();
+    let failing = true;
+    const app = await setup(t, stopOnFinalCall ? ['a'] : Array.from({ length: 10 }, (_, i) => String(i).padStart(2, '0')), {
+      jev: async () => {
+        if (!failing) return answer;
+        if (stopOnFinalCall) { entered.resolve(); await release.promise; }
+        throw new Error('Synthetic JEV failure');
+      },
+    });
+    const stream = await listen(t, app);
+    const feed = frames(await stream(true));
+    const { run } = (await app.start()).json();
+    if (stopOnFinalCall) {
+      await entered.promise;
+      try { t.equal((await app.stop(run)).statusCode, 202); }
+      finally { release.resolve(); }
+    }
+    t.match((await collect(feed)).at(-1), { event: 'event: end', data: { run: { processed: run.total, failed: run.total } } });
+    t.match((await app.request('/api/runs/estimate?promptId=1&selection=not-judged')).json(), { matchingJobs: run.total, resumableRun: null });
+    failing = false;
+    const next = frames(await stream(true));
+    const started = await app.start('not-judged');
+    t.equal(started.statusCode, 202);
+    if (started.statusCode !== 202) { await next.next(); await next.return(undefined); return; }
+    t.match(started.json(), { resumed: false });
+    t.not(started.json().run.id, run.id);
+    t.match((await collect(next)).at(-1), { data: { run: { answered: run.total } } });
+  });
+}
 
 t.test('streams from start, locks only Runs, drains on Stop, and resumes without retrying finished calls', async t => {
   const release = gate();
