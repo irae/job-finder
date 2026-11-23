@@ -4,7 +4,13 @@
 
 Open-source core that triages job openings: it takes Jobs in through Intake and does everything after that (fetching Job Pages, Judgments, the Inbox). Vocabulary is in [GLOSSARY.md](GLOSSARY.md).
 
-**Low stakes.** This is a personal, low-stakes app: plan short cycles, build the simplest thing that works, and accept rough architecture early; patch it later.
+**Engineering standard.** Follow our skills and workflows as written, with the scope limits below.
+
+- **Build for real use.** A prototype answers a question; this app does real work for one maintainer. Write good, direct code in short cycles. Apply production rigor where it pays off for how the app is used today. If fixing domain-model drift or other technical debt would expand the feature, agree on the deferral with the maintainer and file a follow-up.
+- **Assume one operator and one app instance per SQLite database.** The maintainer stops the app before running maintenance scripts against the same database. Handle overlap that can occur within normal use; leave coordination between app instances or between the app and maintenance scripts out of scope.
+- **Secure the supported deployment.** Treat fetched pages and other external inputs as untrusted, and protect secrets and private data. Use the private network for access control; revisit app-level access controls before opening the app to other users or the public.
+- **Verify the change.** Keep TDD and functional-test rigor. Browser smoke tests exercise the changed feature, not a sweep for unrelated regressions. Use targeted checks for specific suspected side effects. An automated acceptance suite is out of scope for now.
+- **Review with proportionate scrutiny.** Follow the full review procedure and apply both Spec and Standards. Block on findings with a meaningful consequence under the supported assumptions or a violation of an explicit repo guardrail. Keep suggestions non-blocking when the extra effort buys only a marginal improvement. For example, flag obvious ways to lose data and favor simple safeguards; exhaustive recovery work is out of scope for rebuildable data.
 
 **Session start.** Run `scripts/setup-worktree.sh` and follow what it prints. When your task names an issue or a ticket, add its branch: `scripts/setup-worktree.sh <type>-<id>/<mnemonic>`, or `scripts/setup-worktree.sh <type>-<id>.<NN>/<mnemonic>` for a ticket.
 
@@ -18,7 +24,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **App review.** After verification, stop the test servers you started. Leave one localhost app instance running on an available custom port (`JOB_FINDER_PORT`), reading the configured real database rather than test data or a snapshot. Verify the review URL in a browser and share it with the maintainer. Ask before connecting if startup would migrate or otherwise modify live records; run write checks only on isolated test data.
 
-**After a merge.** On `main`, run `npm install`, start the dev server against the live data (startup applies pending migrations), and open the Inbox once with `playwright-cli` as a smoke test. Run any one-off data steps the PR's spec lists for after merging.
+**After a merge.** On `main`, run `npm install` and start the dev server against the live data (startup applies pending migrations). For browser-facing changes, use `playwright-cli` for a read-only smoke check of the changed feature. Run any one-off data steps the PR's spec lists for after merging.
 
 **Main branch** is `main`; the maintainer may say `master`.
 
@@ -64,6 +70,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 - **Implementer worktrees.** Launch every implementer in a new worktree: `delegate_task` with `isolation: "worktree"`, or `t3_thread_launch` with `workspaceStrategy.type: "worktree"`. The task names the issue; the implementer's session start does the rest.
 
 ## Building a spec
+
+**Choose the workflow by scope.** For a small, clear change, work directly from the issue in its worktree unless the maintainer asks for a spec. For a larger request, follow the usual grilling, spec, tickets, implementation, and review workflow. Follow the maintainer’s lead if they’ve already chosen a path.
 
 Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level thread (`t3_thread_launch` with `workspaceStrategy.type: "worktree"`), pointing at the spec issue and its tickets folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
 
