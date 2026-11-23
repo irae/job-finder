@@ -78,10 +78,11 @@ function openStream(wait = false) {
 }
 
 export function connectIfRunning() {
-  if (!source) openStream();
+  if (!source && typeof EventSource !== 'undefined') openStream();
 }
 
 export async function startRunWithStream(promptId: number, selection: RunSelection) {
+  if (typeof EventSource === 'undefined') throw new Error('This browser does not support Run streaming');
   if (activeRun.value || pendingStart) throw new Error('Parallel runs are disabled for now');
   closeStream('idle');
   const feed = pendingStart = openStream(true);

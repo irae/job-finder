@@ -23,16 +23,13 @@ const puts = (calls: { url: string; init?: RequestInit }[]) =>
 enableAutoUnmount(afterEach);
 afterEach(() => { vi.unstubAllGlobals(); toast.value = null; });
 
-test('the sidebar groups Triage with a count per view and Tuning with Runs dimmed and disabled', async () => {
+test('the sidebar groups Triage with a count per view and links to all Tuning pages', async () => {
   stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const groups = wrapper.findAll('nav .nav-group');
   expect(groups.map(group => group.find('.nav-label').text())).toEqual(['Triage', 'Tuning']);
   expect(groups[0]!.findAll('a').map(link => link.text())).toEqual(['Inbox 7', 'Unread 5', 'Starred 2', 'Archived 1']);
-  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Profile', 'Judgment']);
-  const runs = groups[1]!.find('[aria-disabled="true"]');
-  expect(runs.text()).toBe('Runs');
-  expect(runs.element.tagName).not.toBe('A');
+  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Profile', 'Judgment', 'Runs']);
 });
 
 test('switching list views shows fresh sidebar counts without reloading the app', async () => {

@@ -56,7 +56,6 @@ a.nav-item:hover { background: var(--row-hover); }
 .nav-item .ico { color: var(--quiet); }
 .nav-item[aria-current='page'] { border-color: var(--orange); color: var(--orange-ink); background: var(--orange-wash); font-weight: 700; }
 .nav-item[aria-current='page'] .ico { color: var(--orange-ink); }
-.nav-item[aria-disabled='true'] { color: var(--quiet); opacity: .6; cursor: default; }
 .nav-count { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--quiet); }
 .nav-item[aria-current='page'] .nav-count { color: var(--orange-ink); }
 .sidebar-foot { margin-top: auto; padding-inline: 6px; color: var(--quiet); font-size: 11px; line-height: 1.5; }
@@ -286,11 +285,23 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .run-report dd { margin: 0 0 4px; font-weight: 700; }
 
 .run-monitor { padding: 12px; scroll-margin-top: 78px; }
+.run-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.run-form label { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.run-form select { min-width: 0; }
+.run-note, .run-error { font-size: 12px; margin: 6px 0 0; }
+.run-note { color: var(--quiet); }
+.run-form .run-note, .runs-head .run-note { margin: 0; }
+.run-error { color: var(--red); }
+.run-live { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.runs-head h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.run-status { display: inline-block; padding: 1px 6px; background: var(--tint); color: var(--muted); }
+.run-status.running, .run-status.stopping { background: var(--orange-wash); color: var(--orange-ink); }
+.run-status.completed { background: var(--green-wash); color: var(--green); }
 .runs-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 .stat-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 1px; border: 1px solid var(--line); margin-top: 8px; background: var(--row-line); }
 .stat { background: var(--sheet); padding: 8px 12px; overflow-wrap: anywhere; }
 .stat .k { font-size: 10.5px; color: var(--quiet); text-transform: uppercase; letter-spacing: .06em; }
-.stat .v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat .v { margin: 0; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .stat small { font-size: 11px; font-weight: 400; color: var(--quiet); }
 .stat.is-error .v { color: var(--red); }
 .run-monitor textarea { display: block; width: 100%; height: 190px; margin: 8px 0; padding: 10px; background: #232622; color: #f4f3e7; border: 1px solid #232622; font: 12px/1.5 var(--mono); white-space: pre; overflow: auto; resize: vertical; }

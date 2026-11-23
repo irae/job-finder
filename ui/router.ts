@@ -4,6 +4,7 @@ import JobsPage from './JobsPage.vue';
 import JudgmentPage from './JudgmentPage.vue';
 import NotFoundPage from './NotFoundPage.vue';
 import ProfilePage from './ProfilePage.vue';
+import RunsPage from './RunsPage.vue';
 
 import { views } from '../src/jobs/job.ts';
 
@@ -22,6 +23,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       })),
       { path: '/profile', component: ProfilePage, meta: { view: 'profile' } },
       { path: '/judgment', component: JudgmentPage, meta: { view: 'judgment' } },
+      { path: '/runs', component: RunsPage, meta: { view: 'runs' } },
       { path: '/:pathMatch(.*)*', component: NotFoundPage },
     ],
   });
