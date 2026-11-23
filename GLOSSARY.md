@@ -123,7 +123,7 @@ A Job that has a usable description but no Answered or Stale Judgment for a Prom
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
-Running one saved Prompt, or every Prompt in use, on a single Job to inspect each answer before a Run. A Preview's Judgment is kept like any other: on a Job it counts in the Inbox exactly as a Run's would. A Prompt must be saved before it can be previewed.
+Running one saved Prompt, or every Prompt in use, on a single Job (or switching to a JEV batch across all Starred Jobs) from the Judgment screen to inspect answers before a Run. A Preview's Judgment is kept like any other: on a Job it counts in the Inbox exactly as a Run's would. A Prompt must be saved before it can be previewed.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
@@ -135,7 +135,7 @@ A set of Jobs to judge together, either picked by hand or drawn at random.
 _Avoid_: Subset
 
 **JEV batch**:
-Judging every Starred Job with every Prompt in use from the Judgment screen, reusing matching saved answers. How the person checks tuned Prompts on the Jobs they picked.
+Judging every Starred Job with one saved Prompt, or every Prompt in use, from the Judgment screen, reusing matching saved answers. How the person checks tuned Prompts on the Jobs they picked.
 _Avoid_: Starred Run, dry run, test run
 
 **Run**:
