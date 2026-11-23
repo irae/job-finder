@@ -186,7 +186,7 @@ t.test('Rating sorts by the unrounded score and keeps the original scale when an
     method: 'PUT', url: '/api/prompts/2', payload: { ...pay, questions: [rating(21, levels)] },
   });
   t.equal((await save(5)).statusCode, 200);
-  t.match((await inject(isolated.handler, { method: 'POST', url: '/api/judgment/run', payload: {} })).json(), { answered: 2 });
+  t.match((await inject(isolated.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } })).json(), { answered: 2 });
   for (const levels of [5, 3, 1]) {
     t.equal((await save(levels)).statusCode, 200);
     const result = await jobs('view=inbox', isolated);

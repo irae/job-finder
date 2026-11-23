@@ -47,7 +47,8 @@ export function createRouter(
   router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);
   router.on('POST', '/api/judgment/preview', judgment.preview);
   router.on('POST', '/api/judgment/preview/answer', judgment.previewAnswer);
-  router.on('POST', '/api/judgment/run', judgment.run);
+  router.on('POST', '/api/judgment/starred-batch', judgment.starredBatch);
+  router.on('POST', '/api/judgment/starred-batch/answer', judgment.starredBatchAnswer);
   router.on('GET', '/api/runs', getRuns(runs));
   router.on('GET', '/api/runs/estimate', estimateRun(runner));
   router.on('POST', '/api/runs/start', startRun(runner));

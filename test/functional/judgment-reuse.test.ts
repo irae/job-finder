@@ -29,7 +29,7 @@ function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['je
     db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(jobUrl, jobUrl, description);
   };
   const star = () => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(jobUrl)}/flags`, payload: { starred: true } });
-  const run = () => post('/api/judgment/run', {});
+  const run = () => post('/api/judgment/starred-batch', { promptId: 'all' });
   const judgment = async () => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().judgments;
   const hidden = async () => (await inject(app.handler, '/api/jobs?incomplete=true&hideDealBreakers=true')).json().jobs.length === 0;
   return { app, preview, save, intake, star, run, judgment, hidden };

@@ -22,7 +22,14 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
         ],
       })),
       { path: '/profile', component: ProfilePage, meta: { view: 'profile' } },
-      { path: '/judgment', component: JudgmentPage, meta: { view: 'judgment' } },
+      {
+        path: '/judgment',
+        meta: { view: 'judgment' },
+        children: [
+          { path: '', component: JudgmentPage, meta: { view: 'judgment' } },
+          { path: ':jobId', component: JobDetailPage, meta: { view: 'judgment', listView: 'starred' } },
+        ],
+      },
       { path: '/runs', component: RunsPage, meta: { view: 'runs' } },
       { path: '/:pathMatch(.*)*', component: NotFoundPage },
     ],

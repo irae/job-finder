@@ -12,6 +12,7 @@ const props = defineProps<{
   lines: ReturnType<typeof judgmentLines>;
   view: string;
   static?: boolean;
+  link?: boolean;
   judging?: 'missing' | 'stale' | null;
 }>();
 defineEmits<{ star: []; read: []; archive: []; restore: []; posting: []; judge: [mode: 'missing' | 'stale'] }>();
@@ -44,8 +45,8 @@ const canRefresh = computed(() => hasStale.value && interactive.value);
     <div class="job-body">
       <h3 class="job-title">
         <template v-if="!job.read"><span class="unread-dot" title="Unread"></span><span class="visually-hidden">Unread: </span></template>
-        <template v-if="static">{{ name }}</template>
-        <RouterLink v-else :to="`/${view}/${job.id}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() ? name : 'Title not given' }}</RouterLink>
+        <RouterLink v-if="!static || (link && job.id)" :to="`/${view}/${job.id}`" :class="{ missing: !job.title?.trim() }">{{ job.title?.trim() ? name : 'Title not given' }}</RouterLink>
+        <template v-else>{{ name }}</template>
       </h3>
       <div class="job-meta">
         <span v-if="job.company?.trim()">{{ job.company }}</span><span v-else class="missing">Company not given</span>

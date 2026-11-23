@@ -19,7 +19,7 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
   } });
   t.capture(console, 'error');
   const get = async () => (await inject(app.handler, { method: 'GET', url: '/api/runs' })).json();
-  const run = () => inject(app.handler, { method: 'POST', url: '/api/judgment/run', payload: {} });
+  const run = () => inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   const labels = ['ok', 'later', 'missing', 'blank'];
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) } });
   for (const label of labels) {

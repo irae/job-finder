@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils';
-import { afterEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { setJudgmentMode } from '../../../ui/judgment-mode.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
+beforeEach(() => { localStorage.clear(); setJudgmentMode('inbox'); });
 afterEach(() => vi.unstubAllGlobals());
 
 const question = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', yes: '', no: '', dealBreaker: true, threshold: 0.5, criteria: [] };
@@ -10,110 +12,182 @@ const prompt = (id: number, title: string, enabled = true) => ({
   id, title, summary: '', context: '<Job>', questions: [question], archived: false, enabled,
   created: '2026-01-01T00:00:00.000Z', edited: '2026-01-02T00:00:00.000Z',
 });
-const pickerJob = (name: string) => ({ url: `https://example.com/${name.toLowerCase()}`, title: name, company: 'Co',
+const pickerJob = (name: string) => ({ id: `id-${name.toLowerCase()}`, url: `https://example.com/${name.toLowerCase()}`, title: name, company: 'Co',
   locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
 const starred = { source: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
+const answered = (noul: number) => ({ status: 'Answered', model: 'jev-test', answers: { 1: { type: 'noul', noul } },
+  state: 'Expanded', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' });
 const report = {
-  jobs: 2, prompts: 2, answered: 1, reused: 2, failed: 1, notFetched: 3, invalid: 4,
-  failures: [{ url: 'https://example.com/a', promptId: 7, reason: 'JEV timed out.' }],
+  jobs: 2, prompts: 1, answered: 1, reused: 2, failed: 1, notFetched: 3, invalid: 4,
+  failures: [{ url: 'https://example.com/b', promptId: 7, reason: 'JEV timed out.' }],
   problems: [{ promptId: 8, reason: 'Missing Profile content.' }],
+  results: [
+    { url: 'https://example.com/a', promptId: 7, reused: false, outcome: answered(0.9) },
+    { url: 'https://example.com/b', promptId: 7, reused: false, outcome: { status: 'Failed', reason: 'JEV timed out.' } },
+  ],
 };
-const batchButton = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
-  wrapper.findAll('button').find(button => button.text() === 'Judge all Starred Jobs')!;
-
-test('the Judgment page offers a JEV batch for Starred Jobs only, and its confirm dialog shows Job and Prompt counts', async () => {
-  const confirm = vi.fn((_message: string) => false);
-  vi.stubGlobal('confirm', confirm);
-  const calls = stubFetch({
-    '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior'), prompt(9, 'Unused', false)],
-    '/api/judgment/preview-jobs': starred,
-    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/run': report,
-  });
-  const { wrapper } = await mountApp('/judgment');
-  expect(wrapper.text()).not.toContain('Judge all Jobs');
-  expect(wrapper.findAll('h2').map(heading => heading.text())).toContain('jev batch · starred jobs');
-  expect(batchButton(wrapper).text()).toBe('Judge all Starred Jobs');
-  await batchButton(wrapper).trigger('click');
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(confirm.mock.calls[0]![0]).toContain('JEV batch');
-  expect(String(confirm.mock.calls[0]![0])).toContain('2 Starred Jobs');
-  expect(String(confirm.mock.calls[0]![0])).toContain('2 Prompts');
-  expect(calls.some(call => call.url === '/api/judgment/run')).toBe(false);
+type Wrapper = Awaited<ReturnType<typeof mountApp>>['wrapper'];
+const allStarred = (wrapper: Wrapper) =>
+  wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Judge all Starred Jobs'))!;
+const picker = (wrapper: Wrapper) => wrapper.get('#jpx2-job').element as HTMLSelectElement;
+const counters = (wrapper: Wrapper) => wrapper.get('.jpx2-result-header dl').findAll('dt, dd').map(item => item.text());
+const handlers = (extra: Record<string, unknown> = {}) => ({
+  '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior')],
+  '/api/judgment/preview-jobs': starred,
+  '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
+  '/api/judgment/starred-batch/answer': { results: [] },
+  ...extra,
 });
 
-test('the JEV batch is disabled while no Job is Starred', async () => {
-  stubFetch({
-    '/api/prompts': [prompt(7, 'Remote')],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [pickerJob('E')] },
-    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-  });
+test('the Judgment page tries Prompts on Jobs in one panel, with a Judge all Starred Jobs checkbox that disables the picker', async () => {
+  stubFetch(handlers());
   const { wrapper } = await mountApp('/judgment');
-  expect((batchButton(wrapper).element as HTMLButtonElement).disabled).toBe(true);
-  expect(wrapper.text()).toContain('Star at least one Job to start a JEV batch.');
+  const headings = wrapper.findAll('#review h2').map(heading => heading.text());
+  expect(headings).toEqual(['try on jobs']);
+  expect(wrapper.findAll('button').some(button => button.text() === 'Judge all Starred Jobs')).toBe(false);
+  expect(picker(wrapper).disabled).toBe(false);
+  await allStarred(wrapper).setValue(true);
+  expect(picker(wrapper).disabled).toBe(true);
+  expect(wrapper.get('#jpx2-job-note').text()).toBe('Judging all 2 Starred Jobs.');
 });
 
-test('a confirmed JEV batch sends no Job list and reports every count, each failure reason and Prompt problems once', async () => {
-  vi.stubGlobal('confirm', vi.fn(() => true));
-  const calls = stubFetch({
-    '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior')],
-    '/api/judgment/preview-jobs': starred,
-    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/run': report,
-  });
+test('Judge all Starred Jobs is unavailable while the preview uses examples', async () => {
+  stubFetch(handlers({ '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ ...pickerJob('E'), id: undefined }] } }));
   const { wrapper } = await mountApp('/judgment');
-  await batchButton(wrapper).trigger('click');
+  expect((allStarred(wrapper).element as HTMLInputElement).disabled).toBe(true);
+});
+
+test('checking Judge all Starred Jobs shows saved answers for every Starred Job without running JEV', async () => {
+  const calls = stubFetch(handlers({
+    '/api/judgment/starred-batch/answer': { results: [
+      { url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) },
+      { url: 'https://example.com/b', promptId: 7, outcome: null },
+    ] },
+  }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
   await flushPromises();
-  const post = calls.find(call => call.url === '/api/judgment/run')!;
+  const lookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
+  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7 });
+  expect(calls.some(call => call.url === '/api/judgment/starred-batch')).toBe(false);
+  const rows = wrapper.findAll('.jpx2-result article.job-row');
+  expect(rows.map(row => row.get('h3').text())).toEqual(['A', 'B']);
+  expect(rows.map(row => row.get('h3 a').attributes('href'))).toEqual(['/judgment/id-a', '/judgment/id-b']);
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '1', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+});
+
+test('Run preview judges all Starred Jobs without a confirm, lists each Job, and reports counters, failures and Prompt problems', async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal('confirm', confirm);
+  const calls = stubFetch(handlers({ '/api/judgment/starred-batch': report }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
+  await flushPromises();
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(confirm).not.toHaveBeenCalled();
+  const post = calls.find(call => call.url === '/api/judgment/starred-batch')!;
   expect(post.init!.method).toBe('POST');
-  expect(JSON.parse(post.init!.body as string)).toEqual({});
-  const status = wrapper.get('.run-report[role="status"] dl');
-  expect(status.findAll('dt, dd').map(item => item.text())).toEqual(['answered', '1', 'reused', '2', 'failed', '1', 'Not fetched', '3', 'Invalid', '4']);
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7 });
+  expect(wrapper.text()).not.toContain('Preview results');
+  expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Not fetched', '0', 'Invalid', '0']);
+  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
+  const alerts = wrapper.findAll('#review [role="alert"]').map(alert => alert.text());
+  expect(alerts).toContain('JEV call failed · B · JEV timed out. Nothing was saved; run the preview again to retry.');
+  expect(alerts).toContain('Senior was not used in this JEV batch · Missing Profile content.');
   expect(wrapper.get('.toast .msg').text()).toContain('JEV batch finished with problems');
   expect(calls.slice(calls.indexOf(post) + 1).map(call => call.url)).toEqual(expect.arrayContaining([expect.stringMatching(/^\/api\/jobs\/counts/), '/api/status']));
-  const alerts = wrapper.findAll('#review [role="alert"]').map(alert => alert.text());
-  expect(alerts.join(' ')).toContain('Remote');
-  expect(alerts.join(' ')).toContain('JEV timed out.');
-  expect(alerts.join(' ')).toContain('https://example.com/a');
-  expect(alerts.filter(text => text.includes('Missing Profile content.'))).toHaveLength(1);
-  expect(alerts.join(' ')).toContain('Senior was not used in this JEV batch');
-  expect(alerts.join(' ')).toContain('Start another JEV batch to retry.');
+});
+
+test('Run preview on all Starred Jobs uses every Prompt in use when Preview all Prompts is on, and toasts a clean batch', async () => {
+  const calls = stubFetch(handlers({ '/api/judgment/starred-batch': { ...report, failed: 0, failures: [], problems: [], results: [] } }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all' });
+  expect(wrapper.get('.toast .msg').text()).toBe('JEV batch complete · 1 answered · 2 reused');
 });
 
 test('a refused JEV batch shows the server message as an alert', async () => {
-  vi.stubGlobal('confirm', vi.fn(() => true));
-  stubFetch({
-    '/api/prompts': [prompt(7, 'Remote')],
-    '/api/judgment/preview-jobs': starred,
-    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/run': new Response(JSON.stringify({ error: 'A JEV batch is already in progress' }), { status: 409 }),
-  });
+  stubFetch(handlers({
+    '/api/judgment/starred-batch': new Response(JSON.stringify({ error: 'A JEV batch is already in progress' }), { status: 409 }),
+  }));
   const { wrapper } = await mountApp('/judgment');
-  await batchButton(wrapper).trigger('click');
+  await allStarred(wrapper).setValue(true);
+  await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
   expect(wrapper.get('#review [role="alert"]').text()).toBe('A JEV batch is already in progress');
   expect(wrapper.get('.toast .msg').text()).toBe('JEV batch could not complete · A JEV batch is already in progress');
 });
 
-test('a clean JEV batch shows a completion toast and stays locked until the report arrives', async () => {
-  vi.stubGlobal('confirm', vi.fn(() => true));
-  let finish!: (value: typeof report) => void;
-  const pending = new Promise<typeof report>(resolve => { finish = resolve; });
-  const calls = stubFetch({
-    '/api/prompts': [prompt(7, 'Remote')],
-    '/api/judgment/preview-jobs': starred,
-    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
-    '/api/judgment/run': () => pending,
-  });
+test('a one-Job preview shows the same counters in the results bar', async () => {
+  stubFetch(handlers({ '/api/judgment/preview': { results: [{ promptId: 7, reused: false, outcome: answered(0.9) }] } }));
   const { wrapper } = await mountApp('/judgment');
-  const button = batchButton(wrapper);
-  await button.trigger('click');
-  expect((button.element as HTMLButtonElement).disabled).toBe(true);
-  expect(button.text()).toBe('Judging Starred Jobs…');
-  await button.trigger('click');
-  expect(calls.filter(call => call.url === '/api/judgment/run')).toHaveLength(1);
-  finish({ ...report, failed: 0, problems: [], failures: [] });
+  await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(wrapper.get('.toast .msg').text()).toBe('JEV batch complete · 1 answered · 2 reused');
-  expect((button.element as HTMLButtonElement).disabled).toBe(false);
+  expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(wrapper.get('.jpx2-result article.job-row h3 a').attributes('href')).toBe('/judgment/id-a');
+});
+
+test('a Starred Job opens under /judgment, steps through all Starred Jobs regardless of Starred filters, and the breadcrumb restores preview state', async () => {
+  localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'posted' }));
+  const detail = { job: { ...pickerJob('A'), lastSeen: '2026-01-01T00:00:00.000Z', starred: true, read: true, archived: false,
+    description: null, state: null, finalScore: null, finalScoreStale: false, minYearsExp: null, maxYearsExp: null },
+  previous: null, next: 'id-b', hidden: false, position: 1, total: 2, judgments: [] };
+  const calls = stubFetch(handlers({
+    '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 8, outcome: answered(0.9) }] },
+    '/api/jobs/id-a?': detail,
+  }));
+  const { wrapper, router } = await mountApp('/judgment');
+  await wrapper.findAll('.jpx2-record')[1]!.trigger('click');
+  await allStarred(wrapper).setValue(true);
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await flushPromises();
+  await wrapper.get('.jpx2-result article.job-row h3 a').trigger('click');
+  await flushPromises();
+  expect(router.currentRoute.value.path).toBe('/judgment/id-a');
+  expect(calls.find(call => call.url.startsWith('/api/jobs/id-a?'))!.url).toBe('/api/jobs/id-a?view=starred&incomplete=true&sort=posted');
+  expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('Judgment');
+  expect(wrapper.findAll('.detail-actions a').find(link => link.text() === 'Next')!.attributes('href')).toBe('/judgment/id-b');
+  const crumb = wrapper.findAll('a').find(link => link.attributes('href') === '/judgment' && link.text() === 'Judgment' && !link.classes('nav-item'))!;
+  await crumb.trigger('click');
+  await flushPromises();
+  expect(router.currentRoute.value.path).toBe('/judgment');
+  expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(true);
+  expect((wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.element as HTMLInputElement).checked).toBe(true);
+  expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Senior');
+  expect(wrapper.findAll('.jpx2-result article.job-row')).toHaveLength(2);
+
+  await router.push('/inbox');
+  await flushPromises();
+  await router.push('/judgment');
+  await flushPromises();
+  expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(false);
+});
+
+test('Detailed mode links a single Starred Job, an all-blocked batch still shows counters and rows, and a batch refreshes the Starred list', async () => {
+  let starredJobs = [pickerJob('A')];
+  stubFetch(handlers({
+    '/api/judgment/preview-jobs': () => ({ source: 'starred', jobs: starredJobs }),
+    '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) }] },
+    '/api/judgment/starred-batch': () => {
+      starredJobs = [pickerJob('A'), pickerJob('B')];
+      return {
+        jobs: 2, prompts: 1, answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0,
+        failures: [], problems: [{ promptId: 7, reason: 'Missing Profile content.' }], results: [],
+      };
+    },
+  }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
+  await flushPromises();
+  await wrapper.get('.jpx2-result button[data-mode="detailed"]').trigger('click');
+  expect(wrapper.get('.jpx2-job-heading a').attributes('href')).toBe('/judgment/id-a');
+  await wrapper.get('.jpx2-result button[data-mode="inbox"]').trigger('click');
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
 });

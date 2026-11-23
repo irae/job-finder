@@ -1,5 +1,6 @@
 import { inject } from 'light-my-request';
 import t from 'tap';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { setJobFlags, testApp } from './helpers.ts';
 
 const jobUrl = 'https://example.com/preview';
@@ -28,7 +29,7 @@ t.test('the Preview picker returns Job details for Starred and Example Jobs with
   await setJobFlags(app, jobUrl, { starred: true });
   const starred = await picker();
   t.equal(starred.statusCode, 200);
-  t.same(starred.json(), { source: 'starred', jobs: [starredJob] });
+  t.same(starred.json(), { source: 'starred', jobs: [{ id: encodeJobId(jobUrl), ...starredJob }] });
 });
 
 for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']) {
@@ -60,7 +61,7 @@ for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']
     t.equal((await ask(example)).statusCode, 404);
     const missingPage = await ask(jobUrl);
     t.equal(missingPage.statusCode, 200);
-    t.same(missingPage.json().results, [{ promptId: 1, outcome: endpoint.endsWith('/answer') ? null : {
+    t.same(missingPage.json().results, [endpoint.endsWith('/answer') ? { promptId: 1, outcome: null } : { promptId: 1, reused: false, outcome: {
       status: 'Not fetched', reason: 'The Job Page has not been fetched yet.',
     } }]);
     await setJobFlags(app, jobUrl, { archived: true });
@@ -72,15 +73,16 @@ for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']
       t.same(fallback.json().results, [{ promptId: 1, outcome: null }]);
       t.equal(calls, 0);
     } else {
-      t.match(fallback.json().results, [{ promptId: 1, outcome: {
+      t.match(fallback.json().results, [{ promptId: 1, reused: false, outcome: {
         status: 'Answered', evaluatedAt: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
       } }]);
       const saved = await inject(app.handler, {
         method: 'POST', url: '/api/judgment/preview/answer', payload: { jobUrl: example, promptId: 'all' },
       });
       t.equal(saved.statusCode, 200);
-      t.same(saved.json(), fallback.json());
-      t.same((await ask(example, 'all')).json(), fallback.json());
+      const { outcome } = fallback.json().results[0];
+      t.same(saved.json().results, [{ promptId: 1, outcome }]);
+      t.same((await ask(example, 'all')).json().results, [{ promptId: 1, reused: true, outcome }]);
       t.equal(calls, 1);
     }
   });
