@@ -78,17 +78,34 @@ test('opens the waiting feed before posting Start, replacing any pending idle pr
   expect(sidebarRun.value).toEqual(run);
 });
 
-test.each([
-  [409, 'Parallel runs are disabled for now'],
-  [400, 'The Prompt requires a Profile'],
-])('closes the waiting feed and surfaces the server message on HTTP %s', async (status, error) => {
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error }, { status })));
+test('closes the waiting feed and surfaces a validation error without reconnecting', async () => {
+  const error = 'The Prompt requires a Profile';
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ error }, { status: 400 })));
   const starting = startRunWithStream(2, 'stale');
   const waiting = FakeEventSource.sources[0]!;
   waiting.dispatchEvent(new Event('open'));
   await expect(starting).rejects.toThrow(error);
   expect(waiting.closed).toBe(true);
   expect(streamState.value).toBe('error');
+});
+
+test.each([true, false])('reattaches after losing Start with winner state already received: %s', async receivedWinner => {
+  let respond!: (response: Response) => void;
+  const response = new Promise<Response>(resolve => { respond = resolve; });
+  vi.stubGlobal('fetch', vi.fn().mockReturnValue(response));
+  const starting = startRunWithStream(2, 'all');
+  const waiting = FakeEventSource.sources[0]!;
+  waiting.dispatchEvent(new Event('open'));
+  if (receivedWinner) waiting.send('state', { active: true, run });
+  respond(Response.json({ error: 'Parallel runs are disabled for now' }, { status: 409 }));
+  await expect(starting).rejects.toThrow('Parallel runs are disabled for now');
+  expect(waiting.closed).toBe(true);
+  expect(FakeEventSource.sources.map(feed => feed.url)).toEqual(['/api/runs/stream?wait=true', '/api/runs/stream']);
+  expect(streamState.value).toBe('connecting');
+  FakeEventSource.sources[1]!.send('state', { active: true, run });
+  expect(activeRun.value).toEqual(run);
+  expect(sidebarRun.value).toEqual(run);
+  expect(streamState.value).toBe('streaming');
 });
 
 test('does not post Start when the stream fails to open', async () => {

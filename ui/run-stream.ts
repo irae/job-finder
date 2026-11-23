@@ -99,11 +99,18 @@ export async function startRunWithStream(promptId: number, selection: RunSelecti
     if (source !== feed) throw new Error('Could not open the Run stream');
     await postRun('start', { promptId, selection });
   } catch (error) {
-    if (source === feed) closeStream('error');
+    if (error instanceof RunRequestError && error.status === 409 && pendingStart === feed && (!source || source === feed)) {
+      feed.close();
+      openStream();
+    } else if (source === feed) closeStream('error');
     throw error;
   } finally {
     if (pendingStart === feed) pendingStart = null;
   }
+}
+
+class RunRequestError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
 }
 
 async function postRun(action: 'start' | 'stop', body?: { promptId: number; selection: RunSelection }) {
@@ -112,7 +119,7 @@ async function postRun(action: 'start' | 'stop', body?: { promptId: number; sele
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(result?.error ?? `Could not ${action} the Run`);
+    throw new RunRequestError(result?.error ?? `Could not ${action} the Run`, response.status);
   }
 }
 

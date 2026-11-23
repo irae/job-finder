@@ -26,7 +26,7 @@ export type RunStart = {
   selection: RunSelection; startedAt: string; jobs: number; notFetched: number; invalid: number;
 };
 export type RunEvent = {
-  at: string; level: 'info' | 'warn' | 'error'; kind: 'start' | 'resume' | 'ok' | 'err' | 'wait' | 'prog' | 'stop' | 'done';
+  at: string; level: 'info' | 'warn' | 'error'; kind: 'start' | 'resume' | 'ok' | 'err' | 'wait' | 'reuse' | 'prog' | 'stop' | 'done';
   message: string; url?: string; meta?: Record<string, unknown>;
 };
 
@@ -140,18 +140,21 @@ export class RunStore {
             start.profilePath, start.model, start.startedAt, start.jobs, start.notFetched, start.invalid);
         runId = Number(lastInsertRowid);
       }
-      const { lastInsertRowid } = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at, not_fetched, invalid)
-        VALUES (?, ?, ?, ?, ?, ?)`).run(runId, sessionNumber, start.selection, start.startedAt, start.notFetched, start.invalid);
+      const { lastInsertRowid } = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at,
+        not_fetched, invalid, prompt_snapshot, profile_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(runId, sessionNumber, start.selection, start.startedAt, start.notFetched, start.invalid, start.promptSnapshot, start.profilePath);
       const sessionId = Number(lastInsertRowid);
-      this.recordEvent(runId, sessionId, { at: start.startedAt, level: 'info', kind: previous ? 'resume' : 'start',
-        message: `${previous ? 'Resumed' : 'Started'} ${start.promptTitle}` });
-      return { runId, sessionId, sessionNumber, resumed: previous !== null };
+      const event: RunEvent = { at: start.startedAt, level: 'info', kind: previous ? 'resume' : 'start',
+        message: `${previous ? 'Resumed' : 'Started'} ${start.promptTitle}` };
+      this.recordEvent(runId, sessionId, event);
+      return { runId, sessionId, sessionNumber, resumed: previous !== null, event };
     });
   }
 
-  triedUrls(runId: number): string[] {
-    return (this.db.prepare(`SELECT DISTINCT url FROM run_calls WHERE run_id = ? AND (http_status IS NULL OR http_status != 429)`)
-      .all(runId) as { url: string }[]).map(row => row.url);
+  processedUrls(runId: number): string[] {
+    return (this.db.prepare(`SELECT url FROM run_calls WHERE run_id = ? AND (http_status IS NULL OR http_status != 429)
+      UNION SELECT url FROM run_events WHERE run_id = ? AND kind = 'reuse' AND url IS NOT NULL`)
+      .all(runId, runId) as { url: string }[]).map(row => row.url);
   }
 
   private openSession(sessionId: number): Session {
@@ -182,15 +185,22 @@ export class RunStore {
       const session = this.openSession(sessionId);
       saveAnswer?.();
       this.insertCall(session.run_id, sessionId, call);
-      const eventId = this.recordEvent(session.run_id, sessionId, event);
+      this.recordEvent(session.run_id, sessionId, event);
       const answered = call.outcome === 'Answered' ? 1 : 0;
-      this.count(session, answered, 0, !answered && call.httpStatus !== 429 ? 1 : 0, call.inputTokens ?? 0, call.outputTokens ?? 0);
-      return eventId;
+      const failed = !answered && call.httpStatus !== 429 ? 1 : 0;
+      const inputTokens = call.inputTokens ?? 0;
+      const outputTokens = call.outputTokens ?? 0;
+      this.count(session, answered, 0, failed, inputTokens, outputTokens);
+      return { answered, failed, inputTokens, outputTokens };
     });
   }
 
-  recordReuse(sessionId: number) {
-    this.transaction(() => this.count(this.openSession(sessionId), 0, 1, 0, 0, 0));
+  recordReuse(sessionId: number, url: string, at: string) {
+    this.transaction(() => {
+      const session = this.openSession(sessionId);
+      this.recordEvent(session.run_id, sessionId, { at, level: 'info', kind: 'reuse', url, message: 'Reused Judgment.' });
+      this.count(session, 0, 1, 0, 0, 0);
+    });
   }
 
   finishSession(sessionId: number, at: string, reason: StopReason, message: string = reason) {

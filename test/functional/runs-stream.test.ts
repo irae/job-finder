@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -161,7 +162,7 @@ t.test('429 retries the same Job, Stop aborts its wait, and Resume does not skip
   const app = await setup(t, ['a', 'b'], {
     jev: async input => {
       calls.push(input.state);
-      if (calls.length <= 2) throw new JevError('HTTP 429', 123, 'http', 429, calls.length === 2 ? 250 : null);
+      if (calls.length <= 2) throw new JevError('HTTP 429', 123, 'http', 429, calls.length === 2 ? 120_000 : null);
       return answer;
     },
     runTiming: { now: () => Date.parse('2026-11-22T01:00:00Z'), sleep: async (ms, signal) => {
@@ -172,14 +173,16 @@ t.test('429 retries the same Job, Stop aborts its wait, and Resume does not skip
   const stream = await listen(t, app);
   const feed = frames(await stream(true));
   const id = (await app.start()).json().run.id;
+  let waits = 0;
   for await (const packet of feed) {
-    if (packet.data?.event?.kind === 'wait' && packet.data.event.meta.delayMs === 1000) {
-      t.match(packet.data.run, { processed: 0, failed: 0, waitingRetry: { retryAt: '2026-11-22T01:00:01.000Z' } });
+    if (packet.data?.event?.kind === 'wait' && ++waits === 2) {
+      t.equal(packet.data.event.meta.delayMs, 120_000);
+      t.match(packet.data.run, { processed: 0, failed: 0, waitingRetry: { retryAt: '2026-11-22T01:02:00.000Z' } });
       t.equal((await app.stop()).statusCode, 202);
     }
     if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 0, waitingRetry: null });
   }
-  t.same(delays, [2000, 1000]);
+  t.same(delays, [2000, 120_000]);
   const resumed = frames(await stream(true));
   t.match((await app.start()).json(), { resumed: true, run: { id, total: 2 } });
   const packets = await collect(resumed);
@@ -197,6 +200,61 @@ t.test('429 retries the same Job, Stop aborts its wait, and Resume does not skip
     t.same(db.prepare('SELECT http_status, error_kind, request_bytes FROM run_calls ORDER BY id LIMIT 2').all().map(row => ({ ...row })),
       Array.from({ length: 2 }, () => ({ http_status: 429, error_kind: 'http', request_bytes: 123 })));
     t.equal(db.prepare('SELECT COUNT(*) AS n FROM judgments').get()?.n, 2);
+  } finally { db.close(); }
+});
+
+t.test('Resume skips already counted reuse and records the inputs of each session', async t => {
+  t.capture(console, 'error');
+  let shouldWait = true;
+  const calls: string[] = [];
+  const app = await setup(t, ['a', 'b'], {
+    jev: async input => {
+      calls.push(input.state);
+      if (shouldWait && input.state.startsWith('b')) throw new JevError('HTTP 429', 123, 'http', 429);
+      return answer;
+    },
+    runTiming: { sleep: async (_ms, signal) => {
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+    } },
+  });
+  const profileDir = join(app.dataDir, 'profile');
+  mkdirSync(profileDir, { recursive: true });
+  for (const path of ['first.md', 'second.md']) writeFileSync(join(profileDir, path), 'Same Profile');
+  const select = (path: string) => app.request({ method: 'PUT', url: '/api/profile/selected', payload: { path } });
+  const save = (threshold: number) => app.request({ method: 'PUT', url: '/api/prompts/1',
+    payload: { ...prompt, context: '<Job>\n<Profile>', questions: [{ ...prompt.questions[0], threshold }] } });
+  t.equal((await select('first.md')).statusCode, 200);
+  t.equal((await save(0.5)).statusCode, 200);
+  t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('a'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
+
+  const stream = await listen(t, app);
+  const first = frames(await stream(true));
+  const { run } = (await app.start()).json();
+  for await (const packet of first) {
+    if (packet.data?.event?.kind === 'wait') t.equal((await app.stop()).statusCode, 202);
+    if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 1, total: 2, reused: 1 });
+  }
+
+  t.equal((await select('second.md')).statusCode, 200);
+  t.equal((await save(0.8)).statusCode, 200);
+  t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(),
+    { matchingJobs: 1, resumableRun: { id: run.id, processed: 1 } });
+  shouldWait = false;
+  const second = frames(await stream(true));
+  t.match((await app.start()).json(), { resumed: true, run: { id: run.id, processed: 1, total: 2 } });
+  const packets = await collect(second);
+  t.match(packets.at(-1), { event: 'event: end', data: { run: { status: 'completed', processed: 2, total: 2, reused: 1, answered: 1 } } });
+  t.same(calls, ['a\nSame Profile', 'b\nSame Profile', 'b\nSame Profile']);
+  const stored = (await app.request('/api/runs')).json().runs.find((item: { id: number }) => item.id === run.id);
+  t.match(stored, { jobs: 2, reused: 1, answered: 1 });
+  t.same(stored.calls.map((call: { url: string }) => call.url), [url('b'), url('b')]);
+
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'), { readOnly: true });
+  try {
+    t.same(db.prepare(`SELECT profile_path, json_extract(prompt_snapshot, '$.questions[0].threshold') AS threshold
+      FROM run_sessions WHERE run_id = ? ORDER BY session_number`).all(run.id).map(row => ({ ...row })), [
+      { profile_path: 'first.md', threshold: 0.5 }, { profile_path: 'second.md', threshold: 0.8 },
+    ]);
   } finally { db.close(); }
 });
 

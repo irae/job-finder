@@ -132,6 +132,25 @@ it('010 adds runs and run_calls tables with a run_calls_run index', () => {
   } finally { db.close(); }
 });
 
+it('012 preserves session telemetry and backfills only the known original inputs', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(migration('010_runs.sql'));
+    db.exec(migration('011_runs_streaming.sql'));
+    db.exec(`INSERT INTO runs (id, kind, scope, started_at, jobs_count, prompts_count, answered, reused, failed,
+        not_fetched, invalid, input_tokens, output_tokens, prompt_snapshot, profile_path, sessions_count)
+      VALUES (8, 'run', 'all', 'x', 3, 1, 2, 1, 0, 0, 0, 5, 2, '{"title":"Fit"}', 'original.md', 2);
+      INSERT INTO run_sessions (run_id, session_number, selection, started_at, answered, reused)
+      VALUES (8, 1, 'all', 'x', 1, 1), (8, 2, 'all', 'y', 1, 0);`);
+    db.exec(migration('012_run_session_inputs.sql'));
+    expect(db.prepare('SELECT answered, reused, prompt_snapshot, profile_path FROM run_sessions ORDER BY id').all()).toEqual([
+      { answered: 1, reused: 1, prompt_snapshot: '{"title":"Fit"}', profile_path: 'original.md' },
+      { answered: 1, reused: 0, prompt_snapshot: null, profile_path: null },
+    ]);
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+  } finally { db.close(); }
+});
+
 it('011 preserves legacy telemetry and enables file-backed WAL', () => {
   const dataDir = at002();
   const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));

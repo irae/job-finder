@@ -49,8 +49,8 @@ it('commits each attempt without counting rate limits as failures, then accumula
   const failedUrl = 'https://example.com/error';
   store.commitCall(first.sessionId, { ...call, url: failedUrl, outcome: 'Offline', httpStatus: null, errorKind: 'network' },
     { at, level: 'error', kind: 'err', message: 'Offline', url: failedUrl });
-  expect(store.triedUrls(first.runId)).toEqual([failedUrl]);
-  store.recordReuse(first.sessionId);
+  expect(store.processedUrls(first.runId)).toEqual([failedUrl]);
+  store.recordReuse(first.sessionId, 'https://example.com/reused', at);
   store.finishSession(first.sessionId, at, 'user_stopped');
 
   const second = store.startSession({ ...start, selection: 'not-judged', startedAt: '2026-01-01T00:10:00.000Z' });
@@ -71,7 +71,7 @@ it('commits each attempt without counting rate limits as failures, then accumula
       { session_number: 2, selection: 'not-judged', answered: 1, reused: 0, failed: 0, input_tokens: 35 },
     ]);
   expect(db.prepare('SELECT kind FROM run_events ORDER BY id').all().map(row => row.kind))
-    .toEqual(['start', 'wait', 'err', 'stop', 'resume', 'ok', 'prog', 'done']);
+    .toEqual(['start', 'wait', 'err', 'reuse', 'stop', 'resume', 'ok', 'prog', 'done']);
 });
 
 it('rolls back the Judgment and paid call if its event cannot be persisted', async () => {

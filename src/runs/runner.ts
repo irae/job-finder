@@ -47,7 +47,13 @@ export class RunRunner {
   constructor(private db: DatabaseSync, private runs: RunStore, private judgments: JudgmentStore, private profiles: ProfileStore,
     private jev: Jev, timing: RunTiming = {}) {
     this.now = timing.now ?? Date.now;
-    this.sleep = timing.sleep ?? ((ms, signal) => setTimeout(ms, undefined, { signal }));
+    this.sleep = timing.sleep ?? (async (ms, signal) => {
+      while (ms > 2_147_483_647) {
+        await setTimeout(2_147_483_647, undefined, { signal });
+        ms -= 2_147_483_647;
+      }
+      await setTimeout(ms, undefined, { signal });
+    });
   }
 
   private plan(promptId: unknown, selection: unknown) {
@@ -64,12 +70,12 @@ export class RunRunner {
     if (prompt.context.includes('<Profile>') && !content.trim()) issues.push('Missing Profile content.');
     const promptDigest = uniquePromptDigest(prompt, content);
     const previous = this.runs.findUnfinished(promptId, promptDigest);
-    const tried = new Set(previous ? this.runs.triedUrls(previous.id) : []);
+    const processed = new Set(previous ? this.runs.processedUrls(previous.id) : []);
     const { jobs, notFetched, invalid } = eligibleForJudgment(this.db);
     const latest = this.db.prepare(`SELECT input_digest FROM judgments WHERE url = ? AND prompt_id = ?
       AND json_extract(outcome, '$.status') = 'Answered' ORDER BY id DESC LIMIT 1`);
     const queue = issues.length ? [] : jobs.filter(job => {
-      if (tried.has(job.url)) return false;
+      if (processed.has(job.url)) return false;
       if (selection === 'all') return true;
       const row = latest.get(job.url, promptId) as { input_digest: string } | undefined;
       if (selection === 'not-judged') return !row;
@@ -105,7 +111,7 @@ export class RunRunner {
     const processed = previous ? previous.answered + previous.reused + previous.failed : 0;
     const total = processed + queue.length;
     const startedAt = new Date(started).toISOString();
-    const { runId, sessionId, sessionNumber, resumed } = this.runs.startSession({
+    const { runId, sessionId, sessionNumber, resumed, event } = this.runs.startSession({
       promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt), profilePath: profile?.path ?? null,
       model: JEV_MODEL, selection: scope, startedAt, jobs: total, notFetched, invalid,
     });
@@ -121,8 +127,7 @@ export class RunRunner {
       this.streams.set(res, undefined);
     }
     this.state();
-    this.log(active, { at: startedAt, level: 'info', kind: resumed ? 'resume' : 'start',
-      message: `${resumed ? 'Resumed' : 'Started'} ${prompt.title}` });
+    this.log(active, event);
     this.task = this.execute(active, prompt, profile?.content ?? '', queue);
     return { run: { ...run }, resumed };
   }
@@ -165,11 +170,10 @@ export class RunRunner {
             let event: RunEvent;
             if (call.httpStatus === 429) {
               delay = call.retryAfterMs == null ? ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000)
-                : Math.min(60_000, Math.max(1000, call.retryAfterMs));
+                : Math.max(1000, call.retryAfterMs);
               const retryAt = new Date(now + delay).toISOString();
               event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
                 meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };
-              this.runs.commitCall(sessionId, call, event);
               if (!stop.signal.aborted) run.waitingRetry = { retryAt };
             } else {
               const answered = call.outcome === 'Answered';
@@ -177,18 +181,19 @@ export class RunRunner {
               const tokens = answered ? ` · ${inputTokens ?? '—'} in / ${outputTokens ?? '—'} out` : '';
               event = { at, level: answered ? 'info' : 'error', kind: answered ? 'ok' : 'err', url,
                 message: `${label}: ${call.outcome} · ${durationMs} ms${tokens}`, meta: { durationMs, inputTokens, outputTokens } };
-              this.runs.commitCall(sessionId, call, event, saveAnswer);
-              run.processed++;
-              run[answered ? 'answered' : 'failed']++;
-              run.inputTokens += call.inputTokens ?? 0;
-              run.outputTokens += call.outputTokens ?? 0;
-              consecutiveErrors = answered ? 0 : consecutiveErrors + 1;
             }
+            const delta = this.runs.commitCall(sessionId, call, event, saveAnswer);
+            run.answered += delta.answered;
+            run.failed += delta.failed;
+            run.processed += delta.answered + delta.failed;
+            run.inputTokens += delta.inputTokens;
+            run.outputTokens += delta.outputTokens;
+            consecutiveErrors = delta.answered ? 0 : consecutiveErrors + delta.failed;
             this.log(active, event);
           }, stop.signal);
           if (delay === undefined || stop.signal.aborted) {
             if (result.reused) {
-              this.runs.recordReuse(sessionId);
+              this.runs.recordReuse(sessionId, url, new Date(this.now()).toISOString());
               run.reused++;
               run.processed++;
               reusedBurst = true;
