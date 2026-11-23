@@ -10,9 +10,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Coordinators, spec-managers and implementers.**
 - A **coordinator** plans, grills, reviews and launches agents on the `main` checkout, and commits there freely.
-- A **spec-manager** builds one spec after `/to-tickets` (see Building a spec). It owns the issue's two worktrees: the app worktree on `<type>-<id>/<mnemonic>`, the integration branch, and its nested `.tracker/` on `tracker-<id>/<mnemonic>`.
-- An **implementer** writes the code for one issue in those two worktrees, or for one ticket in a ticket worktree on `<type>-<id>.<NN>/<mnemonic>`; a second agent on the same ticket adds `-b`, then `-c`. Ticket worktrees get a read-only `.tracker/` snapshot; tracker changes go in the done reply.
-- The session-start script sets up every one of these worktrees. Remove any finished issue or ticket worktree with `scripts/remove-worktree.sh <worktree>` (run from `main` or the parent worktree); never remove `main` or its locked `.tracker/` checkout. `docs/agents/issue-tracker.md` covers review, merge and cleanup. Other additional worktrees require maintainer approval. A PR is complete once both issue branches are merged after review and every issue and ticket worktree is removed.
+- A **spec-manager** builds one spec after `/to-tickets` by running `/implement-spec` (see Building a spec). It owns the issue's app worktree on `<type>-<id>/<mnemonic>`, the integration branch.
+- An **implementer** writes the code for one issue in that worktree, or for one ticket in a ticket worktree on `<type>-<id>.<NN>/<mnemonic>`; a second agent on the same ticket adds `-b`, then `-c`.
+- The session-start script sets up every one of these worktrees. Remove any finished issue or ticket worktree with `scripts/remove-worktree.sh <worktree>` (run from `main` or the parent worktree); never remove `main`. `docs/agents/issue-tracker.md` covers review, merge and cleanup. Other additional worktrees require maintainer approval. A PR is complete once the Forgejo PR is merged after review, linked issues are closed, and every issue and ticket worktree is removed.
 
 **Development and testing.** Prefer a private copy of production data for local testing, including subagent runs; use synthetic data when a copy is unavailable or a targeted fixture is more useful. Set `JOB_FINDER_DATA_DIR` explicitly to the isolated copy or fixture directory before starting the app for testing: the worktree’s `data/` points to shared data. Keep production copies out of git; use synthetic data for committed fixtures.
 
@@ -22,21 +22,21 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Main branch** is `main`; the maintainer may say `master`.
 
-**Planning docs** (specs, plans, build tasks) live in `.workflow/`, gitignored and shared by every worktree; `.tracker/issue-tracker.md` gives their layout. Read only the five most recently modified folders: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders idle for two months move to `.workflow/archive/`; grep there for older work.
+**Planning docs** (plans and autonomous build tasks) live in `.workflow/`, gitignored and shared by every worktree. Read only the five most recently modified folders: `ls -td .workflow/*/ | grep -v /archive/ | head -5`. Folders idle for two months move to `.workflow/archive/`; grep there for older work.
 
 **Prototypes.** Build every prototype as self-contained HTML that opens without a server. Keep copies of approved prototypes in `artifacts/approved-prototypes/`, named `YYYY-MM-DD-<mnemonic>.html`.
 
 ## Agent skills
 
-- **Issue tracker**: the nested `.tracker/` worktree. Read the tracker guide before editing or removing a worktree. See `docs/agents/issue-tracker.md`.
-- **Triage labels**: the five canonical role names, as front-matter labels. See `docs/agents/triage-labels.md`.
+- **Issue tracker**: Forgejo issues, PRs, wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches (`scripts/fj`, `fj`). See `docs/agents/issue-tracker.md`.
+- **Triage labels**: Forgejo label mapping for `/triage` categories and states. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
 - **JEV**: read [docs/jev.md](docs/jev.md) only when planning or carrying out JEV-related work.
 
 ## App principles
 
-**Public by default.** Everything tracked in this repo is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's provider setup stay in the gitignored places below. A pre-commit hook rejects staged lines matching a private denylist outside the repo (`tracker.denylist` in git config, set by `scripts/setup-worktree.sh`). Docs and code name models only through public provider ids that pi supports out of the box.
+**Public by default.** Everything tracked in this repo—and filed in its public Forgejo issue tracker—is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's provider setup stay in the gitignored places below. A pre-commit hook rejects staged lines matching a private denylist outside the repo (`tracker.denylist` in git config, set by `scripts/setup-worktree.sh`). Docs and code name models only through public provider ids that pi supports out of the box.
 
 **Sources are outside the app.** Finding job postings (crawling, manual search, paid plans, country-specific boards) is each user's own business. The app documents Intake and nothing about any particular Source.
 
@@ -65,9 +65,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 ## Building a spec
 
-Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level thread (`t3_thread_launch` with `workspaceStrategy.type: "worktree"`), pointing at the spec folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
+Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level thread (`t3_thread_launch` with `workspaceStrategy.type: "worktree"`), pointing at the spec issue and its tickets folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
 
 - The spec-manager runs `/implement-spec` from its issue worktree. Each ticket whose blockers are merged goes to a fresh implementer (`delegate_task`, `isolation: "worktree"`), in parallel where the graph allows.
-- The spec-manager merges each finished ticket branch into the integration branch itself, then removes the ticket worktree with `scripts/remove-worktree.sh <worktree>` and deletes its branch.
-- After the last ticket: `/code-review` over `main...<integration branch>`, then one fresh implementer fixes the findings in its own worktree. Keep the fix commits on their branch for the maintainer’s review. Squash-merge them into the integration branch only after the maintainer confirms their review round is complete and approves the merge. Then follow PR review per `docs/agents/issue-tracker.md`; merging into `main` or `tracker` also requires maintainer approval.
+- The spec-manager merges each finished ticket branch into the integration branch itself (opening a draft PR after the first ticket merge), then removes the ticket worktree with `scripts/remove-worktree.sh <worktree>` and deletes its branch.
+- After the last ticket: `/code-review` over `main...<integration branch>`, then one fresh implementer fixes the findings in its own worktree. Keep the fix commits on their branch for the maintainer’s review. Squash-merge them into the integration branch only after the maintainer confirms their review round is complete and approves the merge. Then mark the PR ready for review per `docs/agents/issue-tracker.md`; merging into `main` also requires maintainer approval.
 - Questions go to the coordinator thread first; the coordinator escalates to the maintainer when needed.

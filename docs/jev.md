@@ -71,6 +71,6 @@ For local testing, prefer a private production copy in an isolated data director
 
 ## History and code
 
-- Local tracker: #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers, #29 for triage views and answers-only persistence. The November 21 grouping experiment's private evidence is not tracked.
+- Issues: #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers, #29 for triage views and answers-only persistence. The November 21 grouping experiment's private evidence is not tracked.
 - Git: `02acf45` merged the #08 integration; `afe55ad` merged #25. The #26 implementation began at `d6baed0`.
 - Code: [`src/judgment/jev.ts`](../src/judgment/jev.ts) sends and parses calls; [`src/judgment/evaluate.ts`](../src/judgment/evaluate.ts) prepares and hashes inputs; [`src/store/judgments.ts`](../src/store/judgments.ts) stores and reads outcomes; [`src/store/description.ts`](../src/store/description.ts) selects the description.

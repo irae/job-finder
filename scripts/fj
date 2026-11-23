@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+die() {
+  echo "scripts/fj error: $*" >&2
+  echo "scripts/fj: report this error to the user so they can decide whether to fix scripts/fj." >&2
+  exit 2
+}
+trap 'ec=$?; if [ "$ec" -ne 0 ] && [ "$ec" -ne 2 ]; then echo "scripts/fj: failed unexpectedly (exit $ec) — report this error to the user so they can decide whether to fix scripts/fj." >&2; fi' EXIT
+
+init_api() {
+  local url scheme=https host ssh_host repo api_host keys=${FORGEJO_CLI_KEYS:-${XDG_DATA_HOME:-$HOME/.local/share}/forgejo-cli/keys.json}
+  url=$(git remote get-url origin 2>/dev/null) || die "no git origin remote"
+  case $url in
+    http://*) scheme=http; host=${url#http://}; repo=${host#*/}; host=${host%%/*} ;;
+    https://*) host=${url#https://}; repo=${host#*/}; host=${host%%/*} ;;
+    ssh://*) host=${url#ssh://}; host=${host#*@}; repo=${host#*/}; host=${host%%/*}; host=${host%%:*} ;;
+    *:*) host=${url%%:*}; host=${host#*@}; repo=${url#*:} ;;
+    *) die "unsupported origin URL: $url" ;;
+  esac
+  repo=${repo%.git}; OWNER=${repo%%/*}; REPO=${repo#*/}
+  ssh_host=$(ssh -G "$host" 2>/dev/null | awk '/^hostname /{print $2; exit}' || true)
+  api_host=$(jq -r --arg h "$host" --arg s "$ssh_host" '.aliases[$h] // .aliases[$s] // $h' "$keys" 2>/dev/null || echo "$host")
+  TOKEN=${FORGEJO_TOKEN:-$(jq -r --arg h "$api_host" '.hosts[$h].token // empty' "$keys" 2>/dev/null || true)}
+  [ -n "$TOKEN" ] || die "no Forgejo token for $api_host in $keys (or FORGEJO_TOKEN)"
+  API="$scheme://$api_host/api/v1/repos/$OWNER/$REPO"
+}
+
+check_denylist() {
+  local list p text=$1
+  list=$(git config --get tracker.denylist 2>/dev/null || true)
+  [ -n "$list" ] && [ -f "$list" ] || return 0
+  while IFS= read -r p || [ -n "$p" ]; do
+    case $p in "!"*) text=$(sed -E "s|${p#!}||Ig" <<<"$text") ;; esac
+  done < "$list"
+  while IFS= read -r p || [ -n "$p" ]; do
+    case $p in ""|"#"*|"!"*) continue ;; esac
+    grep -iEq -e "$p" <<<"$text" && die "denylist rejected payload (matched: $p)"
+  done < "$list"
+}
+
+api() {
+  local method=$1 path=$2 data=${3:-} out code body
+  [ -n "$data" ] && [ "$method" != GET ] && check_denylist "$data"
+  local args=(-sS -w '\n%{http_code}' -X "$method" -H "Authorization: token $TOKEN" -H 'Content-Type: application/json')
+  [ -n "$data" ] && args+=(-d "$data")
+  out=$(curl "${args[@]}" "$API$path") || die "curl failed on $method $path"
+  code=${out##*$'\n'}; body=${out%$'\n'*}
+  [[ $code =~ ^2 ]] || die "$method $path -> HTTP $code: ${body:0:300}"
+  printf '%s\n' "$body"
+}
+
+cmd_create() {
+  [ $# -ge 1 ] || die "usage: scripts/fj create <title> [--body ... | --body-file ...] [--label <l>]... [--milestone <m>] [--blocked-by <id>]..."
+  local title=$1 body="" milestone="" labels=() blockers=() lid='[]' mid=null res num b; shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --body) body=$2; shift 2 ;; --body-file) body=$(cat "$2"); shift 2 ;;
+      --label) labels+=("$2"); shift 2 ;; --milestone) milestone=$2; shift 2 ;;
+      --blocked-by) blockers+=("${2#\#}"); shift 2 ;; *) die "unknown option for create: $1" ;;
+    esac
+  done
+  if [ ${#labels[@]} -gt 0 ]; then
+    lid=$(api GET /labels | jq -c --argjson want "$(printf '%s\n' "${labels[@]}" | jq -R . | jq -s .)" '
+      [.[].name] as $have | ($want - $have) as $miss | if ($miss|length)>0 then error("unknown labels: \($miss|join(", "))") else [.[] | select(.name as $n | $want | index($n)) | .id] end')
+  fi
+  [ -n "$milestone" ] && mid=$(api GET '/milestones?state=all' | jq --arg m "$milestone" 'first(.[] | select(.title == $m) | .id) // error("unknown milestone: \($m)")')
+  res=$(api POST /issues "$(jq -n --arg t "$title" --arg b "$body" --argjson l "$lid" --argjson m "$mid" '{title:$t, body:$b, labels:$l} + (if $m == null then {} else {milestone:$m} end)')")
+  num=$(jq -r '.number' <<<"$res")
+  for b in ${blockers[@]+"${blockers[@]}"}; do api POST "/issues/$num/dependencies" "$(jq -n --argjson i "$b" --arg o "$OWNER" --arg r "$REPO" '{index:$i, owner:$o, repo:$r}')" >/dev/null; done
+  jq '{number, title, state, milestone: (.milestone.title // null), labels: [(.labels // [])[].name], url: .html_url}' <<<"$res"
+}
+
+cmd_view() {
+  [ $# -eq 1 ] || die "usage: scripts/fj view <number>"
+  local n=${1#\#} iss; iss=$(api GET "/issues/$n")
+  { printf '%s\n' "$iss"; api GET "/issues/$n/comments"; api GET "/issues/$n/dependencies"; } | jq -s '{
+    number: .[0].number, title: .[0].title, state: .[0].state, milestone: (.[0].milestone.title // null),
+    labels: [(.[0].labels // [])[].name], assignees: [(.[0].assignees // [])[].login],
+    blocked_by: [(.[2] // [])[] | {number, title, state}], open_blockers: ([(.[2] // [])[] | select(.state == "open")] | length),
+    body: .[0].body, comments: [(.[1] // [])[] | {author: .user.login, created_at, body}], url: .[0].html_url}'
+}
+
+cmd_list() {
+  local state=open labels="" milestone="" unlabeled=0 limit=50 page=1 qs batch
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --state) state=$2; shift 2 ;; --label) labels=${labels:+$labels,}$2; shift 2 ;;
+      --milestone) milestone=$2; shift 2 ;; --unlabeled) unlabeled=1; shift ;;
+      --limit) limit=$2; shift 2 ;; *) die "unknown option for list: $1" ;;
+    esac
+  done
+  qs="type=issues&state=$state&limit=$limit"
+  [ -n "$labels" ] && qs+="&labels=$(jq -rn --arg v "$labels" '$v|@uri')"
+  [ -n "$milestone" ] && qs+="&milestones=$(jq -rn --arg v "$milestone" '$v|@uri')"
+  while :; do
+    batch=$(api GET "/issues?$qs&page=$page"); printf '%s\n' "$batch"
+    [ "$(jq 'length' <<<"$batch")" -lt "$limit" ] && break; page=$((page + 1))
+  done | jq -s --argjson u "$unlabeled" 'add // []
+    | (if $u == 1 then map(select(((.labels // []) | length) == 0)) else . end)
+    | map({number, title, state, milestone: (.milestone.title // null), labels: [(.labels // [])[].name], assignees: [(.assignees // [])[].login], comments, created_at, updated_at})'
+}
+
+cmd_blockers() {
+  [ $# -eq 1 ] || die "usage: scripts/fj blockers <number>"
+  local n=${1#\#}
+  api GET "/issues/$n/dependencies" | jq --argjson n "$n" '{
+    number: $n, open_blockers: ([(. // [])[] | select(.state == "open")] | length),
+    dependencies: [(. // [])[] | {number, title, state}]}'
+}
+
+cmd_frontier() {
+  [ $# -eq 1 ] || die "usage: scripts/fj frontier <milestone>"
+  local ms issues out='[]' row num open_deps
+  ms=$(jq -rn --arg v "$1" '$v|@uri')
+  issues=$(api GET "/issues?type=issues&state=open&milestones=$ms&limit=50" | jq -c '
+    [(. // [])[] | select((([(.labels // [])[].name] | index("wayfinder:map") or index("findings")) | not) and (((.assignees // []) | length) == 0))] | sort_by(.number)[]')
+  while IFS= read -r row; do
+    [ -z "$row" ] && continue
+    num=$(jq -r '.number' <<<"$row")
+    open_deps=$(api GET "/issues/$num/dependencies" | jq '[(. // [])[] | select(.state == "open")] | length')
+    [ "$open_deps" -eq 0 ] && out=$(jq -c --argjson o "$out" --argjson r "$row" '$o + [{number:$r.number, title:$r.title, labels:[($r.labels // [])[].name], url:$r.html_url}]' <<<'null')
+  done <<<"$issues"
+  jq '.' <<<"$out"
+}
+
+cmd_claim() {
+  [ $# -eq 1 ] || die "usage: scripts/fj claim <number>"
+  local n=${1#\#} me
+  me=$(curl -sfS -H "Authorization: token $TOKEN" "${API%/repos/*}/user" | jq -r '.login // empty') || die "failed to resolve current Forgejo user"
+  [ -n "$me" ] || die "empty login from Forgejo /api/v1/user"
+  api PATCH "/issues/$n" "$(jq -n --arg u "$me" '{assignees:[$u]}')" | jq '{number, assignees: [(.assignees // [])[].login], url: .html_url}'
+}
+
+cmd_close() {
+  [ $# -ge 1 ] || die "usage: scripts/fj close <number> [--not-planned] [--comment <text>]"
+  local n=${1#\#} not_planned=0 comment=""; shift
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --not-planned) not_planned=1; shift ;; --comment) comment=$2; shift 2 ;;
+      *) die "unknown option for close: $1" ;;
+    esac
+  done
+  [ -n "$comment" ] && api POST "/issues/$n/comments" "$(jq -n --arg b "$comment" '{body:$b}')" >/dev/null
+  [ "$not_planned" -eq 1 ] && api POST "/issues/$n/labels" '{"labels":["wontfix"]}' >/dev/null
+  api PATCH "/issues/$n" '{"state":"closed"}' | jq '{number, state, labels: [(.labels // [])[].name], url: .html_url}'
+}
+
+cmd_reopen() {
+  [ $# -eq 1 ] || die "usage: scripts/fj reopen <number>"
+  api PATCH "/issues/${1#\#}" '{"state":"open"}' | jq '{number, state, url: .html_url}'
+}
+
+cmd_api() {
+  [ $# -ge 2 ] || die "usage: scripts/fj api <METHOD> <repo-relative-path> [json-body]"
+  api "$1" "$2" "${3:-}"
+}
+
+init_api
+case ${1:-} in
+  create) shift; cmd_create "$@" ;;
+  view) shift; cmd_view "$@" ;;
+  list) shift; cmd_list "$@" ;;
+  blockers) shift; cmd_blockers "$@" ;;
+  frontier) shift; cmd_frontier "$@" ;;
+  claim) shift; cmd_claim "$@" ;;
+  close) shift; cmd_close "$@" ;;
+  reopen) shift; cmd_reopen "$@" ;;
+  api) shift; cmd_api "$@" ;;
+  *) die "usage: scripts/fj <create|view|list|blockers|frontier|claim|close|reopen|api> ..." ;;
+esac
