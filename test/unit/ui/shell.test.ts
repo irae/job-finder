@@ -47,11 +47,11 @@ test('every sidebar item has an icon, Triage items a tabular count, and Runs lin
   expect(runs.attributes('aria-disabled')).toBeUndefined();
 });
 
-test('the sidebar footer names the app and shows the live status with a link to the Profile', async () => {
-  stubFetch({ '/api/jobs/counts': counts, '/api/status': { promptsInUse: 2, selectedProfile: 'new.md', totalJobs: 2431 }, '/api/jobs': { jobs: [] } });
+test('the sidebar footer names the app and its environment and shows the live status with a link to the Profile', async () => {
+  stubFetch({ '/api/jobs/counts': counts, '/api/status': { environment: 'prod', promptsInUse: 2, selectedProfile: 'new.md', totalJobs: 2431 }, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const foot = wrapper.find('.sidebar-foot');
-  expect(foot.find('strong').text()).toBe('job-finder · local');
+  expect(foot.find('strong').text()).toBe('job-finder · prod');
   expect(foot.text()).toContain('2 Prompts in use · new.md · 2431 Jobs');
   const link = foot.find('a');
   expect(link.text()).toBe('new.md');
@@ -59,7 +59,7 @@ test('the sidebar footer names the app and shows the live status with a link to 
 });
 
 test('the sidebar footer uses singular words and says when there is no Profile', async () => {
-  stubFetch({ '/api/jobs/counts': counts, '/api/status': { promptsInUse: 1, selectedProfile: null, totalJobs: 1 }, '/api/jobs': { jobs: [] } });
+  stubFetch({ '/api/jobs/counts': counts, '/api/status': { environment: 'local', promptsInUse: 1, selectedProfile: null, totalJobs: 1 }, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   expect(wrapper.find('.sidebar-foot').text()).toContain('1 Prompt in use · no profile · 1 Job');
 });
@@ -68,7 +68,7 @@ test('the sidebar footer keeps the app name when the status cannot load', async 
   stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const foot = wrapper.find('.sidebar-foot');
-  expect(foot.find('strong').text()).toBe('job-finder · local');
+  expect(foot.find('strong').text()).toBe('job-finder');
   expect(foot.text()).not.toContain('Prompts in use');
 });
 

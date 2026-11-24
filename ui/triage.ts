@@ -9,7 +9,7 @@ export type TriageJob = Flags & { id: string; url: string; title: string | null 
 
 export const counts = ref<Record<string, number> | null>(null);
 export const changes = ref(0);
-export type AppStatus = { promptsInUse: number; selectedProfile: string | null; totalJobs: number };
+export type AppStatus = { environment: string; promptsInUse: number; selectedProfile: string | null; totalJobs: number };
 export const appStatus = ref<AppStatus | null>(null);
 export const toast = ref<{ icon: IconName; message: string; undo?: () => Promise<void> } | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;

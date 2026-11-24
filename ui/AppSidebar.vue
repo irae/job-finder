@@ -56,7 +56,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       <br>{{ sidebarRun.promptTitle }}<template v-if="sidebarRun.failed"> · {{ plural(sidebarRun.failed, 'error') }}</template>
     </RouterLink>
     <div class="sidebar-foot">
-      <strong>job-finder · local</strong>
+      <strong>job-finder<template v-if="appStatus"> · {{ appStatus.environment }}</template></strong>
       <template v-if="appStatus">
         {{ plural(appStatus.promptsInUse, 'Prompt') }} in use ·
         <RouterLink v-if="appStatus.selectedProfile" to="/candidate">{{ appStatus.selectedProfile }}</RouterLink><template v-else>no profile</template>

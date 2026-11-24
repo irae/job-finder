@@ -33,6 +33,7 @@ export function createRouter(
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
   router.on('GET', '/api/status', json(() => ({
+    environment: process.env.JOB_FINDER_ENV ?? 'local',
     promptsInUse: judgments.inUse().length,
     selectedProfile: candidates.selectedProfile(),
     totalJobs: store.count(),
