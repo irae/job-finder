@@ -1,0 +1,82 @@
+name: Verify and deploy
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: job-finder-${{ forgejo.ref }}
+  cancel-in-progress: false
+
+env:
+  CI: "true"
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: node26
+    steps:
+      - name: Checkout
+        uses: https://data.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Check environment
+        run: |
+          node --version
+          npm --version
+          git --version
+          test ! -S /var/run/docker.sock
+
+      - name: Restore npm cache
+        uses: https://data.forgejo.org/actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json') }}
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Test worktree setup
+        run: npm run test:setup
+
+      - name: Test Forgejo helper
+        run: npm run test:fj
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Functional tests
+        run: npm run test:functional
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+  deploy:
+    name: Deploy production
+    needs: verify
+    if: forgejo.event_name == 'push' && forgejo.ref == 'refs/heads/main'
+    runs-on: node26
+    steps:
+      - name: Deploy tested commit
+        env:
+          DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
+          DEPLOY_SHA: ${{ forgejo.sha }}
+        run: |
+          node --input-type=module <<'EOF'
+          const response = await fetch('http://deploy-relay:3000/v1/deploy/job-finder', {
+            method: 'POST',
+            headers: {
+              authorization: `Bearer ${process.env.DEPLOY_API_KEY}`,
+              'content-type': 'application/json',
+            },
+            body: JSON.stringify({ sha: process.env.DEPLOY_SHA }),
+          });
+          const text = await response.text();
+          process.stdout.write(text);
+          if (!response.ok) process.exit(1);
+          EOF
