@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import type { Flags, JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
+import { agentStatus, applyCooldownRemainingMs, markApplyCooldown } from './agent-stream.ts';
 import { judgmentLines, ratingGauges } from './answers.ts';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
@@ -23,6 +24,7 @@ type DetailState =
 
 const state = ref<DetailState>({ status: 'loading' });
 const route = useRoute();
+const router = useRouter();
 const view = computed(() => route.meta.view as string);
 const listView = computed(() => (route.meta.listView as string | undefined) ?? view.value);
 const jobId = computed(() => route.params.jobId as string);
@@ -67,6 +69,53 @@ async function loadJob(silent = false) {
 }
 
 const judging = ref<'missing' | 'stale' | null>(null);
+const applyState = ref<'idle' | 'sending' | 'sent' | 'error'>('idle');
+let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
+
+function clearCooldownTimer() {
+  clearTimeout(cooldownTimer);
+  cooldownTimer = undefined;
+}
+
+function syncApplyCooldown() {
+  clearCooldownTimer();
+  const job = readyJob();
+  const remaining = job ? applyCooldownRemainingMs(job.url) : 0;
+  if (remaining > 0) {
+    applyState.value = 'sent';
+    cooldownTimer = setTimeout(() => {
+      cooldownTimer = undefined;
+      if (applyState.value === 'sent') applyState.value = 'idle';
+    }, remaining);
+  } else {
+    applyState.value = 'idle';
+  }
+}
+
+async function applyJob() {
+  const job = readyJob();
+  if (!job) return;
+  if (agentStatus.value.status !== 'connected') {
+    await router.push('/help/browser-agent');
+    return;
+  }
+  if (applyState.value === 'sending' || applyCooldownRemainingMs(job.url) > 0) return;
+  applyState.value = 'sending';
+  try {
+    const response = await fetch(`/api/jobs/${job.id}/apply`, { method: 'POST' });
+    if (readyJob()?.id !== job.id) return;
+    if (!response.ok) {
+      applyState.value = 'error';
+      return;
+    }
+    job.read = true;
+    void refreshCounts();
+    markApplyCooldown(job.url);
+    syncApplyCooldown();
+  } catch {
+    if (readyJob()?.id === job.id) applyState.value = 'error';
+  }
+}
 
 async function judge(mode: 'missing' | 'stale') {
   const job = readyJob();
@@ -85,14 +134,17 @@ async function judge(mode: 'missing' | 'stale') {
 const hasStale = computed(() => state.value.status === 'ready'
   && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
-const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.archived && 'Archived'].filter(Boolean).join(' · ');
+const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.applied && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
 onMounted(() => loadJob());
 watch([jobId, view], () => {
+  clearCooldownTimer();
+  applyState.value = 'idle';
   void refreshCounts();
   void loadJob();
 });
-onUnmounted(() => { request++; });
+watch(() => state.value.status === 'ready' ? state.value.job.url : null, () => syncApplyCooldown());
+onUnmounted(() => { request++; clearCooldownTimer(); });
 </script>
 
 <template>
@@ -110,6 +162,10 @@ onUnmounted(() => { request++; });
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
         <a class="btn-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })"><AppIcon name="ext" /> Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
+        <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' }" type="button"
+          :disabled="applyState === 'sending' || applyState === 'sent'"
+          @click="applyJob">{{ applyState === 'sent' ? 'Sent' : 'Apply' }}</button>
+        <span v-if="applyState === 'error'" class="apply-feedback is-error" role="alert">Error</span>
         <button class="act star" type="button" :aria-pressed="state.job.starred" :disabled="state.job.state === 'Invalid'"
           :title="state.job.state === 'Invalid' ? 'An Invalid Job cannot be Starred' : undefined"
           :aria-label="`${state.job.starred ? 'Unstar' : 'Star'} ${jobName(state.job)}`"
@@ -117,6 +173,9 @@ onUnmounted(() => { request++; });
         <button class="act read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })"><AppIcon :name="state.job.read ? 'unread' : 'read'" /><span>{{ state.job.read ? 'Mark unread' : 'Mark read' }}</span></button>
         <button v-if="state.job.archived" class="act" type="button" :aria-label="`Restore ${jobName(state.job)}`" @click="act(() => restore(readyJob()!))"><AppIcon name="restore" /><span>Restore</span></button>
         <button v-else class="act" type="button" :aria-label="`Archive ${jobName(state.job)}`" @click="act(() => archive(readyJob()!))"><AppIcon name="archive" /><span>Archive</span></button>
+        <button class="act applied" type="button" :aria-pressed="state.job.applied"
+          :aria-label="`${state.job.applied ? 'Unmark applied' : 'Mark applied'} ${jobName(state.job)}`"
+          @click="setJobFlags({ applied: !readyJob()!.applied })"><AppIcon name="applied" /><span>{{ state.job.applied ? 'Applied' : 'Mark applied' }}</span></button>
         <span class="spacer"></span>
         <span v-if="state.position !== null" class="pos num">{{ state.position }} of {{ state.total }}</span>
         <RouterLink v-if="state.previous" class="act" :to="detailLink(state.previous)"><AppIcon name="left" />Previous</RouterLink>

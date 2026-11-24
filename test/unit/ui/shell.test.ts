@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { agentStatus, resetAgentStream } from '../../../ui/agent-stream.ts';
 import AppIcon from '../../../ui/AppIcon.vue';
 import AppToast from '../../../ui/AppToast.vue';
 import PageHeader from '../../../ui/PageHeader.vue';
@@ -11,8 +12,8 @@ import { mountApp, stubFetch } from './helpers.ts';
 
 const counts = { inbox: 7, unread: 5, starred: 2, applied: 3, archived: 1 };
 
-beforeEach(() => { appStatus.value = null; });
-afterEach(() => { vi.unstubAllGlobals(); dismissToast(); vi.useRealTimers(); });
+beforeEach(() => { appStatus.value = null; resetAgentStream(); });
+afterEach(() => { resetAgentStream(); vi.unstubAllGlobals(); dismissToast(); vi.useRealTimers(); });
 
 test('AppIcon draws the named inline SVG and fills it on request', () => {
   const plain = mount(AppIcon, { props: { name: 'star' } });
@@ -123,4 +124,33 @@ test('a toast dismisses itself after six seconds', async () => {
   expect(toast.value).not.toBeNull();
   vi.advanceTimersByTime(1);
   expect(toast.value).toBeNull();
+});
+
+test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-digit OTP with Cancel in handshake, and shows green connected status with Disconnect', async () => {
+  const calls = stubFetch({
+    '/api/jobs/counts': counts,
+    '/api/jobs': { jobs: [] },
+    '/api/agent/disconnect': { ok: true },
+  });
+  const { wrapper } = await mountApp('/inbox');
+  expect(wrapper.find('.sidebar-agent').exists()).toBe(false);
+
+  agentStatus.value = { status: 'handshake', otp: '042918', name: 'Codex', expiresAt: '2026-11-24T20:03:00.000Z' };
+  await flushPromises();
+  const handshake = wrapper.get('.sidebar-agent.is-handshake');
+  expect(handshake.get('.sidebar-agent-otp').text()).toBe('042918');
+  expect(handshake.text()).toContain('Codex');
+  await handshake.get('button').trigger('click');
+  await flushPromises();
+  expect(calls.some(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toBe(true);
+
+  agentStatus.value = { status: 'connected', name: null, connectedAt: '2026-11-24T20:01:00.000Z' };
+  await flushPromises();
+  const connected = wrapper.get('.sidebar-agent.is-connected');
+  expect(connected.find('.sidebar-agent-dot').exists()).toBe(true);
+  expect(connected.text()).toContain('Browser agent');
+  expect(connected.get('button').text()).toBe('Disconnect');
+  await connected.get('button').trigger('click');
+  await flushPromises();
+  expect(calls.filter(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toHaveLength(2);
 });

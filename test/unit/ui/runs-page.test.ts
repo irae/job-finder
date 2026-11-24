@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { enableAutoUnmount, flushPromises } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
+import { resetAgentStream } from '../../../ui/agent-stream.ts';
 import { resetRunStream, type ActiveRunSnapshot } from '../../../ui/run-stream.ts';
 import { dismissToast } from '../../../ui/triage.ts';
 import { mountApp, stubFetch } from './helpers.ts';
@@ -20,7 +21,7 @@ const estimateUrl = (prompt: number, selection: string) => `/api/runs/estimate?p
 
 class RunFeed extends EventTarget {
   static feeds: RunFeed[] = [];
-  constructor(readonly url: string) { super(); RunFeed.feeds.push(this); }
+  constructor(readonly url: string) { super(); if (url.startsWith('/api/runs/')) RunFeed.feeds.push(this); }
   close() {}
   send(type: string, data: unknown) { this.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) })); }
 }
@@ -33,7 +34,7 @@ const running: ActiveRunSnapshot = {
 
 enableAutoUnmount(afterEach);
 afterEach(() => {
-  resetRunStream(); dismissToast(); RunFeed.feeds = []; vi.unstubAllGlobals(); vi.useRealTimers();
+  resetAgentStream(); resetRunStream(); dismissToast(); RunFeed.feeds = []; vi.unstubAllGlobals(); vi.useRealTimers();
 });
 
 test('opens Runs from the sidebar and estimates the selected saved Prompt and Selection', async () => {

@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils';
 import { beforeEach, afterEach, expect, test, vi } from 'vitest';
+import { agentStatus, resetAgentStream } from '../../../ui/agent-stream.ts';
 import { setJudgmentMode } from '../../../ui/judgment-mode.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
-beforeEach(() => { localStorage.clear(); setJudgmentMode('inbox'); localStorage.clear(); });
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => { localStorage.clear(); setJudgmentMode('inbox'); localStorage.clear(); resetAgentStream(); });
+afterEach(() => { resetAgentStream(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 const question = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', displayName: 'Remote', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
 const blocker = { ...question, id: 2, instructions: 'Visa offered?', displayName: 'Visa', dealBreaker: true };
@@ -30,7 +31,7 @@ const jobUrl = 'https://www.example.com/jobs/1';
 const detail = (job: object, judgments: object[], extra: object = {}) => ({
   job: {
     id, url: jobUrl, title: 'Engineer', company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z',
-    postedAt: null, starred: false, read: true, archived: false, description: '## About\n\nBuild things', state: null,
+    postedAt: null, starred: false, read: true, archived: false, applied: false, appliedAt: null, description: '## About\n\nBuild things', state: null,
     locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null,
     finalScore: null, finalScoreStale: false, ...job,
   },
@@ -61,8 +62,9 @@ test('JobDetailPage action bar has the primary posting link, triage buttons, X o
   expect(primary.text()).toContain('Open original posting');
   expect(primary.attributes('href')).toBe(jobUrl);
   expect(primary.find('svg.ico').exists()).toBe(true);
-  expect(bar.findAll('button.act').map(button => button.text())).toEqual(['Star', 'Mark unread', 'Archive']);
-  expect(bar.findAll('button.act svg.ico')).toHaveLength(3);
+  expect(bar.find('button.btn-apply').text()).toBe('Apply');
+  expect(bar.findAll('button.act').map(button => button.text())).toEqual(['Star', 'Mark unread', 'Archive', 'Mark applied']);
+  expect(bar.findAll('button.act svg.ico')).toHaveLength(4);
   expect(bar.find('.spacer').exists()).toBe(true);
   expect(bar.find('.pos.num').text()).toBe('3 of 12');
   const navigation = bar.findAll('a.act');
@@ -263,8 +265,81 @@ test('JobDetailPage facts panel lists the compact facts with Triage and a Postin
 });
 
 test('JobDetailPage facts show Unread for an unread Job and skip empty facts', async () => {
-  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false } });
+  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: false } });
   const { wrapper } = await open();
   const labels = wrapper.findAll('.detail-facts dt').map(dt => dt.text());
   expect(labels).toEqual(['Last seen', 'Triage', 'Posting']);
+});
+
+test('JobDetailPage Apply routes to /help/browser-agent when disconnected', async () => {
+  stubFetch({ '/api/jobs/': detail({}, []), '/api/jobs/counts': {} });
+  const { wrapper, router } = await open();
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+  expect(router.currentRoute.value.path).toBe('/help/browser-agent');
+});
+
+test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Sent, and enforces 15s cooldown per Job', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-24T20:00:00.000Z'));
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T19:55:00.000Z' };
+  const calls = stubFetch({
+    '/api/jobs/': detail({ read: false }, [], { next: 'next1' }),
+    '/api/jobs/next1': detail({ id: 'next1', url: 'https://www.example.com/jobs/2', title: 'Next Engineer' }, []),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: false },
+    [`/api/jobs/${id}/apply`]: { ok: true, sentAt: '2026-11-24T20:00:00.000Z' },
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const applyButton = wrapper.get('button.btn-apply');
+  await applyButton.trigger('click');
+  await flushPromises();
+
+  expect(calls.some(call => call.url === `/api/jobs/${id}/apply` && call.init?.method === 'POST')).toBe(true);
+  expect(applyButton.text()).toBe('Sent');
+  expect(applyButton.attributes('disabled')).toBeDefined();
+  expect(wrapper.find('.detail-facts').text()).toContain('Read');
+
+  await wrapper.get('a[href="/inbox/next1"]').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('button.btn-apply').text()).toBe('Apply');
+  expect(wrapper.get('button.btn-apply').attributes('disabled')).toBeUndefined();
+
+  await vi.advanceTimersByTimeAsync(15_000);
+});
+
+test('JobDetailPage Apply shows Error when the dispatch fails and stays clickable', async () => {
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T19:55:00.000Z' };
+  stubFetch({
+    '/api/jobs/': detail({}, []),
+    [`/api/jobs/${id}/apply`]: () => new Response(JSON.stringify({ error: 'No Browser Agent connected' }), { status: 409 }),
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const applyButton = wrapper.get('button.btn-apply');
+  await applyButton.trigger('click');
+  await flushPromises();
+
+  expect(wrapper.get('.apply-feedback').text()).toBe('Error');
+  expect(applyButton.attributes('disabled')).toBeUndefined();
+});
+
+test('JobDetailPage toggles Applied manually and shows Applied in the Triage fact row', async () => {
+  const calls = stubFetch({
+    '/api/jobs/': detail({ applied: false }, []),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: true },
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const button = wrapper.get('button.act.applied');
+  expect(button.text()).toBe('Mark applied');
+  expect(button.attributes('aria-pressed')).toBe('false');
+
+  await button.trigger('click');
+  await flushPromises();
+
+  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: true }))).toBe(true);
+  expect(button.text()).toBe('Applied');
+  expect(button.attributes('aria-pressed')).toBe('true');
+  expect(wrapper.find('.detail-facts').text()).toContain('Read · Applied');
 });

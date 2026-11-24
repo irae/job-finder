@@ -23,10 +23,31 @@ test('the root redirects to the Inbox', async () => {
 
 test('every list view lists all Jobs', async () => {
   stubFetch({ '/api/jobs': { jobs } });
-  for (const view of ['inbox', 'unread', 'starred', 'archived']) {
+  for (const view of ['inbox', 'unread', 'starred', 'applied', 'archived']) {
     const { wrapper } = await mountApp(`/${view}`);
     expect(wrapper.findAll('.job-row .job-title a').map(link => link.text())).toEqual(['Job 1', 'Job 2', 'Job 3']);
   }
+});
+
+test('the Applied view shows its empty state when no Jobs are Applied', async () => {
+  stubFetch({ '/api/jobs': { jobs: [] } });
+  const { wrapper } = await mountApp('/applied');
+  expect(wrapper.find('.panel-message').text()).toContain('No Applied Jobs yet.');
+  expect(wrapper.find('.panel-message').text()).toContain('Mark a Job Applied from its detail page once you apply.');
+});
+
+test('/help/browser-agent renders the setup guide with skill path, instance URL, pairing code, and apply flow', async () => {
+  stubFetch({ '/api/jobs/counts': {} });
+  const { wrapper } = await mountApp('/help/browser-agent');
+  expect(wrapper.find('h1').text()).toContain('Browser Agent');
+  const text = wrapper.text();
+  expect(text).toContain('skills/job-finder-apply');
+  expect(text).toContain(window.location.origin);
+  expect(text).toContain('6-digit');
+  expect(text).toContain('Once connected');
+  expect(text).toContain('Applied');
+  expect(text).not.toContain('playwright-cli');
+  expect(text).not.toContain('vercel-labs/agent-browser');
 });
 
 test('unknown paths, including the old Jobs routes, show Page not found with an Inbox link', async () => {
