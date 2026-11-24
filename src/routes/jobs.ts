@@ -120,12 +120,18 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
     const next = offset + page.length;
     const hasMore = next < ordered.length;
     const inbox = jobs.filter(row => inView(row, 'inbox'));
+    const inboxJudgments = inbox.map(({ job }) => forJob(job.url, true).judgments);
     return {
       jobs: page.map(({ job }) => ({ ...job, judgments: forJob(job.url, true).judgments })),
       total: ordered.length,
       hasMore,
       nextOffset: hasMore ? next : null,
-      inbox: { total: inbox.length, unread: inbox.filter(({ job }) => !job.read).length },
+      inbox: {
+        total: inbox.length,
+        unread: inbox.filter(({ job }) => !job.read).length,
+        stale: inboxJudgments.filter(items => items.some(item => item.state === 'Stale')).length,
+        notScored: inboxJudgments.filter(items => !items.some(item => item.state === 'Answered' || item.state === 'Stale')).length,
+      },
       ...(prompts.length ? { prompts } : {}),
     };
   }, 'Could not load Jobs');

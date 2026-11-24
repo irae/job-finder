@@ -12,7 +12,7 @@ import PageHeader from './PageHeader.vue';
 import { archive, changes, refreshCounts, requestJudgment, restore, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
 
 type ListedJob = BaseJob & { judgments: CompactJudgment[] };
-type Page = { jobs: ListedJob[]; total: number; hasMore: boolean; nextOffset: number | null; inbox: { total: number; unread: number }; prompts: Prompt[] };
+type Page = { jobs: ListedJob[]; total: number; hasMore: boolean; nextOffset: number | null; inbox: { total: number; unread: number; stale: number; notScored: number }; prompts: Prompt[] };
 type JobsState = { status: 'loading' } | { status: 'error' } | ({ status: 'ready' } & Page);
 type Mode = 'missing' | 'stale';
 
@@ -47,7 +47,7 @@ async function fetchPage(offset: number, limit: number): Promise<Page> {
   const total = body.total ?? offset + body.jobs.length;
   return {
     jobs: body.jobs, total, hasMore: body.hasMore ?? false, nextOffset: body.nextOffset ?? null,
-    inbox: body.inbox ?? { total, unread: body.jobs.filter(job => !job.read).length }, prompts: body.prompts ?? [],
+    inbox: body.inbox ?? { total, unread: body.jobs.filter(job => !job.read).length, stale: 0, notScored: 0 }, prompts: body.prompts ?? [],
   };
 }
 
@@ -223,7 +223,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
   <AppLayout>
     <PageHeader :title="viewTitle">
       <template v-if="state.status === 'ready'">
-        <strong>{{ state.inbox.unread }} unread</strong> of {{ state.inbox.total }} in Inbox · {{ plural(state.total, 'Job') }} in this view
+        <strong>{{ state.inbox.unread }} unread</strong> of {{ state.inbox.total }} in Inbox · {{ state.inbox.stale }} stale · {{ state.inbox.notScored }} not scored
       </template>
       <template v-else>Jobs received through Intake</template>
     </PageHeader>
@@ -238,7 +238,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     <p v-if="starError" role="alert">{{ starError }}</p>
     <section class="panel" aria-labelledby="list-title">
       <h2 id="list-title" class="panel-title">
-        {{ view }}<template v-if="state.status === 'ready'"> · {{ state.total }} · by {{ sorts[settings.sort].toLowerCase() }}</template>
+        {{ view }}<template v-if="state.status === 'ready'"> · {{ state.total }} · by {{ sorts[settings.sort].toLowerCase() }}<template v-if="view === 'inbox'"> · ({{ state.inbox.stale }}/{{ state.inbox.notScored }} stale/not scored)</template></template>
       </h2>
       <p v-if="state.status === 'loading'" class="panel-message" role="status">Loading Jobs…</p>
       <div v-else-if="state.status === 'error'" class="panel-message">

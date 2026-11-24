@@ -115,7 +115,7 @@ t.test('Starred can show Invalid Jobs without counting them in the Inbox', async
   t.same(jobs.map(({ title }: Listed) => title), ['top', 'failing', 'invalid']);
   t.match(jobs[2], { state: 'Invalid', incomplete: true, finalScore: null });
   t.same(total, 3);
-  t.same(inbox, { total: 5, unread: 5 });
+  t.same(inbox, { total: 5, unread: 5, stale: 1, notScored: 2 });
 });
 
 t.test('sorts descending with nulls last, then by URL', async t => {

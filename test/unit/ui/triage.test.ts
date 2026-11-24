@@ -199,7 +199,7 @@ test('after a triage action the list silently reloads every loaded row, keeping 
       const offset = Number(params.get('offset')), limit = Number(params.get('limit'));
       const jobs = all.filter(one => !one.archived).slice(offset, offset + limit);
       const total = all.filter(one => !one.archived).length;
-      return { jobs, total, hasMore: offset + jobs.length < total, nextOffset: offset + jobs.length < total ? offset + jobs.length : null, inbox: { total, unread: 0 } };
+      return { jobs, total, hasMore: offset + jobs.length < total, nextOffset: offset + jobs.length < total ? offset + jobs.length : null, inbox: { total, unread: 0, stale: 0, notScored: 0 } };
     },
     [`/api/jobs/${encodeJobId(`${url}?n=3`)}/flags`]: () => { all[3]!.archived = true; return { id: all[3]!.id, starred: false, read: true, archived: true }; },
   });
@@ -212,7 +212,7 @@ test('after a triage action the list silently reloads every loaded row, keeping 
   expect(window(calls)).toEqual(['0+50', '50+50', '0+80']);
   expect(wrapper.findAll('.job-row')).toHaveLength(79);
   expect(wrapper.find('[role="status"].panel-message').exists()).toBe(false);
-  expect(wrapper.find('#list-title').text()).toBe('inbox · 79 · by rating');
+  expect(wrapper.find('#list-title').text()).toBe('inbox · 79 · by rating · (0/0 stale/not scored)');
 });
 
 const prompt = { id: 7, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true, created: '2026-01-01T00:00:00.000Z', edited: '2026-01-01T00:00:00.000Z',
@@ -225,7 +225,7 @@ function judgeFixture(response: () => unknown, after: () => object[]) {
   const before = [listed(1, { finalScore: 90 }), listed(2, { finalScore: null, judgments: notJudged }), listed(3, { finalScore: 10 })];
   const calls = stubFetch({
     '/api/jobs/counts': counts,
-    '/api/jobs?view=inbox': () => ({ prompts: [prompt], jobs: judged ? after() : before, total: 3, hasMore: false, nextOffset: null, inbox: { total: 3, unread: 0 } }),
+    '/api/jobs?view=inbox': () => ({ prompts: [prompt], jobs: judged ? after() : before, total: 3, hasMore: false, nextOffset: null, inbox: { total: 3, unread: 0, stale: 0, notScored: 0 } }),
     [`/api/jobs/${before[1]!.id}/judge`]: () => { const result = response(); if (!(result instanceof Response)) judged = true; return result; },
   });
   return { calls, before };
