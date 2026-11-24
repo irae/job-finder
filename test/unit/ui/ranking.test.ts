@@ -115,11 +115,11 @@ test('detail asks for the view\'s saved toggles and sort, and shows the Final Sc
 });
 
 test('lists Jobs as rows with the true totals in the header summary and panel title', async () => {
-  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a', { read: false }), job('b')], total: 120, hasMore: true, nextOffset: 2, inbox: { total: 2400, unread: 37 } } });
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a', { read: false }), job('b')], total: 120, hasMore: true, nextOffset: 2, inbox: { total: 2400, unread: 37, stale: 12, notScored: 6 } } });
   const { wrapper } = await mountApp('/unread');
   expect(wrapper.find('table').exists()).toBe(false);
   expect(wrapper.findAll('ol.job-list > li > article.job-row').map(row => row.find('.job-title a').text())).toEqual(['a', 'b']);
-  expect(wrapper.find('.page-header .summary').text()).toBe('37 unread of 2400 in Inbox · 120 Jobs in this view');
+  expect(wrapper.find('.page-header .summary').text()).toBe('37 unread of 2400 in Inbox · 12 stale · 6 not scored');
   expect(wrapper.find('.page-header .summary strong').text()).toBe('37 unread');
   expect(wrapper.find('#list-title').text()).toBe('unread · 120 · by rating');
   expect(wrapper.find('.jobs-filter .sort-control select.jobs-sort').exists()).toBe(true);
@@ -130,7 +130,7 @@ const many = (from: number, count: number) => Array.from({ length: count }, (_, 
 const pageOf = (offset: number, limit: number, total: number) => {
   const jobs = many(offset, Math.max(0, Math.min(limit, total - offset)));
   const hasMore = offset + jobs.length < total;
-  return { jobs, total, hasMore, nextOffset: hasMore ? offset + jobs.length : null, inbox: { total, unread: 0 } };
+  return { jobs, total, hasMore, nextOffset: hasMore ? offset + jobs.length : null, inbox: { total, unread: 0, stale: 3, notScored: 2 } };
 };
 const paged = (total: number, fail?: () => boolean) => (url: string) => {
   const params = new URL(url, 'http://localhost').searchParams;
@@ -168,7 +168,7 @@ test('a long view loads 50 Jobs at a time as the bottom of the list scrolls near
   const { wrapper } = await mountApp('/inbox');
   expect(pageCalls(calls)).toEqual(['0+50']);
   expect(wrapper.findAll('.job-row')).toHaveLength(50);
-  expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating');
+  expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating · (3/2 stale/not scored)');
   expect(FakeObserver.last.options?.rootMargin).toContain('400px');
   expect([...FakeObserver.last.observed]).toEqual([wrapper.find('.load-more').element]);
 
@@ -186,7 +186,7 @@ test('a long view loads 50 Jobs at a time as the bottom of the list scrolls near
   expect(pageCalls(calls)).toEqual(['0+50', '50+50', '100+50']);
   expect(wrapper.findAll('.job-row .job-title a').at(-1)!.text()).toBe('job-119');
   expect(wrapper.find('.load-more').exists()).toBe(false);
-  expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating');
+  expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating · (3/2 stale/not scored)');
 });
 
 test('Load more fetches the next page, a failed page keeps the loaded rows with an inline retry, and changing sort starts over', async () => {
