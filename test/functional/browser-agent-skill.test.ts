@@ -1,0 +1,252 @@
+import t from 'tap';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { seedJobPage, testApp } from './helpers.ts';
+
+const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
+
+async function listen(app: ReturnType<typeof testApp>, test: { teardown: (cb: () => void) => unknown }) {
+  app.attachWebSocket(app.server);
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  test.teardown(() => new Promise<void>(r => app.server.close(() => r())));
+  const { port } = app.server.address() as AddressInfo;
+  return `http://127.0.0.1:${port}`;
+}
+
+function openSse(url: string) {
+  const controller = new AbortController();
+  const events: Record<string, unknown>[] = [];
+  const waiters: ((event: Record<string, unknown>) => void)[] = [];
+  const ready = fetch(url, { signal: controller.signal }).then(async res => {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          for (;;) {
+            const idx = buffer.indexOf('\n\n');
+            if (idx === -1) break;
+            const frame = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const dataLine = frame.split('\n').find(line => line.startsWith('data: '));
+            if (!dataLine) continue;
+            const parsed = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+            const waiter = waiters.shift();
+            if (waiter) waiter(parsed);
+            else events.push(parsed);
+          }
+        }
+      } catch {}
+    })();
+  });
+  return {
+    async next(): Promise<Record<string, unknown>> {
+      await ready;
+      if (events.length) return events.shift()!;
+      return new Promise(r => waiters.push(r));
+    },
+    close() { controller.abort(); },
+  };
+}
+
+function runCli(args: string[], env: Record<string, string>) {
+  return new Promise<{ code: number; stdout: string; stderr: string }>((resolveResult, reject) => {
+    const child = spawn(process.execPath, [cliPath, ...args], {
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', chunk => { stdout += String(chunk); });
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    child.on('error', reject);
+    child.on('close', code => resolveResult({ code: code ?? 1, stdout, stderr }));
+  });
+}
+
+function spawnCli(args: string[], env: Record<string, string>): {
+  child: ChildProcess;
+  done: Promise<{ code: number; stdout: string; stderr: string }>;
+} {
+  const child = spawn(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', chunk => { stdout += String(chunk); });
+  child.stderr?.on('data', chunk => { stderr += String(chunk); });
+  const done = new Promise<{ code: number; stdout: string; stderr: string }>((resolveResult, reject) => {
+    child.on('error', reject);
+    child.on('close', code => resolveResult({ code: code ?? 1, stdout, stderr }));
+  });
+  return { child, done };
+}
+
+t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + log tail, claim, sync-pdfs, and apply-proof', async t => {
+  const app = testApp(t);
+  const httpUrl = await listen(app, t);
+  const stateDir = mkdtempSync(join(tmpdir(), 'jf-skill-e2e-'));
+  const env = { JOB_FINDER_APPLY_DIR: stateDir, JOB_FINDER_URL: httpUrl };
+  const children: ChildProcess[] = [];
+
+  t.teardown(async () => {
+    for (const child of children) {
+      if (child.exitCode === null) child.kill('SIGTERM');
+    }
+    try { await runCli(['stop'], env); } catch {}
+    try {
+      const meta = JSON.parse(readFileSync(join(stateDir, 'bridge.json'), 'utf8')) as { pid?: number };
+      if (typeof meta.pid === 'number') process.kill(meta.pid, 'SIGTERM');
+    } catch {}
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const sse = openSse(`${httpUrl}/api/agent/stream`);
+  t.teardown(() => sse.close());
+  t.same(await sse.next(), { status: 'disconnected' });
+
+  const startRes = await runCli(['start', '--name', 'E2E Agent'], env);
+  t.equal(startRes.code, 0, startRes.stderr);
+  const started = JSON.parse(startRes.stdout) as Record<string, unknown>;
+  t.equal(started.status, 'handshake');
+
+  const handshake = await sse.next();
+  t.equal(handshake.status, 'handshake');
+  t.equal(handshake.name, 'E2E Agent');
+  const otp = String(handshake.otp);
+  t.match(otp, /^\d{6}$/);
+
+  const wrongOtp = otp === '000000' ? '000001' : '000000';
+  const badOtpRes = await runCli(['otp', wrongOtp], env);
+  t.not(badOtpRes.code, 0);
+  const badOtpBody = JSON.parse(badOtpRes.stdout || badOtpRes.stderr) as Record<string, unknown>;
+  t.equal(badOtpBody.ok, false);
+  t.equal(badOtpBody.attemptsRemaining, 4);
+
+  const okOtpRes = await runCli(['otp', otp], env);
+  t.equal(okOtpRes.code, 0, okOtpRes.stderr);
+  const okOtpBody = JSON.parse(okOtpRes.stdout) as Record<string, unknown>;
+  t.equal(okOtpBody.ok, true);
+  t.equal(okOtpBody.status, 'connected');
+  t.ok(existsSync(join(stateDir, 'token.json')));
+
+  const connected = await sse.next();
+  t.equal(connected.status, 'connected');
+  t.equal(connected.name, 'E2E Agent');
+
+  const stopRes = await runCli(['stop'], env);
+  t.equal(stopRes.code, 0, stopRes.stderr);
+  t.same(await sse.next(), { status: 'disconnected' });
+
+  const restartRes = await runCli(['start', '--name', 'E2E Agent'], env);
+  t.equal(restartRes.code, 0, restartRes.stderr);
+  const restarted = JSON.parse(restartRes.stdout) as Record<string, unknown>;
+  t.equal(restarted.status, 'connected');
+  const reconnected = await sse.next();
+  t.equal(reconnected.status, 'connected');
+
+  const leftoverName = '2026-11-24T19-00-00-000Z-leftover.json';
+  writeFileSync(join(stateDir, 'queue', leftoverName), JSON.stringify({ type: 'apply', leftover: true }));
+
+  const profileDir = join(app.dataDir, 'profile');
+  mkdirSync(join(profileDir, 'nested'), { recursive: true });
+  const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
+  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
+  writeFileSync(join(profileDir, 'nested', 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
+
+  const jobUrl = 'https://example.com/jobs/e2e-apply';
+  const intakeRes = await fetch(`${httpUrl}/api/intake`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      source: 'e2e',
+      jobs: [{ url: jobUrl, title: 'Staff Engineer', company: 'Acme Labs' }],
+    }),
+  });
+  t.equal(intakeRes.status, 200);
+  seedJobPage(app, jobUrl, 'Build reliable distributed systems.');
+  const jobId = encodeJobId(jobUrl);
+
+  const waitProc = spawnCli(['wait', '--timeout', '5000'], env);
+  children.push(waitProc.child);
+  await new Promise(r => setTimeout(r, 150));
+
+  const applyRes = await fetch(`${httpUrl}/api/jobs/${jobId}/apply`, { method: 'POST' });
+  t.equal(applyRes.status, 200);
+
+  const waited = await waitProc.done;
+  t.equal(waited.code, 0, waited.stderr);
+  const waitEvent = JSON.parse(waited.stdout.trim()) as {
+    event: string;
+    file: string;
+    jobId: string;
+    queue: string[];
+  };
+  t.equal(waitEvent.event, 'apply');
+  t.equal(waitEvent.jobId, jobId);
+  t.ok(waitEvent.queue.includes(leftoverName));
+  t.ok(waitEvent.queue.includes(waitEvent.file));
+
+  const queuedPath = join(stateDir, 'queue', waitEvent.file);
+  t.ok(existsSync(queuedPath));
+  const queuedPayload = JSON.parse(readFileSync(queuedPath, 'utf8')) as {
+    type: string;
+    job: { id: string; url: string; title: string };
+  };
+  t.equal(queuedPayload.type, 'apply');
+  t.equal(queuedPayload.job.id, jobId);
+  t.equal(queuedPayload.job.url, jobUrl);
+
+  const claimRes = await runCli(['claim', waitEvent.file], env);
+  t.equal(claimRes.code, 0, claimRes.stderr);
+  const claimed = JSON.parse(claimRes.stdout) as { tabId: string; file: string; path: string };
+  t.match(claimed.tabId, /^[0-9a-f]{12}$/);
+  t.equal(claimed.file, waitEvent.file);
+  t.equal(claimed.path, join(stateDir, 'tabs', claimed.tabId, waitEvent.file));
+  t.notOk(existsSync(queuedPath));
+  t.ok(existsSync(claimed.path));
+
+  const syncRes = await runCli(['sync-pdfs'], env);
+  t.equal(syncRes.code, 0, syncRes.stderr);
+  const synced = JSON.parse(syncRes.stdout) as { dir: string; files: string[] };
+  t.equal(synced.dir, join(stateDir, 'candidate'));
+  t.same(synced.files, ['nested/cv-en.pdf', 'resume.pdf']);
+  t.same(readFileSync(join(stateDir, 'candidate', 'resume.pdf')), pdfBytes);
+  t.same(readFileSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')), pdfBytes);
+  t.notOk(existsSync(join(stateDir, 'candidate', 'notes.md')));
+
+  const proofFile = join(stateDir, 'tabs', claimed.tabId, 'proof.json');
+  writeFileSync(proofFile, JSON.stringify({
+    submittedAt: '2026-11-24T20:10:00.000Z',
+    url: jobUrl,
+    fields: { name: 'Jane Doe', email: 'jane@example.com' },
+    notes: 'Submitted after user review',
+    extraData: { ats: 'greenhouse' },
+  }));
+
+  const proofRes = await runCli(['proof', jobId, proofFile], env);
+  t.equal(proofRes.code, 0, proofRes.stderr);
+  const proofOut = JSON.parse(proofRes.stdout) as { id: string; applied: boolean; appliedAt: string; proofPath: string };
+  t.equal(proofOut.id, jobId);
+  t.equal(proofOut.applied, true);
+  t.match(proofOut.proofPath, /^apply-proofs\/.+\.json$/);
+  t.ok(existsSync(join(app.dataDir, proofOut.proofPath)));
+
+  const jobDetailRes = await fetch(`${httpUrl}/api/jobs/${jobId}`);
+  t.equal(jobDetailRes.status, 200);
+  const jobDetail = await jobDetailRes.json() as { job: { applied: boolean; appliedAt: string | null } };
+  t.equal(jobDetail.job.applied, true);
+  t.ok(jobDetail.job.appliedAt);
+});

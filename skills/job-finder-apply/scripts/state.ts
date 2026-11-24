@@ -1,0 +1,162 @@
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join, posix, win32 } from 'node:path';
+
+export type StoredToken = {
+  token: string;
+  expiresAt: string;
+  url?: string;
+  name?: string | null;
+};
+
+export type ControlEndpoint =
+  | { kind: 'unix'; path: string }
+  | { kind: 'tcp'; host: string; port: number };
+
+export type BridgeMeta = {
+  pid: number;
+  control: ControlEndpoint;
+  url: string;
+  startedAt: string;
+};
+
+export function resolveStateDir(
+  env: Record<string, string | undefined> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  homeDir = homedir(),
+): string {
+  const override = env.JOB_FINDER_APPLY_DIR?.trim();
+  if (override) return override;
+  if (platform === 'darwin') {
+    return posix.join(homeDir, 'Library', 'Application Support', 'job-finder-apply');
+  }
+  if (platform === 'win32') {
+    const localAppData = env.LOCALAPPDATA?.trim();
+    return localAppData
+      ? win32.join(localAppData, 'job-finder-apply')
+      : win32.join(homeDir, 'AppData', 'Local', 'job-finder-apply');
+  }
+  const xdg = env.XDG_DATA_HOME?.trim();
+  return xdg
+    ? posix.join(xdg, 'job-finder-apply')
+    : posix.join(homeDir, '.local', 'share', 'job-finder-apply');
+}
+
+export function resolveBaseUrl(
+  cliUrl?: string,
+  env: Record<string, string | undefined> = process.env,
+): string {
+  const raw = (cliUrl ?? env.JOB_FINDER_URL ?? 'http://127.0.0.1:3000').trim();
+  const parsed = new URL(raw);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported Job Finder URL protocol: ${parsed.protocol}`);
+  }
+  return raw.replace(/\/+$/, '');
+}
+
+export function toAgentWsUrl(baseUrl: string): string {
+  const parsed = new URL(resolveBaseUrl(baseUrl));
+  parsed.protocol = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+  const basePath = parsed.pathname.replace(/\/+$/, '');
+  parsed.pathname = `${basePath}/api/agent/ws`;
+  parsed.search = '';
+  parsed.hash = '';
+  return parsed.toString();
+}
+
+export function resolveAuthFilePath(
+  stateDir: string,
+  env: Record<string, string | undefined> = process.env,
+  cwd = process.cwd(),
+): string {
+  const explicit = env.JOB_FINDER_AUTH_FILE?.trim();
+  if (explicit) return explicit;
+  const localAuth = join(cwd, '.auth');
+  if (existsSync(localAuth)) return localAuth;
+  return join(stateDir, 'token.json');
+}
+
+export function writeFileAtomic(targetPath: string, content: string | Uint8Array, mode?: number) {
+  mkdirSync(dirname(targetPath), { recursive: true });
+  const tempPath = `${targetPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  writeFileSync(tempPath, content, mode !== undefined ? { mode } : undefined);
+  renameSync(tempPath, targetPath);
+}
+
+export function readStoredToken(authPath: string): StoredToken | null {
+  try {
+    const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.token !== 'string' || !record.token || typeof record.expiresAt !== 'string') {
+      return null;
+    }
+    return {
+      token: record.token,
+      expiresAt: record.expiresAt,
+      ...(typeof record.url === 'string' ? { url: record.url } : {}),
+      ...(record.name === null || typeof record.name === 'string' ? { name: record.name } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredToken(authPath: string, data: StoredToken) {
+  writeFileAtomic(authPath, `${JSON.stringify(data, null, 2)}\n`, 0o600);
+}
+
+export function deleteStoredToken(authPath: string) {
+  rmSync(authPath, { force: true });
+}
+
+export function ensureStateDirs(stateDir: string) {
+  mkdirSync(join(stateDir, 'queue'), { recursive: true });
+  mkdirSync(join(stateDir, 'tabs'), { recursive: true });
+  mkdirSync(join(stateDir, 'candidate'), { recursive: true });
+}
+
+export function listQueueFiles(stateDir: string): string[] {
+  const queueDir = join(stateDir, 'queue');
+  if (!existsSync(queueDir)) return [];
+  return readdirSync(queueDir, { withFileTypes: true })
+    .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
+    .map(entry => entry.name)
+    .sort();
+}
+
+export function slugifyJob(job: Record<string, unknown>): string {
+  const raw = [job.company, job.title]
+    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
+    .join(' ') || (typeof job.id === 'string' ? job.id : '');
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/, '');
+  return slug || 'job';
+}
+
+export function bridgeMetaPath(stateDir: string): string {
+  return join(stateDir, 'bridge.json');
+}
+
+export function bridgeLogPath(stateDir: string): string {
+  return join(stateDir, 'bridge.log');
+}
+
+export function readBridgeMeta(stateDir: string): BridgeMeta | null {
+  try {
+    const parsed = JSON.parse(readFileSync(bridgeMetaPath(stateDir), 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const rec = parsed as Record<string, unknown>;
+    if (typeof rec.pid !== 'number' || typeof rec.url !== 'string' || !rec.control || typeof rec.control !== 'object') {
+      return null;
+    }
+    return rec as BridgeMeta;
+  } catch {
+    return null;
+  }
+}
