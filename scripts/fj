@@ -35,19 +35,25 @@ check_denylist() {
   done < "$list"
   while IFS= read -r p || [ -n "$p" ]; do
     case $p in ""|"#"*|"!"*) continue ;; esac
-    grep -iEq -e "$p" <<<"$text" && die "denylist rejected payload (matched: $p)"
+    if grep -iEq -e "$p" <<<"$text"; then die "denylist rejected payload (matched: $p)"; fi
   done < "$list"
+  return 0
 }
 
-api() {
+api_send() {
   local method=$1 path=$2 data=${3:-} out code body
-  [ -n "$data" ] && [ "$method" != GET ] && check_denylist "$data"
   local args=(-sS -w '\n%{http_code}' -X "$method" -H "Authorization: token $TOKEN" -H 'Content-Type: application/json')
-  [ -n "$data" ] && args+=(-d "$data")
+  if [ -n "$data" ]; then args+=(-d "$data"); fi
   out=$(curl "${args[@]}" "$API$path") || die "curl failed on $method $path"
   code=${out##*$'\n'}; body=${out%$'\n'*}
   [[ $code =~ ^2 ]] || die "$method $path -> HTTP $code: ${body:0:300}"
   printf '%s\n' "$body"
+}
+
+api() {
+  local method=$1 path=$2 data=${3:-}
+  if [ -n "$data" ] && [ "$method" != GET ]; then check_denylist "$data"; fi
+  api_send "$method" "$path" "$data"
 }
 
 cmd_create() {
@@ -67,7 +73,7 @@ cmd_create() {
   [ -n "$milestone" ] && mid=$(api GET '/milestones?state=all' | jq --arg m "$milestone" 'first(.[] | select(.title == $m) | .id) // error("unknown milestone: \($m)")')
   res=$(api POST /issues "$(jq -n --arg t "$title" --arg b "$body" --argjson l "$lid" --argjson m "$mid" '{title:$t, body:$b, labels:$l} + (if $m == null then {} else {milestone:$m} end)')")
   num=$(jq -r '.number' <<<"$res")
-  for b in ${blockers[@]+"${blockers[@]}"}; do api POST "/issues/$num/dependencies" "$(jq -n --argjson i "$b" --arg o "$OWNER" --arg r "$REPO" '{index:$i, owner:$o, repo:$r}')" >/dev/null; done
+  for b in ${blockers[@]+"${blockers[@]}"}; do api_send POST "/issues/$num/dependencies" "$(jq -n --argjson i "$b" --arg o "$OWNER" --arg r "$REPO" '{index:$i, owner:$o, repo:$r}')" >/dev/null; done
   jq '{number, title, state, milestone: (.milestone.title // null), labels: [(.labels // [])[].name], url: .html_url}' <<<"$res"
 }
 
@@ -129,7 +135,7 @@ cmd_claim() {
   local n=${1#\#} me
   me=$(curl -sfS -H "Authorization: token $TOKEN" "${API%/repos/*}/user" | jq -r '.login // empty') || die "failed to resolve current Forgejo user"
   [ -n "$me" ] || die "empty login from Forgejo /api/v1/user"
-  api PATCH "/issues/$n" "$(jq -n --arg u "$me" '{assignees:[$u]}')" | jq '{number, assignees: [(.assignees // [])[].login], url: .html_url}'
+  api_send PATCH "/issues/$n" "$(jq -n --arg u "$me" '{assignees:[$u]}')" | jq '{number, assignees: [(.assignees // [])[].login], url: .html_url}'
 }
 
 cmd_close() {
