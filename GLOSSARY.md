@@ -109,7 +109,7 @@ _Avoid_: Dimension, criterion, metric
 The probability at or above which a Yes / No answer resolves to yes. Changing it re-reads saved answers without asking JEV again.
 
 **Deal breaker**:
-A Yes / No Question whose no hides the Job when Hide deal breakers is on. Jobs that are Not judged, or whose answer is Stale, are never hidden by it.
+A Yes / No Question whose no hides the Job when Hide deal breakers is on. Stale answers count too; Jobs that are Not judged, or whose Stale Judgment did not ask that Question, are never hidden by it.
 _Avoid_: Knockout, filter
 
 **In use**:
@@ -125,7 +125,7 @@ Anything fixed that a Judgment depends on besides the Job itself: the Prompt, th
 _Avoid_: Config, settings
 
 **Stale**:
-A Judgment made against an Input version that is no longer current. Its answers still show, dimmed, and still count for the Final Score and for completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
+A Judgment made against an Input version that is no longer current. Its answers still show, dimmed, and still count for the Final Score, deal breakers, and completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
 
 **Answered**:
 A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept as Judgments, current or Stale. A failed JEV call saves no Judgment. A later Preview or new Run can ask again, but resuming the same Run skips Jobs that already had a non-429 attempt.

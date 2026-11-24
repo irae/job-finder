@@ -85,14 +85,17 @@ test('JudgmentTags Eligibility tones follow the placeholder rules and are omitte
   expect(blocked.find('.elig').text()).toBe('Ineligible');
 });
 
-test('JudgmentTags dims Stale tags, dashes them and notes Stale in the tooltip', () => {
+test('JudgmentTags dims Stale tags, including deal breakers, dashes them and notes Stale in the tooltip', () => {
   const wrapper = tags({ lines: judgmentLines([judged('Stale')]) });
   const remote = wrapper.findAll('.tags .tag').find(tag => tag.text() === 'Remote')!;
   expect(remote.classes()).toContain('is-stale');
   expect(remote.attributes('title')).toContain('Is it remote?');
   expect(remote.attributes('title')).toContain('Stale');
   expect(remote.attributes('title')).toContain('yes · 0.90');
-  expect(wrapper.find('.deal-strip').exists()).toBe(false);
+  const deal = wrapper.find('.deal-strip .tag-db');
+  expect(deal.text()).toBe('Visadeal breaker');
+  expect(deal.classes()).toContain('is-stale');
+  expect(deal.attributes('title')).toContain('Stale');
 });
 
 test('JudgmentTags marks a Question missing from a Stale answer as not asked in this version', () => {

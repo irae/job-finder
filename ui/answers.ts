@@ -1,14 +1,14 @@
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { isDealBreaker, resolveAnswer, type Question, type Result } from '../src/judgment/prompt.ts';
 
-function resolveJudgmentAnswer({ answer, state, staleRatings }: PromptJudgment, question: Question) {
+function resolveJudgmentAnswer({ answer, staleRatings }: PromptJudgment, question: Question) {
   const raw = answer?.answers[question.id];
   if (!raw || raw.type !== question.kind) return null;
   const result = resolveAnswer(raw, question);
   if (result.kind === 'score' && staleRatings && Object.hasOwn(staleRatings, question.id)) {
     result.normalized = staleRatings[question.id]!;
   }
-  return { raw, result, dealBreaker: state === 'Answered' && isDealBreaker(question, raw) };
+  return { raw, result, dealBreaker: isDealBreaker(question, raw) };
 }
 
 export const questionLabel = (question: Question) =>

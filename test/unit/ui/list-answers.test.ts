@@ -137,9 +137,11 @@ test('Detailed preserves the saved scale for Stale Ratings after their levels ch
   expect(ratingGauges(judgmentLines(judgments)).map(gauge => gauge.value)).toEqual([75]);
 });
 
-test('detailedJudgmentLines flags Stale and non-triggered deal-breaker Questions, and reports unanswered states', () => {
-  const stale = detailedJudgmentLines([saved('Stale', { 1: { type: 'noul', noul: 0.9 } })]).rows;
-  expect(stale[4]).toMatchObject({ result: 'yes', flags: ['Stale', 'deal-breaker Question'] });
+test('detailedJudgmentLines flags Stale deal breakers, non-triggered deal-breaker Questions, and unanswered states', () => {
+  const staleYes = detailedJudgmentLines([saved('Stale', { 1: { type: 'noul', noul: 0.9 } })]).rows;
+  expect(staleYes[4]).toMatchObject({ result: 'yes', flags: ['Stale', 'deal-breaker Question'] });
+  const staleNo = detailedJudgmentLines([saved('Stale', { 1: { type: 'noul', noul: 0.1 } })]).rows;
+  expect(staleNo[4]).toMatchObject({ result: 'no', flags: ['Stale', 'Deal breaker'] });
   const unjudged = detailedJudgmentLines([{ ...saved('Not judged', {}), answer: null, evaluatedAt: null }]);
   expect(unjudged.rows.every(r => r.result === 'Not judged' && r.detail === null)).toBe(true);
   expect(unjudged.meta).toEqual([{ title: 'Fit', state: 'Not judged', evaluatedAt: null, model: null }]);
