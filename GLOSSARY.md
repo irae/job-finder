@@ -30,14 +30,10 @@ _Avoid_: Pending, new
 A fetched Job whose Job Page yielded no usable description. It is never judged, never Starred, and stays out of every list except Starred.
 _Avoid_: Skipped (it sounds like a choice), broken, failed
 
-**Apply Form**:
-The fields a Job's application asks for, recorded so applying can be automated later.
-_Avoid_: Application
-
 ### Reviewing jobs
 
 **Inbox**:
-Every Job that is not Archived, triaged like a mailbox. Judgment answers rank and annotate the Inbox; they do not decide what is in it.
+Every Job that is neither Archived nor Applied, triaged like a mailbox. Judgment answers rank and annotate the Inbox; they do not decide what is in it.
 _Avoid_: Feed, list, queue
 
 **Unread**:
@@ -50,6 +46,18 @@ A Job whose detail page or posting the person opened, or that they marked Read. 
 **Starred**:
 A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a JEV batch judges. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
 _Avoid_: Saved, favorite
+
+**Applied**:
+A Job the person has applied to, either marked manually or recorded through an Apply Proof. Applied Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Applied view unless Archived, and stay in Starred if Starred.
+_Avoid_: Submitted, sent
+
+**Apply Proof**:
+A JSON record written to disk under `data/apply-proofs/` when an external Browser Agent confirms a submitted application, marking the Job Applied and recording when it was submitted.
+_Avoid_: Receipt, submission log, Apply Form
+
+**Browser Agent**:
+An external interactive AI agent paired with Job Finder over WebSocket via a 6-digit OTP handshake. It receives Job details plus Candidate Profile and Preferences Markdown to fill application forms in a visible browser for human review before submission, and posts an Apply Proof afterward.
+_Avoid_: Scraper, autofiller, headless runner
 
 **Incomplete**:
 A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Not fetched, Invalid, or Not judged for that Prompt. In production, lists hide Incomplete Jobs unless the person asks to see them; outside production, each list shows them until the person turns that off. Invalid Jobs stay hidden even when shown, except in Starred.
