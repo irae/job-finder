@@ -29,6 +29,11 @@ jobs:
           git --version
           test ! -S /var/run/docker.sock
 
+      - name: Install system test tools
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends jq
+
       - name: Restore npm cache
         uses: https://data.forgejo.org/actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
