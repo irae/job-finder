@@ -2,9 +2,9 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   existsSync,
-  mkdirSync,
   openSync,
   readFileSync,
   readSync,
@@ -19,8 +19,10 @@ import { fileURLToPath } from 'node:url';
 import {
   bridgeLogPath,
   bridgeMetaPath,
+  ensurePrivateDir,
   ensureStateDirs,
   listQueueFiles,
+  normalizeBaseUrl,
   readBridgeMeta,
   readStoredToken,
   resolveAuthFilePath,
@@ -108,10 +110,18 @@ function printJson(value: unknown) {
   process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
 }
 
-function requireValidToken(authPath: string): string {
+function requireValidToken(authPath: string, baseUrl: string): string {
   const stored = readStoredToken(authPath);
   if (!stored) {
     throw new Error(`No saved auth token at ${authPath}. Run "start" and complete OTP pairing first.`);
+  }
+  const targetUrl = normalizeBaseUrl(baseUrl);
+  let storedUrl: string | null = null;
+  if (stored.url) {
+    try { storedUrl = normalizeBaseUrl(stored.url); } catch { storedUrl = null; }
+  }
+  if (!storedUrl || storedUrl !== targetUrl) {
+    throw new Error(`Saved auth token is paired with ${stored.url ?? 'an unknown URL'}, not ${targetUrl}. Pair with ${targetUrl} first.`);
   }
   const expiresAtMs = Date.parse(stored.expiresAt);
   if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
@@ -136,6 +146,8 @@ async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
     stdio: 'ignore',
     env: { ...process.env, JOB_FINDER_APPLY_DIR: stateDir, JOB_FINDER_URL: baseUrl },
   });
+  let childExited = false;
+  child.once('exit', () => { childExited = true; });
   child.unref();
 
   const deadline = Date.now() + 10_000;
@@ -149,6 +161,8 @@ async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
         if (running.status.status === 'disconnected') process.exitCode = 1;
         return;
       }
+    } else if (childExited) {
+      break;
     }
     await new Promise(r => setTimeout(r, 50));
   }
@@ -157,7 +171,7 @@ async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
     process.exitCode = 1;
     return;
   }
-  throw new Error('Bridge did not become ready within 10 seconds');
+  throw new Error(childExited ? 'Bridge exited before becoming ready' : 'Bridge did not become ready within 10 seconds');
 }
 
 async function cmdStatus(stateDir: string) {
@@ -197,7 +211,8 @@ async function cmdOtp(stateDir: string, code?: string) {
 async function cmdWait(stateDir: string, timeoutMs?: number) {
   ensureStateDirs(stateDir);
   const logPath = bridgeLogPath(stateDir);
-  appendFileSync(logPath, '', 'utf8');
+  appendFileSync(logPath, '', { encoding: 'utf8', mode: 0o600 });
+  if (process.platform !== 'win32') chmodSync(logPath, 0o600);
   let offset = statSync(logPath).size;
   let remainder = '';
 
@@ -270,7 +285,7 @@ function cmdClaim(stateDir: string, fileArg?: string) {
   const filename = basename(candidate);
   const tabId = randomBytes(6).toString('hex');
   const tabDir = join(stateDir, 'tabs', tabId);
-  mkdirSync(tabDir, { recursive: true });
+  ensurePrivateDir(tabDir);
   const destPath = join(tabDir, filename);
   renameSync(candidate, destPath);
   printJson({ tabId, file: filename, path: destPath });
@@ -278,7 +293,7 @@ function cmdClaim(stateDir: string, fileArg?: string) {
 
 async function cmdSyncPdfs(stateDir: string, baseUrl: string, authPath: string) {
   ensureStateDirs(stateDir);
-  const token = requireValidToken(authPath);
+  const token = requireValidToken(authPath, baseUrl);
   const listRes = await fetch(`${baseUrl}/api/agent/candidate-files`, {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -304,8 +319,14 @@ async function cmdSyncPdfs(stateDir: string, baseUrl: string, authPath: string) 
       throw new Error(`Failed to download ${rel} (${dlRes.status}): ${body}`);
     }
     const bytes = new Uint8Array(await dlRes.arrayBuffer());
-    const dest = join(candidateDir, ...rel.split('/'));
-    writeFileAtomic(dest, bytes);
+    const segments = rel.split('/');
+    let dir = candidateDir;
+    for (const seg of segments.slice(0, -1)) {
+      dir = join(dir, seg);
+      ensurePrivateDir(dir);
+    }
+    const dest = join(candidateDir, ...segments);
+    writeFileAtomic(dest, bytes, 0o600);
     downloaded.push(rel);
   }
   printJson({ dir: candidateDir, files: downloaded });
@@ -313,7 +334,7 @@ async function cmdSyncPdfs(stateDir: string, baseUrl: string, authPath: string) 
 
 async function cmdProof(baseUrl: string, authPath: string, jobId?: string, proofFile?: string) {
   if (!jobId || !proofFile) throw new Error('Usage: cli.ts proof <jobId> <proof.json>');
-  const token = requireValidToken(authPath);
+  const token = requireValidToken(authPath, baseUrl);
   const raw = readFileSync(proofFile, 'utf8');
   const parsed = JSON.parse(raw) as unknown;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {

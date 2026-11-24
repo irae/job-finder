@@ -29,8 +29,7 @@ export function postApply(store: JobStore, judgments: JudgmentStore, candidates:
       agent.assertCanApply(url);
       const { forJob } = await judgments.triageProjections(true);
       const detail = store.detail({ ...stored, ...forJob(url).triage });
-      // Intentional drift contract: this payload mirrors JobDetail as it evolves,
-      // stripping only judgment/scoring properties; update this list only if those property names change.
+      // Cross-file contract: payload intentionally drifts with JobDetail; revisit only if judgment/scoring field names change.
       const {
         judgments: _judgments,
         finalScore: _finalScore,

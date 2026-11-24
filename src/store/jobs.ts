@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { encodeJobId } from '../jobs/job-id.ts';
-import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
@@ -87,9 +87,11 @@ export class JobStore {
     const proofPath = `apply-proofs/${filename}`;
     const target = join(this.proofDir, filename);
     const temp = `${target}.${randomUUID()}.tmp`;
-    mkdirSync(this.proofDir, { recursive: true });
+    mkdirSync(this.proofDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') chmodSync(this.proofDir, 0o700);
     try {
-      writeFileSync(temp, JSON.stringify(proof, null, 2));
+      writeFileSync(temp, JSON.stringify(proof, null, 2), { mode: 0o600 });
+      if (process.platform !== 'win32') chmodSync(temp, 0o600);
       this.db.exec('BEGIN');
       try {
         this.db.prepare('UPDATE jobs SET applied = 1, applied_at = ?, apply_proof_path = ? WHERE url = ?')

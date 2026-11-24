@@ -1,12 +1,12 @@
 import t from 'tap';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
+import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { connect, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, testApp } from './helpers.ts';
 
 async function listen(app: ReturnType<typeof createApp>, t: { teardown: (cb: () => void) => unknown }) {
   app.attachWebSocket(app.server);
@@ -15,46 +15,6 @@ async function listen(app: ReturnType<typeof createApp>, t: { teardown: (cb: () 
   t.teardown(() => new Promise<void>(resolve => app.server.close(() => resolve())));
   const { port } = app.server.address() as AddressInfo;
   return { httpUrl: `http://127.0.0.1:${port}`, wsUrl: `ws://127.0.0.1:${port}/api/agent/ws` };
-}
-
-function openSse(url: string) {
-  const controller = new AbortController();
-  const events: Record<string, unknown>[] = [];
-  const waiters: ((event: Record<string, unknown>) => void)[] = [];
-  const ready = fetch(url, { signal: controller.signal }).then(async res => {
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    (async () => {
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          for (;;) {
-            const idx = buffer.indexOf('\n\n');
-            if (idx === -1) break;
-            const frame = buffer.slice(0, idx);
-            buffer = buffer.slice(idx + 2);
-            const dataLine = frame.split('\n').find(line => line.startsWith('data: '));
-            if (!dataLine) continue;
-            const parsed = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
-            const waiter = waiters.shift();
-            if (waiter) waiter(parsed);
-            else events.push(parsed);
-          }
-        }
-      } catch {}
-    })();
-  });
-  return {
-    async next(): Promise<Record<string, unknown>> {
-      await ready;
-      if (events.length) return events.shift()!;
-      return new Promise(resolve => waiters.push(resolve));
-    },
-    close() { controller.abort(); },
-  };
 }
 
 function connectWs(url: string) {
@@ -383,7 +343,12 @@ t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object bo
   t.equal(okBody.applied, true);
   t.equal(typeof okBody.appliedAt, 'string');
   t.match(okBody.proofPath, /^apply-proofs\/[0-9a-f]{64}-.*\.json$/);
-  t.same(JSON.parse(readFileSync(join(app.dataDir, okBody.proofPath), 'utf8')), proof);
+  const proofFullPath = join(app.dataDir, okBody.proofPath);
+  t.same(JSON.parse(readFileSync(proofFullPath, 'utf8')), proof);
+  if (process.platform !== 'win32') {
+    t.equal(statSync(join(app.dataDir, 'apply-proofs')).mode & 0o777, 0o700);
+    t.equal(statSync(proofFullPath).mode & 0o777, 0o600);
+  }
 
   const detailRes = await fetch(`${httpUrl}/api/jobs/${id}`);
   const detailBody = await detailRes.json() as { job: { applied: boolean; appliedAt: string | null } };
@@ -457,6 +422,65 @@ t.test('GET /api/agent/candidate-files and /download expose PDFs only and block 
 
   const missingPdf = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=does-not-exist.pdf`, { headers });
   t.equal(missingPdf.status, 404);
+});
+
+t.test('malformed WebSocket frames are handled cleanly without crashing the server', async t => {
+  const app = testApp(t);
+  const { httpUrl } = await listen(app, t);
+  const { port } = app.server.address() as AddressInfo;
+
+  const raw = connect(port, '127.0.0.1');
+  t.teardown(() => raw.destroy());
+  await once(raw, 'connect');
+  raw.write(
+    'GET /api/agent/ws HTTP/1.1\r\n'
+    + `Host: 127.0.0.1:${port}\r\n`
+    + 'Upgrade: websocket\r\n'
+    + 'Connection: Upgrade\r\n'
+    + 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n'
+    + 'Sec-WebSocket-Version: 13\r\n\r\n',
+  );
+  const [upgradeChunk] = await once(raw, 'data');
+  t.match(String(upgradeChunk), /^HTTP\/1\.1 101 /);
+
+  raw.write(Buffer.from([0xf8, 0x00]));
+  await once(raw, 'close');
+
+  const statusRes = await fetch(`${httpUrl}/api/status`);
+  t.equal(statusRes.status, 200);
+});
+
+t.test('valid-token reconnect replaces an existing connected slot while unauthenticated auth:request is rejected', async t => {
+  const app = testApp(t);
+  const { httpUrl, wsUrl } = await listen(app, t);
+
+  const { client: first, token } = await pairAgent(httpUrl, wsUrl, 'First Slot');
+
+  const intruder = connectWs(wsUrl);
+  await intruder.send({ type: 'auth:request', name: 'Intruder' });
+  const rejected = await intruder.next();
+  t.equal(rejected.type, 'auth:error');
+  await intruder.closed;
+
+  const replacement = connectWs(wsUrl);
+  t.teardown(() => replacement.ws.close());
+  await replacement.send({ type: 'auth', token, name: 'Second Slot' });
+  const ok = await replacement.next();
+  t.equal(ok.type, 'auth:ok');
+  await first.closed;
+
+  const url = 'https://example.com/jobs/reconnect-slot';
+  await fetch(`${httpUrl}/api/intake`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: 'test', jobs: [{ url, title: 'Engineer', company: 'Acme' }] }),
+  });
+  seedJobPage(app, url, 'Role details');
+  const applyRes = await fetch(`${httpUrl}/api/jobs/${encodeJobId(url)}/apply`, { method: 'POST' });
+  t.equal(applyRes.status, 200);
+  const msg = await replacement.next();
+  t.equal(msg.type, 'apply');
+  t.equal((msg.job as Record<string, unknown>).url, url);
 });
 
 

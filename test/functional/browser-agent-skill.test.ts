@@ -1,12 +1,12 @@
 import t from 'tap';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, testApp } from './helpers.ts';
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 
@@ -17,46 +17,6 @@ async function listen(app: ReturnType<typeof testApp>, test: { teardown: (cb: ()
   test.teardown(() => new Promise<void>(r => app.server.close(() => r())));
   const { port } = app.server.address() as AddressInfo;
   return `http://127.0.0.1:${port}`;
-}
-
-function openSse(url: string) {
-  const controller = new AbortController();
-  const events: Record<string, unknown>[] = [];
-  const waiters: ((event: Record<string, unknown>) => void)[] = [];
-  const ready = fetch(url, { signal: controller.signal }).then(async res => {
-    const reader = res.body!.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    (async () => {
-      try {
-        while (true) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          for (;;) {
-            const idx = buffer.indexOf('\n\n');
-            if (idx === -1) break;
-            const frame = buffer.slice(0, idx);
-            buffer = buffer.slice(idx + 2);
-            const dataLine = frame.split('\n').find(line => line.startsWith('data: '));
-            if (!dataLine) continue;
-            const parsed = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
-            const waiter = waiters.shift();
-            if (waiter) waiter(parsed);
-            else events.push(parsed);
-          }
-        }
-      } catch {}
-    })();
-  });
-  return {
-    async next(): Promise<Record<string, unknown>> {
-      await ready;
-      if (events.length) return events.shift()!;
-      return new Promise(r => waiters.push(r));
-    },
-    close() { controller.abort(); },
-  };
 }
 
 function runCli(args: string[], env: Record<string, string>) {
@@ -226,6 +186,16 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.same(readFileSync(join(stateDir, 'candidate', 'resume.pdf')), pdfBytes);
   t.same(readFileSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')), pdfBytes);
   t.notOk(existsSync(join(stateDir, 'candidate', 'notes.md')));
+  if (process.platform !== 'win32') {
+    t.equal(statSync(join(stateDir, 'bridge.log')).mode & 0o777, 0o600);
+    t.equal(statSync(join(stateDir, 'tabs', claimed.tabId)).mode & 0o777, 0o700);
+    t.equal(statSync(join(stateDir, 'candidate', 'nested')).mode & 0o777, 0o700);
+    t.equal(statSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')).mode & 0o777, 0o600);
+  }
+
+  const wrongUrlSync = await runCli(['sync-pdfs', '--url', 'http://127.0.0.1:9'], env);
+  t.not(wrongUrlSync.code, 0);
+  t.match(wrongUrlSync.stderr, /paired with/i);
 
   const proofFile = join(stateDir, 'tabs', claimed.tabId, 'proof.json');
   writeFileSync(proofFile, JSON.stringify({
@@ -249,4 +219,54 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   const jobDetail = await jobDetailRes.json() as { job: { applied: boolean; appliedAt: string | null } };
   t.equal(jobDetail.job.applied, true);
   t.ok(jobDetail.job.appliedAt);
+});
+
+t.test('POST /api/agent/disconnect stops the bridge and leaves the server disconnected without re-entering handshake', async t => {
+  const app = testApp(t);
+  const httpUrl = await listen(app, t);
+  const stateDir = mkdtempSync(join(tmpdir(), 'jf-skill-disconnect-'));
+  const env = { JOB_FINDER_APPLY_DIR: stateDir, JOB_FINDER_URL: httpUrl };
+
+  t.teardown(async () => {
+    try { await runCli(['stop'], env); } catch {}
+    try {
+      const meta = JSON.parse(readFileSync(join(stateDir, 'bridge.json'), 'utf8')) as { pid?: number };
+      if (typeof meta.pid === 'number') process.kill(meta.pid, 'SIGTERM');
+    } catch {}
+    rmSync(stateDir, { recursive: true, force: true });
+  });
+
+  const sse = openSse(`${httpUrl}/api/agent/stream`);
+  t.teardown(() => sse.close());
+  t.same(await sse.next(), { status: 'disconnected' });
+
+  const startRes = await runCli(['start', '--name', 'Disconnect Agent'], env);
+  t.equal(startRes.code, 0, startRes.stderr);
+  const handshake = await sse.next();
+  t.equal(handshake.status, 'handshake');
+
+  const otpRes = await runCli(['otp', String(handshake.otp)], env);
+  t.equal(otpRes.code, 0, otpRes.stderr);
+  t.equal((await sse.next()).status, 'connected');
+  t.ok(existsSync(join(stateDir, 'token.json')));
+
+  const disconnectRes = await fetch(`${httpUrl}/api/agent/disconnect`, { method: 'POST' });
+  t.equal(disconnectRes.status, 200);
+  t.same(await sse.next(), { status: 'disconnected' });
+
+  const unexpectedEvent = await Promise.race([
+    sse.next(),
+    new Promise<null>(r => setTimeout(() => r(null), 1000)),
+  ]);
+  t.equal(unexpectedEvent, null, 'server must not re-enter handshake after disconnect');
+  t.notOk(existsSync(join(stateDir, 'token.json')), 'revoked token file should be cleared');
+
+  const statusRes = await runCli(['status'], env);
+  t.equal(statusRes.code, 0, statusRes.stderr);
+  const statusOut = JSON.parse(statusRes.stdout) as { status: string };
+  t.equal(statusOut.status, 'stopped');
+
+  const freshSse = openSse(`${httpUrl}/api/agent/stream`);
+  t.teardown(() => freshSse.close());
+  t.same(await freshSse.next(), { status: 'disconnected' });
 });

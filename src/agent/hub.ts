@@ -236,6 +236,17 @@ export class AgentHub {
   }
 
   private onConnection(ws: WebSocket) {
+    ws.on('error', () => {
+      if (this.handshake?.ws === ws) {
+        this.clearHandshake(ws);
+        this.broadcast();
+      } else if (this.connected?.ws === ws) {
+        this.connected = null;
+        this.broadcast();
+      }
+      ws.terminate();
+    });
+
     ws.on('pong', () => {
       if (this.connected?.ws === ws) this.connected.isAlive = true;
     });

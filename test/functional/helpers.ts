@@ -41,3 +41,43 @@ export async function setJobFlags(app: Pick<ReturnType<typeof testApp>, 'handler
   const response = await inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: flags });
   strictEqual(response.statusCode, 200, response.body);
 }
+
+export function openSse(url: string) {
+  const controller = new AbortController();
+  const events: Record<string, unknown>[] = [];
+  const waiters: ((event: Record<string, unknown>) => void)[] = [];
+  const ready = fetch(url, { signal: controller.signal }).then(async res => {
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    (async () => {
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          for (;;) {
+            const idx = buffer.indexOf('\n\n');
+            if (idx === -1) break;
+            const frame = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const dataLine = frame.split('\n').find(line => line.startsWith('data: '));
+            if (!dataLine) continue;
+            const parsed = JSON.parse(dataLine.slice(6)) as Record<string, unknown>;
+            const waiter = waiters.shift();
+            if (waiter) waiter(parsed);
+            else events.push(parsed);
+          }
+        }
+      } catch {}
+    })();
+  });
+  return {
+    async next(): Promise<Record<string, unknown>> {
+      await ready;
+      if (events.length) return events.shift()!;
+      return new Promise(resolve => waiters.push(resolve));
+    },
+    close() { controller.abort(); },
+  };
+}

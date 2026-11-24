@@ -81,7 +81,8 @@ async function main() {
   let pendingOtp: ((result: OtpResult) => void) | null = null;
 
   const appendLog = (entry: Record<string, unknown>) => {
-    appendFileSync(logPath, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`, 'utf8');
+    appendFileSync(logPath, `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`, { encoding: 'utf8', mode: 0o600 });
+    if (process.platform !== 'win32') chmodSync(logPath, 0o600);
   };
 
   const resolvePendingOtp = (result: OtpResult) => {
@@ -103,11 +104,16 @@ async function main() {
 
     socket.addEventListener('open', () => {
       if (ws !== socket) return;
-      const stored = readStoredToken(authPath);
+      const stored = readStoredToken(authPath, baseUrl);
       const validStored = stored && Number.isFinite(Date.parse(stored.expiresAt)) && Date.parse(stored.expiresAt) > Date.now();
       if (validStored) {
         authMode = 'token';
         socket.send(JSON.stringify({ type: 'auth', token: stored.token, ...(name ? { name } : {}) }));
+      } else if (wasConnected) {
+        if (stored) deleteStoredToken(authPath);
+        wasConnected = false;
+        lastError = 'Saved auth token expired or no longer matches target URL';
+        socket.close();
       } else {
         authMode = 'handshake';
         socket.send(JSON.stringify({ type: 'auth:request', ...(name ? { name } : {}) }));
@@ -156,7 +162,11 @@ async function main() {
         lastError = reason;
         if (authMode === 'token') {
           deleteStoredToken(authPath);
-          retryWithHandshake = true;
+          if (wasConnected) {
+            wasConnected = false;
+          } else {
+            retryWithHandshake = true;
+          }
         }
         appendLog({ event: 'auth_error', reason, attemptsRemaining });
         resolvePendingOtp({ ok: false, error: reason, attemptsRemaining });
@@ -205,6 +215,7 @@ async function main() {
       }
       status = 'disconnected';
       appendLog({ event: 'disconnected', reason: lastError });
+      void shutdown();
     });
   };
 

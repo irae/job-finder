@@ -1,17 +1,20 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   deleteStoredToken,
+  ensurePrivateDir,
   ensureStateDirs,
   listQueueFiles,
+  normalizeBaseUrl,
   readStoredToken,
   resolveAuthFilePath,
   resolveBaseUrl,
   resolveStateDir,
   slugifyJob,
   toAgentWsUrl,
+  writeFileAtomic,
   writeStoredToken,
 } from '../../../skills/job-finder-apply/scripts/state.ts';
 
@@ -105,5 +108,53 @@ describe('auth token and queue helpers', () => {
     expect(listQueueFiles(stateDir)).toEqual(['a.json', 'b.json']);
     expect(slugifyJob({ company: 'Acme Corp', title: 'Senior Backend Engineer (Go/TS)' })).toBe('acme-corp-senior-backend-engineer-go-ts');
     expect(slugifyJob({})).toBe('job');
+  });
+
+  it('binds stored tokens to the normalized Job Finder instance URL', () => {
+    const stateDir = makeTempDir();
+    const authPath = join(stateDir, 'token.json');
+    expect(normalizeBaseUrl('HTTPS://Jobs.Example.COM:443/app///')).toBe('https://jobs.example.com/app');
+
+    writeStoredToken(authPath, {
+      token: 'tok-1',
+      expiresAt: '2026-11-25T08:00:00.000Z',
+      url: 'https://jobs.example.com:443/app/',
+      name: 'Agent',
+    });
+
+    expect(readStoredToken(authPath, 'https://JOBS.example.com/app')?.token).toBe('tok-1');
+    expect(readStoredToken(authPath, 'https://jobs.example.com/other')).toBeNull();
+    expect(readStoredToken(authPath, 'http://127.0.0.1:3000')).toBeNull();
+
+    writeStoredToken(authPath, {
+      token: 'tok-no-url',
+      expiresAt: '2026-11-25T08:00:00.000Z',
+    });
+    expect(readStoredToken(authPath, 'http://127.0.0.1:3000')).toBeNull();
+    expect(readStoredToken(authPath)?.token).toBe('tok-no-url');
+  });
+
+  it.skipIf(process.platform === 'win32')('enforces 0o700 on private directories and 0o600 on private files on POSIX', () => {
+    const stateDir = makeTempDir();
+    ensureStateDirs(stateDir);
+    for (const dir of [stateDir, join(stateDir, 'queue'), join(stateDir, 'tabs'), join(stateDir, 'candidate')]) {
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+    }
+
+    const nested = join(stateDir, 'tabs', 'abc123');
+    ensurePrivateDir(nested);
+    expect(statSync(nested).mode & 0o777).toBe(0o700);
+
+    const authPath = join(stateDir, 'token.json');
+    writeStoredToken(authPath, {
+      token: 'secret',
+      expiresAt: '2026-11-25T08:00:00.000Z',
+      url: 'http://127.0.0.1:3000',
+    });
+    expect(statSync(authPath).mode & 0o777).toBe(0o600);
+
+    const payloadPath = join(stateDir, 'queue', 'job.json');
+    writeFileAtomic(payloadPath, '{"type":"apply"}\n');
+    expect(statSync(payloadPath).mode & 0o777).toBe(0o600);
   });
 });

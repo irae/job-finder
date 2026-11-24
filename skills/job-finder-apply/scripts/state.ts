@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix, win32 } from 'node:path';
 
@@ -43,16 +43,19 @@ export function resolveStateDir(
     : posix.join(homeDir, '.local', 'share', 'job-finder-apply');
 }
 
+export function normalizeBaseUrl(raw: string): string {
+  const parsed = new URL(raw.trim());
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported Job Finder URL protocol: ${parsed.protocol}`);
+  }
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+}
+
 export function resolveBaseUrl(
   cliUrl?: string,
   env: Record<string, string | undefined> = process.env,
 ): string {
-  const raw = (cliUrl ?? env.JOB_FINDER_URL ?? 'http://127.0.0.1:3000').trim();
-  const parsed = new URL(raw);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`Unsupported Job Finder URL protocol: ${parsed.protocol}`);
-  }
-  return raw.replace(/\/+$/, '');
+  return normalizeBaseUrl(cliUrl ?? env.JOB_FINDER_URL ?? 'http://127.0.0.1:3000');
 }
 
 export function toAgentWsUrl(baseUrl: string): string {
@@ -77,14 +80,20 @@ export function resolveAuthFilePath(
   return join(stateDir, 'token.json');
 }
 
-export function writeFileAtomic(targetPath: string, content: string | Uint8Array, mode?: number) {
-  mkdirSync(dirname(targetPath), { recursive: true });
+export function ensurePrivateDir(dirPath: string) {
+  mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') chmodSync(dirPath, 0o700);
+}
+
+export function writeFileAtomic(targetPath: string, content: string | Uint8Array, mode = 0o600) {
+  mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 });
   const tempPath = `${targetPath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  writeFileSync(tempPath, content, mode !== undefined ? { mode } : undefined);
+  writeFileSync(tempPath, content, { mode });
+  if (process.platform !== 'win32') chmodSync(tempPath, mode);
   renameSync(tempPath, targetPath);
 }
 
-export function readStoredToken(authPath: string): StoredToken | null {
+export function readStoredToken(authPath: string, expectedUrl?: string): StoredToken | null {
   try {
     const parsed = JSON.parse(readFileSync(authPath, 'utf8')) as unknown;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
@@ -92,12 +101,17 @@ export function readStoredToken(authPath: string): StoredToken | null {
     if (typeof record.token !== 'string' || !record.token || typeof record.expiresAt !== 'string') {
       return null;
     }
-    return {
+    const stored: StoredToken = {
       token: record.token,
       expiresAt: record.expiresAt,
       ...(typeof record.url === 'string' ? { url: record.url } : {}),
       ...(record.name === null || typeof record.name === 'string' ? { name: record.name } : {}),
     };
+    if (expectedUrl !== undefined) {
+      if (!stored.url) return null;
+      if (normalizeBaseUrl(stored.url) !== normalizeBaseUrl(expectedUrl)) return null;
+    }
+    return stored;
   } catch {
     return null;
   }
@@ -112,9 +126,10 @@ export function deleteStoredToken(authPath: string) {
 }
 
 export function ensureStateDirs(stateDir: string) {
-  mkdirSync(join(stateDir, 'queue'), { recursive: true });
-  mkdirSync(join(stateDir, 'tabs'), { recursive: true });
-  mkdirSync(join(stateDir, 'candidate'), { recursive: true });
+  ensurePrivateDir(stateDir);
+  ensurePrivateDir(join(stateDir, 'queue'));
+  ensurePrivateDir(join(stateDir, 'tabs'));
+  ensurePrivateDir(join(stateDir, 'candidate'));
 }
 
 export function listQueueFiles(stateDir: string): string[] {
