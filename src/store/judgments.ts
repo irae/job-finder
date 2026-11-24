@@ -264,7 +264,7 @@ export class JudgmentStore {
           const saved = JSON.parse(row.outcome) as SavedAnswer;
           answer = saved;
           evaluatedAt = row.evaluated_at;
-          if (current) dealBreaker ||= prompt.questions.some(question => isDealBreaker(question, saved.answers[question.id]));
+          dealBreaker ||= prompt.questions.some(question => isDealBreaker(question, saved.answers[question.id]));
           const original = !includeRatings ? null : current ? prompt : JSON.parse(row.definition) as Prompt;
           for (const question of prompt.questions) {
             const raw = answer.answers[question.id];

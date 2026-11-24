@@ -33,7 +33,7 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
   <span v-else-if="state === 'Invalid'" class="state-chip">Invalid · its Job Page has no usable description</span>
   <template v-else-if="lines.length">
     <div v-if="blocked.length" class="deal-strip">
-      <span v-for="line in blocked" :key="line.key" class="tag tag-db" :title="title(line)">
+      <span v-for="line in blocked" :key="line.key" class="tag tag-db" :class="{ 'is-stale': line.state === 'Stale' }" :title="title(line)">
         <AppIcon name="x" /><span class="k">{{ questionLabel(line.question) }}</span><span>deal breaker</span>
       </span>
     </div>

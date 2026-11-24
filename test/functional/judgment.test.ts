@@ -163,7 +163,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   t.equal(calls.length, 2);
 });
 
-t.test('saves only answers, logs failures, and hides only Answered deal breakers from Prompts in use', async t => {
+t.test('saves only answers, logs failures, and hides Answered and Stale deal breakers from Prompts in use', async t => {
   const calls: string[] = [];
   const errors = t.capture(console, 'error');
   const app = testApp(t, { jev: async ({ state }) => {
@@ -199,9 +199,11 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   await save(withThreshold(0.69));
   t.equal((await urls()).length, 4);
   await save({ ...prompt, context: 'Changed <Job>' });
-  t.equal((await urls()).length, 4);
+  t.equal((await urls()).length, 3);
   t.match((await inject(app.handler, `/api/jobs/${encodeJobId(below!.url)}`)).json().judgments,
     [{ prompt: { id: prompt.id }, state: 'Stale', answer: { status: 'Answered', answers: { 7001: { noul: 0.69 } } } }]);
+  await save({ ...prompt, context: 'Changed <Job>', questions: [{ ...noul, id: 7009, criteria: [] }] });
+  t.equal((await urls()).length, 4);
   await save({ ...prompt, enabled: false });
   t.equal((await urls()).length, 4);
   await save(prompt);
@@ -213,7 +215,7 @@ t.test('saves only answers, logs failures, and hides only Answered deal breakers
   t.equal((await urls()).length, 3);
   t.match((await states()), { below: 'Answered', equal: 'Answered' });
   db.prepare('UPDATE job_pages SET description = ? WHERE url = ?').run('new evidence', below!.url);
-  t.equal((await urls()).length, 4);
+  t.equal((await urls()).length, 3);
   t.equal(calls.length, 3);
   await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   t.same(calls.slice(3).sort(), ['failure', 'new evidence']);
