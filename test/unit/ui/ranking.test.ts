@@ -115,7 +115,7 @@ test('detail asks for the view\'s saved toggles and sort, and shows the Final Sc
 });
 
 test('lists Jobs as rows with the true totals in the header summary and panel title', async () => {
-  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a', { read: false }), job('b')], total: 120, hasMore: true, nextOffset: 2, inbox: { total: 2400, unread: 37, stale: 12, notScored: 6 } } });
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a', { read: false }), job('b')], total: 120, hasMore: true, nextOffset: 2, inbox: { total: 2400, unread: 37, stale: 12, notScored: 6 }, result: { stale: 4, notScored: 2 } } });
   const { wrapper } = await mountApp('/unread');
   expect(wrapper.find('table').exists()).toBe(false);
   expect(wrapper.findAll('ol.job-list > li > article.job-row').map(row => row.find('.job-title a').text())).toEqual(['a', 'b']);
@@ -130,7 +130,7 @@ const many = (from: number, count: number) => Array.from({ length: count }, (_, 
 const pageOf = (offset: number, limit: number, total: number) => {
   const jobs = many(offset, Math.max(0, Math.min(limit, total - offset)));
   const hasMore = offset + jobs.length < total;
-  return { jobs, total, hasMore, nextOffset: hasMore ? offset + jobs.length : null, inbox: { total, unread: 0, stale: 3, notScored: 2 } };
+  return { jobs, total, hasMore, nextOffset: hasMore ? offset + jobs.length : null, inbox: { total, unread: 0, stale: 3, notScored: 2 }, result: { stale: 3, notScored: 2 } };
 };
 const paged = (total: number, fail?: () => boolean) => (url: string) => {
   const params = new URL(url, 'http://localhost').searchParams;

@@ -122,6 +122,7 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
     const hasMore = next < ordered.length;
     const inbox = jobs.filter(row => inView(row, 'inbox'));
     const inboxJudgments = inbox.map(({ job }) => forJob(job.url, true).judgments);
+    const resultJudgments = ordered.map(({ job }) => forJob(job.url, true).judgments);
     return {
       jobs: page.map(({ job }) => ({ ...job, judgments: forJob(job.url, true).judgments })),
       total: ordered.length,
@@ -132,6 +133,10 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
         unread: inbox.filter(({ job }) => !job.read).length,
         stale: inboxJudgments.filter(items => items.some(item => item.state === 'Stale')).length,
         notScored: inboxJudgments.filter(items => !items.some(item => item.state === 'Answered' || item.state === 'Stale')).length,
+      },
+      result: {
+        stale: resultJudgments.filter(items => items.some(item => item.state === 'Stale')).length,
+        notScored: resultJudgments.filter(items => !items.some(item => item.state === 'Answered' || item.state === 'Stale')).length,
       },
       ...(prompts.length ? { prompts } : {}),
     };
