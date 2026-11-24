@@ -41,7 +41,9 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
         || (req.method !== 'GET' && req.method !== 'HEAD')) {
       return router.lookup(req, res);
     }
-    send(req, path.startsWith('/assets/') ? path : '/index.html', { root: options.uiDir }).pipe(res);
+    send(req, path.startsWith('/assets/') || path === '/favicon.svg' || path === '/favicon.ico'
+      || path === '/apple-touch-icon.png' || path === '/manifest.webmanifest'
+      || path === '/icon-192.png' || path === '/icon-512.png' ? path : '/index.html', { root: options.uiDir }).pipe(res);
   };
   let closing: Promise<void> | undefined;
   return { handler, server: createServer(handler), close: () => closing ??= runner.close().finally(() => db.close()) };
