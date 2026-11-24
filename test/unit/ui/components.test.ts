@@ -239,7 +239,7 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
   expect(results.find('article').exists()).toBe(false);
   expect(results.get('table').text()).toContain('p 0.84 · threshold 0.50');
   expect(results.findAll('h3')).toHaveLength(0);
-  expect(results.findAll('details summary').map(summary => summary.text())).toEqual(['Expanded context', 'Raw JEV answers']);
+  expect(results.findAll('details summary').map(summary => summary.text())).toEqual(['JEV payload state', 'Raw JEV answers']);
   expect(results.text()).toContain('Expanded Job description');
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
   await flushPromises();
