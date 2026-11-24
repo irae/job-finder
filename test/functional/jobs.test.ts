@@ -83,7 +83,7 @@ t.test('GET /api/jobs pages the sorted view and reports independent Inbox totals
   t.match(middle, { total: 52, hasMore: true, nextOffset: 3 });
   t.same(middle.jobs.map(({ url }: { url: string }) => url), urls.slice(1, 3));
   t.same((await request('/api/jobs?incomplete=true&offset=99')).json(), {
-    jobs: [], total: 52, hasMore: false, nextOffset: null, inbox: { total: 52, unread: 51 },
+    jobs: [], total: 52, hasMore: false, nextOffset: null, inbox: { total: 52, unread: 51, stale: 0, notScored: 52 },
   });
   for (const query of ['limit=0', 'limit=-1', 'limit=1.5', 'limit=1e2', 'limit=', 'offset=-1', 'offset=1.5', 'offset=abc', 'offset=9007199254740992']) {
     t.equal((await request(`/api/jobs?${query}`)).statusCode, 400, query);
