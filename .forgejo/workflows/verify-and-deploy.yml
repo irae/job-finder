@@ -61,6 +61,33 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Verify Docker image serves public icons
+        run: |
+          set -eu
+          image=job-finder-verify:${{ forgejo.sha }}
+          container=job-finder-verify-${{ forgejo.run_number }}
+          port=3187
+          docker build -t "$image" .
+          cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; docker image rm "$image" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name "$container" -p "127.0.0.1:$port:3000" "$image"
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail "http://127.0.0.1:$port/" >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --silent --fail "http://127.0.0.1:$port/" >/dev/null
+          for asset in favicon.svg favicon.ico apple-touch-icon.png manifest.webmanifest icon-192.png icon-512.png; do
+            curl --silent --show-error --fail "http://127.0.0.1:$port/$asset" -o /tmp/asset
+            test -s /tmp/asset
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:$port/favicon.svg)" = 200
+          test "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$port/favicon.svg)" = image/svg+xml
+          test "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$port/favicon.ico)" = image/vnd.microsoft.icon
+          test "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$port/apple-touch-icon.png)" = image/png
+          test "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$port/icon-192.png)" = image/png
+          test "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$port/icon-512.png)" = image/png
+          test "$(curl -s -o /dev/null -w '%{content_type}' http://127.0.0.1:$port/manifest.webmanifest | cut -d';' -f1)" = application/manifest+json
+
   deploy:
     name: Deploy production
     needs: verify

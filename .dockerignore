@@ -13,6 +13,8 @@
 !src/**
 !ui/
 !ui/**
+!public/
+!public/**
 ui/dist
 **/.env*
 **/node_modules
