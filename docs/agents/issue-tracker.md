@@ -29,7 +29,7 @@ File issues only into the user's own repo — never into `mattpocock/skills` unl
 | --- | --- |
 | `wayfinder:map` | wayfinder map issue |
 | `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling`, `wayfinder:task` | wayfinder decision ticket type (one per ticket) |
-| `findings` | historical research findings issues, kept open as references |
+| `findings` | historical research findings issues, closed as archived references |
 
 Triage category and state labels live in `docs/agents/triage-labels.md`.
 

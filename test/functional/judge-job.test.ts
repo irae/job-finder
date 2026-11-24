@@ -132,8 +132,8 @@ t.test('stale mode selects and judges against the same Job evidence when Intake 
     { promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' },
   ] });
   t.equal(states.length, 2);
-  t.match(states[0], /Company: "Original Company"/);
-  t.match(states[1], /Company: "New Company"/);
+  t.match(states[0], /Company: Original Company\n/);
+  t.match(states[1], /Company: New Company\n/);
 });
 
 t.test('when every JEV call fails, the run is logged but no Judgment is saved', async t => {

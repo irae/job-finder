@@ -665,7 +665,7 @@ const jobNote = computed(() => !jobs.value.length
                     <JudgmentDebugTable :judgments="[group.judgment]" />
                     <template v-if="group.outcome?.status === 'Answered'">
                       <details class="jpx2-expanded">
-                        <summary class="jpx2-disclosure">Expanded context</summary>
+                        <summary class="jpx2-disclosure">JEV payload <code>state</code></summary>
                         <pre class="jpx2-expanded-text">{{ group.outcome.state }}</pre>
                       </details>
                       <details class="jpx2-expanded">
