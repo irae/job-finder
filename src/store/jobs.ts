@@ -28,11 +28,13 @@ function metadata(data: Record<string, unknown>) {
 
 export class JobStore {
   private rawDir: string;
+  private proofDir: string;
   private db: DatabaseSync;
 
   constructor(db: DatabaseSync, dataDir: string) {
     this.db = db;
     this.rawDir = join(dataDir, 'intake');
+    this.proofDir = join(dataDir, 'apply-proofs');
     mkdirSync(this.rawDir, { recursive: true });
   }
 
@@ -48,18 +50,18 @@ export class JobStore {
     const where = starred ? 'WHERE starred = 1 AND archived = 0' : url === undefined ? '' : 'WHERE url = ?';
     return (this.db.prepare(
       `WITH submitted AS (
-        SELECT url, title, company, first_seen, last_seen, starred, read, archived, data,
+        SELECT url, title, company, first_seen, last_seen, starred, read, archived, applied, applied_at, data,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
         FROM jobs ${where}
       )
-      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, data,
+      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, applied, applied_at AS appliedAt, data,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
       ORDER BY ${starred ? 'first_seen, url' : 'url'}`,
-    ).all(...(url === undefined ? [] : [url])) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; data: string })[])
-      .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, ...metadata(JSON.parse(data)) }));
+    ).all(...(url === undefined ? [] : [url])) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'applied' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; applied: number; data: string })[])
+      .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, applied: job.applied === 1, ...metadata(JSON.parse(data)) }));
   }
 
   count(): number {
@@ -67,14 +69,39 @@ export class JobStore {
   }
 
   setFlags(url: string, flags: Partial<Flags>): Flags | 'not-found' | 'invalid' {
-    const row = this.db.prepare('SELECT starred, read, archived FROM jobs WHERE url = ?').get(url) as { starred: number; read: number; archived: number } | undefined;
+    const row = this.db.prepare('SELECT starred, read, archived, applied, applied_at FROM jobs WHERE url = ?').get(url) as { starred: number; read: number; archived: number; applied: number; applied_at: string | null } | undefined;
     if (!row) return 'not-found';
-    const current: Flags = { starred: row.starred === 1, read: row.read === 1, archived: row.archived === 1 };
+    const current: Flags = { starred: row.starred === 1, read: row.read === 1, archived: row.archived === 1, applied: row.applied === 1 };
     if (flags.starred && !current.starred && jobDescriptionReader(this.db)(url)?.state === 'Invalid') return 'invalid';
     const next = { ...current, ...flags };
-    this.db.prepare('UPDATE jobs SET starred = ?, read = ?, archived = ? WHERE url = ?')
-      .run(next.starred ? 1 : 0, next.read ? 1 : 0, next.archived ? 1 : 0, url);
+    const appliedAt = next.applied ? (row.applied_at ?? new Date().toISOString()) : null;
+    this.db.prepare('UPDATE jobs SET starred = ?, read = ?, archived = ?, applied = ?, applied_at = ? WHERE url = ?')
+      .run(next.starred ? 1 : 0, next.read ? 1 : 0, next.archived ? 1 : 0, next.applied ? 1 : 0, appliedAt, url);
     return next;
+  }
+
+  saveApplyProof(url: string, proof: Record<string, unknown>): { applied: true; appliedAt: string; proofPath: string } | 'not-found' {
+    if (!this.db.prepare('SELECT 1 FROM jobs WHERE url = ?').get(url)) return 'not-found';
+    const appliedAt = new Date().toISOString();
+    const filename = `${createHash('sha256').update(url).digest('hex')}-${appliedAt.replace(/[:.]/g, '-')}.json`;
+    const proofPath = `apply-proofs/${filename}`;
+    const target = join(this.proofDir, filename);
+    const temp = `${target}.${randomUUID()}.tmp`;
+    mkdirSync(this.proofDir, { recursive: true });
+    try {
+      writeFileSync(temp, JSON.stringify(proof, null, 2));
+      this.db.exec('BEGIN');
+      try {
+        this.db.prepare('UPDATE jobs SET applied = 1, applied_at = ?, apply_proof_path = ? WHERE url = ?')
+          .run(appliedAt, proofPath, url);
+        renameSync(temp, target);
+        this.db.exec('COMMIT');
+      } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      return { applied: true, appliedAt, proofPath };
+    } catch (error) {
+      try { rmSync(temp, { force: true }); } catch {}
+      throw error;
+    }
   }
 
   detail(job: ListedJob): JobDetail {

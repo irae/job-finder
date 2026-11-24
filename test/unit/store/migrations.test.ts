@@ -181,3 +181,42 @@ it('011 preserves legacy telemetry and enables file-backed WAL', () => {
       .toEqual(['run_calls_run', 'run_calls_run_url', 'run_events_run', 'run_sessions_run', 'runs_unfinished_unique_prompt'].map(name => ({ name })));
   } finally { db.close(); }
 });
+
+it('013 adds applied, applied_at and apply_proof_path to existing and fresh databases', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of [
+    '001_jobs.sql', '002_job_pages.sql', '003_judgment.sql', '004_starred.sql',
+    '006_preview_judgments.sql', '007_answers_only.sql', '008_read_archived.sql',
+    '009_system_settings.sql', '010_runs.sql', '011_runs_streaming.sql', '012_run_session_inputs.sql',
+  ]) {
+    before.exec(migration(name));
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  before.prepare("INSERT INTO migrations VALUES ('005_job_page_files.ts')").run();
+  before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, starred, read) VALUES ('https://example.com/a', '{}', 'x', 'x', 1, 1)").run();
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('SELECT url, starred, read, archived, applied, applied_at, apply_proof_path FROM jobs').all()).toEqual([
+      { url: 'https://example.com/a', starred: 1, read: 1, archived: 0, applied: 0, applied_at: null, apply_proof_path: null },
+    ]);
+    db.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/b', '{}', 'x', 'x')").run();
+    expect(db.prepare("SELECT applied, applied_at, apply_proof_path FROM jobs WHERE url = 'https://example.com/b'").get()).toEqual({
+      applied: 0, applied_at: null, apply_proof_path: null,
+    });
+  } finally { db.close(); }
+
+  const freshDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(freshDir);
+  const fresh = openDatabase(freshDir);
+  try {
+    fresh.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/c', '{}', 'x', 'x')").run();
+    expect(fresh.prepare("SELECT applied, applied_at, apply_proof_path FROM jobs WHERE url = 'https://example.com/c'").get()).toEqual({
+      applied: 0, applied_at: null, apply_proof_path: null,
+    });
+  } finally { fresh.close(); }
+});

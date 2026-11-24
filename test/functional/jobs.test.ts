@@ -55,9 +55,9 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { total: 6, hasMore: false, nextOffset: null, inbox: { total: 6, unread: 6, stale: 0, notScored: 6 }, jobs: [
-      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, ...noMetadata, ...notFetched },
-      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, ...noMetadata, remote: true, ...notFetched },
-      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, ...noMetadata, ...notFetched })),
+      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, ...notFetched },
+      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, remote: true, ...notFetched },
+      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, ...notFetched })),
     ] });
     t.same((await getJobs()).json(), before);
   } finally { db.close(); }
@@ -144,7 +144,7 @@ t.test('GET /api/status reports the selected Profile, Prompts in use and all sto
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }] } })).statusCode, 200);
   await setJobFlags(app, url, { archived: true });
   t.same((await status()).json(), { environment: 'local', promptsInUse: 1, selectedProfile: 'synthetic.md', totalJobs: 1 });
-  t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, archived: 1 });
+  t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, applied: 0, archived: 1 });
 });
 
 t.test('GET /api/jobs reports a storage error without exposing database details', async t => {
@@ -177,7 +177,7 @@ t.test('stars default to false after migration, persist across restarts, and sur
     inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: { starred } });
   const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs?incomplete=true')).json().jobs as { url: string; starred: boolean }[];
   t.same((await list(first)).map(job => job.starred), [false]);
-  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false });
+  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false, applied: false });
   t.equal((await star(first, 'https://example.com/missing', true)).statusCode, 404);
   t.equal((await star(first, 'https://example.com/old', 'yes')).statusCode, 400);
   await inject(first.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/old', title: 'Changed' }] } });

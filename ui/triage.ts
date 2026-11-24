@@ -67,8 +67,8 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
     const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error ?? 'Could not update Job');
   }
-  const { starred, read, archived } = await response.json() as Flags;
-  Object.assign(job, { starred, read, archived });
+  const { starred, read, archived, applied } = await response.json() as Flags;
+  Object.assign(job, { starred, read, archived, applied });
   changes.value++;
   void refreshCounts();
 }

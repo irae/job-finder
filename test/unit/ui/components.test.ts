@@ -25,13 +25,13 @@ test('PageHeader shows its title and summary', () => {
 });
 
 test('AppLayout shows navigation, the page content, and the count on each view', async () => {
-  stubFetch({ '/api/jobs/counts': { inbox: 4, unread: 3, starred: 2, archived: 1 } });
+  stubFetch({ '/api/jobs/counts': { inbox: 4, unread: 3, starred: 2, applied: 0, archived: 1 } });
   const router = createAppRouter(createMemoryHistory());
   await router.push('/inbox');
   const wrapper = mount(AppLayout, { slots: { default: '<p>Page body</p>' }, global: { plugins: [router] } });
   await flushPromises();
   expect(wrapper.text()).toContain('Page body');
-  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Archived', 'Candidate', 'Judgment', 'Runs']);
+  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Runs']);
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
 });
 

@@ -36,9 +36,10 @@ type TriageRow = Awaited<ReturnType<typeof triage>>['jobs'][number];
 
 function inView({ job }: TriageRow, view: View) {
   switch (view) {
-    case 'inbox': return !job.archived && job.state !== 'Invalid';
-    case 'unread': return !job.archived && !job.read && job.state !== 'Invalid';
+    case 'inbox': return !job.archived && !job.applied && job.state !== 'Invalid';
+    case 'unread': return !job.archived && !job.applied && !job.read && job.state !== 'Invalid';
     case 'starred': return !job.archived && job.starred;
+    case 'applied': return !job.archived && job.applied;
     case 'archived': return job.archived && job.state !== 'Invalid';
   }
 }
@@ -157,7 +158,7 @@ export function putFlags(store: JobStore) {
     if (!isObject(body)) throw new RequestError(400, 'Expected flags');
     if (Object.hasOwn(body, 'id')) throw new RequestError(400, 'Put the Job id in the path');
     const flags: Partial<Flags> = {};
-    for (const flag of ['starred', 'read', 'archived'] as const) {
+    for (const flag of ['starred', 'read', 'archived', 'applied'] as const) {
       if (body[flag] === undefined) continue;
       if (typeof body[flag] !== 'boolean') throw new RequestError(400, `Expected ${flag} to be true or false`);
       flags[flag] = body[flag];

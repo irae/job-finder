@@ -207,7 +207,7 @@ test('JudgmentDebugTable flags Stale rows and ends with one meta line per Prompt
 
 const listed = (extra: Partial<ListedJob> = {}): ListedJob => ({
   id: 'abc', url: 'https://www.jobs.example.com/p/1', title: 'Staff Engineer', company: 'Acme', lastSeen: '2026-01-01T00:00:00.000Z',
-  postedAt: '2026-03-05T00:00:00.000Z', starred: false, read: false, archived: false, locations: ['Berlin', 'Lisbon', 'Paris'], remote: false,
+  postedAt: '2026-03-05T00:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, locations: ['Berlin', 'Lisbon', 'Paris'], remote: false,
   hybrid: true, salary: { min: 90000, max: 120000, currency: 'EUR', period: 'year', estimated: false }, state: null, incomplete: false,
   finalScore: 84, finalScoreStale: false, lastJudged: null, ...extra,
 });

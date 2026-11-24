@@ -3,7 +3,7 @@ import { experienceFact, fmtDate, fmtUtcTimestamp, hostOf, jobName, plural, sala
 import { icons, type IconName } from '../../../ui/icons.ts';
 
 test('icons provides every approved icon as SVG markup', () => {
-  const names: IconName[] = ['inbox', 'unread', 'read', 'star', 'archive', 'restore', 'ext', 'user', 'judgment', 'runs', 'refresh', 'check', 'x', 'left', 'right'];
+  const names: IconName[] = ['inbox', 'unread', 'read', 'star', 'applied', 'archive', 'restore', 'ext', 'user', 'judgment', 'runs', 'refresh', 'check', 'x', 'left', 'right'];
   expect(Object.keys(icons).sort()).toEqual([...names].sort());
   expect(icons.check).toBe('<path d="M5 12l5 5L20 7"/>');
 });
