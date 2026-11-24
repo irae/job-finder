@@ -17,22 +17,22 @@ env:
 jobs:
   verify:
     name: Verify
-    runs-on: node26
+    runs-on: generic
     steps:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Check environment
+      - name: Check generic runner toolchain
         run: |
           node --version
           npm --version
+          python --version
           git --version
+          jq --version
+          docker version
+          docker compose version
+          playwright-cli --version
           test ! -S /var/run/docker.sock
-
-      - name: Install system test tools
-        run: |
-          apt-get update
-          apt-get install --yes --no-install-recommends jq
 
       - name: Restore npm cache
         uses: https://data.forgejo.org/actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -65,15 +65,17 @@ jobs:
     name: Deploy production
     needs: verify
     if: forgejo.event_name == 'push' && forgejo.ref == 'refs/heads/main'
-    runs-on: node26
+    runs-on: generic
     steps:
       - name: Deploy tested commit
         env:
           DEPLOY_API_KEY: ${{ secrets.DEPLOY_API_KEY }}
+          DEPLOY_API_URL: ${{ vars.DEPLOY_API_URL }}
           DEPLOY_SHA: ${{ forgejo.sha }}
         run: |
           node --input-type=module <<'EOF'
-          const response = await fetch('http://deploy-relay:3000/v1/deploy/job-finder', {
+          if (!process.env.DEPLOY_API_URL) throw new Error('DEPLOY_API_URL is not configured');
+          const response = await fetch(`${process.env.DEPLOY_API_URL}/v1/deploy/job-finder`, {
             method: 'POST',
             headers: {
               authorization: `Bearer ${process.env.DEPLOY_API_KEY}`,
