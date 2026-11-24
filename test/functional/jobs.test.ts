@@ -17,7 +17,7 @@ t.test('GET /api/jobs returns an empty collection before Intake', async t => {
   const response = await getJobs();
   t.equal(response.statusCode, 200);
   t.equal(response.headers['content-type'], 'application/json');
-  t.same(response.json(), { jobs: [], total: 0, hasMore: false, nextOffset: null, inbox: { total: 0, unread: 0 } });
+  t.same(response.json(), { jobs: [], total: 0, hasMore: false, nextOffset: null, inbox: { total: 0, unread: 0, stale: 0, notScored: 0 } });
 });
 
 t.test('inherited object names are not accepted as sorts', async t => {
@@ -54,7 +54,7 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     const response = await getJobs('?incomplete=true&sort=posted');
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
-    t.same(response.json(), { total: 6, hasMore: false, nextOffset: null, inbox: { total: 6, unread: 6 }, jobs: [
+    t.same(response.json(), { total: 6, hasMore: false, nextOffset: null, inbox: { total: 6, unread: 6, stale: 0, notScored: 6 }, jobs: [
       { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, ...noMetadata, ...notFetched },
       { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, ...noMetadata, remote: true, ...notFetched },
       ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, ...noMetadata, ...notFetched })),
