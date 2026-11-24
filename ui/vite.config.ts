@@ -9,6 +9,7 @@ import { loadConfig } from '../src/config.ts';
 const { dataDir, port } = loadConfig();
 
 export default defineConfig(({ mode }) => ({
+  publicDir: fileURLToPath(new URL('../public/', import.meta.url)),
   plugins: [vue(), {
     name: 'job-finder-http',
     configureServer(server) {
