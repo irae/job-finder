@@ -41,15 +41,17 @@ function parseCli(argv: string[]) {
   let name: string | undefined;
   let stateDir: string | undefined;
   let timeoutMs: number | undefined;
+  let offset: number | undefined;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!;
     if (arg === '--url' && argv[i + 1]) url = argv[++i];
     else if (arg === '--name' && argv[i + 1]) name = argv[++i];
     else if (arg === '--state-dir' && argv[i + 1]) stateDir = argv[++i];
     else if (arg === '--timeout' && argv[i + 1]) timeoutMs = Number(argv[++i]);
+    else if (arg === '--offset' && argv[i + 1]) offset = Number(argv[++i]);
     else positionals.push(arg);
   }
-  return { command: positionals[0], args: positionals.slice(1), url, name, stateDir, timeoutMs };
+  return { command: positionals[0], args: positionals.slice(1), url, name, stateDir, timeoutMs, offset };
 }
 
 function controlRequest(
@@ -66,6 +68,7 @@ function controlRequest(
             socketPath: meta.control.path,
             path,
             method,
+            agent: false,
             headers: data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : undefined,
           }
         : {
@@ -73,6 +76,7 @@ function controlRequest(
             port: meta.control.port,
             path,
             method,
+            agent: false,
             headers: data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : undefined,
           },
       res => {
@@ -208,12 +212,15 @@ async function cmdOtp(stateDir: string, code?: string) {
   }
 }
 
-async function cmdWait(stateDir: string, timeoutMs?: number) {
+async function cmdWait(stateDir: string, timeoutMs?: number, initialOffset?: number) {
   ensureStateDirs(stateDir);
   const logPath = bridgeLogPath(stateDir);
   appendFileSync(logPath, '', { encoding: 'utf8', mode: 0o600 });
   if (process.platform !== 'win32') chmodSync(logPath, 0o600);
-  let offset = statSync(logPath).size;
+  const currentSize = statSync(logPath).size;
+  let offset = initialOffset !== undefined && Number.isFinite(initialOffset) && initialOffset >= 0
+    ? Math.min(initialOffset, currentSize)
+    : currentSize;
   let remainder = '';
 
   await new Promise<void>((resolveWait, rejectWait) => {
@@ -222,11 +229,15 @@ async function cmdWait(stateDir: string, timeoutMs?: number) {
     const watcher = watch(logPath, () => {
       drain();
     });
+    const poll = setInterval(() => {
+      drain();
+    }, 100);
 
     const finish = (err?: Error) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      clearInterval(poll);
       watcher.close();
       if (err) rejectWait(err);
       else resolveWait();
@@ -376,7 +387,7 @@ async function main() {
       await cmdOtp(stateDir, cli.args[0]);
       return;
     case 'wait':
-      await cmdWait(stateDir, cli.timeoutMs);
+      await cmdWait(stateDir, cli.timeoutMs, cli.offset);
       return;
     case 'claim':
       cmdClaim(stateDir, cli.args[0]);

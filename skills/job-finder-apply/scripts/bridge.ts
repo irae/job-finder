@@ -8,6 +8,7 @@ import {
   deleteStoredToken,
   ensureStateDirs,
   listQueueFiles,
+  readBridgeMeta,
   readStoredToken,
   resolveAuthFilePath,
   resolveBaseUrl,
@@ -48,7 +49,7 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
 }
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown) {
-  res.writeHead(statusCode, { 'content-type': 'application/json' });
+  res.writeHead(statusCode, { 'content-type': 'application/json', connection: 'close' });
   res.end(`${JSON.stringify(body)}\n`);
 }
 
@@ -284,8 +285,11 @@ async function main() {
   });
 
   const cleanup = () => {
-    rmSync(metaPath, { force: true });
-    if (controlEndpoint?.kind === 'unix') rmSync(controlEndpoint.path, { force: true });
+    const current = readBridgeMeta(stateDir);
+    if (!current || current.pid === process.pid) {
+      rmSync(metaPath, { force: true });
+      if (controlEndpoint?.kind === 'unix') rmSync(controlEndpoint.path, { force: true });
+    }
   };
 
   const shutdown = async () => {
@@ -296,7 +300,10 @@ async function main() {
       try { ws.close(); } catch {}
       ws = null;
     }
-    await new Promise<void>(resolve => server.close(() => resolve()));
+    await new Promise<void>(resolve => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
     cleanup();
     process.exit(0);
   };

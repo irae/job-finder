@@ -139,9 +139,9 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   seedJobPage(app, jobUrl, 'Build reliable distributed systems.');
   const jobId = encodeJobId(jobUrl);
 
-  const waitProc = spawnCli(['wait', '--timeout', '5000'], env);
+  const logOffset = statSync(join(stateDir, 'bridge.log')).size;
+  const waitProc = spawnCli(['wait', '--timeout', '5000', '--offset', String(logOffset)], env);
   children.push(waitProc.child);
-  await new Promise(r => setTimeout(r, 150));
 
   const applyRes = await fetch(`${httpUrl}/api/jobs/${jobId}/apply`, { method: 'POST' });
   t.equal(applyRes.status, 200);
@@ -259,6 +259,10 @@ t.test('POST /api/agent/disconnect stops the bridge and leaves the server discon
     new Promise<null>(r => setTimeout(() => r(null), 1000)),
   ]);
   t.equal(unexpectedEvent, null, 'server must not re-enter handshake after disconnect');
+  const stopDeadline = Date.now() + 3000;
+  while (Date.now() < stopDeadline && existsSync(join(stateDir, 'bridge.json'))) {
+    await new Promise(r => setTimeout(r, 50));
+  }
   t.notOk(existsSync(join(stateDir, 'token.json')), 'revoked token file should be cleared');
 
   const statusRes = await runCli(['status'], env);
