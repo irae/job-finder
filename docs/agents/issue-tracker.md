@@ -1,6 +1,6 @@
 # Issue tracker: Forgejo
 
-Issues and pull requests live on Forgejo, inferred automatically from `git remote -v`. Use `scripts/fj` for multi-step or JSON operations (handles API auth via `fj`'s configured token) and `fj` for single-step commands. Keep all issues, comments, and PRs publishable (public by default).
+Use the hosted Forgejo instance for issues and pull requests. The tools infer the repository from `git remote -v`. Use `scripts/fj` for multi-step or JSON operations (handles API auth via `fj`'s configured token) and `fj` for single-step commands. Keep all issues, comments, and PRs publishable (public by default).
 
 If `scripts/fj` errors, recover with `fj` or `scripts/fj api` and report the script error to the user so they can decide whether to fix it.
 

@@ -2,7 +2,6 @@
 node_modules
 .tap
 .workflow
-.tracker
 private-sources/
 data
 artifacts
