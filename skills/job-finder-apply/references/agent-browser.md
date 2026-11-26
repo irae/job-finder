@@ -4,11 +4,11 @@ Load this reference only when neither a built-in browser tool nor `playwright-cl
 
 ## Open a Visible Browser or Attach via CDP
 
-Always pass `--session <name>` so your tabs stay isolated from other agents:
+Always pass `--session <name>` so your tabs stay isolated from other agents, and pass `--profile "<browserProfileDir>"` (from `cli.ts start` / `cli.ts status`, `<stateDir>/browser-profile`) so logins and cookies are shared across agents:
 
 ```bash
-# Launch a visible Chrome window
-agent-browser --session job-apply --headed open "https://example.com/jobs/123"
+# Launch a visible Chrome window with the shared persistent profile
+agent-browser --session job-apply --profile "<browserProfileDir>" --headed open "https://example.com/jobs/123"
 
 # Or connect to a running Chrome over CDP and open a dedicated tab
 agent-browser --session job-apply --cdp 9222 tab new "https://example.com/jobs/123"

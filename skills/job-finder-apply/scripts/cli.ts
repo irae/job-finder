@@ -19,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 import {
   bridgeLogPath,
   bridgeMetaPath,
+  browserProfileDir,
   ensurePrivateDir,
   ensureStateDirs,
   listQueueFiles,
@@ -182,13 +183,19 @@ async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
   throw new Error(childExited ? 'Bridge exited before becoming ready' : 'Bridge did not become ready within 10 seconds');
 }
 
-async function cmdStatus(stateDir: string) {
+async function cmdStatus(stateDir: string, baseUrl: string) {
   const running = await queryRunningBridge(stateDir);
   if (running) {
     printJson(running.status);
     return;
   }
-  printJson({ status: 'stopped', stateDir, queue: listQueueFiles(stateDir) });
+  printJson({
+    status: 'stopped',
+    url: baseUrl,
+    stateDir,
+    browserProfileDir: browserProfileDir(stateDir),
+    queue: listQueueFiles(stateDir),
+  });
 }
 
 async function cmdStop(stateDir: string) {
@@ -374,7 +381,7 @@ async function main() {
   const cli = parseCli(process.argv.slice(2));
   const env = cli.stateDir ? { ...process.env, JOB_FINDER_APPLY_DIR: cli.stateDir } : process.env;
   const stateDir = resolveStateDir(env);
-  const baseUrl = resolveBaseUrl(cli.url, env);
+  const baseUrl = resolveBaseUrl(cli.url, env, stateDir);
   const authPath = resolveAuthFilePath(stateDir, env);
 
   switch (cli.command) {
@@ -382,7 +389,7 @@ async function main() {
       await cmdStart(stateDir, baseUrl, cli.name);
       return;
     case 'status':
-      await cmdStatus(stateDir);
+      await cmdStatus(stateDir, baseUrl);
       return;
     case 'stop':
       await cmdStop(stateDir);

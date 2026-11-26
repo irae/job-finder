@@ -21,6 +21,10 @@ export type BridgeMeta = {
   startedAt: string;
 };
 
+export type SkillConfig = {
+  url?: string;
+};
+
 export function resolveStateDir(
   env: Record<string, string | undefined> = process.env,
   platform: NodeJS.Platform = process.platform,
@@ -51,11 +55,52 @@ export function normalizeBaseUrl(raw: string): string {
   return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
 }
 
+export function configPath(stateDir: string): string {
+  return join(stateDir, 'config.json');
+}
+
+export function browserProfileDir(stateDir: string): string {
+  return join(stateDir, 'browser-profile');
+}
+
+export function readConfig(stateDir: string): SkillConfig {
+  try {
+    const parsed = JSON.parse(readFileSync(configPath(stateDir), 'utf8')) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const record = parsed as Record<string, unknown>;
+    if (typeof record.url === 'string' && record.url.trim()) {
+      try {
+        return { url: normalizeBaseUrl(record.url) };
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+export function writeConfig(stateDir: string, config: SkillConfig) {
+  const next: SkillConfig = {};
+  if (typeof config.url === 'string' && config.url.trim()) {
+    next.url = normalizeBaseUrl(config.url);
+  }
+  writeFileAtomic(configPath(stateDir), `${JSON.stringify(next, null, 2)}\n`, 0o600);
+}
+
 export function resolveBaseUrl(
   cliUrl?: string,
   env: Record<string, string | undefined> = process.env,
+  stateDir?: string,
 ): string {
-  return normalizeBaseUrl(cliUrl ?? env.JOB_FINDER_URL ?? 'http://127.0.0.1:3000');
+  const explicit = cliUrl?.trim() || env.JOB_FINDER_URL?.trim();
+  if (explicit) return normalizeBaseUrl(explicit);
+  if (stateDir) {
+    const saved = readConfig(stateDir).url;
+    if (saved) return saved;
+  }
+  return normalizeBaseUrl('http://127.0.0.1:3000');
 }
 
 export function toAgentWsUrl(baseUrl: string): string {
@@ -130,6 +175,7 @@ export function ensureStateDirs(stateDir: string) {
   ensurePrivateDir(join(stateDir, 'queue'));
   ensurePrivateDir(join(stateDir, 'tabs'));
   ensurePrivateDir(join(stateDir, 'candidate'));
+  ensurePrivateDir(browserProfileDir(stateDir));
 }
 
 export function listQueueFiles(stateDir: string): string[] {

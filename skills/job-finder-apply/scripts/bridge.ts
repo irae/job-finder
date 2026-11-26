@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   bridgeLogPath,
   bridgeMetaPath,
+  browserProfileDir,
   deleteStoredToken,
   ensureStateDirs,
   listQueueFiles,
@@ -15,6 +16,7 @@ import {
   resolveStateDir,
   slugifyJob,
   toAgentWsUrl,
+  writeConfig,
   writeFileAtomic,
   writeStoredToken,
   type ControlEndpoint,
@@ -59,9 +61,10 @@ async function main() {
   const args = parseArgs(process.argv.slice(2));
   const env = args.stateDir ? { ...process.env, JOB_FINDER_APPLY_DIR: args.stateDir } : process.env;
   const stateDir = resolveStateDir(env);
-  const baseUrl = resolveBaseUrl(args.url, env);
+  const baseUrl = resolveBaseUrl(args.url, env, stateDir);
   const wsUrl = toAgentWsUrl(baseUrl);
   const authPath = resolveAuthFilePath(stateDir, env);
+  const profileDir = browserProfileDir(stateDir);
   const name = (args.name ?? env.JOB_FINDER_AGENT_NAME ?? '').trim() || null;
 
   ensureStateDirs(stateDir);
@@ -149,6 +152,7 @@ async function main() {
         expiresAt = typeof msg.expiresAt === 'string' ? msg.expiresAt : null;
         profile = typeof msg.profile === 'string' ? msg.profile : null;
         preferences = typeof msg.preferences === 'string' ? msg.preferences : null;
+        writeConfig(stateDir, { url: baseUrl });
         if (typeof msg.token === 'string' && msg.token && expiresAt) {
           writeStoredToken(authPath, { token: msg.token, expiresAt, url: baseUrl, name });
         }
@@ -235,6 +239,7 @@ async function main() {
         status,
         url: baseUrl,
         stateDir,
+        browserProfileDir: profileDir,
         name,
         pid: process.pid,
         expiresAt,

@@ -88,6 +88,8 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(startRes.code, 0, startRes.stderr);
   const started = JSON.parse(startRes.stdout) as Record<string, unknown>;
   t.equal(started.status, 'handshake');
+  t.equal(started.browserProfileDir, join(stateDir, 'browser-profile'));
+  t.ok(existsSync(join(stateDir, 'browser-profile')));
   t.equal(Object.hasOwn(started, 'profile'), false);
   t.equal(Object.hasOwn(started, 'preferences'), false);
 
@@ -121,19 +123,30 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(stopRes.code, 0, stopRes.stderr);
   t.same(await sse.next(), { status: 'disconnected' });
 
-  const restartRes = await runCli(['start', '--name', 'E2E Agent'], env);
+  const envWithoutUrl = { JOB_FINDER_APPLY_DIR: stateDir };
+  const stoppedStatusRes = await runCli(['status'], envWithoutUrl);
+  t.equal(stoppedStatusRes.code, 0, stoppedStatusRes.stderr);
+  const stoppedStatus = JSON.parse(stoppedStatusRes.stdout) as Record<string, unknown>;
+  t.equal(stoppedStatus.status, 'stopped');
+  t.equal(stoppedStatus.url, httpUrl);
+  t.equal(stoppedStatus.browserProfileDir, join(stateDir, 'browser-profile'));
+
+  const restartRes = await runCli(['start', '--name', 'E2E Agent'], envWithoutUrl);
   t.equal(restartRes.code, 0, restartRes.stderr);
   const restarted = JSON.parse(restartRes.stdout) as Record<string, unknown>;
   t.equal(restarted.status, 'connected');
+  t.equal(restarted.url, httpUrl);
+  t.equal(restarted.browserProfileDir, join(stateDir, 'browser-profile'));
   t.equal(restarted.profile, '# Candidate Profile\nJane Doe\n');
   t.equal(restarted.preferences, 'Remote only, $180k+');
   const reconnected = await sse.next();
   t.equal(reconnected.status, 'connected');
 
-  const statusRes = await runCli(['status'], env);
+  const statusRes = await runCli(['status'], envWithoutUrl);
   t.equal(statusRes.code, 0, statusRes.stderr);
   const statusBody = JSON.parse(statusRes.stdout) as Record<string, unknown>;
   t.equal(statusBody.status, 'connected');
+  t.equal(statusBody.browserProfileDir, join(stateDir, 'browser-profile'));
   t.equal(Object.hasOwn(statusBody, 'profile'), false);
   t.equal(Object.hasOwn(statusBody, 'preferences'), false);
 
@@ -194,7 +207,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.notOk(existsSync(queuedPath));
   t.ok(existsSync(claimed.path));
 
-  const syncRes = await runCli(['sync-pdfs'], env);
+  const syncRes = await runCli(['sync-pdfs'], envWithoutUrl);
   t.equal(syncRes.code, 0, syncRes.stderr);
   const synced = JSON.parse(syncRes.stdout) as { dir: string; files: string[] };
   t.equal(synced.dir, join(stateDir, 'candidate'));
@@ -203,13 +216,15 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.same(readFileSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')), pdfBytes);
   t.notOk(existsSync(join(stateDir, 'candidate', 'notes.md')));
   if (process.platform !== 'win32') {
+    t.equal(statSync(join(stateDir, 'config.json')).mode & 0o777, 0o600);
+    t.equal(statSync(join(stateDir, 'browser-profile')).mode & 0o777, 0o700);
     t.equal(statSync(join(stateDir, 'bridge.log')).mode & 0o777, 0o600);
     t.equal(statSync(join(stateDir, 'tabs', claimed.tabId)).mode & 0o777, 0o700);
     t.equal(statSync(join(stateDir, 'candidate', 'nested')).mode & 0o777, 0o700);
     t.equal(statSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')).mode & 0o777, 0o600);
   }
 
-  const wrongUrlSync = await runCli(['sync-pdfs', '--url', 'http://127.0.0.1:9'], env);
+  const wrongUrlSync = await runCli(['sync-pdfs', '--url', 'http://127.0.0.1:9'], envWithoutUrl);
   t.not(wrongUrlSync.code, 0);
   t.match(wrongUrlSync.stderr, /paired with/i);
 
@@ -222,7 +237,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
     extraData: { ats: 'greenhouse' },
   }));
 
-  const proofRes = await runCli(['proof', jobId, proofFile], env);
+  const proofRes = await runCli(['proof', jobId, proofFile], envWithoutUrl);
   t.equal(proofRes.code, 0, proofRes.stderr);
   const proofOut = JSON.parse(proofRes.stdout) as { id: string; applied: boolean; appliedAt: string; proofPath: string };
   t.equal(proofOut.id, jobId);

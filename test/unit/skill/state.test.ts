@@ -3,17 +3,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  browserProfileDir,
+  configPath,
   deleteStoredToken,
   ensurePrivateDir,
   ensureStateDirs,
   listQueueFiles,
   normalizeBaseUrl,
+  readConfig,
   readStoredToken,
   resolveAuthFilePath,
   resolveBaseUrl,
   resolveStateDir,
   slugifyJob,
   toAgentWsUrl,
+  writeConfig,
   writeFileAtomic,
   writeStoredToken,
 } from '../../../skills/job-finder-apply/scripts/state.ts';
@@ -58,6 +62,18 @@ describe('URL resolution', () => {
     expect(resolveBaseUrl(undefined, {})).toBe('http://127.0.0.1:3000');
     expect(resolveBaseUrl(undefined, { JOB_FINDER_URL: 'https://jobs.example.com/' })).toBe('https://jobs.example.com');
     expect(resolveBaseUrl('http://127.0.0.1:4100///', { JOB_FINDER_URL: 'https://ignored.example.com' })).toBe('http://127.0.0.1:4100');
+  });
+
+  it('persists saved URL in stateDir/config.json with precedence --url > JOB_FINDER_URL > config.json > default', () => {
+    const stateDir = makeTempDir();
+    expect(readConfig(stateDir)).toEqual({});
+    expect(resolveBaseUrl(undefined, {}, stateDir)).toBe('http://127.0.0.1:3000');
+
+    writeConfig(stateDir, { url: 'https://saved.example.com:443///' });
+    expect(readConfig(stateDir)).toEqual({ url: 'https://saved.example.com' });
+    expect(resolveBaseUrl(undefined, {}, stateDir)).toBe('https://saved.example.com');
+    expect(resolveBaseUrl(undefined, { JOB_FINDER_URL: 'https://env.example.com/' }, stateDir)).toBe('https://env.example.com');
+    expect(resolveBaseUrl('http://127.0.0.1:4200/', { JOB_FINDER_URL: 'https://env.example.com/' }, stateDir)).toBe('http://127.0.0.1:4200');
   });
 
   it('converts http/https base URLs to ws/wss /api/agent/ws URLs', () => {
@@ -137,9 +153,12 @@ describe('auth token and queue helpers', () => {
   it.skipIf(process.platform === 'win32')('enforces 0o700 on private directories and 0o600 on private files on POSIX', () => {
     const stateDir = makeTempDir();
     ensureStateDirs(stateDir);
-    for (const dir of [stateDir, join(stateDir, 'queue'), join(stateDir, 'tabs'), join(stateDir, 'candidate')]) {
+    for (const dir of [stateDir, join(stateDir, 'queue'), join(stateDir, 'tabs'), join(stateDir, 'candidate'), browserProfileDir(stateDir)]) {
       expect(statSync(dir).mode & 0o777).toBe(0o700);
     }
+
+    writeConfig(stateDir, { url: 'http://127.0.0.1:3000' });
+    expect(statSync(configPath(stateDir)).mode & 0o777).toBe(0o600);
 
     const nested = join(stateDir, 'tabs', 'abc123');
     ensurePrivateDir(nested);
