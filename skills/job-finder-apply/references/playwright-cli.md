@@ -18,7 +18,7 @@ playwright-cli -s=job-apply attach --cdp=http://127.0.0.1:9222
 playwright-cli -s=job-apply tab-new "https://example.com/jobs/123"
 ```
 
-If global `playwright-cli` is missing, substitute `npx playwright cli`.
+If global `playwright-cli` is missing, substitute `npx playwright-cli`.
 
 ## Inspect and Fill Forms
 
