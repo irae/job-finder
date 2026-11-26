@@ -78,7 +78,7 @@ The person's skills and experience that a Judgment compares a Job against when i
 _Avoid_: CV, resume
 
 **Candidate Preferences**:
-What the person wants from their next Job, such as a pay range or work arrangement, kept as one Markdown document apart from the Profile and read only by Prompts that use it.
+What the person wants from their next Job, such as pay, work arrangement, or responsibilities, kept as one Markdown document apart from the Profile and read only by Prompts that use it.
 _Avoid_: Taste, requirements, wishlist
 
 **Eligible**:
