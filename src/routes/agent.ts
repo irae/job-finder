@@ -5,7 +5,6 @@ import type { AgentHub } from '../agent/hub.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import type { JobDetail } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
-import type { CandidateStore } from '../store/candidate.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { readJson, RequestError, respond } from './http.ts';
@@ -19,7 +18,7 @@ export const disconnectAgent = (agent: AgentHub) => (_req: IncomingMessage, res:
   respond(res, 200, { ok: true });
 };
 
-export function postApply(store: JobStore, judgments: JudgmentStore, candidates: CandidateStore, agent: AgentHub) {
+export function postApply(store: JobStore, judgments: JudgmentStore, agent: AgentHub) {
   return async (_req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
     try {
       const url = decodeJobId(id);
@@ -39,11 +38,7 @@ export function postApply(store: JobStore, judgments: JudgmentStore, candidates:
         state: _state,
         ...job
       } = detail as JobDetail & { judgments?: unknown };
-      const [profile, preferences] = await Promise.all([
-        candidates.profile(),
-        candidates.preferences().then(result => result.content),
-      ]);
-      const sent = agent.sendApply(url, { job, profile, preferences });
+      const sent = agent.sendApply(url, { job });
       store.setFlags(url, { read: true });
       respond(res, 200, sent);
     } catch (error) {

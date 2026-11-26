@@ -42,7 +42,7 @@ export function createRouter(
     totalJobs: store.count(),
   }), 'Could not load status'));
   router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
-  router.on('POST', '/api/jobs/:id/apply', postApply(store, judgments, candidates, agent));
+  router.on('POST', '/api/jobs/:id/apply', postApply(store, judgments, agent));
   router.on('POST', '/api/jobs/:id/apply-proof', postApplyProof(store, agent));
   router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
   const candidate = candidateRoutes(candidates);

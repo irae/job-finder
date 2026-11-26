@@ -100,11 +100,15 @@ function controlRequest(
   });
 }
 
-async function queryRunningBridge(stateDir: string): Promise<{ meta: BridgeMeta; status: Record<string, unknown> } | null> {
+async function queryRunningBridge(
+  stateDir: string,
+  includeContext = false,
+): Promise<{ meta: BridgeMeta; status: Record<string, unknown> } | null> {
   const meta = readBridgeMeta(stateDir);
   if (!meta) return null;
   try {
-    const res = await controlRequest(meta, 'GET', '/status');
+    const path = includeContext ? '/status?context=1' : '/status';
+    const res = await controlRequest(meta, 'GET', path);
     if (res.statusCode === 200) return { meta, status: res.body };
   } catch {}
   return null;
@@ -136,7 +140,7 @@ function requireValidToken(authPath: string, baseUrl: string): string {
 
 async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
   ensureStateDirs(stateDir);
-  const existing = await queryRunningBridge(stateDir);
+  const existing = await queryRunningBridge(stateDir, true);
   if (existing) {
     printJson(existing.status);
     return;
@@ -157,7 +161,7 @@ async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
   const deadline = Date.now() + 10_000;
   let lastStatus: Record<string, unknown> | null = null;
   while (Date.now() < deadline) {
-    const running = await queryRunningBridge(stateDir);
+    const running = await queryRunningBridge(stateDir, true);
     if (running) {
       lastStatus = running.status;
       if (running.status.status !== 'connecting') {

@@ -72,6 +72,14 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
     rmSync(stateDir, { recursive: true, force: true });
   });
 
+  const profileDir = join(app.dataDir, 'profile');
+  mkdirSync(join(profileDir, 'nested'), { recursive: true });
+  const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
+  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
+  writeFileSync(join(profileDir, 'nested', 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
+  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only, $180k+');
+
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());
   t.same(await sse.next(), { status: 'disconnected' });
@@ -80,6 +88,8 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(startRes.code, 0, startRes.stderr);
   const started = JSON.parse(startRes.stdout) as Record<string, unknown>;
   t.equal(started.status, 'handshake');
+  t.equal(Object.hasOwn(started, 'profile'), false);
+  t.equal(Object.hasOwn(started, 'preferences'), false);
 
   const handshake = await sse.next();
   t.equal(handshake.status, 'handshake');
@@ -99,6 +109,8 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   const okOtpBody = JSON.parse(okOtpRes.stdout) as Record<string, unknown>;
   t.equal(okOtpBody.ok, true);
   t.equal(okOtpBody.status, 'connected');
+  t.equal(okOtpBody.profile, '# Candidate Profile\nJane Doe\n');
+  t.equal(okOtpBody.preferences, 'Remote only, $180k+');
   t.ok(existsSync(join(stateDir, 'token.json')));
 
   const connected = await sse.next();
@@ -113,18 +125,20 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(restartRes.code, 0, restartRes.stderr);
   const restarted = JSON.parse(restartRes.stdout) as Record<string, unknown>;
   t.equal(restarted.status, 'connected');
+  t.equal(restarted.profile, '# Candidate Profile\nJane Doe\n');
+  t.equal(restarted.preferences, 'Remote only, $180k+');
   const reconnected = await sse.next();
   t.equal(reconnected.status, 'connected');
 
+  const statusRes = await runCli(['status'], env);
+  t.equal(statusRes.code, 0, statusRes.stderr);
+  const statusBody = JSON.parse(statusRes.stdout) as Record<string, unknown>;
+  t.equal(statusBody.status, 'connected');
+  t.equal(Object.hasOwn(statusBody, 'profile'), false);
+  t.equal(Object.hasOwn(statusBody, 'preferences'), false);
+
   const leftoverName = '2026-11-24T19-00-00-000Z-leftover.json';
   writeFileSync(join(stateDir, 'queue', leftoverName), JSON.stringify({ type: 'apply', leftover: true }));
-
-  const profileDir = join(app.dataDir, 'profile');
-  mkdirSync(join(profileDir, 'nested'), { recursive: true });
-  const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
-  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
-  writeFileSync(join(profileDir, 'nested', 'cv-en.pdf'), pdfBytes);
-  writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
 
   const jobUrl = 'https://example.com/jobs/e2e-apply';
   const intakeRes = await fetch(`${httpUrl}/api/intake`, {
@@ -168,6 +182,8 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(queuedPayload.type, 'apply');
   t.equal(queuedPayload.job.id, jobId);
   t.equal(queuedPayload.job.url, jobUrl);
+  t.equal(Object.hasOwn(queuedPayload, 'profile'), false);
+  t.equal(Object.hasOwn(queuedPayload, 'preferences'), false);
 
   const claimRes = await runCli(['claim', waitEvent.file], env);
   t.equal(claimRes.code, 0, claimRes.stderr);

@@ -32,7 +32,13 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const judgments = new JudgmentStore(db, candidates, runs);
   const jev = options.jev ?? callJev;
   const runner = new RunRunner(db, runs, judgments, candidates, jev, options.runTiming);
-  const agent = new AgentHub(db, options.agentTiming);
+  const agent = new AgentHub(db, options.agentTiming, async () => {
+    const [profile, preferences] = await Promise.all([
+      candidates.profile(),
+      candidates.preferences().then(result => result.content),
+    ]);
+    return { profile, preferences };
+  });
   const router = createRouter(
     new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
     jev, agent, dataDir, options.fetchPage, options.exampleJobs,

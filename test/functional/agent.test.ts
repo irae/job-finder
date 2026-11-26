@@ -48,6 +48,10 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   const app = testApp(t, options);
   const { httpUrl, wsUrl } = await listen(app, t);
 
+  mkdirSync(join(app.dataDir, 'profile'), { recursive: true });
+  writeFileSync(join(app.dataDir, 'profile', 'cv.md'), '# Jane Doe\nStaff Engineer');
+  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only');
+
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());
   t.same(await sse.next(), { status: 'disconnected' });
@@ -74,6 +78,8 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   t.equal(ok.type, 'auth:ok');
   t.match(String(ok.token), /^[0-9a-f]{64}$/);
   t.equal(ok.expiresAt, '2026-11-25T08:00:00.000Z');
+  t.equal(ok.profile, '# Jane Doe\nStaff Engineer');
+  t.equal(ok.preferences, 'Remote only');
 
   const connected = await sse.next();
   t.equal(connected.status, 'connected');
@@ -105,6 +111,8 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   const reconnOk = await reconnected.next();
   t.equal(reconnOk.type, 'auth:ok');
   t.equal(reconnOk.expiresAt, '2026-11-25T08:00:00.000Z');
+  t.equal(reconnOk.profile, '# Jane Doe\nStaff Engineer');
+  t.equal(reconnOk.preferences, 'Remote only');
   const reconnState = await sse2.next();
   t.equal(reconnState.status, 'connected');
   t.equal(reconnState.name, 'Test Agent');
@@ -167,7 +175,7 @@ async function pairAgent(httpUrl: string, wsUrl: string, name = 'Paired Agent') 
   const ok = await client.next();
   await sse.next();
   sse.close();
-  return { client, token: String(ok.token) };
+  return { client, token: String(ok.token), authOk: ok };
 }
 
 t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and cancels handshake on disconnect', async t => {
@@ -212,7 +220,7 @@ t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and cancels 
   await expired.closed;
 });
 
-t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with profile/preferences, marks read, and enforces 15s per-URL cooldown', async t => {
+t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/preferences, marks read, and enforces 15s per-URL cooldown', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
   const app = testApp(t, { agentTiming: { now: () => now } });
   const { httpUrl, wsUrl } = await listen(app, t);
@@ -247,8 +255,10 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with profile/pref
   const disconnected = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(disconnected.status, 409);
 
-  const { client } = await pairAgent(httpUrl, wsUrl);
+  const { client, authOk } = await pairAgent(httpUrl, wsUrl);
   t.teardown(() => client.ws.close());
+  t.equal(authOk.profile, '# Jane Doe\nSenior Engineer');
+  t.equal(authOk.preferences, 'Remote only, $180k+');
 
   const apply1 = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(apply1.status, 200);
@@ -259,8 +269,8 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with profile/pref
   const wsMsg = await client.next();
   t.equal(wsMsg.type, 'apply');
   t.equal(wsMsg.sentAt, '2026-11-24T20:00:00.000Z');
-  t.equal(wsMsg.profile, '# Jane Doe\nSenior Engineer');
-  t.equal(wsMsg.preferences, 'Remote only, $180k+');
+  t.equal(Object.hasOwn(wsMsg, 'profile'), false);
+  t.equal(Object.hasOwn(wsMsg, 'preferences'), false);
   const job = wsMsg.job as Record<string, unknown>;
   t.equal(job.id, id1);
   t.equal(job.url, url1);

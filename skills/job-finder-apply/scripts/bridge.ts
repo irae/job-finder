@@ -21,7 +21,9 @@ import {
 } from './state.ts';
 
 type BridgeStatus = 'connecting' | 'handshake' | 'connected' | 'disconnected';
-type OtpResult = { ok: true; status: 'connected'; expiresAt: string } | { ok: false; error: string; attemptsRemaining: number | null };
+type OtpResult =
+  | { ok: true; status: 'connected'; expiresAt: string; profile: string | null; preferences: string | null }
+  | { ok: false; error: string; attemptsRemaining: number | null };
 
 function parseArgs(argv: string[]) {
   let url: string | undefined;
@@ -71,6 +73,8 @@ async function main() {
   let authMode: 'token' | 'handshake' | null = null;
   let expiresAt: string | null = null;
   let connectedAt: string | null = null;
+  let profile: string | null = null;
+  let preferences: string | null = null;
   let lastError: string | null = null;
   let attemptsRemaining: number | null = null;
   let retryWithHandshake = false;
@@ -143,6 +147,8 @@ async function main() {
 
       if (msg.type === 'auth:ok') {
         expiresAt = typeof msg.expiresAt === 'string' ? msg.expiresAt : null;
+        profile = typeof msg.profile === 'string' ? msg.profile : null;
+        preferences = typeof msg.preferences === 'string' ? msg.preferences : null;
         if (typeof msg.token === 'string' && msg.token && expiresAt) {
           writeStoredToken(authPath, { token: msg.token, expiresAt, url: baseUrl, name });
         }
@@ -153,7 +159,7 @@ async function main() {
         lastError = null;
         attemptsRemaining = null;
         appendLog({ event: 'connected', expiresAt });
-        resolvePendingOtp({ ok: true, status: 'connected', expiresAt: expiresAt ?? '' });
+        resolvePendingOtp({ ok: true, status: 'connected', expiresAt: expiresAt ?? '', profile, preferences });
         return;
       }
 
@@ -221,8 +227,10 @@ async function main() {
   };
 
   const server = createServer(async (req, res) => {
-    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+    const reqUrl = new URL(req.url ?? '/', 'http://localhost');
+    const pathname = reqUrl.pathname;
     if (req.method === 'GET' && pathname === '/status') {
+      const includeContext = reqUrl.searchParams.get('context') === '1' && status === 'connected';
       sendJson(res, 200, {
         status,
         url: baseUrl,
@@ -234,6 +242,7 @@ async function main() {
         lastError,
         attemptsRemaining,
         queue: listQueueFiles(stateDir),
+        ...(includeContext ? { profile, preferences } : {}),
       });
       return;
     }
