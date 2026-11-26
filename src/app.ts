@@ -11,6 +11,7 @@ import { CandidateStore } from './store/candidate.ts';
 import { JudgmentStore } from './store/judgments.ts';
 import { RunStore } from './store/runs.ts';
 import { RunRunner, type RunTiming } from './runs/runner.ts';
+import { AgentHub, type AgentTiming, type UpgradeServer } from './agent/hub.ts';
 
 export type AppOptions = {
   fetchPage?: PageFetcher;
@@ -18,6 +19,7 @@ export type AppOptions = {
   exampleJobs?: () => ExampleJob[];
   showAllJobsInArchive?: boolean;
   runTiming?: RunTiming;
+  agentTiming?: AgentTiming;
   readCandidateFile?: (path: string) => Promise<string>;
   logJudgmentAction?: (message: string) => void;
   uiDir?: string;
@@ -30,9 +32,16 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const judgments = new JudgmentStore(db, candidates, runs);
   const jev = options.jev ?? callJev;
   const runner = new RunRunner(db, runs, judgments, candidates, jev, options.runTiming);
+  const agent = new AgentHub(db, options.agentTiming, async () => {
+    const [profile, preferences] = await Promise.all([
+      candidates.profile(),
+      candidates.preferences().then(result => result.content),
+    ]);
+    return { profile, preferences };
+  });
   const router = createRouter(
     new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
-    jev, options.fetchPage, options.exampleJobs,
+    jev, agent, dataDir, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
@@ -46,5 +55,10 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
       || path === '/icon-192.png' || path === '/icon-512.png' ? path : '/index.html', { root: options.uiDir }).pipe(res);
   };
   let closing: Promise<void> | undefined;
-  return { handler, server: createServer(handler), close: () => closing ??= runner.close().finally(() => db.close()) };
+  return {
+    handler,
+    server: createServer(handler),
+    attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server),
+    close: () => closing ??= runner.close().finally(() => { agent.close(); db.close(); }),
+  };
 }

@@ -84,6 +84,10 @@ t.test('estimates eligible Inbox Jobs and distinguishes Not judged and Stale Jud
   seedJobPage(app, url('stale'), 'updated');
   t.match((await estimate('not-judged')).json(), { matchingJobs: 1, avgInputTokens: 100 });
   t.match((await estimate('stale')).json(), { matchingJobs: 1, avgInputTokens: 100 });
+  await setJobFlags(app, url('fresh'), { applied: true });
+  t.match((await estimate('all')).json(), { eligibleJobs: 1, matchingJobs: 1 });
+  t.match((await estimate('not-judged')).json(), { eligibleJobs: 1, matchingJobs: 0 });
+  await setJobFlags(app, url('fresh'), { applied: false });
   t.equal((await estimate('wrong')).statusCode, 400);
   await request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, context: '<Job>\n<Profile>' } });
   t.match((await estimate('all')).json(), { issues: ['Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.'] });

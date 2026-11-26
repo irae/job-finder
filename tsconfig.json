@@ -9,5 +9,5 @@
     "types": ["node"],
     "skipLibCheck": true
   },
-  "include": ["src/**/*.ts", "migrations/**/*.ts", "scripts/**/*.ts", "test/**/*.ts", "ui/**/*.ts", "ui/**/*.vue"]
+  "include": ["src/**/*.ts", "migrations/**/*.ts", "scripts/**/*.ts", "skills/**/*.ts", "test/**/*.ts", "ui/**/*.ts", "ui/**/*.vue"]
 }

@@ -246,9 +246,10 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
         <button class="retry" type="button" @click="loadJobs()">Try again</button>
       </div>
       <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-        <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
+        <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
         <p v-else-if="view === 'unread'"><strong>Nothing unread.</strong> Every Inbox Job has been opened or marked Read.</p>
         <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
+        <p v-else-if="view === 'applied'"><strong>No Applied Jobs yet.</strong> Mark a Job Applied from its detail page once you apply.</p>
         <p v-else-if="view === 'archived'"><strong>No Archived Jobs yet.</strong> Archive a Job to see it here.</p>
         <p v-else><strong>No Jobs yet.</strong> Jobs will appear here after they’re submitted through Intake. Reload this page to check for new Jobs.</p>
       </div>

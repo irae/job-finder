@@ -387,7 +387,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   const ratings = lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = groups.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
-    ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, lastSeen: '',
+    ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, applied: false, appliedAt: null, lastSeen: '',
     state, incomplete: groups.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: false, lastJudged: null,

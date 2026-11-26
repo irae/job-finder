@@ -1,6 +1,6 @@
-export const views = ['inbox', 'unread', 'starred', 'archived'] as const;
+export const views = ['inbox', 'unread', 'starred', 'applied', 'archived'] as const;
 export type View = typeof views[number];
-export type Flags = { starred: boolean; read: boolean; archived: boolean };
+export type Flags = { starred: boolean; read: boolean; archived: boolean; applied: boolean };
 
 export interface Job {
   url: string;
@@ -11,6 +11,7 @@ export interface Job {
 export interface StoredJob extends Job, Flags {
   id: string;
   lastSeen: string;
+  appliedAt: string | null;
   postedAt: string | null;
   locations: string[];
   remote: boolean | null;

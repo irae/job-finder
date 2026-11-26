@@ -7,6 +7,7 @@ private-sources/
 data
 artifacts
 .env
+.auth
 
 .vite/
 ui/dist/

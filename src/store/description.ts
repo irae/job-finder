@@ -23,7 +23,7 @@ export function eligibleForJudgment(db: DatabaseSync) {
   let notFetched = 0;
   let invalid = 0;
   const rows = db.prepare(`SELECT jobs.url, jobs.title, jobs.company, jobs.data, job_pages.description, job_pages.status FROM jobs
-    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 ORDER BY jobs.url`).iterate() as Iterable<JobLabel & EvidenceRow>;
+    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 AND jobs.applied = 0 ORDER BY jobs.url`).iterate() as Iterable<JobLabel & EvidenceRow>;
   for (const { url, title, company, data, ...page } of rows) {
     const description = jobDescription(page);
     if (description.state === 'Not fetched') notFetched++;

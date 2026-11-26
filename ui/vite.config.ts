@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => ({
     name: 'job-finder-http',
     configureServer(server) {
       const app = createApp(dataDir, { logJudgmentAction: console.info });
+      if (server.httpServer) app.attachWebSocket(server.httpServer);
       server.httpServer?.once('close', app.close);
       server.middlewares.use((req, res, next) => {
         if (req.url?.startsWith('/api/')) app.handler(req, res);

@@ -15,9 +15,12 @@ import type { RunRunner } from './runs/runner.ts';
 import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
+import type { AgentHub } from './agent/hub.ts';
+import { disconnectAgent, downloadAgentCandidateFile, getAgentCandidateFiles, postApply, postApplyProof, streamAgent } from './routes/agent.ts';
 
 export function createRouter(
-  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev, fetchPage?: PageFetcher,
+  store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
+  agent: AgentHub, dataDir: string, fetchPage?: PageFetcher,
   examples?: () => ExampleJob[], showAllInArchive = false, logJudgmentAction?: (message: string) => void,
 ) {
   const router = Router({
@@ -39,6 +42,8 @@ export function createRouter(
     totalJobs: store.count(),
   }), 'Could not load status'));
   router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
+  router.on('POST', '/api/jobs/:id/apply', postApply(store, judgments, agent));
+  router.on('POST', '/api/jobs/:id/apply-proof', postApplyProof(store, agent));
   router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
   const candidate = candidateRoutes(candidates);
   router.on('GET', '/api/profile', candidate.profile);
@@ -58,6 +63,10 @@ export function createRouter(
   router.on('POST', '/api/runs/start', startRun(runner));
   router.on('POST', '/api/runs/stop', stopRun(runner));
   router.on('GET', '/api/runs/stream', streamRuns(runner));
+  router.on('GET', '/api/agent/stream', streamAgent(agent));
+  router.on('POST', '/api/agent/disconnect', disconnectAgent(agent));
+  router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(dataDir, agent));
+  router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(dataDir, agent));
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
   return router;
 }

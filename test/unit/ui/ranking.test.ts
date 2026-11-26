@@ -49,7 +49,7 @@ test('outside production, Show jobs with incomplete data starts on in each view 
   const inbox = await mountApp('/inbox');
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&incomplete=true&sort=rating${page}`);
   expect((inbox.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(true);
-  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?incomplete=inbox,unread,archived');
+  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?incomplete=inbox,unread,applied,archived');
   inbox.wrapper.unmount();
   const starred = await mountApp('/starred');
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=starred&sort=rating${page}`);

@@ -3,15 +3,25 @@ import { onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { views } from '../src/jobs/job.ts';
 import { plural } from './format.ts';
+import { agentStatus, connectAgentStream, disconnectAgent } from './agent-stream.ts';
 import AppIcon from './AppIcon.vue';
 import type { IconName } from './icons.ts';
 import { connectIfRunning, sidebarRun } from './run-stream.ts';
-import { appStatus, counts, refreshCounts, refreshStatus } from './triage.ts';
+import { appStatus, counts, refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 const route = useRoute();
-const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', archived: 'archive' };
+const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', applied: 'applied', archived: 'archive' };
 
 const sidebar = ref<HTMLElement>();
+const disconnecting = ref(false);
+
+async function onDisconnectAgent() {
+  if (disconnecting.value) return;
+  disconnecting.value = true;
+  try { await disconnectAgent(); }
+  catch (error) { showToast('x', error instanceof Error ? error.message : 'Could not disconnect Browser Agent'); }
+  finally { disconnecting.value = false; }
+}
 
 // Below 860px the sidebar is a horizontally scrolling bar: keep the current item in view.
 function revealCurrent() {
@@ -22,7 +32,7 @@ function revealCurrent() {
   bar.scrollLeft += item.left - box.left - (box.width - item.width) / 2;
 }
 
-onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning(); revealCurrent(); });
+onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning(); connectAgentStream(); revealCurrent(); });
 </script>
 
 <template>
@@ -55,6 +65,19 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       ({{ sidebarRun.total ? Math.round(sidebarRun.processed / sidebarRun.total * 100) : 0 }}%)
       <br>{{ sidebarRun.promptTitle }}<template v-if="sidebarRun.failed"> · {{ plural(sidebarRun.failed, 'error') }}</template>
     </RouterLink>
+    <div v-if="agentStatus.status === 'handshake'" class="sidebar-agent is-handshake" role="status">
+      <div class="sidebar-agent-head">
+        <span>{{ agentStatus.name || 'Browser agent' }}</span>
+        <button class="sidebar-agent-btn" type="button" :disabled="disconnecting" @click="onDisconnectAgent">Cancel</button>
+      </div>
+      <div class="sidebar-agent-otp num" aria-label="Pairing code">{{ agentStatus.otp }}</div>
+    </div>
+    <div v-else-if="agentStatus.status === 'connected'" class="sidebar-agent is-connected" role="status">
+      <div class="sidebar-agent-head">
+        <span class="sidebar-agent-label"><span class="sidebar-agent-dot" aria-hidden="true"></span>{{ agentStatus.name || 'Browser agent' }}</span>
+        <button class="sidebar-agent-btn" type="button" :disabled="disconnecting" @click="onDisconnectAgent">Disconnect</button>
+      </div>
+    </div>
     <div class="sidebar-foot">
       <strong>job-finder<template v-if="appStatus"> · {{ appStatus.environment }}</template></strong>
       <template v-if="appStatus">
