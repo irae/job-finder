@@ -8,10 +8,11 @@
   },
   "scripts": {
     "start": "node src/main.ts",
+    "prepare": "if [ -e .git ] && [ -f scripts/install-hooks.sh ]; then bash scripts/install-hooks.sh; fi",
     "dev": "vite ui",
     "build": "vite build ui",
     "test": "npm run test:setup && npm run test:fj && npm run test:unit && npm run test:functional",
-    "test:setup": "bash test/setup-worktree.test.sh",
+    "test:setup": "bash test/setup-worktree.test.sh && bash test/install-hooks.test.sh",
     "test:fj": "bash test/fj.test.sh",
     "test:unit": "vitest run test/unit",
     "test:functional": "tap --disable-coverage test/functional/*.test.ts",
