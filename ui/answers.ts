@@ -79,14 +79,9 @@ export function detailedJudgmentLines(judgments: PromptJudgment[]) {
     };
     const resolved = resolveJudgmentAnswer(judgment, question);
     if (!resolved) {
-      return { ...base, result: answer ? 'not asked in this version' : state, flags: state === 'Stale' ? ['Stale'] : [], detail: null as DebugDetail | null };
+      return { ...base, result: answer ? 'not asked in this version' : state, dealBreaker: null as boolean | null, detail: null as DebugDetail | null };
     }
     const { raw, result, dealBreaker } = resolved;
-    const flags = [
-      ...(state === 'Stale' ? ['Stale'] : []),
-      ...(dealBreaker ? ['Deal breaker'] : []),
-      ...(question.kind === 'noul' && question.dealBreaker && !dealBreaker ? ['deal-breaker Question'] : []),
-    ];
     let detail: DebugDetail;
     if (raw.type === 'noul') detail = { type: 'noul', probability: raw.noul, threshold: question.threshold };
     else if (raw.type === 'choice') {
@@ -105,7 +100,7 @@ export function detailedJudgmentLines(judgments: PromptJudgment[]) {
       };
     }
     const text = result.kind === 'noul' ? (result.yes ? 'yes' : 'no') : result.kind === 'choice' ? result.option : result.label;
-    return { ...base, result: text, flags, detail };
+    return { ...base, result: text, dealBreaker: question.kind === 'noul' && question.dealBreaker ? dealBreaker : null, detail };
   }));
   const meta = judgments.map(({ prompt, state, answer, evaluatedAt }) => ({
     title: prompt.title, state, evaluatedAt, model: answer?.model ?? null,

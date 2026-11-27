@@ -237,7 +237,8 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
   expect(results.text()).toContain('with this Prompt’s answers only');
   await results.get('button[data-mode="detailed"]').trigger('click');
   expect(results.find('article').exists()).toBe(false);
-  expect(results.get('table').text()).toContain('p 0.84 · threshold 0.50');
+  expect(results.find('table .pbar').exists()).toBe(true);
+  expect(results.get('table .note').text()).toBe('threshold 0.50');
   expect(results.findAll('h3')).toHaveLength(0);
   expect(results.findAll('details summary').map(summary => summary.text())).toEqual(['JEV payload state', 'Raw JEV answers']);
   expect(results.text()).toContain('Expanded Job description');
