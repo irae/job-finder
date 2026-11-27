@@ -14,6 +14,7 @@ import type { CandidateStore } from './store/candidate.ts';
 import type { RunRunner } from './runs/runner.ts';
 import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
+import { pipelineRoutes } from './routes/pipeline.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 import type { AgentHub } from './agent/hub.ts';
 import { disconnectAgent, downloadAgentCandidateFile, getAgentCandidateFiles, postApply, postApplyProof, streamAgent } from './routes/agent.ts';
@@ -53,6 +54,9 @@ export function createRouter(
   router.on('POST', '/api/candidate/refresh', candidate.refresh);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
+  const pipeline = pipelineRoutes(judgments);
+  router.on('GET', '/api/pipeline', pipeline.get);
+  router.on('PUT', '/api/pipeline', pipeline.put);
   router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);
   router.on('POST', '/api/judgment/preview', judgment.preview);
   router.on('POST', '/api/judgment/preview/answer', judgment.previewAnswer);

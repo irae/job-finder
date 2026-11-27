@@ -74,10 +74,10 @@ it('reports Job Page state first, then Prompt issues, then missing Candidate doc
     .toEqual({ status: 'Invalid', reason: 'The Job Page has no usable description.' });
   expect(prepareInput(prompt('<Profile>'), { description: { state: 'Not fetched', text: null }, intake: null }, blank))
     .toEqual({ status: 'Not fetched', reason: 'The Job Page has not been fetched yet.' });
-  expect(prepareInput(prompt('<Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Insert the Job pill.' });
+  expect(prepareInput(prompt('<Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' });
   expect(prepareInput(prompt('<Job> <Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' });
   expect(readinessIssues({ ...prompt('<Profile>'), questions: [] }, blank))
-    .toEqual(['Insert the Job pill.', 'Add a question.', 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.']);
+    .toEqual(['Add a question.', 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.']);
   expect(readinessIssues(prompt('<Job>'), blank)).toEqual([]);
 });
 
@@ -90,4 +90,12 @@ it('loads only the Candidate documents some Prompt uses', async () => {
   expect(reads).toBe(1);
   expect(await loadCandidate([prompt('<Job> <CandidatePreferences>')], load)).toEqual({ profile: '', preferences: 'Preferences A' });
   expect(reads).toBe(2);
+});
+
+it('expands Outlet from caller-supplied text, defaulting to empty, and accepts Prompts without Job', () => {
+  const blank = { profile: '', preferences: '' };
+  expect(prepareInput(prompt('Upstream:\n<Outlet>'), { ...job, outlet: '## Remote check' }, blank))
+    .toMatchObject({ state: 'Upstream:\n## Remote check' });
+  expect(prepareInput(prompt('Upstream:<Outlet>'), job, blank)).toMatchObject({ state: 'Upstream:' });
+  expect(prepareInput(prompt('No pills'), job, blank)).toMatchObject({ state: 'No pills' });
 });
