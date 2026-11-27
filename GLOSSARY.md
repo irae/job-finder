@@ -102,8 +102,12 @@ The identity of a saved Prompt together with its Job-independent Inputs: its JEV
 _Avoid_: Prompt hash, prompt version
 
 **Context template**:
-The Markdown part of a Prompt that builds what JEV reads about a Job, with a required Job pill and optional Job Metadata, Profile, and Candidate Preferences pills.
+The Markdown part of a Prompt that builds what JEV reads about a Job, using optional placeholders for Job, Job Metadata, Profile, Candidate Preferences, and Outlet. Prompts in use require Job, and the Final Score Prompt requires Outlet; Prompts with neither can still be saved and previewed.
 _Avoid_: Question text, body
+
+**Outlet**:
+A Context template placeholder (`<Outlet>`) that renders Judgments from earlier Pipeline steps (currently the Prompts in use) as Markdown for a downstream Prompt.
+_Avoid_: PipelineOutput, pipeline output
 
 **Job Metadata**:
 The structured details from a Job's latest Intake submission, such as title, salary, locations and work arrangement, that a Prompt can include with its Job Metadata placeholder. It is Intake evidence, read alongside the Job Page, not a replacement for it.
@@ -143,7 +147,7 @@ A Job that has a usable description but no Answered or Stale Judgment for a Prom
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
-Running one saved Prompt, or every Prompt in use, on a single Job (or switching to a JEV batch across all Starred Jobs) from the Judgment screen to inspect answers before a Run. A Preview's Judgment is kept like any other: on a Job it counts in the Inbox exactly as a Run's would. A Prompt must be saved before it can be previewed.
+Running one saved Prompt, or every Prompt in use (plus the configured Final Score Prompt), on a single Job (or switching to a JEV batch across all Starred Jobs) from the Judgment screen to inspect answers before a Run. A Preview never reads Stale data—previewing a Prompt with `<Outlet>` evaluates any Not judged or Stale upstream Prompts first—and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
@@ -162,6 +166,14 @@ _Avoid_: Starred Run, dry run, test run
 Judging a chosen selection of eligible Inbox Jobs with one saved Prompt on the Runs screen, one at a time, reusing matching saved answers and resuming an unfinished Run automatically by Unique Prompt.
 _Avoid_: Bulk run, batch run, dry run, test run
 
+**Pipeline**:
+The ordered sequence of Judgment steps that turns a Job into Inbox results, ending with the required Final Score Prompt (currently the Prompts in use followed by the Final Score Prompt).
+_Avoid_: Workflow, chain, flow
+
+**Final Score Prompt**:
+The saved, non-archived Prompt (not in use on its own) assigned to the Pipeline's required final step, using `<Outlet>` and Rating questions only, to produce a Job's Final Score.
+_Avoid_: Final Prompt, scoring prompt, summary prompt
+
 **Final Score**:
-The average of a Job's Rating answers across every Prompt in use, used to rank Jobs. Stale answers count and are marked Stale.
+The 0–100 score used to rank Jobs in the Inbox and other Job lists, produced by the Final Score Prompt's Rating answers. When no Final Score Prompt is configured or judged for a Job, it falls back to the average of Ratings across Prompts in use and is marked Stale.
 _Avoid_: Overall score, rank
