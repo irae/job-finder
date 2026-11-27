@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inject } from 'light-my-request';
 import t from 'tap';
@@ -50,8 +50,7 @@ t.test('a replaced, removed or restored preferences file is shown only after Ref
 t.test('a Candidate document read failure does not return an absolute path', async t => {
   const app = testApp(t);
   const path = join(app.dataDir, 'preferences.md');
-  writeFileSync(path, 'hidden');
-  chmodSync(path, 0o000);
+  mkdirSync(path);
   const response = await preferences(app);
   t.equal(response.statusCode, 500);
   t.notOk(response.body.includes(app.dataDir), response.body);

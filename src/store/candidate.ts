@@ -111,7 +111,7 @@ export class CandidateStore {
     }
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new RequestError(503, `Timed out after 5 seconds reading ${path}. Try again.`)), 5_000);
+      timer = setTimeout(() => reject(new RequestError(503, 'Timed out after 5 seconds reading a Candidate document. Try again.')), 5_000);
     });
     try { return await Promise.race([entry.loading, timeout]); }
     finally { clearTimeout(timer); }

@@ -93,7 +93,7 @@ it('fails waiting callers after 5 seconds with a clear error and keeps the late 
   const disk = controlledDisk();
   const store = new CandidateStore(db, dir, disk);
   const waiting = store.preferences();
-  const failed = expect(waiting).rejects.toThrow(`Timed out after 5 seconds reading ${join(dir, 'preferences.md')}`);
+  const failed = expect(waiting).rejects.toThrow('Timed out after 5 seconds reading a Candidate document. Try again.');
   await vi.advanceTimersByTimeAsync(4_999);
   await vi.advanceTimersByTimeAsync(1);
   await failed;
