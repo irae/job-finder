@@ -39,7 +39,7 @@ test('every sidebar item has an icon, Triage items a tabular count, and Runs lin
   stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const items = wrapper.findAll('nav .nav-item');
-  expect(items).toHaveLength(8);
+  expect(items).toHaveLength(9);
   for (const item of items) expect(item.find('svg.ico').exists()).toBe(true);
   expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '3', '1']);
   const runs = items.at(-1)!;

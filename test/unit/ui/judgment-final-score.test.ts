@@ -1,0 +1,60 @@
+// @vitest-environment happy-dom
+import { flushPromises } from '@vue/test-utils';
+import { afterEach, expect, test, vi } from 'vitest';
+import { mountApp, stubFetch } from './helpers.ts';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const rating = { id: 1, kind: 'score' as const, instructions: 'Overall?', yes: '', no: '', dealBreaker: false, threshold: 0.7,
+  criteria: [{ id: 1, name: 'Poor', description: '' }, { id: 2, name: 'Great', description: '' }] };
+const base = { summary: '', archived: false, enabled: false, created: '2026-01-01T00:00:00.000Z', edited: '2026-01-01T00:00:00.000Z' };
+const final = { ...base, id: 10, title: 'Final', context: 'Weigh <Outlet>', questions: [rating] };
+const scratch = { ...base, id: 11, title: 'Scratch', context: 'Candidate only', questions: [{ ...rating, id: 2 }] };
+const button = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper'], text: string) =>
+  wrapper.findAll('button').find(item => item.text() === text)!;
+
+function stub(finalScorePromptId: number | null) {
+  return stubFetch({
+    '/api/prompts/': (init?: RequestInit) => JSON.parse(init!.body as string),
+    '/api/prompts': [final, scratch],
+    '/api/pipeline': { finalScorePromptId },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+}
+
+test('JudgmentPage tags the Final Score Prompt and guards Archive, Use in Inbox, and non-Rating questions', async () => {
+  stub(10);
+  const { wrapper } = await mountApp('/judgment');
+  const records = wrapper.findAll('.jpx2-record');
+  expect(records[0]!.get('.jpx2-record-tag').text()).toBe('Final Score');
+  expect(records[1]!.find('.jpx2-record-tag').exists()).toBe(false);
+  await records[0]!.trigger('click');
+  expect(wrapper.get('.jpx2-final-help').text()).toContain('deselect it in Pipeline');
+  expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(true);
+  expect(button(wrapper, 'Archive Prompt').attributes('disabled')).toBeDefined();
+  const kinds = wrapper.get<HTMLSelectElement>('#jpx2-add-kind');
+  expect(kinds.element.value).toBe('score');
+  expect(kinds.findAll('option').filter(option => (option.element as HTMLOptionElement).disabled).map(option => option.text()))
+    .toEqual(['Yes / No', 'Single choice']);
+  await button(wrapper, 'Edit Markdown').trigger('click');
+  await wrapper.get('[aria-label="Context template Markdown"]').setValue('No outlet');
+  expect(wrapper.get('.jpx2-run-issues').text()).toContain('Insert the Outlet pill.');
+  expect(button(wrapper, 'Save Prompt').attributes('disabled')).toBeDefined();
+  await wrapper.get('[aria-label="Context template Markdown"]').setValue('Still <Outlet>');
+  await wrapper.get('input[placeholder="Name this Prompt"]').setValue('Final v2');
+  expect(button(wrapper, 'Save Prompt').attributes('disabled')).toBeUndefined();
+});
+
+test('JudgmentPage lets a Prompt without Job or Outlet be ready to try while not in use', async () => {
+  stub(null);
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.findAll('.jpx2-record')[1]!.trigger('click');
+  expect(wrapper.find('.jpx2-final-tag').exists()).toBe(false);
+  expect(wrapper.get('.jpx2-state').text()).toBe('Ready to try');
+  expect(wrapper.text()).not.toContain('Insert the Job pill.');
+  expect(wrapper.get('.jpx2-context-tools').text()).toContain('+ Outlet');
+  expect(wrapper.text()).toContain('Job is required to use a Prompt in the Inbox.');
+  expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(false);
+  expect(button(wrapper, 'Archive Prompt').attributes('disabled')).toBeUndefined();
+  await flushPromises();
+});
