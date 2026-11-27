@@ -1,6 +1,6 @@
 # Triage Labels
 
-The skills speak in terms of two category roles and five canonical state roles. This file maps those roles to the actual label strings used in this repo's issue tracker (a private Forgejo, not GitHub; treat it as public).
+The skills speak in terms of two category roles and five canonical state roles. This file maps those roles to the actual label strings used in this repo's Forgejo issue tracker.
 
 ## Categories
 

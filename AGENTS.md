@@ -19,7 +19,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 - A **coordinator** plans, grills, reviews and launches agents on the `main` checkout, and commits there freely.
 - A **spec-manager** builds one spec after `/to-tickets` by running `/implement-spec` (see Building a spec). It owns the issue's app worktree on `<type>-<id>/<mnemonic>`, the integration branch.
 - An **implementer** writes the code for one issue in that worktree, or for a parallel ticket in a ticket worktree on `<type>-<id>.<NN>/<mnemonic>`; a second agent on the same ticket adds `-b`, then `-c`.
-- The session-start script sets up every one of these worktrees. Ticket worktrees are recycled during a spec run (for later parallel waves or reviewers) rather than deleted mid-spec; remove all issue and ticket worktrees at the end with `scripts/remove-worktree.sh <worktree>` (run from `main`); never remove `main`. `docs/agents/issue-tracker.md` covers review, merge and cleanup. Other additional worktrees require maintainer approval. A PR is complete once the Forgejo PR (the private tracker, not GitHub) is merged after review, linked issues are closed, and every issue and ticket worktree is removed.
+- The session-start script sets up every one of these worktrees. Ticket worktrees are recycled during a spec run (for later parallel waves or reviewers) rather than deleted mid-spec; remove all issue and ticket worktrees at the end with `scripts/remove-worktree.sh <worktree>` (run from `main`); never remove `main`. `docs/agents/issue-tracker.md` covers review, merge and cleanup. Other additional worktrees require maintainer approval. A PR is complete once the Forgejo PR is merged after review, linked issues are closed, and every issue and ticket worktree is removed.
 
 **Development and testing.** Prefer a private copy of production data for local testing, including subagent runs; use synthetic data when a copy is unavailable or a targeted fixture is more useful. Set `JOB_FINDER_DATA_DIR` explicitly to the isolated copy or fixture directory before starting the app for testing: the worktree’s `data/` points to shared data. Keep production copies out of git; use synthetic data for committed fixtures.
 
@@ -37,22 +37,17 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implement-spec, code-review and the rest). Its tweaks to them are in `docs/agents/workflow-adjustments.md`; read it before running any of those skills. Before editing `README.md`, read `docs/agents/readme-writing.md`. Machine-specific harness setup, if any, is in the gitignored `AGENTS.local.md` at the main checkout; read it when it exists.
 
-- **Issue tracker**: Forgejo issues (the main tracker is a private Forgejo, not GitHub), PRs, wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches (`scripts/fj`, `fj`). See `docs/agents/issue-tracker.md`.
-- **Triage labels**: Forgejo (private tracker) label mapping for `/triage` categories and states. See `docs/agents/triage-labels.md`.
+- **Issue tracker**: Forgejo issues, PRs, wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches (`scripts/fj`, `fj`). See `docs/agents/issue-tracker.md`.
+- **Triage labels**: Forgejo label mapping for `/triage` categories and states. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
 - **JEV**: read [docs/jev.md](docs/jev.md) only when planning or carrying out JEV-related work.
 
 ## App principles
 
-**Public by default.** Everything tracked in this repo, and everything filed in its Forgejo issue tracker, is publishable: treat the tracker as public (it is a private Forgejo, not GitHub). Personal data, the person's own ways of finding jobs, and the maintainer's providers, keys and proxy names stay in the gitignored places below. A private denylist outside the repo (`tracker.denylist` in git config) guards it, through hooks that `scripts/setup-worktree.sh` installs in every worktree:
+**Public by default.** The main tracker is a private Forgejo; GitHub gets snapshots of `main`. Everything tracked in this repo, and everything filed in Forgejo, is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's providers, keys and proxy names stay in the gitignored places below. A private denylist outside the repo (`tracker.denylist` in git config) guards it through commit hooks; see "Commit hooks" in `docs/agents/issue-tracker.md`.
 
-- the pre-commit hook rejects staged added lines that match;
-- the commit-msg hook rejects a commit whose message, author or committer identity matches.
-
-When a hook rejects a commit, fix the line, message or identity.
-
-**Only the owner publishes to GitHub.** Agents must never push to GitHub or the `github` remote; every push goes to `origin`. Forgejo (private, not GitHub) is the source of truth (ADR 0002).
+**Only the owner publishes to GitHub.** Agents must never push to GitHub or the `github` remote; every push goes to `origin`. Forgejo is the source of truth (ADR 0002).
 
 **Sources are outside the app.** Finding job postings (crawling, manual search, paid plans, country-specific boards) is each user's own business. The app documents Intake and nothing about any particular Source.
 
@@ -89,5 +84,5 @@ Once the maintainer approves the tickets, the coordinator launches a spec-manage
 - The spec-manager merges each finished parallel ticket branch unsquashed into `<type>-<id>/<mnemonic>` and deletes its ticket branch, keeping the ticket worktree around to recycle for later parallel waves or reviewers. Do **not** open a draft PR during `/implement-spec`.
 - After the last ticket: run `/code-review` over `main...<integration branch>`, recycling idle ticket worktrees (or using the integration worktree if none exist) so reviewers can inspect or run commands/servers in isolation without colliding.
 - One fresh fixer fixes the review findings in the integration worktree, committing unsquashed onto `<type>-<id>/<mnemonic>` so the full ticket and fix history lives on one branch (and the same fixer can be resumed in place for CI or follow-up feedback).
-- Push `<type>-<id>/<mnemonic>`, open a normal PR per `docs/agents/issue-tracker.md`, and verify Forgejo CI (on the private tracker) passes before handing off for maintainer review. Only after the maintainer approves, merge it into `main` with a merge commit and remove the issue worktree and all recycled ticket worktrees.
+- Push `<type>-<id>/<mnemonic>`, open a normal PR per `docs/agents/issue-tracker.md`, and verify Forgejo CI passes before handing off for maintainer review. Only after the maintainer approves, merge it into `main` with a merge commit and remove the issue worktree and all recycled ticket worktrees.
 - Questions go to the coordinator thread first; the coordinator escalates to the maintainer when needed.
