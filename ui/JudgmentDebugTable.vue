@@ -27,7 +27,7 @@ const lastLine = (detail: DebugDetail) => detail.type === 'noul' ? `threshold ${
           <td>
             <template v-if="row.detail?.type === 'noul'">
               <div class="result-line">Result: {{ row.result }}</div>
-              <div v-if="row.dealBreaker !== null" class="deal-breaker" :class="{ 'is-yes': row.dealBreaker }">Deal Breaker: {{ row.dealBreaker ? 'yes' : 'no' }}</div>
+              <div v-if="row.dealBreaker !== null" class="deal-breaker" :class="{ 'is-yes': row.dealBreaker }">Deal breaker: {{ row.dealBreaker ? 'yes' : 'no' }}</div>
               <div><span class="pbar"><span :style="{ width: `${row.detail.probability * 100}%` }"></span><i :style="{ left: `${row.detail.threshold * 100}%` }"></i></span>p {{ fixed(row.detail.probability) }}</div>
             </template>
             <template v-else-if="row.detail?.type === 'choice'">

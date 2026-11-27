@@ -169,7 +169,7 @@ test('RatingGauges caps at max with a +N note, and shows every Rating when uncap
 const resultLines = (row: ReturnType<ReturnType<typeof mount>['find']>) => row.findAll('td:last-child > *');
 const lastLine = (row: ReturnType<ReturnType<typeof mount>['find']>) => resultLines(row).at(-1)!;
 
-test('JudgmentDebugTable lists Yes / No results with their Deal Breaker outcome and ends with the threshold', () => {
+test('JudgmentDebugTable lists Yes / No results with their Deal breaker outcome and ends with the threshold', () => {
   const wrapper = mount(JudgmentDebugTable, { props: { judgments: [judged('Answered')] } });
   expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['#', 'Question', 'Result, Probability and Levels']);
   const rows = wrapper.findAll('tbody tr');
@@ -180,11 +180,11 @@ test('JudgmentDebugTable lists Yes / No results with their Deal Breaker outcome 
   expect(rows[0]!.find('.prompt').text()).toBe('Fit · Yes / No');
   expect(resultLines(rows[0]!).map(line => line.text())).toEqual(['Result: yes', 'p 0.90', 'threshold 0.50']);
   expect(rows[0]!.find('.pbar > i').attributes('style')).toContain('left: 50%');
-  expect(resultLines(rows[1]!).map(line => line.text())).toEqual(['Result: no', 'Deal Breaker: yes', 'p 0.10', 'threshold 0.50']);
+  expect(resultLines(rows[1]!).map(line => line.text())).toEqual(['Result: no', 'Deal breaker: yes', 'p 0.10', 'threshold 0.50']);
   expect(rows[1]!.find('.deal-breaker').classes()).toContain('is-yes');
   expect(rows[1]!.find('.pbar > span').attributes('style')).toContain('width: 10%');
   const passed = mount(JudgmentDebugTable, { props: { judgments: [judged('Answered', { ...allAnswers, 2: { type: 'noul', noul: 0.9 } })] } });
-  expect(passed.findAll('tbody tr')[1]!.find('.deal-breaker').text()).toBe('Deal Breaker: no');
+  expect(passed.findAll('tbody tr')[1]!.find('.deal-breaker').text()).toBe('Deal breaker: no');
   expect(passed.findAll('tbody tr')[1]!.find('.deal-breaker').classes()).not.toContain('is-yes');
   expect(wrapper.find('.stale-mark').exists()).toBe(false);
   expect(wrapper.find('.flag').exists()).toBe(false);
@@ -213,7 +213,7 @@ test('JudgmentDebugTable marks the last line of every Stale row and ends with on
   expect(stale.map(row => lastLine(row).find('.stale-mark').text())).toEqual(questions.map(() => '(stale)'));
   expect(lastLine(rows[0]!).text()).toBe('threshold 0.50 (stale)');
   expect(lastLine(rows[1]!).text()).toBe('threshold 0.50 (stale)');
-  expect(rows[1]!.find('.deal-breaker').text()).toBe('Deal Breaker: yes');
+  expect(rows[1]!.find('.deal-breaker').text()).toBe('Deal breaker: yes');
   expect(lastLine(rows[2]!).text()).toBe('confidence 0.80 (stale)');
   expect(lastLine(rows[3]!).text()).toBe('score 4.00 of 0–4 · normalized 1.00 · confidence 0.40 (stale)');
   expect(lastLine(rows[7]!).text()).toBe('not asked in this version (stale)');

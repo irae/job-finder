@@ -275,7 +275,6 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .debug .prompt { color: var(--quiet); }
 .debug .result-line { font-weight: 700; }
 .debug .deal-breaker.is-yes { color: var(--red); font-weight: 700; }
-.debug .stale-mark { text-decoration: underline dotted; text-underline-offset: 2px; cursor: help; }
 .debug tr.is-stale td { opacity: .62; }
 .debug .dist { display: grid; grid-template-columns: 2.5ch 46px 4ch minmax(0, 1fr); gap: 1px 6px; align-items: center; }
 .debug .dist .lv { color: var(--quiet); text-align: right; }
