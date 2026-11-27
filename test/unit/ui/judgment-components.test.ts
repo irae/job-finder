@@ -10,6 +10,9 @@ import JudgmentDebugTable from '../../../ui/JudgmentDebugTable.vue';
 import JudgmentModeSwitch from '../../../ui/JudgmentModeSwitch.vue';
 import JudgmentTags from '../../../ui/JudgmentTags.vue';
 import RatingGauges from '../../../ui/RatingGauges.vue';
+import RatingResult from '../../../ui/RatingResult.vue';
+import SingleChoiceResult from '../../../ui/SingleChoiceResult.vue';
+import YesNoResult from '../../../ui/YesNoResult.vue';
 import { createAppRouter } from '../../../ui/router.ts';
 
 beforeEach(() => localStorage.clear());
@@ -202,6 +205,7 @@ test('JudgmentDebugTable shows Choice and Rating distributions, ending with conf
   expect(seniority!.find('.lbl.on').text()).toBe('Top');
   expect(lastLine(seniority!).text()).toBe('score 4.00 of 0–4 · normalized 1.00 · confidence 0.40');
   expect(lastLine(wrapper.findAll('tbody tr').at(-1)!).text()).toContain('normalized single level');
+  expect([YesNoResult, SingleChoiceResult, RatingResult].map(c => wrapper.findAllComponents(c).length)).toEqual([2, 1, 6]);
 });
 
 test('JudgmentDebugTable marks the last line of every Stale row and ends with one meta line per Prompt', () => {
