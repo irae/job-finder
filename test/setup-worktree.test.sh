@@ -47,6 +47,13 @@ if git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q
   echo 'denylist hook allowed denied token' >&2
   exit 1
 fi
+git -C "$main" reset -q HEAD bad.txt
+printf '++ contains secret-token\n' > "$main/bad.txt"
+git -C "$main" add bad.txt
+if git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q -m 'bad' 2>/dev/null; then
+  echo 'denylist hook took an added ++ line for a header' >&2
+  exit 1
+fi
 if DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI]' git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q -m 'bad-partial-allow' 2>/dev/null; then
   echo 'denylist hook accepted incomplete DENYLIST_ALLOW' >&2
   exit 1
@@ -84,6 +91,17 @@ DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI/Agent, hostname=devbox, s
   commit -m 'force-allowed secret-token' 2>/dev/null
 grep -q 'session=sess-2' "$main/.git/denylist-allow.log"
 [ "$(git -C "$main" log -1 --format=%s)" = 'force-allowed secret-token' ]
+mv "$main/.git/denylist-allow.log" "$tmp/allow.log"; mkdir "$main/.git/denylist-allow.log"
+if DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI/Agent, hostname=devbox, session=sess-3, timestamp=2026-11-27T10:00:00Z]' \
+  commit -m 'unaudited secret-token' 2>/dev/null; then
+  echo 'override passed without writing the audit log' >&2
+  exit 1
+fi
+rmdir "$main/.git/denylist-allow.log"; mv "$tmp/allow.log" "$main/.git/denylist-allow.log"
+if commit -m $'clean subject\n# kept by git: secret-token' 2>/dev/null; then
+  echo 'commit-msg hook skipped a # line that git keeps' >&2
+  exit 1
+fi
 git -C "$main" reset -q --hard HEAD~4
 
 # Hook installer is idempotent and leaves foreign hooks alone.

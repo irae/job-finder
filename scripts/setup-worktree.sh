@@ -32,13 +32,11 @@ if [ "$here" != "$main" ]; then
   if [ -f "$main/.env" ]; then link .env "$main/.env"; fi
 fi
 
-# Installs the shared denylist routine plus the pre-commit and commit-msg hooks that call it.
-# Refuses to overwrite a file it doesn't manage; rewriting its own files is idempotent.
 install_denylist_hooks() {
   local dir f
   dir=$(git rev-parse --path-format=absolute --git-path hooks)
   for f in denylist-check pre-commit commit-msg; do
-    if [ -e "$dir/$f" ] && ! grep -qE 'tracker-hook|denylist-hook|denylist-check:' "$dir/$f"; then
+    if [ -e "$dir/$f" ] && ! grep -qE 'tracker-hook|denylist-hook|denylist-check' "$dir/$f"; then
       echo "setup-worktree: $dir/$f exists and is not managed by setup-worktree; leaving it alone" >&2
       return 1
     fi
@@ -47,21 +45,23 @@ install_denylist_hooks() {
   install -m 755 "$(dirname "${BASH_SOURCE[0]}")/denylist-check.sh" "$dir/denylist-check"
   cat > "$dir/pre-commit" <<'EOF'
 #!/usr/bin/env bash
-# denylist-hook: rejects staged added lines matching the denylist named by git config tracker.denylist (!pattern lines allowlist)
+# denylist-hook
 list=$(git config --get tracker.denylist || true)
 [ -n "$list" ] && [ -f "$list" ] || exit 0
 git diff --cached --no-color --no-ext-diff -U0 --diff-filter=ACMR | awk '
-  /^\+\+\+ / {f = substr($0, 7); next}
-  /^\+/ {print f "\t" substr($0, 2)}' | "$(dirname "$0")/denylist-check" --override "$list"
+  /^diff --git / {h = 1; next}
+  h && /^\+\+\+ / {f = substr($0, 7); next}
+  /^@@/ {h = 0; next}
+  !h && /^\+/ {print f "\t" substr($0, 2)}' | "$(dirname "$0")/denylist-check" --override "$list"
 EOF
   cat > "$dir/commit-msg" <<'EOF'
 #!/usr/bin/env bash
-# denylist-hook: rejects a commit whose message, author or committer identity matches the denylist named by git config tracker.denylist
+# denylist-hook
 list=$(git config --get tracker.denylist || true)
 [ -n "$list" ] && [ -f "$list" ] || exit 0
 ident() { git var "$1" | sed -E 's/ [0-9]+ [+-][0-9]{4}$//'; }
 {
-  sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$1" | sed 's/^/message\t/'
+  sed 's/^/message\t/' "$1"
   printf 'author\t%s\n' "$(ident GIT_AUTHOR_IDENT)"
   printf 'committer\t%s\n' "$(ident GIT_COMMITTER_IDENT)"
 } | "$(dirname "$0")/denylist-check" --override "$list"

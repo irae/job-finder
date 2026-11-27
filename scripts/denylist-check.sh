@@ -1,10 +1,5 @@
 #!/usr/bin/env bash
-# denylist-check: shared denylist routine for the pre-commit and commit-msg hooks.
-# Usage: denylist-check.sh [--override] <denylist> < lines
-# Each stdin line is "<label><TAB><text>". !pattern lines in the denylist are stripped from the text first,
-# then every other pattern is matched case-insensitively (ERE). Hits go to stderr as
-# "denylist: <label>: <text>   [matches: <pattern>]". Exit 0 when clean, 1 on any hit.
-# --override honors an audited DENYLIST_ALLOW (logged to <git-common-dir>/denylist-allow.log).
+# Usage: denylist-check.sh [--override] <denylist> < lines; each stdin line is label<TAB>text; exit 0 clean, 1 hits.
 set -uo pipefail
 
 override=0
@@ -12,16 +7,23 @@ if [ "${1:-}" = --override ]; then override=1; shift; fi
 list=${1:?usage: denylist-check.sh [--override] <denylist>}
 [ -f "$list" ] || exit 0
 
-input=$(cat)
+input=$(tr -d '\0')
 [ -n "$input" ] || exit 0
 filtered=$input
+d=$'\001'
 while IFS= read -r p || [ -n "$p" ]; do
-  case $p in "!"*) filtered=$(sed -E "s|${p#!}||Ig" <<<"$filtered") ;; esac
+  p=${p%$'\r'}
+  case $p in "!"*)
+    filtered=$(sed -E "s$d${p#!}$d$d"Ig <<<"$filtered") || { echo "denylist: allowlist pattern error: $p" >&2; exit 1; } ;;
+  esac
 done < "$list"
 bad=0
 while IFS= read -r p || [ -n "$p" ]; do
+  p=${p%$'\r'}
   case $p in ""|"#"*|"!"*) continue ;; esac
-  hits=$(grep -iE -e "$p" <<<"$filtered" || true)
+  ec=0
+  hits=$(grep -aiE -e "$p" <<<"$filtered") || ec=$?
+  [ "$ec" -le 1 ] || { echo "denylist: pattern error: $p" >&2; exit 1; }
   [ -n "$hits" ] || continue
   while IFS=$'\t' read -r f l; do
     echo "denylist: $f: $l   [matches: $p]" >&2
@@ -41,7 +43,7 @@ if [[ "$allow" =~ $re_outer ]]; then
   details=${BASH_REMATCH[1]}
   if [[ "$details" =~ $re_harness ]] && [[ "$details" =~ $re_host ]] && [[ "$details" =~ $re_session ]] && [[ "$details" =~ $re_ts ]]; then
     log=$(git rev-parse --path-format=absolute --git-common-dir)/denylist-allow.log
-    printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$allow" >> "$log"
+    printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$allow" >> "$log" || { echo "denylist: could not write $log; override refused" >&2; exit 1; }
     echo "denylist: force-allowed ($allow)" >&2
     exit 0
   fi
