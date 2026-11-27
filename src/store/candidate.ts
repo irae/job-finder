@@ -101,7 +101,8 @@ export class CandidateStore {
       current.loaded = false;
       current.loading = this.readFile(path).catch(error => {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-        throw new RequestError(500, `Could not read ${path}`);
+        console.error(`Could not read Candidate document ${path}:`, error);
+        throw new RequestError(500, 'Could not read Candidate document');
       }).then(content => {
         current.content = content;
         current.loaded = true;

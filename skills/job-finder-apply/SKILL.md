@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Job Finder Apply
 
-Goal: **Save user time and effort by entering his profile, preferences and writing draft answers halting only before submitting their application**.
+Goal: **Save user time and effort by entering their profile, preferences and writing draft answers halting only before submitting their application**.
 
 Automate job application form filling up to the guardrails without unnecessary questions. Set up and authenticate the session once, then run the Apply Loop continuously for every incoming request. Keep track of open tabs and always tell the user how many tabs are open and waiting for input, without bringing the browser window to the front on every request.
 

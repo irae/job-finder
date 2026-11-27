@@ -53,7 +53,7 @@ it('retries on the next call after a failed read', async () => {
     if (fail) throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
     return 'Readable now';
   } });
-  await expect(store.preferences()).rejects.toThrow(`Could not read ${join(dir, 'preferences.md')}`);
+  await expect(store.preferences()).rejects.toThrow('Could not read Candidate document');
   fail = false;
   expect((await store.preferences()).content).toBe('Readable now');
 });
@@ -83,7 +83,7 @@ it('retries a failed Refresh on the next ordinary read instead of serving the ol
   } });
   expect((await store.preferences()).content).toBe('Original');
   content = null;
-  await expect(store.refresh()).rejects.toThrow(`Could not read ${join(dir, 'preferences.md')}`);
+  await expect(store.refresh()).rejects.toThrow('Could not read Candidate document');
   content = 'Replacement';
   expect((await store.preferences()).content).toBe('Replacement');
 });
