@@ -22,7 +22,7 @@ The app checks the response's model, answer IDs and types. Invalid Jobs (no good
 
 ## Persistence and repeat calls
 
-Runs select Inbox Jobs through `eligibleForJudgment`: a Job must not be Archived, and its Job Page must yield a usable description. Not fetched and Invalid Jobs are excluded, even for the All selection, and counted separately. This check is independent of the Prompt and is not the Judgment's Eligible answer.
+Runs select Inbox Jobs through `eligibleForJudgment`: a Job must not be Archived, and its Job Page must yield a usable description. Not fetched and Invalid Jobs are excluded, even for the All selection, and counted separately. This check is independent of the Prompt and is not the Judgment's Eligible answer. For `<Outlet>` Prompts, Runs also skip Jobs where any `In use` Prompt is Not judged and build `<Outlet>` from Answered or Stale `In use` Judgments.
 
 `judgments` in SQLite keeps only answers. A row records the Job URL, Prompt ID, Prompt definition snapshot, input digest, answers, model, token usage when JEV reports it, and evaluation time; not the rendered description or Candidate documents.
 
