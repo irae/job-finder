@@ -63,7 +63,25 @@ while IFS= read -r p || [ -n "$p" ]; do
   done <<<"$hits"
   bad=1
 done < "$list"
-[ "$bad" = 0 ] || { echo "denylist: commit rejected" >&2; exit 1; }
+if [ "$bad" != 0 ]; then
+  allow=${DENYLIST_ALLOW:-}
+  re_outer='^Approved by [A-Za-z][A-Za-z0-9._ -]* in \[(.+)\]$'
+  re_harness='(^|,[[:space:]]*)harness=[^][:space:],]'
+  re_host='(^|,[[:space:]]*)hostname=[^][:space:],]'
+  re_session='(^|,[[:space:]]*)session(Id)?=[^][:space:],]'
+  re_ts='(^|,[[:space:]]*)timestamp=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+  if [[ "$allow" =~ $re_outer ]]; then
+    details=${BASH_REMATCH[1]}
+    if [[ "$details" =~ $re_harness ]] && [[ "$details" =~ $re_host ]] && [[ "$details" =~ $re_session ]] && [[ "$details" =~ $re_ts ]]; then
+      log=$(git rev-parse --path-format=absolute --git-common-dir)/denylist-allow.log
+      printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$allow" >> "$log"
+      echo "denylist: force-allowed ($allow)" >&2
+      exit 0
+    fi
+  fi
+  echo 'denylist: commit rejected (with explicit maintainer permission, set DENYLIST_ALLOW="Approved by <Name> in [harness=<chain>, hostname=<host>, session=<id>, timestamp=<ISO-8601>]")' >&2
+  exit 1
+fi
 EOF
   chmod +x "$h"
 }

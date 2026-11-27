@@ -47,7 +47,14 @@ if git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q
   echo 'denylist hook allowed denied token' >&2
   exit 1
 fi
-git -C "$main" reset -q HEAD bad.txt && rm "$main/bad.txt"
+if DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI]' git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q -m 'bad-partial-allow' 2>/dev/null; then
+  echo 'denylist hook accepted incomplete DENYLIST_ALLOW' >&2
+  exit 1
+fi
+DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI/Agent, hostname=devbox, session=sess-1, timestamp=2026-11-26T21:00:00Z]' \
+  git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q -m 'force-allowed' 2>/dev/null
+grep -q 'Approved by Maintainer in \[harness=CLI/Agent, hostname=devbox, session=sess-1, timestamp=2026-11-26T21:00:00Z\]' "$main/.git/denylist-allow.log"
+git -C "$main" reset -q --hard HEAD~1
 
 # Linked issue worktree: renames branch, symlinks shared dirs + .env, creates NO .tracker or tracker-* branch.
 git -C "$main" worktree add -q -b t3/named-by-launcher "$tmp/issue" main
