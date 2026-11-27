@@ -22,11 +22,11 @@ Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold
 
 ## Screenshots
 
-![Job Finder Inbox showing roles ranked by overall score, scoring tags, deal-breaker filter, and sidebar counts](docs/screenshots/inbox.png)
-*The Inbox: roles ranked by overall score with compact scoring tags, deal-breaker filtering, Unread/Starred/Applied/Archived views, and live run or browser-agent status in the sidebar.*
+![Job Finder Inbox showing roles ranked by overall score, compact scoring tags, rating gauges, deal-breaker filter, and triage sidebar](docs/screenshots/inbox.png)
+*The Inbox: roles ranked by overall score with compact scoring tags, rating gauges, deal-breaker filtering, and Unread/Starred/Applied/Archived views.*
 
-![Job detail view showing extracted posting description, per-question JEV scores, and the Apply action](docs/screenshots/job-detail.png)
-*Job detail: cached posting description alongside compact or detailed JEV score breakdowns (with raw probabilities and thresholds) and one-click handoff to the connected browser agent.*
+![Scoring debug view showing per-question JEV probabilities, confidence scores, rating levels, and pass thresholds](docs/screenshots/job-detail.png)
+*The Scoring debug view: full per-question JEV probability distributions, confidence scores, and pass thresholds—an internal tuning view, not meant for public use if this became a multi-user product.*
 
 ---
 
@@ -79,8 +79,6 @@ You define your own scoring rubrics—a Markdown context template (using `<Job>`
 
 Deterministic hashing caches scores accurately across previews, single clicks, and resumable SSE batch runs.
 
-You can also run multiple scoring rubrics side by side for data separation. Although not enforced by the app today, separating job-only rubrics from candidate-specific rubrics scales cleanly for multi-user caching: a job posting is identical for every candidate, so job-level scores can be computed once and reused across multiple cache tiers. In a multi-user product, the **Scoring** view would be a closed internal UI for product tuning rather than an end-user screen.
-
 ### 4. Mailbox-style Inbox triage
 
 Every active job lands in the **Inbox**, ranked by overall score. Triage works like an email client:
@@ -102,6 +100,16 @@ When you are ready to apply, Job Finder pairs with an external AI browser agent 
 
 ---
 
+## Engineered with affordances to become a product
+
+Job Finder is built for a single operator today, but its boundaries are shaped so it could evolve into a multi-user product without a rewrite:
+
+- **Single-user storage pragmatism:** Keeping everything in one SQLite database (WAL mode, 13 numbered migrations) is a deliberate trade-off—right now the value is in the software, not the infrastructure. A production multi-user deployment would move to a dedicated database server.
+- **Multi-rubric data separation & multi-level caching:** Running multiple scoring rubrics side by side lets job-only scoring stay separate from candidate-specific fit. Although not enforced by the system today, a job posting is identical for every candidate, so job-level scores can be computed once and shared across users while only candidate-fit rubrics run per user.
+- **Closed internal Scoring UI:** In a multi-user product, the Scoring editor and the detailed probability debug view shown above would stay closed as an internal product-tuning console rather than an end-user screen.
+
+---
+
 ## Engineering & architecture decisions
 
 ### Tooling decisions
@@ -111,7 +119,7 @@ Every dependency and runtime choice was weighed for operational simplicity, fast
 | Area | Choice | Why |
 | --- | --- | --- |
 | Runtime | **Node >=26** (`node src/main.ts`) | Native TypeScript execution and built-in `node:sqlite` + `node:http` eliminate transpilers, ORMs, and server bundlers. |
-| Storage | **Single SQLite DB (WAL mode)** + 13 numbered migrations | Pragmatic choice for a single-user app where the value is in the software, not the infrastructure—giving atomic transactions and direct SQL joins ([ADR 0001](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md)); a production multi-user deployment would use a dedicated database server. |
+| Storage | **Single SQLite DB (WAL mode)** + 13 numbered migrations | Atomic transactions across jobs, scores, and run telemetry with zero operational overhead ([ADR 0001](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md)). |
 | HTTP & realtime | **`find-my-way`**, **`ws`**, native SSE | Minimal routing, WebSocket agent bridge, and server-sent events for live runs with zero framework bloat. |
 | HTML extraction | **`linkedom`** + **`turndown`** | Benchmarked against Cheerio, unified/rehype, and `node-html-markdown` in [`research/html-parsing-and-markdown.md`](research/html-parsing-and-markdown.md); single DOM parse, no script execution, safe under deeply nested hostile markup. |
 | Scoring engine | **TypeSafe JEV (`jev-1.14.0`)** | Pinned System 1 model for reproducible thresholds; per-job calls chosen over grouped calls after controlled experiments showed cross-job context shifted probabilities ([`docs/jev.md`](docs/jev.md)). |
@@ -125,7 +133,6 @@ Every dependency and runtime choice was weighed for operational simplicity, fast
 - **Core vs. external job sources:** Zero imports, submodules, or board-specific scrapers in the core repo. The HTTP ingestion contract is the sole coupling point.
 - **Deterministic extraction vs. System 1 scoring:** Extraction is audited and tested with synthetic ATS fixtures before any model is called. Scoring consumes only cached posting descriptions and optional structured metadata—never unverified raw HTML.
 - **Local policy vs. model inference:** JEV returns raw probabilities and scores; pass thresholds, deal-breaker filtering, and final ranking are pure local reads over stored answers.
-- **Multi-level scoring separation & single-user pragmatism:** Multiple scoring rubrics allow separating job-only facts (shareable across every candidate in a multi-user cache hierarchy) from candidate-specific fit, where the Scoring screen would become an internal product-tuning UI. Keeping everything in one SQLite database today is a deliberate single-user trade-off: the value is in the product and workflow, not in standing up multi-user database infrastructure.
 - **Untrusted external content:** Fetched job pages and employer application pages are treated as untrusted input—parsed without script execution, rendered safely, and explicitly defended against prompt injection in the browser-agent skill.
 - **Privacy by default:** Personal data, job sources, and secrets stay outside Git (`.env`, `data/`, `private-sources/`), enforced locally by a git pre-commit denylist hook installed during worktree setup.
 
