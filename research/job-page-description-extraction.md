@@ -1,6 +1,6 @@
-# #24 — Job Page description extraction
+# Job Page description extraction
 
-**Start with deterministic extraction from the cache.** On the #22 cache inspected for this issue, a static prototype found plausible employer descriptions for **270/347 Jobs (77.8%)**, or **270/335 readable successful responses (80.6%)**. Those are candidate yields, not independently verified full-description recall. The 90% target was not met on either denominator. The largest gap is not text selection: 41 successful responses are Workday redirect envelopes with no posting body. Even perfect extraction from every other HTTP 200 would yield only 294/335 (87.8%) on the cache-only readable-success denominator. Address that acquisition gap before paying tokens to look at better-rendered versions of the same incomplete bytes.
+**Start with deterministic extraction from the cache.** On the Job Page cache inspected for this research, a static prototype found plausible employer descriptions for **270/347 Jobs (77.8%)**, or **270/335 readable successful responses (80.6%)**. Those are candidate yields, not independently verified full-description recall. The 90% target was not met on either denominator. The largest gap is not text selection: 41 successful responses are Workday redirect envelopes with no posting body. Even perfect extraction from every other HTTP 200 would yield only 294/335 (87.8%) on the cache-only readable-success denominator. Address that acquisition gap before paying tokens to look at better-rendered versions of the same incomplete bytes.
 
 ## Cache inventory
 
@@ -80,7 +80,7 @@ python research/description-audit-check.py
 bash research/description-render-check.sh   # needs playwright-cli, browser, tesseract and eng data
 ```
 
-The second check starts only a temporary loopback server on an ephemeral port, serving the synthetic fixture with a restrictive CSP; it closes the browser and stops the server on exit. Both checks use a temporary isolated `JOB_FINDER_DATA_DIR`. For the real inventory, pass a quiescent #22 SQLite database explicitly; the script refuses SQLite sidecars, opens `mode=ro`, sets `query_only`, and uses a read transaction. It does not start the app, run migrations, refresh or backfill. No cached bodies are written out. The main database checksum matched before and after the final audit run. Keep even the numeric per-sample diagnostics local unless reviewed for disclosure.
+The second check starts only a temporary loopback server on an ephemeral port, serving the synthetic fixture with a restrictive CSP; it closes the browser and stops the server on exit. Both checks use a temporary isolated `JOB_FINDER_DATA_DIR`. For the real inventory, pass a quiescent SQLite database holding the Job Page cache explicitly; the script refuses SQLite sidecars, opens `mode=ro`, sets `query_only`, and uses a read transaction. It does not start the app, run migrations, refresh or backfill. No cached bodies are written out. The main database checksum matched before and after the final audit run. Keep even the numeric per-sample diagnostics local unless reviewed for disclosure.
 
 ```sh
 python research/description-audit.py /absolute/path/to/jobs.sqlite

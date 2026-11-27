@@ -18,7 +18,7 @@ The app posts JSON to `https://api.typesafe.ai/v1/systemone` with bearer auth fr
 | `score` | Rating on ordered levels. The normalized score contributes to the Final Score used for ranking. |
 | `choice` | Selected option and probabilities. The app does not use it to hide Jobs. |
 
-The app checks the response's model, answer IDs and types. Invalid Jobs (no good description), missing required Candidate documents and invalid Prompts make no call. Nonblank text is **not** proof that the posting is genuine, open, or complete. #25 found examples such as scam advisories and template errors. There is no JEV description-validation step; JEV Preflight (#31) is parked.
+The app checks the response's model, answer IDs and types. Invalid Jobs (no good description), missing required Candidate documents and invalid Prompts make no call. Nonblank text is **not** proof that the posting is genuine, open, or complete. The description-extraction work found examples such as scam advisories and template errors. There is no JEV description-validation step; JEV Preflight (#31) is parked.
 
 ## Persistence and repeat calls
 
@@ -57,7 +57,7 @@ At the rate documented on that date, estimated cost is `input_tokens × $0.042 /
 
 [TypeSafe's fan-out example](https://docs.typesafe.ai/cookbooks/parallel_questions.md) batches many questions over one unchanged document. That is not evidence that several Jobs in the same state produce interchangeable answers. TypeSafe also [warns about unrelated context](https://docs.typesafe.ai/model-jaggedness.md).
 
-- **#17 smoke test:** adding Jobs to shared state moved one authorization Noul from **0.52 to 0.78**.
+- **First JEV smoke test:** adding Jobs to shared state moved one authorization Noul from **0.52 to 0.78**.
 - **20-call comparison (2026-11-21):** three public Job examples, synthetic research questions, with and without the same real Profile. Compared solo calls and exact repeats against pairs, triples, and reversed triples. With a Profile, grouping saved **26.4%** input tokens for the pair and **37.3%** for the triple; without it, savings were **0.5%** and **3.4%**. All 20 requests used 69,390 input and 3,572 output tokens, about **$0.00291** at the documented rate.
 - **The savings came with answer changes.** Grouping changed some No/unknown bands and one rounded fit category beyond the observed solo-repeat variation. There were no binary flips at 0.70 in this run. The sample was small and measured agreement, not correctness.
 
@@ -71,6 +71,5 @@ For local testing, prefer a private production copy in an isolated data director
 
 ## History and code
 
-- Issues: #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers, #29 for triage views and answers-only persistence. The November 21 grouping experiment's private evidence is not tracked.
-- Git: `02acf45` merged the #08 integration; `afe55ad` merged #25. The #26 implementation began at `d6baed0`.
+- Tracker issues (private Forgejo): #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers, #29 for triage views and answers-only persistence. The November 21 grouping experiment's private evidence is not tracked.
 - Code: [`src/judgment/jev.ts`](../src/judgment/jev.ts) sends and parses calls; [`src/judgment/inputs.ts`](../src/judgment/inputs.ts) prepares and hashes inputs from the pills in [`src/judgment/pills.ts`](../src/judgment/pills.ts), with Job Metadata rendered by [`src/judgment/job-metadata.ts`](../src/judgment/job-metadata.ts); [`src/judgment/evaluate.ts`](../src/judgment/evaluate.ts) asks JEV; [`src/store/judgments.ts`](../src/store/judgments.ts) stores and reads outcomes; [`src/store/description.ts`](../src/store/description.ts) selects the description.

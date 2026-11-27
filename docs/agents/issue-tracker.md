@@ -1,6 +1,6 @@
-# Issue tracker: Forgejo
+# Issue tracker: Forgejo (private, not GitHub; treat as public)
 
-Use the hosted Forgejo instance for issues and pull requests. The tools infer the repository from `git remote -v`. Use `scripts/fj` for multi-step or JSON operations (handles API auth via `fj`'s configured token) and `fj` for single-step commands. Keep all issues, comments, and PRs publishable (public by default).
+Use the maintainer's Forgejo instance for issues and pull requests. It is private, not GitHub, but treat it as public: everything filed there must be publishable. GitHub receives snapshots of `main` only (see below and ADR 0002); its issues and pull requests are not monitored. The tools infer the repository from `git remote -v`. Use `scripts/fj` for multi-step or JSON operations (handles API auth via `fj`'s configured token) and `fj` for single-step commands.
 
 If `scripts/fj` errors, recover with `fj` or `scripts/fj api` and report the script error to the user so they can decide whether to fix it.
 
@@ -21,7 +21,7 @@ If `scripts/fj` errors, recover with `fj` or `scripts/fj api` and report the scr
 - **Raw API**: `scripts/fj api <METHOD> <repo-relative-path> [json-body]`.
 - **References**: title + ID (`Judgment design (#08)`) in prose and chat; `#NN` in commit messages.
 
-File issues only into the user's own repo — never into `mattpocock/skills` unless the user owns it. Confirm the target with `fj repo view` before the first write of a session.
+File issues only into the user's own repo, never into the upstream skills repo. Confirm the target with `fj repo view` before the first write of a session.
 
 ## Labels
 
@@ -37,8 +37,23 @@ Triage category and state labels live in `docs/agents/triage-labels.md`.
 
 Each issue uses one dedicated app worktree on `<type>-<id>/<mnemonic>` from `main` (e.g. `feat-42/job-intake`, `doc-42/intake-guide`, `chore-42/setup`, `bug-42/dedupe`). Additional worktrees for parallel work require maintainer approval.
 
-1. **Open PR for review**: push (`git push -u origin <branch>`) and run `fj pr create --base main --head <branch> "<title>" --body-file <file>` using the `/pr` template with `Closes #NN` (and link it with `link_pull_request`). Do **not** open draft PRs during `/implement-spec` — open a normal PR once tickets and review fixes are on `<type>-<id>/<mnemonic>`. Draft PRs (`WIP: ` title prefix via `fj pr create`, marked ready with `fj pr edit <n> title "<title>"`) remain fine outside `/implement-spec`. Check Forgejo CI (`scripts/fj api GET /commits/<sha>/status`) before handing off for review. Review via `fj pr view <n> [diff|comments]` and `fj pr comment <n>`. Wait for maintainer approval before merging.
-2. **Merge and clean up**: once the maintainer approves, squash-merge into `main` (via Forgejo or `fj pr merge`; close any unclosed issue with `scripts/fj close <id>`), pull `main`, and remove the issue worktree and any recycled ticket worktrees from `main` with `scripts/remove-worktree.sh <worktree>`. A PR is complete only once merged, linked issues are closed, and all of its worktrees are removed.
+1. **Open PR for review**: push (`git push -u origin <branch>`) and run `fj pr create --base main --head <branch> "<title>" --body-file <file>` using the `/pr` template with `Closes #NN` During `/implement-spec`, open a normal PR once tickets and review fixes are on `<type>-<id>/<mnemonic>`, never a draft (see `docs/agents/workflow-adjustments.md`). Draft PRs (`WIP: ` title prefix via `fj pr create`, marked ready with `fj pr edit <n> title "<title>"`) remain fine outside `/implement-spec`. Check Forgejo CI (`scripts/fj api GET /commits/<sha>/status`) before handing off for review. Review via `fj pr view <n> [diff|comments]` and `fj pr comment <n>`. Wait for maintainer approval before merging.
+2. **Merge and clean up**: once the maintainer approves, merge into `main` with a merge commit (via Forgejo, which always uses merge commits, or `fj pr merge`; close any unclosed issue with `scripts/fj close <id>`), pull `main`, and remove the issue worktree and any recycled ticket worktrees from `main` with `scripts/remove-worktree.sh <worktree>`. A PR is complete only once merged, linked issues are closed, and all of its worktrees are removed.
+
+## Commit hooks
+
+`scripts/setup-worktree.sh` installs two hooks that check against the private denylist named by `git config tracker.denylist`:
+
+- **pre-commit** rejects staged added lines that match.
+- **commit-msg** rejects a commit whose message, author identity or committer identity matches. The only accepted identity is the maintainer's public one.
+
+When a hook rejects a commit, fix the line, message or identity and commit again.
+
+Forgejo's merge commit template keeps only the closing-issues line, with no `Reviewed-on:` or `Reviewed-by:` trailers.
+
+## Publishing to GitHub
+
+Publishing to GitHub is prohibited for agents; it is an owner-only action. Push every branch to `origin`.
 
 Throwaway branches (`prototype/<name>`, `research/<name>`): push to `origin` without opening a PR, leave unmerged, and link the branch from the issue.
 

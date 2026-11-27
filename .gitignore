@@ -10,3 +10,5 @@ artifacts
 
 .vite/
 ui/dist/
+
+AGENTS.local.md
