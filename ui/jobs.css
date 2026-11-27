@@ -268,11 +268,13 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .debug { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; overflow-wrap: normal; }
 .debug th, .debug td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--row-line); }
 .debug th { color: var(--quiet); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; border-top: 0; border-bottom: 1px solid var(--line); }
+.debug th.result-col { min-width: 460px; }
 .debug td.n { color: var(--orange-ink); font-weight: 700; width: 2.5ch; white-space: nowrap; }
 .debug .q summary { cursor: pointer; }
-.debug .full-q { display: block; color: var(--quiet); margin-top: 2px; max-width: 48ch; }
+.debug .full-q { display: block; color: var(--quiet); margin-top: 2px; }
 .debug .prompt { color: var(--quiet); }
-.debug .res { font-weight: 700; }
+.debug .result-line { font-weight: 700; }
+.debug .deal-breaker.is-yes { color: var(--red); font-weight: 700; }
 .debug tr.is-stale td { opacity: .62; }
 .debug .dist { display: grid; grid-template-columns: 2.5ch 46px 4ch minmax(0, 1fr); gap: 1px 6px; align-items: center; }
 .debug .dist .lv { color: var(--quiet); text-align: right; }
@@ -285,9 +287,6 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .pbar { position: relative; display: inline-block; width: 80px; height: 6px; background: var(--row-line); vertical-align: 1px; margin-right: 6px; }
 .pbar > span { position: absolute; inset: 0 auto 0 0; background: var(--muted); }
 .pbar > i { position: absolute; top: -3px; bottom: -3px; width: 1px; background: #aeb0a5; opacity: .60; }
-.threshold-detail { color: var(--quiet); }
-.flag { display: inline-block; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; padding: 0 4px; border: 1px dashed var(--quiet); color: var(--quiet); margin: 0 4px 2px 0; }
-.flag.db { border: 1px solid var(--red); color: var(--red); }
 .debug-meta { margin: 10px 0 0; font-size: 11.5px; color: var(--quiet); display: grid; gap: 2px; }
 .table-scroll { overflow-x: auto; }
 

@@ -1,18 +1,21 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { PromptJudgment } from '../src/store/judgments.ts';
-import { detailedJudgmentLines } from './answers.ts';
+import { detailedJudgmentLines, type DebugDetail } from './answers.ts';
 import { fmtUtcTimestamp } from './format.ts';
 
 const props = defineProps<{ judgments: PromptJudgment[] }>();
 const detailed = computed(() => detailedJudgmentLines(props.judgments));
 const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2);
+const lastLine = (detail: DebugDetail) => detail.type === 'noul' ? `threshold ${fixed(detail.threshold)}`
+  : detail.type === 'choice' ? `confidence ${fixed(detail.confidence)}`
+  : `score ${fixed(detail.score)} of 0–${detail.maxLevel} · normalized ${detail.normalized === null ? 'single level' : fixed(detail.normalized)} · confidence ${fixed(detail.confidence)}`;
 </script>
 
 <template>
   <div class="table-scroll">
     <table class="debug">
-      <thead><tr><th>#</th><th>Question</th><th>Result</th><th>Probabilities and levels</th></tr></thead>
+      <thead><tr><th>#</th><th>Question</th><th class="result-col">Result, Probability and Levels</th></tr></thead>
       <tbody>
         <tr v-for="row in detailed.rows" :key="row.key" :class="{ 'is-stale': row.state === 'Stale' }">
           <td class="n">{{ row.ordinal }}</td>
@@ -21,16 +24,11 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
             <template v-else>{{ row.displayName }}</template>
             <div class="prompt">{{ row.promptTitle }} · {{ row.kind }}</div>
           </td>
-          <td class="res">
-            <span v-if="!row.detail" class="missing">{{ row.result }}</span>
-            <template v-else>{{ row.result }}</template>
-            <div>
-              <span v-for="flag in row.flags" :key="flag" class="flag" :class="{ db: flag === 'Deal breaker' }">{{ flag }}</span>
-            </div>
-          </td>
           <td>
             <template v-if="row.detail?.type === 'noul'">
-              <span class="pbar"><span :style="{ width: `${row.detail.probability * 100}%` }"></span><i :style="{ left: `${row.detail.threshold * 100}%` }"></i></span>p {{ fixed(row.detail.probability) }} <span class="threshold-detail">· threshold {{ fixed(row.detail.threshold) }}</span>
+              <div class="result-line">Result: {{ row.result }}</div>
+              <div v-if="row.dealBreaker !== null" class="deal-breaker" :class="{ 'is-yes': row.dealBreaker }">Deal breaker: {{ row.dealBreaker ? 'yes' : 'no' }}</div>
+              <div><span class="pbar"><span :style="{ width: `${row.detail.probability * 100}%` }"></span><i :style="{ left: `${row.detail.threshold * 100}%` }"></i></span>p {{ fixed(row.detail.probability) }}</div>
             </template>
             <template v-else-if="row.detail?.type === 'choice'">
               <div class="dist">
@@ -41,7 +39,6 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
                   <span class="lbl" :class="{ on: entry.chosen }">{{ entry.option }}</span>
                 </template>
               </div>
-              <div class="note">confidence {{ fixed(row.detail.confidence) }}</div>
             </template>
             <template v-else-if="row.detail?.type === 'score'">
               <div class="dist">
@@ -52,8 +49,8 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
                   <span class="lbl" :class="{ on: entry.chosen }" :title="entry.label">{{ entry.label }}</span>
                 </template>
               </div>
-              <div class="note">score {{ fixed(row.detail.score) }} of 0–{{ row.detail.maxLevel }} · normalized {{ row.detail.normalized === null ? 'single level' : fixed(row.detail.normalized) }} · confidence {{ fixed(row.detail.confidence) }}</div>
             </template>
+            <div :class="row.detail ? 'note' : 'missing'">{{ row.detail ? lastLine(row.detail) : row.result }} <span v-if="row.state === 'Stale'" class="stale-mark" title="Stale: answered against an older version">(stale)</span></div>
           </td>
         </tr>
       </tbody>

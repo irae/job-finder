@@ -113,7 +113,7 @@ test('detailedJudgmentLines builds per-Question rows with raw probabilities', ()
   expect(rows.map(r => r.ordinal)).toEqual(['01', '02', '03', '04', '05']);
   const [seniority, domain, , choice, yesNo] = rows;
   expect(seniority).toMatchObject({
-    displayName: 'Seniority', instructions: 'Rate Seniority fit for this role', promptTitle: 'Fit', kind: 'Rating', state: 'Answered', result: 'Top', flags: [],
+    displayName: 'Seniority', instructions: 'Rate Seniority fit for this role', promptTitle: 'Fit', kind: 'Rating', state: 'Answered', result: 'Top', dealBreaker: null,
     detail: { type: 'score', score: 4, maxLevel: 4, normalized: 1, confidence: 0.4 },
   });
   expect((seniority!.detail as { entries: unknown[] }).entries[4]).toEqual({ level: 4, probability: 0.4, label: 'Top', chosen: true });
@@ -122,7 +122,7 @@ test('detailedJudgmentLines builds per-Question rows with raw probabilities', ()
   expect(choice).toMatchObject({ kind: 'Single choice', result: 'Vue', detail: { type: 'choice', confidence: 0.8, entries: [
     { option: 'Vue', probability: 0.9, chosen: true }, { option: 'React', probability: 0.1, chosen: false },
   ] } });
-  expect(yesNo).toMatchObject({ displayName: 'Is it remote?', instructions: null, result: 'no', flags: ['Deal breaker'], detail: { type: 'noul', probability: 0.1, threshold: 0.5 } });
+  expect(yesNo).toMatchObject({ displayName: 'Is it remote?', instructions: null, result: 'no', dealBreaker: true, detail: { type: 'noul', probability: 0.1, threshold: 0.5 } });
   expect(meta).toEqual([{ title: 'Fit', state: 'Answered', evaluatedAt: '2026-01-02T03:04:05.000Z', model: 'jev-x' }]);
 });
 
@@ -132,17 +132,17 @@ test('Detailed preserves the saved scale for Stale Ratings after their levels ch
     11: scoreAnswer(3), 13: { ...scoreAnswer(0), legend: { 0: 'Only' }, probabilities: { 0: 1 } },
   }, { prompt: changed, staleRatings: { 11: 0.75, 13: null } })];
   const [seniority, solo] = detailedJudgmentLines(judgments).rows;
-  expect(seniority).toMatchObject({ result: 'Higher', flags: ['Stale'], detail: { score: 3, maxLevel: 4, normalized: 0.75 } });
+  expect(seniority).toMatchObject({ result: 'Higher', state: 'Stale', dealBreaker: null, detail: { score: 3, maxLevel: 4, normalized: 0.75 } });
   expect(solo).toMatchObject({ result: 'Only', detail: { maxLevel: 0, normalized: null } });
   expect(ratingGauges(judgmentLines(judgments)).map(gauge => gauge.value)).toEqual([75]);
 });
 
-test('detailedJudgmentLines flags Stale deal breakers, non-triggered deal-breaker Questions, and unanswered states', () => {
+test('detailedJudgmentLines resolves deal breakers for Stale answers like current ones, and keeps unanswered states', () => {
   const staleYes = detailedJudgmentLines([saved('Stale', { 1: { type: 'noul', noul: 0.9 } })]).rows;
-  expect(staleYes[4]).toMatchObject({ result: 'yes', flags: ['Stale', 'deal-breaker Question'] });
+  expect(staleYes[4]).toMatchObject({ result: 'yes', state: 'Stale', dealBreaker: false });
   const staleNo = detailedJudgmentLines([saved('Stale', { 1: { type: 'noul', noul: 0.1 } })]).rows;
-  expect(staleNo[4]).toMatchObject({ result: 'no', flags: ['Stale', 'Deal breaker'] });
+  expect(staleNo[4]).toMatchObject({ result: 'no', state: 'Stale', dealBreaker: true });
   const unjudged = detailedJudgmentLines([{ ...saved('Not judged', {}), answer: null, evaluatedAt: null }]);
-  expect(unjudged.rows.every(r => r.result === 'Not judged' && r.detail === null)).toBe(true);
+  expect(unjudged.rows.every(r => r.result === 'Not judged' && r.detail === null && r.dealBreaker === null)).toBe(true);
   expect(unjudged.meta).toEqual([{ title: 'Fit', state: 'Not judged', evaluatedAt: null, model: null }]);
 });
