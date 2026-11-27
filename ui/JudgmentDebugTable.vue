@@ -12,7 +12,7 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
 <template>
   <div class="table-scroll">
     <table class="debug">
-      <thead><tr><th>#</th><th>Question</th><th>Result, Probability and Levels</th></tr></thead>
+      <thead><tr><th>#</th><th>Question</th><th class="result-col">Result, Probability and Levels</th></tr></thead>
       <tbody>
         <tr v-for="row in detailed.rows" :key="row.key" :class="{ 'is-stale': row.state === 'Stale' }">
           <td class="n">{{ row.ordinal }}</td>
