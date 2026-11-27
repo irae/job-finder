@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME/.config/job-finder"
-printf '!https?://github\\.com/example-user\\b\n\\bexample-user\\b\nsecret-token\n' > "$HOME/.config/job-finder/denylist"
+printf '!https?://github\\.com/example-user\\b\n!Ada Example-User\n!ada@example-user\\.invalid\n\\bexample-user\\b\nsecret-token\n' > "$HOME/.config/job-finder/denylist"
 
 main="$tmp/main"
 git init -q -b main "$main"
@@ -55,6 +55,49 @@ DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI/Agent, hostname=devbox, s
   git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q -m 'force-allowed' 2>/dev/null
 grep -q 'Approved by Maintainer in \[harness=CLI/Agent, hostname=devbox, session=sess-1, timestamp=2026-11-26T21:00:00Z\]' "$main/.git/denylist-allow.log"
 git -C "$main" reset -q --hard HEAD~1
+
+# commit-msg hook: checks the message and the author and committer identities, same allowlist and override.
+[ -x "$main/.git/hooks/commit-msg" ]
+commit() { git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty "$@"; }
+if commit -m 'leaks secret-token in the message' 2>"$tmp/msg.err"; then
+  echo 'commit-msg hook allowed a denylisted message' >&2
+  exit 1
+fi
+grep -q 'secret-token' "$tmp/msg.err"
+commit -m 'see https://github.com/example-user/repo'
+commit -m 'clean message'
+if git -C "$main" -c user.name=Test -c user.email=test@example-user.lan commit -q --allow-empty -m 'bad author' 2>"$tmp/author.err"; then
+  echo 'commit-msg hook allowed a denylisted author email' >&2
+  exit 1
+fi
+grep -q 'example-user.lan' "$tmp/author.err"
+if GIT_COMMITTER_EMAIL=ci@example-user.lan commit -m 'bad committer' 2>/dev/null; then
+  echo 'commit-msg hook allowed a denylisted committer email' >&2
+  exit 1
+fi
+git -C "$main" -c 'user.name=Ada Example-User' -c user.email=ada@example-user.invalid commit -q --allow-empty -m 'allowlisted identity'
+if DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI]' commit -m 'secret-token partial allow' 2>/dev/null; then
+  echo 'commit-msg hook accepted incomplete DENYLIST_ALLOW' >&2
+  exit 1
+fi
+DENYLIST_ALLOW='Approved by Maintainer in [harness=CLI/Agent, hostname=devbox, session=sess-2, timestamp=2026-11-27T10:00:00Z]' \
+  commit -m 'force-allowed secret-token' 2>/dev/null
+grep -q 'session=sess-2' "$main/.git/denylist-allow.log"
+[ "$(git -C "$main" log -1 --format=%s)" = 'force-allowed secret-token' ]
+git -C "$main" reset -q --hard HEAD~4
+
+# Hook installer is idempotent and leaves foreign hooks alone.
+before=$(cat "$main/.git/hooks/commit-msg")
+(cd "$main" && bash "$setup") >/dev/null
+[ "$(cat "$main/.git/hooks/commit-msg")" = "$before" ]
+foreign="$tmp/foreign"
+git init -q -b main "$foreign"
+printf '#!/bin/sh\nexit 0\n' > "$foreign/.git/hooks/commit-msg"
+if (cd "$foreign" && bash "$setup") >/dev/null 2>&1; then
+  echo 'setup overwrote or ignored a foreign commit-msg hook' >&2
+  exit 1
+fi
+[ "$(cat "$foreign/.git/hooks/commit-msg")" = "$(printf '#!/bin/sh\nexit 0')" ]
 
 # Linked issue worktree: renames branch, symlinks shared dirs + .env, creates NO .tracker or tracker-* branch.
 git -C "$main" worktree add -q -b t3/named-by-launcher "$tmp/issue" main
