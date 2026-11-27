@@ -58,3 +58,31 @@ test('JudgmentPage lets a Prompt without Job or Outlet be ready to try while not
   expect(button(wrapper, 'Archive Prompt').attributes('disabled')).toBeUndefined();
   await flushPromises();
 });
+
+test('Preview all Prompts in use includes the Final Score Prompt: real Final Score in Inbox mode, first highlighted row in Detailed mode', async () => {
+  const upstream = { ...base, id: 12, title: 'Upstream', context: '<Job>', enabled: true, questions: [{ ...rating, id: 3, instructions: 'Pay?' }] };
+  const score = (id: number, score: number) => ({ status: 'Answered', model: 'jev-test', state: 'Expanded', questions: {},
+    evaluatedAt: '2026-01-02T00:00:00.000Z', answers: { [id]: { type: 'score', score, confidence: 1, legend: { 0: 'Poor', 1: 'Great' }, probabilities: { 0: 1 - score, 1: score } } } });
+  const job = { url: 'https://example.com/e', title: 'E', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
+  const calls = stubFetch({
+    '/api/prompts': [final, scratch, upstream],
+    '/api/pipeline': { finalScorePromptId: 10 },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [job] },
+    '/api/judgment/preview/answer': { results: [{ promptId: 12, outcome: null }, { promptId: 10, outcome: null }] },
+    '/api/judgment/preview': { results: [{ promptId: 12, reused: false, outcome: score(3, 0) }, { promptId: 10, reused: false, outcome: score(1, 1) }] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await flushPromises();
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview')!.init!.body as string)).toEqual({ promptId: 'all', jobUrl: job.url });
+  const row = wrapper.get('.jpx2-result article.job-row');
+  expect(row.get('.score-num').text()).toBe('Final Score 100');
+  expect(row.findAll('.gauge').map(gauge => gauge.get('span').text())).toEqual(['Pay?']);
+  await wrapper.get('.jpx2-result button[data-mode="detailed"]').trigger('click');
+  const groups = wrapper.findAll('.jpx2-result-group');
+  expect(groups.map(group => group.get('.jpx2-group-title').text())).toEqual(['Final', 'Upstream']);
+  expect(groups[0]!.find('tr.is-final-score').exists()).toBe(true);
+  expect(groups[1]!.find('tr.is-final-score').exists()).toBe(false);
+});
