@@ -22,7 +22,9 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, jev: Jev)
         throw new RequestError(502, 'JEV could not answer any qualifying Prompts.', { failures: report.failures, problems: report.problems });
       }
       const reasons = [...new Set(report.problems.map(problem => problem.reason))];
-      throw new RequestError(400, reasons.join(' ') || `No valid Prompts in use are ${mode === 'missing' ? 'Not judged' : 'Stale'} for this Job.`);
+      if (!report.missingFinalScorePrompt) {
+        throw new RequestError(400, reasons.join(' ') || `No valid Prompts are ${mode === 'missing' ? 'Not judged' : 'Stale'} for this Job.`);
+      }
     }
     const [stored] = jobs.list(url);
     const projection = (await judgments.triageProjections(true, url)).forJob(url, true);

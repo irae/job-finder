@@ -151,7 +151,7 @@ input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 .score-bar { height: 3px; background: var(--row-line); margin-top: 5px; width: 40px; }
 .score-bar > span { display: block; height: 100%; background: var(--orange); }
 .score.is-stale { opacity: .62; }
-.score.is-stale .score-bar { background: repeating-linear-gradient(90deg, var(--line) 0 3px, transparent 3px 5px); }
+.is-stale > .score-bar { background: repeating-linear-gradient(90deg, var(--line) 0 3px, transparent 3px 5px); }
 .score-label { font-size: 9px; color: var(--quiet); text-transform: uppercase; letter-spacing: .06em; margin-top: 3px; }
 .score.none .score-num { color: var(--line); }
 .job-body { min-width: 0; }
@@ -239,6 +239,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .judgment-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 .final .n { font-size: 30px; font-weight: 800; line-height: 1; }
 .final .of { color: var(--quiet); font-size: 12px; }
+.final .score-bar { display: block; width: 100%; }
 .final.is-stale { opacity: .62; }
 .final-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--quiet); }
 .judgment-head .seg { margin-left: auto; align-self: center; }
@@ -275,6 +276,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .debug .prompt { color: var(--quiet); }
 .debug .result-line { font-weight: 700; }
 .debug .deal-breaker.is-yes { color: var(--red); font-weight: 700; }
+.debug tr.is-final-score { background: var(--orange-wash); }
 .debug tr.is-stale td { opacity: .62; }
 .debug .dist { display: grid; grid-template-columns: 2.5ch 46px 4ch minmax(0, 1fr); gap: 1px 6px; align-items: center; }
 .debug .dist .lv { color: var(--quiet); text-align: right; }

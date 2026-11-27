@@ -5,7 +5,7 @@ import { questionLabel, resolveJudgmentAnswer } from '../src/judgment/detailed.t
 export { detailedJudgmentLines, questionKinds, questionLabel, type DebugDetail } from '../src/judgment/detailed.ts';
 
 export function judgmentLines(judgments: PromptJudgment[]) {
-  return judgments.flatMap(judgment => judgment.prompt.questions.map(question => {
+  return judgments.filter(judgment => !judgment.finalScore).flatMap(judgment => judgment.prompt.questions.map(question => {
     const { prompt, state, answer } = judgment;
     const key = `${prompt.id}:${question.id}`;
     const base = { key, question, state, dealBreaker: false, normalized: null, ratingLabel: null, result: null as Result | null, detail: null as string | null, notAsked: false };

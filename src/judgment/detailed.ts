@@ -28,13 +28,14 @@ export type DebugDetail = YesNoDetail | SingleChoiceDetail | RatingDetail;
 
 export function detailedJudgmentLines(judgments: PromptJudgment[]) {
   let ordinal = 0;
-  const rows = judgments.flatMap(judgment => judgment.prompt.questions.map(question => {
-    const { prompt, state, answer } = judgment;
+  const ordered = judgments.toSorted((a, b) => Number(!!b.finalScore) - Number(!!a.finalScore));
+  const rows = ordered.flatMap(judgment => judgment.prompt.questions.map(question => {
+    const { prompt, state, answer, finalScore } = judgment;
     const label = questionLabel(question);
     const base = {
       key: `${prompt.id}:${question.id}`, ordinal: String(++ordinal).padStart(2, '0'), displayName: label,
       instructions: label !== question.instructions.trim() ? question.instructions : null,
-      promptTitle: prompt.title, kind: questionKinds[question.kind], state,
+      promptTitle: prompt.title, kind: questionKinds[question.kind], state, ...(finalScore ? { finalScore } : {}),
     };
     const resolved = resolveJudgmentAnswer(judgment, question);
     if (!resolved) {
@@ -64,7 +65,7 @@ export function detailedJudgmentLines(judgments: PromptJudgment[]) {
     const text = result.kind === 'noul' ? (result.yes ? 'yes' : 'no') : result.kind === 'choice' ? result.option : result.label;
     return { ...base, result: text, dealBreaker: question.kind === 'noul' && question.dealBreaker ? dealBreaker : null, detail };
   }));
-  const meta = judgments.map(({ prompt, state, answer, evaluatedAt }) => ({
+  const meta = ordered.map(({ prompt, state, answer, evaluatedAt }) => ({
     title: prompt.title, state, evaluatedAt, model: answer?.model ?? null,
   }));
   return { rows, meta };

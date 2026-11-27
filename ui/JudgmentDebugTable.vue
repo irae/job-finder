@@ -16,7 +16,7 @@ const detailed = computed(() => detailedJudgmentLines(props.judgments));
     <table class="debug">
       <thead><tr><th>#</th><th>Question</th><th class="result-col">Result, Probability and Levels</th></tr></thead>
       <tbody>
-        <tr v-for="row in detailed.rows" :key="row.key" :class="{ 'is-stale': row.state === 'Stale' }">
+        <tr v-for="row in detailed.rows" :key="row.key" :class="{ 'is-stale': row.state === 'Stale', 'is-final-score': row.finalScore }">
           <td class="n">{{ row.ordinal }}</td>
           <td class="q">
             <template v-if="row.instructions"><b>{{ row.displayName }}</b><span class="full-q">{{ row.instructions }}</span></template>

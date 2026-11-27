@@ -26,8 +26,8 @@ function settings(params: URLSearchParams) {
 async function triage(store: JobStore, judgments: JudgmentStore, includeRatings: boolean) {
   const { prompts, forJob } = await judgments.triageProjections(includeRatings);
   const jobs = store.list().map(job => {
-    const { triage, dealBreaker, rawScore } = forJob(job.url);
-    return { job: { ...job, ...triage } satisfies ListedJob, dealBreaker, rawScore };
+    const { triage, dealBreaker, rawScore, hasStale, hasAnswers } = forJob(job.url);
+    return { job: { ...job, ...triage } satisfies ListedJob, dealBreaker, rawScore, hasStale, hasAnswers };
   });
   return { jobs, prompts, forJob };
 }
@@ -121,8 +121,6 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
     const next = offset + page.length;
     const hasMore = next < ordered.length;
     const inbox = jobs.filter(row => inView(row, 'inbox'));
-    const inboxJudgments = inbox.map(({ job }) => forJob(job.url, true).judgments);
-    const resultJudgments = ordered.map(({ job }) => forJob(job.url, true).judgments);
     return {
       jobs: page.map(({ job }) => ({ ...job, judgments: forJob(job.url, true).judgments })),
       total: ordered.length,
@@ -131,12 +129,12 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
       inbox: {
         total: inbox.length,
         unread: inbox.filter(({ job }) => !job.read).length,
-        stale: inboxJudgments.filter(items => items.some(item => item.state === 'Stale')).length,
-        notScored: inboxJudgments.filter(items => !items.some(item => item.state === 'Answered' || item.state === 'Stale')).length,
+        stale: inbox.filter(row => row.hasStale).length,
+        notScored: inbox.filter(row => !row.hasAnswers).length,
       },
       result: {
-        stale: resultJudgments.filter(items => items.some(item => item.state === 'Stale')).length,
-        notScored: resultJudgments.filter(items => !items.some(item => item.state === 'Answered' || item.state === 'Stale')).length,
+        stale: ordered.filter(row => row.hasStale).length,
+        notScored: ordered.filter(row => !row.hasAnswers).length,
       },
       ...(prompts.length ? { prompts } : {}),
     };
