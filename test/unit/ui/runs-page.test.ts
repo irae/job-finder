@@ -188,3 +188,22 @@ test('an active Run on Inbox updates only the throttled sidebar and shares its f
   expect(wrapper.get('nav a[href="/runs"]').classes()).not.toContain('nav-run-active');
   expect(wrapper.get('.toast').text()).toContain('Run #7 completed.');
 });
+
+test('notes Jobs skipped for missing In use Judgments and blocks Job-less or In use-less Prompts', async () => {
+  stubFetch({
+    '/api/jobs': { jobs: [] }, '/api/prompts': prompts,
+    [estimateUrl(2, 'not-judged')]: { ...estimate, selection: 'not-judged', skippedMissingInUse: 4, resumableRun: null },
+    [estimateUrl(4, 'not-judged')]: { ...estimate, promptId: 4, matchingJobs: 0, skippedMissingInUse: 0, resumableRun: null,
+      issues: ['Put at least one Prompt In use (Use in Inbox) to run the Outlet pill.'] },
+  });
+  const { wrapper } = await mountApp('/runs');
+  await flushPromises();
+  const start = wrapper.get('button[type="submit"]');
+  expect(wrapper.text()).toContain('Skipping 4 Jobs with Not judged In use Prompts.');
+  expect(start.attributes()).not.toHaveProperty('disabled');
+  await wrapper.get('select[name="prompt"]').setValue('4');
+  await flushPromises();
+  expect(wrapper.text()).toContain('Put at least one Prompt In use');
+  expect(wrapper.text()).not.toContain('Skipping');
+  expect(start.attributes()).toHaveProperty('disabled');
+});
