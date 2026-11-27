@@ -5,6 +5,7 @@ import JobDetailPage from './JobDetailPage.vue';
 import JobsPage from './JobsPage.vue';
 import JudgmentPage from './JudgmentPage.vue';
 import NotFoundPage from './NotFoundPage.vue';
+import PipelinePage from './PipelinePage.vue';
 import RunsPage from './RunsPage.vue';
 
 import { views } from '../src/jobs/job.ts';
@@ -32,6 +33,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
           { path: ':jobId', component: JobDetailPage, meta: { view: 'judgment', listView: 'starred' } },
         ],
       },
+      { path: '/pipeline', component: PipelinePage, meta: { view: 'pipeline' } },
       { path: '/runs', component: RunsPage, meta: { view: 'runs' } },
       { path: '/help/browser-agent', component: BrowserAgentHelpPage, meta: { view: 'help' } },
       { path: '/:pathMatch(.*)*', component: NotFoundPage },

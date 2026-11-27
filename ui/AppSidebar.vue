@@ -55,6 +55,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
         <p class="nav-label">Tuning</p>
         <RouterLink class="nav-item" to="/candidate" :aria-current="route.meta.view === 'candidate' ? 'page' : undefined"><AppIcon name="user" />Candidate</RouterLink>
         <RouterLink class="nav-item" to="/judgment" :aria-current="route.meta.view === 'judgment' ? 'page' : undefined"><AppIcon name="judgment" />Judgment</RouterLink>
+        <RouterLink class="nav-item" to="/pipeline" :aria-current="route.meta.view === 'pipeline' ? 'page' : undefined"><AppIcon name="pipeline" />Pipeline</RouterLink>
         <RouterLink class="nav-item" to="/runs" :class="{ 'nav-run-active': sidebarRun }"
           :aria-current="route.meta.view === 'runs' ? 'page' : undefined"><AppIcon name="runs" />Runs</RouterLink>
       </div>

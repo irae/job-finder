@@ -59,6 +59,22 @@ export class JudgmentStore {
     return saved;
   }
 
+  finalScorePromptId(): number | null {
+    const row = this.db.prepare("SELECT value FROM system_settings WHERE key = 'finalScorePromptId'").get() as { value: string } | undefined;
+    return row ? Number(row.value) : null;
+  }
+
+  setFinalScorePromptId(id: number | null) {
+    if (id === null) this.db.prepare("DELETE FROM system_settings WHERE key = 'finalScorePromptId'").run();
+    else this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('finalScorePromptId', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(id));
+  }
+
+  finalScorePrompt(): Prompt | null {
+    const id = this.finalScorePromptId();
+    return id === null ? null : this.prompts().find(prompt => prompt.id === id) ?? null;
+  }
+
   inUse() { return this.prompts().filter(prompt => prompt.enabled && !prompt.archived); }
 
   candidate(prompts: PromptDraft[]) {

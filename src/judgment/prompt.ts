@@ -74,12 +74,25 @@ export function questionIssue(question: Question) {
 
 export function promptIssues(prompt: PromptDraft) {
   return [
-    !usesPill(prompt.context, '<Job>') ? 'Insert the Job pill.' : '',
     !prompt.questions.length ? 'Add a question.' : '',
     ...prompt.questions.map((question, index) => {
       const issue = questionIssue(question);
       return issue ? `Question ${index + 1} · ${issue}` : '';
     }),
+  ].filter(Boolean);
+}
+
+export function inboxIssues(prompt: PromptDraft) {
+  return [!usesPill(prompt.context, '<Job>') ? 'Insert the Job pill.' : '', ...promptIssues(prompt)].filter(Boolean);
+}
+
+export function finalScoreIssues(prompt: PromptDraft) {
+  return [
+    prompt.archived ? 'Restore the Prompt.' : '',
+    prompt.enabled ? 'Turn off Use in Inbox.' : '',
+    !usesPill(prompt.context, '<Outlet>') ? 'Insert the Outlet pill.' : '',
+    !prompt.questions.length ? 'Add a Rating question.' : '',
+    prompt.questions.some(question => question.kind !== 'score') ? 'Use only Rating questions.' : '',
   ].filter(Boolean);
 }
 
