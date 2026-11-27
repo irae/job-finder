@@ -23,7 +23,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 **Development and testing.** Prefer a private copy of production data for local testing, including subagent runs; use synthetic data when a copy is unavailable or a targeted fixture is more useful. Set `JOB_FINDER_DATA_DIR` explicitly to the isolated copy or fixture directory before starting the app for testing: the worktree’s `data/` points to shared data. Keep production copies out of git; use synthetic data for committed fixtures.
 
-**App review.** After verification, stop the test servers you started. Leave one localhost app instance running on an available custom port (`JOB_FINDER_PORT`), reading the configured real database rather than test data or a snapshot. Verify the review URL in a browser and share it with the maintainer. Ask before connecting if startup would migrate or otherwise modify live records; run write checks only on isolated test data.
+**App review.** After verification, stop the test servers you started. When the maintainer asks to review the app, start it with plain `npm run dev` from your worktree using its default port, host, and configured database—override them only when explicitly instructed. Ask before starting if startup would migrate or otherwise modify live records, verify the URL in a browser and share it, and run write checks only on isolated test data.
 
 **After a merge.** On `main`, run `npm install` and start the dev server against the live data (startup applies pending migrations). For browser-facing changes, use `playwright-cli` for a read-only smoke check of the changed feature. Run any one-off data steps the PR's spec lists for after merging.
 
