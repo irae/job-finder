@@ -268,10 +268,10 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .debug { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12px; overflow-wrap: normal; }
 .debug th, .debug td { text-align: left; vertical-align: top; padding: 5px 8px 5px 0; border-top: 1px solid var(--row-line); }
 .debug th { color: var(--quiet); font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; font-weight: 700; border-top: 0; border-bottom: 1px solid var(--line); }
-.debug th.result-col { width: 40%; min-width: 460px; }
+.debug th.result-col { min-width: 460px; }
 .debug td.n { color: var(--orange-ink); font-weight: 700; width: 2.5ch; white-space: nowrap; }
 .debug .q summary { cursor: pointer; }
-.debug .full-q { display: block; color: var(--quiet); margin-top: 2px; max-width: 48ch; }
+.debug .full-q { display: block; color: var(--quiet); margin-top: 2px; }
 .debug .prompt { color: var(--quiet); }
 .debug .result-line { font-weight: 700; }
 .debug tr.is-stale td { opacity: .62; }
