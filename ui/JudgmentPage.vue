@@ -80,8 +80,9 @@ const libraryDate = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeri
 const longDate = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'UTC' });
 const questionElements = new Map<number, HTMLButtonElement>();
 
+const finalScorePrompt = computed(() => prompts.value.find(prompt => prompt.id === finalScoreId.value && !prompt.archived));
 const previewPrompts = computed(() => previewAll.value
-  ? promptsInUse.value
+  ? promptsInUse.value.length && finalScorePrompt.value ? [...promptsInUse.value, finalScorePrompt.value] : promptsInUse.value
   : saved.value && !saved.value.archived ? [saved.value] : []);
 const runIssues = computed(() => draft.value.enabled ? inboxIssues(draft.value) : promptIssues(draft.value));
 const previewIssues = computed(() => previewAll.value ? [] : previewPrompts.value.flatMap(prompt => promptIssues(prompt)));
@@ -387,11 +388,14 @@ const previewRows = computed(() => targetJobs.value.map(job => {
     const judgment: PromptJudgment = {
       prompt, state: !outcome || outcome.status === 'Failed' ? 'Not judged' : outcome.status,
       answer, evaluatedAt: answer?.evaluatedAt ?? null,
+      ...previewAll.value && prompt.id === finalScoreId.value ? { finalScore: true as const } : {},
     };
     return { prompt, outcome, reused: entry?.reused ?? false, judgment };
-  });
+  }).toSorted((a, b) => Number(!!b.judgment.finalScore) - Number(!!a.judgment.finalScore));
   const lines = judgmentLines(groups.map(group => group.judgment));
-  const ratings = lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
+  const final = groups.find(group => group.judgment.finalScore && group.judgment.answer);
+  const ratings = final ? judgmentLines([{ ...final.judgment, finalScore: undefined }]).flatMap(line => line.normalized === null ? [] : [line.normalized])
+    : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = groups.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
     ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, applied: false, appliedAt: null, lastSeen: '',
