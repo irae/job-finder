@@ -169,6 +169,9 @@ watch(logs, async () => {
       <p v-else-if="estimate && !estimate.matchingJobs" class="run-note">No matching Jobs for this Selection.</p>
       <p v-else-if="promptId !== undefined && !estimate" class="run-note">Estimating…</p>
       <p v-else-if="!loadingPrompts && !prompts.length" class="run-note">Save a Prompt on the <RouterLink to="/judgment">Judgment</RouterLink> page first.</p>
+      <p v-if="estimate?.skippedMissingInUse && !estimate.issues.length" class="run-note">
+        Skipping {{ plural(estimate.skippedMissingInUse, 'Job') }} with Not judged In use Prompts.
+      </p>
       <p v-if="resumeNote && estimate?.matchingJobs" class="run-note">{{ resumeNote }}</p>
       <p v-if="actionError" class="run-error" role="alert">{{ actionError }}</p>
       <p v-else-if="streamState === 'error'" class="run-error" role="alert">Run stream disconnected. Reload to check the Run status.</p>

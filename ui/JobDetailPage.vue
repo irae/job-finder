@@ -192,14 +192,15 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
           <component v-else-if="hasStale || state.job.finalScore !== null" :is="hasStale ? 'button' : 'span'" class="final"
             :class="{ 'is-stale': hasStale, 'score-refresh': hasStale }"
             :type="hasStale ? 'button' : undefined"
-            :aria-label="hasStale ? (state.job.finalScoreStale ? `Refresh Stale score ${state.job.finalScore}` : 'Refresh Stale answers') : undefined"
+            :aria-label="hasStale ? (state.job.finalScoreStale && state.job.finalScore !== null ? `Refresh Stale score ${state.job.finalScore}` : 'Refresh Stale answers') : undefined"
             :title="hasStale ? 'Refresh Stale answers' : undefined"
             @click="hasStale && judge('stale')">
             <span class="n num">{{ state.job.finalScore ?? '–' }}</span>
             <span v-if="state.job.finalScore !== null" class="of"> /100</span>
+            <span v-if="state.job.finalScore !== null" class="score-bar" aria-hidden="true"><span :style="{ width: `${state.job.finalScore}%` }"></span></span>
             <span v-if="hasStale && !state.job.finalScoreStale" class="score-label"> Stale</span>
           </component>
-          <span class="final-label">{{ state.job.finalScore === null ? 'No Final Score' : 'Final Score' }}{{ state.job.finalScoreStale ? ' · partly Stale' : '' }}</span>
+          <span class="final-label">{{ state.job.finalScore === null ? 'No Final Score' : 'Final Score' }}{{ state.job.finalScoreStale ? ' · Stale' : '' }}</span>
           <JudgmentModeSwitch v-if="!state.job.state && state.judgments.length" />
         </div>
         <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>

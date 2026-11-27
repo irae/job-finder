@@ -83,6 +83,34 @@ test('rows show the Final Score, dimmed when Stale, and label Jobs with incomple
   expect(rows[0]!.find('.state-chip').exists()).toBe(false);
 });
 
+test('Inbox shows Final Score only in its primary gauge and refreshes a fallback Stale row', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true }));
+  const question = (id: number, name: string) => ({ id, kind: 'score', instructions: name, displayName: name,
+    yes: '', no: '', threshold: 0.5, dealBreaker: false, criteria: [{ id: 1, name: 'Low' }, { id: 2, name: 'High' }] });
+  const prompts = [{ id: 1, title: 'Upstream', questions: [question(10, 'Role fit')] }, { id: 2, title: 'Synthesis', questions: [question(20, 'Overall fit')] }];
+  const answered = (promptId: number, answerId: number) => ({ promptId, state: 'Answered', evaluatedAt: null,
+    answer: { status: 'Answered', model: 'jev-test', answers: { [answerId]: { type: 'score', score: 1,
+      legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0, 1: 1 } } } } });
+  const fallback = job('fallback', { finalScore: 100, finalScoreStale: true, judgments: [answered(1, 10)] });
+  const calls = stubFetch({
+    '/api/jobs/counts': {}, '/api/jobs?': { prompts, jobs: [
+      job('scored', { finalScore: 100, judgments: [answered(1, 10), { ...answered(2, 20), finalScore: true }] }), fallback,
+    ] },
+    [`/api/jobs/${fallback.id}/judge`]: { missingFinalScorePrompt: true, evaluated: 0 },
+  });
+  const { wrapper } = await mountApp('/inbox');
+  const [scored, stale] = wrapper.findAll('.job-row');
+  expect(scored!.get('.score-num').text()).toBe('Final Score 100');
+  expect(scored!.get('.score-bar > span').attributes('style')).toBe('width: 100%;');
+  expect(scored!.findAll('.gauge')).toHaveLength(1);
+  expect(scored!.text()).not.toContain('Overall fit');
+  await stale!.get('button.score-refresh').trigger('click');
+  await flushPromises();
+  expect(calls.find(call => call.url.endsWith('/judge'))?.init?.body).toBe(JSON.stringify({ mode: 'stale' }));
+  expect(wrapper.get('[role=status].toast .msg').text()).toBe('Final Score Prompt missing, row must stay stale');
+  expect(wrapper.findAll('.job-row')[1]!.find('button.score-refresh').exists()).toBe(true);
+});
+
 test('Stale Jobs stay ranked in the mix in the order the server sorted them', async () => {
   stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [
     job('fresh-high', { finalScore: 90 }), job('stale-mid', { finalScore: 75, finalScoreStale: true }), job('fresh-low', { finalScore: 40 }),

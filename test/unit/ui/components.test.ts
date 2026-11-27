@@ -31,7 +31,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
   const wrapper = mount(AppLayout, { slots: { default: '<p>Page body</p>' }, global: { plugins: [router] } });
   await flushPromises();
   expect(wrapper.text()).toContain('Page body');
-  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Runs']);
+  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Pipeline', 'Runs']);
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
 });
 
@@ -65,15 +65,16 @@ test('JudgmentPage inserts each pill and shows pills in the context template', a
   const { wrapper } = await mountApp('/judgment');
   expect(wrapper.findAll('.jpx2-source .jpx2-pill').map(pill => pill.text())).toEqual(['<Job>']);
   const buttons = wrapper.findAll('button.jpx2-pill-btn');
-  expect(buttons.map(button => button.text())).toEqual(['+ Job', '+ Job Metadata', '+ Profile', '+ Candidate Preferences']);
+  expect(buttons.map(button => button.text())).toEqual(['+ Job', '+ Job Metadata', '+ Outlet', '+ Profile', '+ Candidate Preferences']);
   await buttons[1]!.trigger('click');
   await buttons[2]!.trigger('click');
   await buttons[3]!.trigger('click');
+  await buttons[4]!.trigger('click');
   const template = wrapper.get<HTMLTextAreaElement>('[aria-label="Context template Markdown"]');
   await template.setValue(`${template.element.value}\nTyped: <CandidatePreferences>`);
   await wrapper.get('button.jpx2-edge').trigger('click');
   expect(wrapper.findAll('.jpx2-source .jpx2-pill').map(pill => pill.text()))
-    .toEqual(['<Job>', '<JobMetadata>', '<Profile>', '<CandidatePreferences>', '<CandidatePreferences>']);
+    .toEqual(['<Job>', '<JobMetadata>', '<Outlet>', '<Profile>', '<CandidatePreferences>', '<CandidatePreferences>']);
 });
 
 test('JudgmentPage saves a Question Display name and keeps the full Question in the editor', async () => {

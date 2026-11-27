@@ -3,9 +3,12 @@ import type { CandidateStore } from './candidate.ts';
 import type { RunCall, RunStore } from './runs.ts';
 import { jobEvidence, jobEvidenceReader } from './description.ts';
 import { evaluate, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
-import { inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
+import { inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
+import { usesPill } from '../judgment/pills.ts';
 import { JEV_MODEL, type Jev, type JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
+import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
+import { renderOutlet } from '../judgment/outlet.ts';
 
 export type JobState = 'Not fetched' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = {
@@ -14,13 +17,16 @@ export type PromptJudgment = {
   answer: SavedAnswer | null;
   evaluatedAt: string | null;
   staleRatings?: Record<number, number | null>;
+  finalScore?: true;
 };
+export type OutletProjection = { judgments: PromptJudgment[]; renderOutlet: () => string };
 type JudgmentRow = { outcome: string; evaluated_at: string; definition: string };
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall };
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
+const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
 
 export class JudgmentStore {
   private db: DatabaseSync;
@@ -59,6 +65,22 @@ export class JudgmentStore {
     return saved;
   }
 
+  finalScorePromptId(): number | null {
+    const row = this.db.prepare("SELECT value FROM system_settings WHERE key = 'finalScorePromptId'").get() as { value: string } | undefined;
+    return row ? Number(row.value) : null;
+  }
+
+  setFinalScorePromptId(id: number | null) {
+    if (id === null) this.db.prepare("DELETE FROM system_settings WHERE key = 'finalScorePromptId'").run();
+    else this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('finalScorePromptId', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(id));
+  }
+
+  finalScorePrompt(): Prompt | null {
+    const id = this.finalScorePromptId();
+    return id === null ? null : this.prompts().find(prompt => prompt.id === id) ?? null;
+  }
+
   inUse() { return this.prompts().filter(prompt => prompt.enabled && !prompt.archived); }
 
   candidate(prompts: PromptDraft[]) {
@@ -89,7 +111,28 @@ export class JudgmentStore {
     return { outcome, reused };
   }
 
+  async freshOutlet(url: string, job: JobEvidence, candidate: CandidateDocuments,
+    judge: (prompt: Prompt) => Promise<Outcome>): Promise<{ outlet: string } | Unanswered> {
+    const upstream = this.inUse();
+    if (!upstream.length) return { status: 'Not judged', reason: noneInUse };
+    for (const prompt of upstream) {
+      const outcome = await judge(prompt);
+      if (outcome.status !== 'Answered') {
+        return { status: 'Not judged', reason: `In use Prompt "${prompt.title}" is ${outcome.status}: ${outcome.reason}` };
+      }
+    }
+    const { judgments, renderOutlet } = this.outletProjections(upstream, candidate, url)(url, job);
+    return judgments.every(item => item.state === 'Answered') ? { outlet: renderOutlet() }
+      : { status: 'Not judged', reason: 'In use Prompts changed while judging. Run it again.' };
+  }
+
   previewAnswer(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments) {
+    if (usesPill(target.prompt.context, '<Outlet>')) {
+      const upstream = this.inUse();
+      const { judgments, renderOutlet } = this.outletProjections(upstream, candidate, target.url)(target.url, job);
+      if (!upstream.length || judgments.some(item => item.state !== 'Answered')) return null;
+      job = { ...job, outlet: renderOutlet() };
+    }
     const input = prepareInput(target.prompt, job, candidate);
     if ('status' in input) return null;
     return this.savedAnswer(target, input, inputDigest(target.prompt, input));
@@ -153,10 +196,11 @@ export class JudgmentStore {
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
     const readEvidence = jobEvidenceReader(this.db);
-    const candidate = await this.candidate(prompts);
+    const upstream = this.inUse();
+    const candidate = await this.candidate([...prompts, ...upstream]);
     const problems: { promptId: number; reason: string }[] = [];
     const ready = prompts.filter(prompt => {
-      const [reason] = readinessIssues(prompt, candidate);
+      const [reason] = usesPill(prompt.context, '<Outlet>') && !upstream.length ? [noneInUse] : readinessIssues(prompt, candidate);
       if (reason) problems.push({ promptId: prompt.id, reason });
       return !reason;
     });
@@ -164,16 +208,35 @@ export class JudgmentStore {
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       const job = readEvidence(url)!;
+      const judged = new Map<number, Recorded>();
+      const judge = async (prompt: Prompt, evidence = job) => {
+        const known = judged.get(prompt.id);
+        if (known) return known;
+        const recorded = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev);
+        if (recorded.call) calls.push(recorded.call);
+        judged.set(prompt.id, recorded);
+        return recorded;
+      };
       for (const prompt of ready) {
-        const input = prepareInput(prompt, job, candidate);
+        let evidence = job;
+        if (usesPill(prompt.context, '<Outlet>') && !job.description.state) {
+          const fresh = await this.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome);
+          if (!('outlet' in fresh)) {
+            results.push({ url, promptId: prompt.id, outcome: fresh, reused: false });
+            report.failed++;
+            report.failures.push({ url, promptId: prompt.id, reason: fresh.reason });
+            continue;
+          }
+          evidence = { ...job, outlet: fresh.outlet };
+        }
+        const input = prepareInput(prompt, evidence, candidate);
         if ('status' in input) {
           results.push({ url, promptId: prompt.id, outcome: input, reused: false });
           if (input.status === 'Not fetched') report.notFetched++;
           else if (input.status === 'Invalid') report.invalid++;
           continue;
         }
-        const { outcome, reused, call } = await this.record({ url, prompt }, input, jev);
-        if (call) calls.push(call);
+        const { outcome, reused } = await judge(prompt, evidence);
         results.push({ url, promptId: prompt.id, outcome, reused });
         if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
         else {
@@ -189,41 +252,50 @@ export class JudgmentStore {
 
   async runSingle(url: string, job: JobEvidence, mode: 'missing' | 'stale', jev: Jev) {
     const startedAt = new Date().toISOString();
-    const { prompts, project, candidate } = await this.judgmentProjections(false, url);
-    const { judgments } = project(url, job, true);
+    const upstream = this.inUse();
+    const finalPrompt = this.finalScorePrompt();
+    const candidate = await this.candidate(finalPrompt ? [...upstream, finalPrompt] : upstream);
+    const initial = this.outletProjections(upstream, candidate, url)(url, job);
     const problems: { promptId: number; reason: string }[] = [];
-    const targets = prompts.flatMap((prompt, index) => {
-      if (judgments[index].state !== (mode === 'missing' ? 'Not judged' : 'Stale')) return [];
-      const input = prepareInput(prompt, job, candidate);
-      if ('status' in input) {
-        problems.push({ promptId: prompt.id, reason: input.reason });
-        return [];
-      }
-      return [{ prompt, input }];
-    });
-    if (!targets.length) return { evaluated: 0, reused: 0, failures: [], problems };
-
     const calls: RunCall[] = [];
     const failures: { url: string; promptId: number; reason: string }[] = [];
     let evaluated = 0;
     let reused = 0;
-    for (const { prompt, input } of targets) {
+    let attempted = 0;
+    const run = async (prompt: Prompt, evidence: JobEvidence) => {
+      const input = prepareInput(prompt, evidence, candidate);
+      if ('status' in input) {
+        problems.push({ promptId: prompt.id, reason: input.reason });
+        return;
+      }
+      attempted++;
       const result = await this.record({ url, prompt }, input, jev);
       if (result.call) calls.push(result.call);
       if (result.outcome.status !== 'Answered') failures.push({ url, promptId: prompt.id, reason: result.outcome.reason });
       else if (result.reused) reused++;
       else evaluated++;
+    };
+    const upstreamJob = { ...job, outlet: '' };
+    for (const { prompt, state } of initial.judgments) {
+      if (state === (mode === 'missing' ? 'Not judged' : 'Stale')) await run(prompt, upstreamJob);
     }
-    this.runs.record({
+    if (finalPrompt) {
+      const { projectJudgment } = this.judgmentHistory([...upstream, finalPrompt], url);
+      const current = this.outletProjector(upstream, candidate, projectJudgment)(url, job);
+      if (current.judgments.every(item => item.answer)) {
+        const evidence = { ...job, outlet: current.renderOutlet() };
+        const { state } = projectJudgment(url, finalPrompt, evidence, candidate);
+        if (state === 'Not judged' || state === 'Stale') await run(finalPrompt, evidence);
+      }
+    }
+    if (attempted) this.runs.record({
       kind: 'single', scope: `Single Job (${mode})`, startedAt, endedAt: new Date().toISOString(),
-      jobs: 1, prompts: targets.length, answered: evaluated, reused, failed: failures.length, notFetched: 0, invalid: 0,
+      jobs: 1, prompts: attempted, answered: evaluated, reused, failed: failures.length, notFetched: 0, invalid: 0,
     }, calls);
-    return { evaluated, reused, failures, problems };
+    return { evaluated, reused, failures, problems, ...(!finalPrompt && mode === 'stale' ? { missingFinalScorePrompt: true } : {}) };
   }
 
-  private async judgmentProjections(includeRatings: boolean, onlyUrl?: string) {
-    const prompts = this.inUse();
-    const candidate = await this.candidate(prompts);
+  private judgmentHistory(prompts: Prompt[], onlyUrl?: string) {
     const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
     const latestDates = new Map<string, string>();
     if (prompts.length) {
@@ -241,57 +313,72 @@ export class JudgmentStore {
       }
     }
 
-    const project = (url: string, job: JobEvidence, includeAnswers: boolean) => {
-      const { description } = job;
-      let dealBreaker = false;
-      let incomplete = false;
-      let finalScoreStale = false;
-      let total = 0;
-      let ratings = 0;
-      const judgments: CompactJudgment[] = [];
-      const byPrompt = history.get(url);
-      for (const prompt of prompts) {
-        let state: JobState = description.state ?? 'Not judged';
-        let answer: SavedAnswer | null = null;
-        let evaluatedAt: string | null = null;
-        const staleRatings: Record<number, number | null> = {};
-        const versions = byPrompt?.get(prompt.id);
-        if (!description.state && versions) {
-          const input = prepareInput(prompt, job, candidate);
-          const current = 'status' in input ? undefined : versions.get(inputDigest(prompt, input));
-          const row = current ?? versions.values().next().value!;
-          state = current ? 'Answered' : 'Stale';
-          const saved = JSON.parse(row.outcome) as SavedAnswer;
-          answer = saved;
-          evaluatedAt = row.evaluated_at;
-          dealBreaker ||= prompt.questions.some(question => isDealBreaker(question, saved.answers[question.id]));
-          const original = !includeRatings ? null : current ? prompt : JSON.parse(row.definition) as Prompt;
-          for (const question of prompt.questions) {
-            const raw = answer.answers[question.id];
-            if (raw?.type !== 'score' || question.kind !== 'score') continue;
-            const scale = original?.questions.find(item => item.id === question.id);
-            if (scale?.kind !== 'score') continue;
-            const result = resolveAnswer(raw, scale);
-            if (result.kind !== 'score') continue;
-            if (includeAnswers && state === 'Stale') staleRatings[question.id] = result.normalized;
-            if (result.normalized === null) continue;
-            total += result.normalized;
-            ratings++;
-            finalScoreStale ||= state === 'Stale';
-          }
-        }
-        incomplete ||= state !== 'Answered' && state !== 'Stale';
-        if (includeAnswers) judgments.push({
-          promptId: prompt.id, state, answer, evaluatedAt,
-          ...(Object.keys(staleRatings).length ? { staleRatings } : {}),
-        });
+    const projectJudgment = (url: string, prompt: Prompt, job: JobEvidence, candidate: CandidateDocuments): PromptJudgment => {
+      const versions = history.get(url)?.get(prompt.id);
+      if (job.description.state || !versions) {
+        return { prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null };
       }
-      const rawScore = ratings ? 100 * total / ratings : null;
+      const input = prepareInput(prompt, job, candidate);
+      const current = 'status' in input ? undefined : versions.get(inputDigest(prompt, input));
+      const row = current ?? versions.values().next().value!;
+      const answer = JSON.parse(row.outcome) as SavedAnswer;
+      const judgment: PromptJudgment = { prompt, state: current ? 'Answered' : 'Stale', answer, evaluatedAt: row.evaluated_at };
+      if (!current) {
+        const original = JSON.parse(row.definition) as Prompt;
+        const staleRatings = Object.fromEntries(original.questions.flatMap(question => {
+          const raw = answer.answers[question.id];
+          if (raw?.type !== 'score' || question.kind !== 'score') return [];
+          const result = resolveAnswer(raw, question);
+          return result.kind === 'score' ? [[question.id, result.normalized]] : [];
+        }));
+        if (Object.keys(staleRatings).length) judgment.staleRatings = staleRatings;
+      }
+      return judgment;
+    };
+    return { projectJudgment, latestDates };
+  }
+
+  outletProjections(prompts: Prompt[], candidate: CandidateDocuments, onlyUrl?: string): (url: string, job: JobEvidence) => OutletProjection {
+    return this.outletProjector(prompts, candidate, this.judgmentHistory(prompts, onlyUrl).projectJudgment);
+  }
+
+  private outletProjector(prompts: Prompt[], candidate: CandidateDocuments, projectJudgment: ReturnType<JudgmentStore['judgmentHistory']>['projectJudgment']) {
+    return (url: string, job: JobEvidence): OutletProjection => {
+      const upstreamJob = { ...job, outlet: '' };
+      const judgments = prompts.map(prompt => projectJudgment(url, prompt, upstreamJob, candidate));
+      return { judgments, renderOutlet: () => renderOutlet(judgments) };
+    };
+  }
+
+  private async judgmentProjections(includeRatings: boolean, onlyUrl?: string) {
+    const upstream = this.inUse();
+    const finalPrompt = includeRatings ? this.finalScorePrompt() : null;
+    const prompts = finalPrompt ? [...upstream, finalPrompt] : upstream;
+    const candidate = await this.candidate(prompts);
+    const { projectJudgment, latestDates } = this.judgmentHistory(prompts, onlyUrl);
+    const projectOutlet = this.outletProjector(upstream, candidate, projectJudgment);
+    const project = (url: string, job: JobEvidence, includeAnswers: boolean) => {
+      const outlet = projectOutlet(url, job);
+      const { judgments: inUse } = outlet;
+      const incomplete = inUse.some(item => !item.answer);
+      const dealBreaker = inUse.some(({ prompt, answer }) => answer && prompt.questions.some(question => isDealBreaker(question, answer.answers[question.id])));
+      const final = finalPrompt ? projectJudgment(url, finalPrompt, { ...job, outlet: outlet.renderOutlet() }, candidate) : null;
+      if (final) final.finalScore = true;
+      const ratings = !includeRatings ? [] : (final?.answer ? [final] : inUse).flatMap(judgment => judgment.prompt.questions.flatMap(question => {
+        if (question.kind !== 'score') return [];
+        const resolved = resolveJudgmentAnswer(judgment, question)?.result;
+        return resolved?.kind === 'score' && resolved.normalized !== null ? [resolved.normalized] : [];
+      }));
+      const rawScore = ratings.length ? 100 * ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length : null;
+      const finalScoreStale = final?.answer ? final.state === 'Stale' : inUse.some(item => item.answer !== null);
+      const projected = final ? [...inUse, final] : inUse;
+      const judgments: CompactJudgment[] = includeAnswers ? projected.map(({ prompt, ...judgment }) => ({ ...judgment, promptId: prompt.id })) : [];
       const triage = {
-        state: description.state, incomplete, finalScore: rawScore === null ? null : Math.round(rawScore),
+        state: job.description.state, incomplete, finalScore: rawScore === null ? null : Math.round(rawScore),
         finalScoreStale, lastJudged: latestDates.get(url) ?? null,
       };
-      return { triage, judgments, dealBreaker, rawScore };
+      return { triage, judgments, dealBreaker, rawScore, hasStale: finalScoreStale || inUse.some(item => item.state === 'Stale'),
+        hasAnswers: inUse.some(item => item.answer !== null) };
     };
     return { prompts, candidate, project };
   }

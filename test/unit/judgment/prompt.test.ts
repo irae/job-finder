@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { isDealBreaker, jevQuestions, promptIssues, resolveAnswer, type PromptDraft, type Question } from '../../../src/judgment/prompt.ts';
+import { finalScoreIssues, inboxIssues, isDealBreaker, jevQuestions, promptIssues, resolveAnswer, type PromptDraft, type Question } from '../../../src/judgment/prompt.ts';
 
 const base: Question = { id: 1, kind: 'noul', instructions: 'Q', yes: '', no: '', dealBreaker: true, threshold: 0.7, criteria: [] };
 const choice = (names: string[]): PromptDraft => ({
@@ -20,5 +20,20 @@ test('a noul resolves yes at its threshold and a deal breaker only below it', ()
 
 test('reports each issue that blocks a run', () => {
   const prompt = choice(['a', 'a']);
-  expect(promptIssues({ ...prompt, context: '' })).toEqual(['Insert the Job pill.', 'Question 1 · Give each option a unique name.']);
+  expect(promptIssues({ ...prompt, context: '' })).toEqual(['Question 1 · Give each option a unique name.']);
+  expect(inboxIssues({ ...prompt, context: '' })).toEqual(['Insert the Job pill.', 'Question 1 · Give each option a unique name.']);
+  expect(inboxIssues(prompt)).toEqual(['Question 1 · Give each option a unique name.']);
+});
+
+test('Use in Inbox rejects Outlet even when the Prompt includes Job', () => {
+  expect(inboxIssues({ ...choice(['a']), context: '<Job> <Outlet>' })).toEqual(['Remove the Outlet pill to use in Inbox.']);
+});
+
+test('a Final Score Prompt is a non-archived, unused Outlet Prompt with only Rating questions', () => {
+  const rating: Question = { ...base, kind: 'score', criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] };
+  const final: PromptDraft = { ...choice([]), context: '<Outlet>', questions: [rating] };
+  expect(finalScoreIssues(final)).toEqual([]);
+  expect(finalScoreIssues({ ...final, archived: true, enabled: true, context: '<Job>', questions: [] }))
+    .toEqual(['Restore the Prompt.', 'Turn off Use in Inbox.', 'Insert the Outlet pill.', 'Add a Rating question.']);
+  expect(finalScoreIssues({ ...final, questions: [rating, base] })).toEqual(['Use only Rating questions.']);
 });

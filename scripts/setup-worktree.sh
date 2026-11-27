@@ -32,49 +32,6 @@ if [ "$here" != "$main" ]; then
   if [ -f "$main/.env" ]; then link .env "$main/.env"; fi
 fi
 
-install_denylist_hooks() {
-  local dir f
-  dir=$(git rev-parse --path-format=absolute --git-path hooks)
-  for f in denylist-check pre-commit commit-msg; do
-    if [ -e "$dir/$f" ] && ! grep -qE 'tracker-hook|denylist-hook|denylist-check' "$dir/$f"; then
-      echo "setup-worktree: $dir/$f exists and is not managed by setup-worktree; leaving it alone" >&2
-      return 1
-    fi
-  done
-  mkdir -p "$dir"
-  install -m 755 "$(dirname "${BASH_SOURCE[0]}")/denylist-check.sh" "$dir/denylist-check"
-  cat > "$dir/pre-commit" <<'EOF'
-#!/usr/bin/env bash
-# denylist-hook
-list=$(git config --get tracker.denylist || true)
-[ -n "$list" ] && [ -f "$list" ] || exit 0
-git diff --cached --no-color --no-ext-diff -U0 --diff-filter=ACMR | awk '
-  /^diff --git / {h = 1; next}
-  h && /^\+\+\+ / {f = substr($0, 7); next}
-  /^@@/ {h = 0; next}
-  !h && /^\+/ {print f "\t" substr($0, 2)}' | "$(dirname "$0")/denylist-check" --override "$list"
-EOF
-  cat > "$dir/commit-msg" <<'EOF'
-#!/usr/bin/env bash
-# denylist-hook
-list=$(git config --get tracker.denylist || true)
-[ -n "$list" ] && [ -f "$list" ] || exit 0
-ident() { git var "$1" | sed -E 's/ [0-9]+ [+-][0-9]{4}$//'; }
-{
-  sed 's/^/message\t/' "$1"
-  printf 'author\t%s\n' "$(ident GIT_AUTHOR_IDENT)"
-  printf 'committer\t%s\n' "$(ident GIT_COMMITTER_IDENT)"
-} | "$(dirname "$0")/denylist-check" --override "$list"
-EOF
-  chmod +x "$dir/pre-commit" "$dir/commit-msg"
-}
-
-denylist=$HOME/.config/job-finder/denylist
-if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then
-  git config tracker.denylist "$denylist"
-  install_denylist_hooks
-fi
-
 for d in "$main"/.workflow/*/; do
   d=${d%/}
   [ "$(basename "$d")" = archive ] && continue

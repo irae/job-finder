@@ -25,9 +25,11 @@ function jev({ state, questions }: JevInput) {
   const values = Object.fromEntries(state.split(' ').slice(1).map(pair => pair.split('=')));
   const score = (score: number, count: number) =>
     ({ type: 'score', score, confidence: 1, legend: Object.fromEntries(levels(count).map((_, i) => [i, `Level ${i}`])), probabilities: Object.fromEntries(levels(count).map((_, i) => [i, 1 / count])) });
-  const answers: Record<string, unknown> = state.startsWith('fit')
-    ? { 11: score(Number(values.fit), 3), 12: { type: 'noul', noul: Number(values.remote ?? 0.9) } }
-    : { 21: score(Number(values.pay), 5), 22: score(0, 1) };
+  const answers: Record<string, unknown> = state.startsWith('Synthesize')
+    ? { 31: score(state.includes('Result: Level 4') ? 0 : 2, 3), 32: score(2, 5) }
+    : state.startsWith('fit')
+      ? { 11: score(Number(values.fit), 3), 12: { type: 'noul', noul: Number(values.remote ?? 0.9) } }
+      : { 21: score(Number(values.pay), 5), 22: score(0, 1) };
   return Promise.resolve({ model: 'jev-test', answers: Object.fromEntries(Object.keys(questions).map(id => [id, answers[id]])) });
 }
 
@@ -73,10 +75,10 @@ const jobs = async (query: string, target: { handler: typeof app.handler } = app
 };
 const titles = async (query: string) => (await jobs(query)).map(job => job.title);
 
-t.test('Final Score averages normalized Ratings from every Prompt in use, Stale included, one-level Ratings and deal breakers ignored', async t => {
+t.test('without a Final Score Prompt, fallback averages usable Ratings from every Prompt in use and stays Stale', async t => {
   const byTitle = Object.fromEntries((await jobs('view=inbox&incomplete=true')).map(job => [job.title, job]));
-  t.match(byTitle.top, { finalScore: 100, finalScoreStale: false, incomplete: false, state: null });
-  t.match(byTitle.mid, { finalScore: 50, finalScoreStale: false });
+  t.match(byTitle.top, { finalScore: 100, finalScoreStale: true, incomplete: false, state: null });
+  t.match(byTitle.mid, { finalScore: 50, finalScoreStale: true });
   t.match(byTitle.stale, { finalScore: 75, finalScoreStale: true, incomplete: false });
   t.match(byTitle.failing, { finalScore: null, finalScoreStale: false, incomplete: true, state: null });
   t.match(byTitle.unfetched, { finalScore: null, incomplete: true, state: 'Not fetched' });
@@ -115,7 +117,7 @@ t.test('Starred can show Invalid Jobs without counting them in the Inbox', async
   t.same(jobs.map(({ title }: Listed) => title), ['top', 'failing', 'invalid']);
   t.match(jobs[2], { state: 'Invalid', incomplete: true, finalScore: null });
   t.same(total, 3);
-  t.same(inbox, { total: 5, unread: 5, stale: 1, notScored: 2 });
+  t.same(inbox, { total: 5, unread: 5, stale: 3, notScored: 2 });
 });
 
 t.test('sorts descending with nulls last, then by URL', async t => {
@@ -191,7 +193,43 @@ t.test('Rating sorts by the unrounded score and keeps the original scale when an
     t.equal((await save(levels)).statusCode, 200);
     const result = await jobs('view=inbox', isolated);
     t.same(result.map(job => [job.title, job.finalScore, job.finalScoreStale]), [
-      ['b-higher', 100, levels !== 5], ['a-lower', 100, levels !== 5],
+      ['b-higher', 100, true], ['a-lower', 100, true],
     ]);
   }
+});
+
+t.test('the selected Final Score Prompt controls ranking; Not judged falls back without making Jobs Incomplete', async t => {
+  const final = { ...pay, id: 3, title: 'Synthesis', context: 'Synthesize\n\n<Outlet>', enabled: false, questions: [rating(31, 3)] };
+  const put = (url: string, payload: object) => inject(app.handler, { method: 'PUT', url, payload });
+  const save = (questions = final.questions) => put('/api/prompts/3', { ...final, questions });
+  const judge = (name: string, mode: 'stale' | 'missing' = 'stale') => inject(app.handler, { method: 'POST',
+    url: `/api/jobs/${encodeJobId(url(name))}/judge`, payload: { mode },
+  });
+  const ranked = async () => (await jobs('view=inbox')).map(job => [job.title, job.finalScore, job.finalScoreStale, job.incomplete]);
+  t.equal((await save()).statusCode, 200);
+  t.equal((await put('/api/pipeline', { finalScorePromptId: 3 })).statusCode, 200);
+  t.same(await ranked(), [['top', 100, true, false], ['stale', 75, true, false], ['mid', 50, true, false]]);
+  t.match((await inject(app.handler, '/api/jobs')).json(), { inbox: { stale: 3 }, result: { stale: 3 }, jobs: [
+    { judgments: [{ state: 'Answered' }, { state: 'Answered' }, { state: 'Not judged', finalScore: true }] }, {}, {},
+  ] });
+  t.equal((await judge('top')).statusCode, 200);
+  t.equal((await judge('mid', 'missing')).statusCode, 200);
+  t.same(await ranked(), [['mid', 100, false, false], ['stale', 75, true, false], ['top', 0, false, false]]);
+  t.match((await inject(app.handler, '/api/jobs')).json(), { inbox: { stale: 1 }, result: { stale: 1 } });
+
+  t.equal((await save([rating(31, 3), rating(32, 5)])).statusCode, 200);
+  t.equal((await judge('top')).statusCode, 200);
+  t.same(await ranked(), [['mid', 100, true, false], ['stale', 75, true, false], ['top', 25, false, false]]);
+  t.equal((await save([rating(31, 5), rating(32, 5)])).statusCode, 200);
+  const detail = await inject(app.handler, `/api/jobs/${encodeJobId(url('mid'))}?view=inbox`);
+  t.match(detail.json(), { job: { finalScore: 100, finalScoreStale: true }, judgments: [
+    {}, {}, { prompt: { id: 3 }, state: 'Stale', finalScore: true },
+  ] });
+
+  for (const prompt of [fit, pay]) {
+    t.equal((await put(`/api/prompts/${prompt.id}`, { ...prompt, enabled: false })).statusCode, 200);
+  }
+  t.match((await inject(app.handler, '/api/jobs?view=inbox')).json(), {
+    inbox: { stale: 2, notScored: 5 }, result: { stale: 2, notScored: 5 },
+  }, 'leftover Final Score Judgments count as Stale but not as answers from Prompts in use');
 });

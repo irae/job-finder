@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { Jev } from '../judgment/jev.ts';
-import { isObject, parsePrompt, promptIssues } from '../judgment/prompt.ts';
+import { finalScoreIssues, inboxIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
 import type { Job, PreviewJob } from '../jobs/job.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JobEvidence } from '../judgment/inputs.ts';
+import { usesPill } from '../judgment/pills.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
+import type { Outcome } from '../judgment/evaluate.ts';
+import type { Prompt } from '../judgment/prompt.ts';
 import { json as route, readJson, RequestError } from './http.ts';
 
 export type ExampleJob = Job & Partial<Omit<PreviewJob, keyof Job>> & { page: string };
@@ -30,7 +33,10 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
     logJudgmentAction?.(`[JEV] ${action}: ${counts.answered} answered, ${counts.reused} reused, ${counts.failed} failed, ${blocked} blocked, ${counts.notFetched} not fetched, ${counts.invalid} invalid`);
   }
   function savedPrompts(promptId: unknown) {
-    const prompts = promptId === 'all' ? store.inUse() : store.prompts().filter(prompt => prompt.id === promptId);
+    const final = store.finalScorePrompt();
+    const inUse = store.inUse();
+    const prompts = promptId === 'all' ? inUse.length && final && !final.archived ? [...inUse, final] : inUse
+      : store.prompts().filter(prompt => prompt.id === promptId);
     if (!prompts.length) {
       throw new RequestError(promptId === 'all' ? 400 : 404, promptId === 'all' ? 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt.' : 'Prompt not found. Save it first.');
     }
@@ -72,8 +78,12 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
       if (!prompt || String(prompt.id) !== params.id || !prompt.title.trim()) {
         throw new RequestError(400, 'Expected a Prompt with a matching numeric ID and a title');
       }
+      if (store.finalScorePromptId() === prompt.id) {
+        const issues = finalScoreIssues(prompt);
+        if (issues.length) throw new RequestError(400, `This Prompt is the Final Score Prompt. Deselect it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
+      }
       const restoring = store.prompts().some(existing => existing.id === prompt.id && existing.archived);
-      const issues = prompt.enabled && !prompt.archived && !restoring ? promptIssues(prompt) : [];
+      const issues = prompt.enabled && !prompt.archived && !restoring ? inboxIssues(prompt) : [];
       if (issues.length) throw new RequestError(400, `Fix these issues before using this Prompt in the Inbox: ${issues.join(' ')}`);
       const saved = store.savePrompt(prompt);
       if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
@@ -86,9 +96,18 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
     }),
     preview: json(async req => {
       const { url, prompts, job } = await previewInput(req);
-      const candidate = await store.candidate(prompts);
+      const candidate = await store.candidate([...prompts, ...store.inUse()]);
+      const judged = new Map<number, Promise<{ outcome: Outcome; reused: boolean }>>();
+      const judge = (prompt: Prompt, evidence = job) => {
+        if (!judged.has(prompt.id)) judged.set(prompt.id, store.runPreview({ url, prompt }, evidence, candidate, jev));
+        return judged.get(prompt.id)!;
+      };
       const results = [];
-      for (const prompt of prompts) results.push({ promptId: prompt.id, ...await store.runPreview({ url, prompt }, job, candidate, jev) });
+      for (const prompt of prompts) {
+        const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
+          ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '' };
+        results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet }) : { outcome: fresh, reused: false } });
+      }
       const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, notFetched: 0, invalid: 0 };
       for (const { outcome, reused } of results) {
         switch (outcome.status) {
@@ -104,7 +123,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
     }),
     previewAnswer: json(async req => {
       const { url, prompts, job } = await previewInput(req);
-      const candidate = await store.candidate(prompts);
+      const candidate = await store.candidate([...prompts, ...store.inUse()]);
       return { results: prompts.map(prompt => ({ promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, job, candidate) })) };
     }),
     starredBatch: json(async req => {
@@ -119,7 +138,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
     }),
     starredBatchAnswer: json(async req => {
       const { prompts, urls } = await starredBatchInput(req);
-      const candidate = await store.candidate(prompts);
+      const candidate = await store.candidate([...prompts, ...store.inUse()]);
       return { results: urls.flatMap(url => {
         const job = store.evidence(url)!;
         return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, job, candidate) }));

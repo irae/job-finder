@@ -124,7 +124,8 @@ function lines(job: ListedJob) {
 async function judge(job: ListedJob, mode: Mode) {
   if (judging[job.id]) return;
   judging[job.id] = mode;
-  if (!await requestJudgment(job, mode)) {
+  const report = await requestJudgment(job, mode);
+  if (!report) {
     delete judging[job.id];
     return;
   }
@@ -140,14 +141,14 @@ async function judge(job: ListedJob, mode: Mode) {
     return;
   }
   if (current !== request) { delete judging[job.id]; return; }
-  await placeJudgedRow(job.id, jobName(job), page, current);
+  await placeJudgedRow(job.id, jobName(job), page, current, report.missingFinalScorePrompt);
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const canAnimate = (element: Element) => typeof element.animate === 'function';
 
 let placing = false;
-async function placeJudgedRow(id: string, name: string, page: Page, current: number) {
+async function placeJudgedRow(id: string, name: string, page: Page, current: number, missingFinalScorePrompt: boolean) {
   const items = () => [...(list.value?.children ?? [])] as HTMLElement[];
   const old = items().find(item => item.dataset.id === id);
   const index = page.jobs.findIndex(job => job.id === id);
@@ -156,7 +157,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     if (current !== request) return false;
     state.value = { status: 'ready', ...page };
     await nextTick();
-    if (index < 0) showToast('check', `Judged ${name} · it moved outside the loaded Jobs in this view`);
+    if (index < 0 && !missingFinalScorePrompt) showToast('check', `Judged ${name} · it moved outside the loaded Jobs in this view`);
     return true;
   };
   const row = () => items().find(item => item.dataset.id === id);

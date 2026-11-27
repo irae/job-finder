@@ -39,7 +39,11 @@ function setup(t: Parameters<typeof testApp>[0], options?: Parameters<typeof tes
     await setJobFlags(app, jobUrl, { starred: true });
     return inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId } });
   };
-  return { judge, intake, fetchPage, get, save, preview };
+  const selectFinal = async (finalScorePromptId: number) => {
+    const response = await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { finalScorePromptId } });
+    strictEqual(response.statusCode, 200, response.body);
+  };
+  return { judge, intake, fetchPage, get, save, preview, selectFinal };
 }
 
 t.test('only Jobs with a usable Job Page can be judged', async t => {
@@ -66,7 +70,7 @@ t.test('default mode judges valid Not judged Prompts and returns the enriched Jo
   t.equal(response.statusCode, 200, response.body);
   const result = response.json();
   t.match(result, { evaluated: 1, reused: 0, failures: [], job: {
-    finalScore: 100, finalScoreStale: false, incomplete: true, lastJudged: /Z$/,
+    finalScore: 100, finalScoreStale: true, incomplete: true, lastJudged: /Z$/,
     locations: ['Test City'], remote: true, hybrid: false, salary: { min: 100, currency: 'USD' },
     judgments: [{ promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' }],
   } });
@@ -78,7 +82,7 @@ t.test('default mode judges valid Not judged Prompts and returns the enriched Jo
   }]);
 });
 
-t.test('stale mode refreshes only Stale Prompts; requests without qualifying Prompts or with invalid modes are rejected', async t => {
+t.test('stale mode without a Final Score Prompt refreshes Stale upstream answers and reports why the Job stays Stale', async t => {
   const { judge, intake, fetchPage, get, save } = setup(t, { jev: async () => answer });
   await intake();
   fetchPage();
@@ -89,18 +93,69 @@ t.test('stale mode refreshes only Stale Prompts; requests without qualifying Pro
     t.equal(response.statusCode, 400);
     t.match(response.json(), { error: /mode/ });
   }
-  t.equal((await judge({ mode: 'stale' })).statusCode, 400);
   t.equal((await judge({ mode: 'missing' })).statusCode, 200);
+  const freshUpstream = await judge({ mode: 'stale' });
+  t.equal(freshUpstream.statusCode, 200, freshUpstream.body);
+  t.match(freshUpstream.json(), { evaluated: 0, reused: 0, missingFinalScorePrompt: true, job: { finalScoreStale: true } });
   t.equal((await judge({ mode: 'missing' })).statusCode, 400);
   await save({ ...prompt, context: 'Changed <Job>' });
   await save({ ...prompt, id: 2 });
   t.match((await get('/api/jobs?incomplete=true')).jobs[0], { finalScoreStale: true });
   const response = await judge({ mode: 'stale' });
   t.equal(response.statusCode, 200);
-  t.match(response.json(), { evaluated: 1, reused: 0, failures: [], job: { finalScoreStale: false, judgments: [
+  t.match(response.json(), { evaluated: 1, reused: 0, failures: [], missingFinalScorePrompt: true, job: { finalScoreStale: true, judgments: [
     { promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' },
   ] } });
   t.match((await get('/api/runs')).runs[0], { scope: 'Single Job (stale)', prompts: 1, answered: 1 });
+});
+
+t.test('missing and stale modes run the Final Score Prompt against the newly judged upstream answers', async t => {
+  const states: string[] = [];
+  const { judge, intake, fetchPage, get, save, selectFinal } = setup(t, { jev: async ({ state }) => {
+    states.push(state);
+    if (state.endsWith('Synthetic Job description')) {
+      return { model: 'jev-test', answers: { 20: { type: 'noul', noul: state.startsWith('Updated') ? 0.2 : 0.8 } } };
+    }
+    return answer;
+  } });
+  await intake();
+  fetchPage();
+  const question = { id: 20, kind: 'noul' as const, instructions: 'Remote', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: true, criteria: [] };
+  const upstream = { ...prompt, id: 2, title: 'Eligibility', questions: [question] };
+  await save(upstream);
+  await save({ ...prompt, title: 'Synthesis', enabled: false, context: 'Synthesize:\n\n<Outlet>' });
+  await selectFinal(prompt.id);
+  const missing = await judge({ mode: 'missing' });
+  t.equal(missing.statusCode, 200, missing.body);
+  t.match(missing.json(), { evaluated: 2, job: { finalScore: 100, finalScoreStale: false, incomplete: false }, judgments: [
+    { promptId: 2, state: 'Answered' }, { promptId: 1, state: 'Answered', finalScore: true },
+  ] });
+  t.same(states, ['Synthetic Job description', 'Synthesize:\n\n## Remote\n\nPrompt: Eligibility · Yes / No\n\nResult: yes\nDeal breaker: no\nProbability: 0.80\nThreshold: 0.50']);
+
+  const raised = { ...question, threshold: 0.9 };
+  for (const revised of [raised, { ...raised, dealBreaker: false }]) {
+    await save({ ...upstream, questions: [revised] });
+    const list = await get('/api/jobs');
+    t.match(list, { inbox: { stale: 1 }, result: { stale: 1 }, jobs: [{ finalScore: 100, finalScoreStale: true, judgments: [
+      { state: 'Answered' }, { state: 'Stale' },
+    ] }] });
+    const filtered = await get('/api/jobs?hideDealBreakers=true');
+    t.equal(filtered.total, revised.dealBreaker ? 0 : 1);
+    const refreshed = await judge({ mode: 'stale' });
+    t.equal(refreshed.statusCode, 200, refreshed.body);
+    t.match(refreshed.json(), { evaluated: 1, job: { finalScoreStale: false } });
+  }
+  t.match(states[2], /Result: no\nDeal breaker: yes/);
+  t.match(states[3], /Result: no\nProbability: 0\.80/);
+  await save({ ...upstream, context: 'Updated <Job>', questions: [{ ...raised, dealBreaker: false }] });
+  t.match(await get('/api/jobs'), { inbox: { stale: 1 }, result: { stale: 1 }, jobs: [{ finalScoreStale: false, judgments: [
+    { state: 'Stale' }, { state: 'Answered' },
+  ] }] });
+  const stale = await judge({ mode: 'stale' });
+  t.equal(stale.statusCode, 200, stale.body);
+  t.match(stale.json(), { evaluated: 2, job: { finalScoreStale: false }, judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
+  t.same(states.slice(4), ['Updated Synthetic Job description', 'Synthesize:\n\n## Remote\n\nPrompt: Eligibility · Yes / No\n\nResult: no\nProbability: 0.20\nThreshold: 0.90']);
+  t.match((await get('/api/runs')).runs[0], { kind: 'single', prompts: 2, answered: 2, calls: [{ promptId: 2 }, { promptId: 1 }] });
 });
 
 t.test('stale mode selects and judges against the same Job evidence when Intake changes during Candidate loading', async t => {

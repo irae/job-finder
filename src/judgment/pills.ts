@@ -1,7 +1,7 @@
 import type { JobDescription } from '../store/description.ts';
 import { renderJobMetadata, type IntakeSubmission } from './job-metadata.ts';
 
-export type JobEvidence = { description: JobDescription; intake: IntakeSubmission | null };
+export type JobEvidence = { description: JobDescription; intake: IntakeSubmission | null; outlet?: string };
 export type CandidateDocuments = { profile: string; preferences: string };
 type FetchedJob = Omit<JobEvidence, 'description'> & { description: Extract<JobDescription, { state: null }> };
 
@@ -11,6 +11,7 @@ type CandidatePill = { token: string; label: string; scope: 'candidate'; documen
 export const PILLS = [
   { token: '<Job>', label: 'Job', scope: 'job', expand: job => job.description.text },
   { token: '<JobMetadata>', label: 'Job Metadata', scope: 'job', expand: job => renderJobMetadata(job.intake) },
+  { token: '<Outlet>', label: 'Outlet', scope: 'job', expand: job => job.outlet ?? '' },
   { token: '<Profile>', label: 'Profile', scope: 'candidate', document: 'profile',
     missing: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' },
   { token: '<CandidatePreferences>', label: 'Candidate Preferences', scope: 'candidate', document: 'preferences',

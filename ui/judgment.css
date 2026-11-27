@@ -117,6 +117,7 @@
   font-size: 11px;
 }
 
+.jpx2-final-tag { color: var(--ink); }
 .jpx2-record-tag.is-archived { color: var(--quiet); border-style: dashed; }
 
 .jpx2-workspace {

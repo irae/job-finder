@@ -34,7 +34,7 @@ const canRefresh = computed(() => hasStale.value && interactive.value);
     <component :is="canRefresh ? 'button' : 'div'" v-else class="score"
       :class="{ none: job.finalScore === null, 'is-stale': hasStale, 'score-refresh': canRefresh }"
       :type="canRefresh ? 'button' : undefined"
-      :aria-label="canRefresh ? `Refresh Stale ${job.finalScoreStale ? `score ${job.finalScore}` : 'answers'} for ${name}` : undefined"
+      :aria-label="canRefresh ? `Refresh Stale ${job.finalScoreStale && job.finalScore !== null ? `score ${job.finalScore}` : 'answers'} for ${name}` : undefined"
       :title="canRefresh ? 'Refresh Stale answers' : hasStale ? 'Stale answers' : job.finalScore === null ? 'No Final Score' : 'Final Score'"
       @click="canRefresh && $emit('judge', 'stale')">
       <span class="score-num num"><span v-if="job.finalScore !== null" class="visually-hidden">Final Score </span>{{ job.finalScore ?? '–' }}</span>

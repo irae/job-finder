@@ -26,7 +26,7 @@ export type RunStart = {
   selection: RunSelection; startedAt: string; jobs: number; notFetched: number; invalid: number;
 };
 export type RunEvent = {
-  at: string; level: 'info' | 'warn' | 'error'; kind: 'start' | 'resume' | 'ok' | 'err' | 'wait' | 'reuse' | 'prog' | 'stop' | 'done';
+  at: string; level: 'info' | 'warn' | 'error'; kind: 'start' | 'resume' | 'ok' | 'err' | 'wait' | 'reuse' | 'skip' | 'prog' | 'stop' | 'done';
   message: string; url?: string; meta?: Record<string, unknown>;
 };
 
@@ -199,6 +199,16 @@ export class RunStore {
       const session = this.openSession(sessionId);
       this.recordEvent(session.run_id, sessionId, { at, level: 'info', kind: 'reuse', url, message: 'Reused Judgment.' });
       this.count(session, { answered: 0, reused: 1, failed: 0, inputTokens: 0, outputTokens: 0 });
+    });
+  }
+
+  skipJob(sessionId: number, url: string, at: string, message: string) {
+    return this.transaction(() => {
+      const session = this.openSession(sessionId);
+      this.db.prepare('UPDATE runs SET jobs_count = jobs_count - 1 WHERE id = ?').run(session.run_id);
+      const event: RunEvent = { at, level: 'warn', kind: 'skip', url, message };
+      this.recordEvent(session.run_id, sessionId, event);
+      return event;
     });
   }
 

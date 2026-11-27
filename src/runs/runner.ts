@@ -4,6 +4,7 @@ import { setImmediate, setTimeout } from 'node:timers/promises';
 import { inputDigest, prepareInput, readinessIssues, uniquePromptDigest, type CandidateDocuments } from '../judgment/inputs.ts';
 import { JEV_MODEL, type Jev } from '../judgment/jev.ts';
 import type { Prompt } from '../judgment/prompt.ts';
+import { usesPill } from '../judgment/pills.ts';
 import { RequestError } from '../routes/http.ts';
 import { eligibleForJudgment } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
@@ -74,12 +75,24 @@ export class RunRunner {
     const prompt = this.judgments.prompts().find(prompt => prompt.id === promptId);
     if (!prompt) throw new RequestError(404, 'Prompt not found');
     if (prompt.archived) throw new RequestError(400, 'Archived Prompts cannot be used in a Run');
-    const candidate = await this.judgments.candidate([prompt]);
-    const issues = readinessIssues(prompt, candidate);
+    const outlet = usesPill(prompt.context, '<Outlet>');
+    const upstream = outlet ? this.judgments.inUse().filter(other => other.id !== prompt.id) : [];
+    const candidate = await this.judgments.candidate([prompt, ...upstream]);
+    const issues = [
+      ...!outlet && !usesPill(prompt.context, '<Job>') ? ['Insert the Job or Outlet pill.'] : [],
+      ...outlet && !upstream.length ? ['Put at least one Prompt In use (Use in Inbox) to run the Outlet pill.'] : [],
+      ...readinessIssues(prompt, candidate),
+    ];
     const promptDigest = uniquePromptDigest(prompt, candidate);
     const previous = this.runs.findUnfinished(promptId, promptDigest);
     const processed = new Set(previous ? this.runs.processedUrls(previous.id) : []);
-    const { jobs, notFetched, invalid } = eligibleForJudgment(this.db);
+    const { jobs: eligible, notFetched, invalid } = eligibleForJudgment(this.db);
+    const project = outlet ? this.judgments.outletProjections(upstream, candidate) : null;
+    const jobs: RunJob[] = project ? eligible.flatMap(job => {
+      const projection = project(job.url, job);
+      return projection.judgments.some(item => item.state === 'Not judged') ? [] : [{ ...job, outlet: projection.renderOutlet() }];
+    }) : eligible;
+    const skippedMissingInUse = eligible.length - jobs.length;
     const latest = this.db.prepare(`SELECT input_digest FROM judgments WHERE url = ? AND prompt_id = ?
       AND json_extract(outcome, '$.status') = 'Answered' ORDER BY id DESC LIMIT 1`);
     const queue = issues.length ? [] : jobs.filter(job => {
@@ -93,7 +106,7 @@ export class RunRunner {
     });
     const scope: RunSelection = selection;
     return { prompt, selection: scope, promptDigest, candidate, previous, queue, issues,
-      eligibleJobs: jobs.length, notFetched, invalid };
+      eligibleJobs: jobs.length, notFetched, invalid, skippedMissingInUse };
   }
 
   async estimate(promptId: unknown, selection: unknown) {
@@ -103,9 +116,9 @@ export class RunRunner {
     const avgInputTokens = avg ?? 3000;
     const matchingJobs = plan.queue.length;
     const estimatedInputTokens = avgInputTokens * matchingJobs;
-    const { previous, eligibleJobs, notFetched, invalid, issues } = plan;
+    const { previous, eligibleJobs, notFetched, invalid, skippedMissingInUse, issues } = plan;
     return { promptId: plan.prompt.id, promptTitle: plan.prompt.title, selection: plan.selection, eligibleJobs, matchingJobs,
-      notFetched, invalid, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
+      notFetched, invalid, skippedMissingInUse, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
       issues, resumableRun: previous && { id: previous.id, sessionsCount: previous.sessionsCount,
         processed: previous.answered + previous.reused + previous.failed, stopReason: previous.stopReason } };
   }
@@ -180,6 +193,7 @@ export class RunRunner {
     const { run, sessionId, stop } = active;
     let reason: StopReason = 'completed';
     let message = 'Run completed.';
+    const outlet = usesPill(prompt.context, '<Outlet>');
     try {
       await setImmediate();
       let consecutiveErrors = 0;
@@ -188,8 +202,16 @@ export class RunRunner {
         const { url, title, company } = job;
         await setImmediate();
         if (stop.signal.aborted) break;
-        const input = prepareInput(prompt, job, candidate);
         const label = [title, company].filter(Boolean).join(' · ') || url;
+        const upstream = outlet ? this.judgments.inUse().filter(other => other.id !== prompt.id) : [];
+        const projection = upstream.length ? this.judgments.outletProjections(upstream, candidate, url)(url, job) : null;
+        if (outlet && (!projection || projection.judgments.some(item => !item.answer))) {
+          const event = this.runs.skipJob(sessionId, url, new Date(this.now()).toISOString(), `${label}: skipped because Outlet has no complete set of In use Judgments.`);
+          run.total--;
+          this.log(active, event);
+          continue;
+        }
+        const input = prepareInput(prompt, projection ? { ...job, outlet: projection.renderOutlet() } : job, candidate);
         let retries = 0;
         for (;;) {
           let delay: number | undefined;

@@ -120,6 +120,25 @@ test('JobDetailPage Judgment panel shows the Final Score and Inbox-like tags bes
   expect(wrapper.find('table.debug').exists()).toBe(false);
 });
 
+test('the Final Score Prompt owns the primary score and starts the highlighted Detailed rows', async () => {
+  const synthesis = {
+    ...answered, finalScore: true,
+    prompt: { ...prompt, id: 8, title: 'Synthesis', enabled: false, context: '<Outlet>', questions: [rating(21, 'Overall fit'), rating(22, 'Overall pay')] },
+    answer: { ...answered.answer, answers: { 21: score(1), 22: score(2) } },
+  };
+  stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered, synthesis]) });
+  const { wrapper } = await open();
+  expect(wrapper.get('.judgment-head .final .n').text()).toBe('75');
+  expect(wrapper.get('.judgment-head .score-bar > span').attributes('style')).toBe('width: 75%;');
+  expect(wrapper.findAll('.judgment-summary .gauge')).toHaveLength(5);
+  expect(wrapper.get('.judgment-summary').text()).not.toMatch(/Overall fit|Overall pay|Synthesis/);
+  await wrapper.get('.seg [data-mode=detailed]').trigger('click');
+  const rows = wrapper.findAll('table.debug tbody tr');
+  expect(rows.slice(0, 3).map(row => row.get('td.n').text())).toEqual(['01', '02', '03']);
+  expect(rows.slice(0, 3).map(row => row.get('.prompt').text())).toEqual(['Synthesis · Rating', 'Synthesis · Rating', 'Fit · Yes / No']);
+  expect(rows.map(row => row.classes('is-final-score'))).toEqual([true, true, ...Array(7).fill(false)]);
+});
+
 test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {
   stubFetch({ '/api/jobs/': detail({ finalScore: 84 }, [answered]) });
   const { wrapper } = await open();
@@ -138,7 +157,7 @@ test('JobDetailPage labels a Final Score with no answers and a Stale one', async
 
   stubFetch({ '/api/jobs/': detail({ finalScore: 70, finalScoreStale: true }, [{ ...answered, state: 'Stale' }]) });
   const stale = await open();
-  expect(stale.wrapper.find('.judgment-head .final-label').text()).toBe('Final Score · partly Stale');
+  expect(stale.wrapper.find('.judgment-head .final-label').text()).toBe('Final Score · Stale');
   expect(stale.wrapper.find('.judgment-head .final').classes()).toContain('is-stale');
 });
 

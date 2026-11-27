@@ -42,9 +42,9 @@ Each issue uses one dedicated app worktree on `<type>-<id>/<mnemonic>` from `mai
 
 ## Commit hooks
 
-`scripts/setup-worktree.sh` installs two hooks in every worktree that check against the private denylist named by `git config tracker.denylist`:
+`npm install` runs `scripts/install-hooks.sh` through the `prepare` script, which installs two repo-wide hooks shared by every worktree (it does nothing outside a git checkout, such as the Docker build). When `~/.config/job-finder/denylist` exists, it also sets `git config tracker.denylist` to it, and the hooks check against that private denylist:
 
-- **pre-commit** rejects staged added lines that match.
+- **pre-commit** rejects a commit that stages one file of a paired Detailed view / `<Outlet>` renderer without its twin (the pairs are listed in `scripts/check-paired-files.sh`), and rejects staged added lines that match the denylist.
 - **commit-msg** rejects a commit whose message, author identity or committer identity matches. The only accepted identity is the maintainer's public one.
 
 When a hook rejects a commit, fix the line, message or identity and commit again.
