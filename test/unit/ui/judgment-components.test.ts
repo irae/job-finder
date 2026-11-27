@@ -166,18 +166,19 @@ test('RatingGauges caps at max with a +N note, and shows every Rating when uncap
   expect(mount(RatingGauges, { props: { gauges: [] } }).find('.gauges').exists()).toBe(false);
 });
 
-test('JudgmentDebugTable lists every Question open with Prompt, result, flags and raw probabilities', () => {
+test('JudgmentDebugTable combines the result and probability columns, with Yes / No results above their probabilities', () => {
   const wrapper = mount(JudgmentDebugTable, { props: { judgments: [judged('Answered')] } });
+  expect(wrapper.findAll('thead th').map(th => th.text())).toEqual(['#', 'Question', 'Result, Probability and Levels']);
   const rows = wrapper.findAll('tbody tr');
   expect(rows).toHaveLength(questions.length);
   expect(rows[0]!.find('.n').text()).toBe('01');
   expect(rows[0]!.find('.q b').text()).toBe('Remote');
   expect(rows[0]!.find('.full-q').text()).toBe('Is it remote?');
   expect(rows[0]!.find('.prompt').text()).toBe('Fit · Yes / No');
-  expect(rows[0]!.find('.res').text()).toContain('yes');
+  expect(rows[0]!.find('.result-line').text()).toBe('Result: yes');
   expect(rows[0]!.find('.pbar > i').attributes('style')).toContain('left: 50%');
   expect(rows[0]!.text()).toContain('p 0.90 · threshold 0.50');
-  expect(rows[1]!.find('.res').text()).toContain('no');
+  expect(rows[1]!.find('.result-line').text()).toBe('Result: no');
   expect(rows[1]!.find('.flag.db').text()).toBe('Deal breaker');
   expect(rows[1]!.find('.pbar > span').attributes('style')).toContain('width: 10%');
   expect(wrapper.find('details').exists()).toBe(false);
@@ -190,6 +191,9 @@ test('JudgmentDebugTable shows Choice and Rating distributions with score, norma
   expect(stack!.find('.dist .pick').exists()).toBe(true);
   expect(stack!.find('.lbl.on').text()).toBe('Vue');
   expect(stack!.text()).toContain('confidence 0.80');
+  const staleStack = mount(JudgmentDebugTable, { props: { judgments: [judged('Stale')] } }).findAll('tbody tr')[2]!;
+  expect(staleStack.find('.dist .lbl.on').text()).toBe('Vue');
+  expect(staleStack.find('.flag').text()).toBe('Stale');
   expect(seniority!.findAll('.dist .lv').map(lv => lv.text())).toEqual(['0', '1', '2', '3', '4']);
   expect(seniority!.find('.lbl.on').text()).toBe('Top');
   expect(seniority!.text()).toContain('score 4.00 of 0–4 · normalized 1.00 · confidence 0.40');
@@ -200,9 +204,10 @@ test('JudgmentDebugTable flags Stale rows and ends with one meta line per Prompt
   const wrapper = mount(JudgmentDebugTable, { props: { judgments: [judged('Stale'), { ...unjudged, prompt: { ...prompt, id: 8, title: 'Other', questions: [noul] } } as never] } });
   expect(wrapper.find('tbody tr').classes()).toContain('is-stale');
   expect(wrapper.find('tbody tr .flag').text()).toBe('Stale');
+  expect(wrapper.find('tbody tr .result-line').text()).toBe('Result: yes');
   const meta = wrapper.findAll('.debug-meta > span').map(span => span.text());
   expect(meta).toEqual(['Fit · Stale · evaluated Jan 2, 2026 03:04:05 UTC · jev-x', 'Other · Not judged']);
-  expect(wrapper.findAll('tbody tr').at(-1)!.find('.res .missing').text()).toBe('Not judged');
+  expect(wrapper.findAll('tbody tr').at(-1)!.find('.missing').text()).toBe('Not judged');
 });
 
 const listed = (extra: Partial<ListedJob> = {}): ListedJob => ({

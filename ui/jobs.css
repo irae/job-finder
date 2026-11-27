@@ -272,7 +272,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .debug .q summary { cursor: pointer; }
 .debug .full-q { display: block; color: var(--quiet); margin-top: 2px; max-width: 48ch; }
 .debug .prompt { color: var(--quiet); }
-.debug .res { font-weight: 700; }
+.debug .result-line { font-weight: 700; }
 .debug tr.is-stale td { opacity: .62; }
 .debug .dist { display: grid; grid-template-columns: 2.5ch 46px 4ch minmax(0, 1fr); gap: 1px 6px; align-items: center; }
 .debug .dist .lv { color: var(--quiet); text-align: right; }

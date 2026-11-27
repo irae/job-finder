@@ -12,7 +12,7 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
 <template>
   <div class="table-scroll">
     <table class="debug">
-      <thead><tr><th>#</th><th>Question</th><th>Result</th><th>Probabilities and levels</th></tr></thead>
+      <thead><tr><th>#</th><th>Question</th><th>Result, Probability and Levels</th></tr></thead>
       <tbody>
         <tr v-for="row in detailed.rows" :key="row.key" :class="{ 'is-stale': row.state === 'Stale' }">
           <td class="n">{{ row.ordinal }}</td>
@@ -21,16 +21,17 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
             <template v-else>{{ row.displayName }}</template>
             <div class="prompt">{{ row.promptTitle }} · {{ row.kind }}</div>
           </td>
-          <td class="res">
-            <span v-if="!row.detail" class="missing">{{ row.result }}</span>
-            <template v-else>{{ row.result }}</template>
-            <div>
-              <span v-for="flag in row.flags" :key="flag" class="flag" :class="{ db: flag === 'Deal breaker' }">{{ flag }}</span>
-            </div>
-          </td>
           <td>
             <template v-if="row.detail?.type === 'noul'">
-              <span class="pbar"><span :style="{ width: `${row.detail.probability * 100}%` }"></span><i :style="{ left: `${row.detail.threshold * 100}%` }"></i></span>p {{ fixed(row.detail.probability) }} <span class="threshold-detail">· threshold {{ fixed(row.detail.threshold) }}</span>
+              <div class="result-line">Result: {{ row.result }}</div>
+              <div>
+                <span class="pbar"><span :style="{ width: `${row.detail.probability * 100}%` }"></span><i :style="{ left: `${row.detail.threshold * 100}%` }"></i></span>p {{ fixed(row.detail.probability) }} <span class="threshold-detail">· threshold {{ fixed(row.detail.threshold) }}</span>
+                <span v-for="flag in row.flags" :key="flag" class="flag" :class="{ db: flag === 'Deal breaker' }">{{ flag }}</span>
+              </div>
+            </template>
+            <template v-else-if="!row.detail">
+              <span class="missing">{{ row.result }}</span>
+              <div v-if="row.flags.length"><span v-for="flag in row.flags" :key="flag" class="flag" :class="{ db: flag === 'Deal breaker' }">{{ flag }}</span></div>
             </template>
             <template v-else-if="row.detail?.type === 'choice'">
               <div class="dist">
@@ -42,6 +43,7 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
                 </template>
               </div>
               <div class="note">confidence {{ fixed(row.detail.confidence) }}</div>
+              <div v-if="row.flags.length"><span v-for="flag in row.flags" :key="flag" class="flag" :class="{ db: flag === 'Deal breaker' }">{{ flag }}</span></div>
             </template>
             <template v-else-if="row.detail?.type === 'score'">
               <div class="dist">
@@ -53,6 +55,7 @@ const fixed = (value: number | null) => value === null ? '–' : value.toFixed(2
                 </template>
               </div>
               <div class="note">score {{ fixed(row.detail.score) }} of 0–{{ row.detail.maxLevel }} · normalized {{ row.detail.normalized === null ? 'single level' : fixed(row.detail.normalized) }} · confidence {{ fixed(row.detail.confidence) }}</div>
+              <div v-if="row.flags.length"><span v-for="flag in row.flags" :key="flag" class="flag" :class="{ db: flag === 'Deal breaker' }">{{ flag }}</span></div>
             </template>
           </td>
         </tr>
