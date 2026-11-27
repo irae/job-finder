@@ -32,64 +32,47 @@ if [ "$here" != "$main" ]; then
   if [ -f "$main/.env" ]; then link .env "$main/.env"; fi
 fi
 
-install_denylist_hook() {
-  local h
-  h=$(git rev-parse --path-format=absolute --git-path hooks)/pre-commit
-  if [ -e "$h" ] && ! grep -qE 'tracker-hook|denylist-hook' "$h"; then
-    echo "setup-worktree: $h exists and is not managed by setup-worktree; leaving it alone" >&2
-    return 1
-  fi
-  mkdir -p "$(dirname "$h")"
-  cat > "$h" <<'EOF'
+install_denylist_hooks() {
+  local dir f
+  dir=$(git rev-parse --path-format=absolute --git-path hooks)
+  for f in denylist-check pre-commit commit-msg; do
+    if [ -e "$dir/$f" ] && ! grep -qE 'tracker-hook|denylist-hook|denylist-check' "$dir/$f"; then
+      echo "setup-worktree: $dir/$f exists and is not managed by setup-worktree; leaving it alone" >&2
+      return 1
+    fi
+  done
+  mkdir -p "$dir"
+  install -m 755 "$(dirname "${BASH_SOURCE[0]}")/denylist-check.sh" "$dir/denylist-check"
+  cat > "$dir/pre-commit" <<'EOF'
 #!/usr/bin/env bash
-# denylist-hook: rejects staged added lines matching the denylist named by git config tracker.denylist (!pattern lines allowlist)
+# denylist-hook
 list=$(git config --get tracker.denylist || true)
 [ -n "$list" ] && [ -f "$list" ] || exit 0
-added=$(git diff --cached --no-color --no-ext-diff -U0 --diff-filter=ACMR | awk '
-  /^\+\+\+ / {f = substr($0, 7); next}
-  /^\+/ {print f "\t" substr($0, 2)}')
-[ -n "$added" ] || exit 0
-filtered=$added
-while IFS= read -r p || [ -n "$p" ]; do
-  case $p in "!"*) filtered=$(sed -E "s|${p#!}||Ig" <<<"$filtered") ;; esac
-done < "$list"
-bad=0
-while IFS= read -r p || [ -n "$p" ]; do
-  case $p in ""|"#"*|"!"*) continue ;; esac
-  hits=$(grep -iE -e "$p" <<<"$filtered" || true)
-  [ -n "$hits" ] || continue
-  while IFS=$'\t' read -r f l; do
-    echo "denylist: $f: $l   [matches: $p]" >&2
-  done <<<"$hits"
-  bad=1
-done < "$list"
-if [ "$bad" != 0 ]; then
-  allow=${DENYLIST_ALLOW:-}
-  re_outer='^Approved by [A-Za-z][A-Za-z0-9._ -]* in \[(.+)\]$'
-  re_harness='(^|,[[:space:]]*)harness=[^][:space:],]'
-  re_host='(^|,[[:space:]]*)hostname=[^][:space:],]'
-  re_session='(^|,[[:space:]]*)session(Id)?=[^][:space:],]'
-  re_ts='(^|,[[:space:]]*)timestamp=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
-  if [[ "$allow" =~ $re_outer ]]; then
-    details=${BASH_REMATCH[1]}
-    if [[ "$details" =~ $re_harness ]] && [[ "$details" =~ $re_host ]] && [[ "$details" =~ $re_session ]] && [[ "$details" =~ $re_ts ]]; then
-      log=$(git rev-parse --path-format=absolute --git-common-dir)/denylist-allow.log
-      printf '%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$allow" >> "$log"
-      echo "denylist: force-allowed ($allow)" >&2
-      exit 0
-    fi
-  fi
-  echo 'denylist: commit rejected (with explicit maintainer permission, set DENYLIST_ALLOW="Approved by <Name> in [harness=<chain>, hostname=<host>, session=<id>, timestamp=<ISO-8601>]")' >&2
-  exit 1
-fi
+git diff --cached --no-color --no-ext-diff -U0 --diff-filter=ACMR | awk '
+  /^diff --git / {h = 1; next}
+  h && /^\+\+\+ / {f = substr($0, 7); next}
+  /^@@/ {h = 0; next}
+  !h && /^\+/ {print f "\t" substr($0, 2)}' | "$(dirname "$0")/denylist-check" --override "$list"
 EOF
-  chmod +x "$h"
+  cat > "$dir/commit-msg" <<'EOF'
+#!/usr/bin/env bash
+# denylist-hook
+list=$(git config --get tracker.denylist || true)
+[ -n "$list" ] && [ -f "$list" ] || exit 0
+ident() { git var "$1" | sed -E 's/ [0-9]+ [+-][0-9]{4}$//'; }
+{
+  sed 's/^/message\t/' "$1"
+  printf 'author\t%s\n' "$(ident GIT_AUTHOR_IDENT)"
+  printf 'committer\t%s\n' "$(ident GIT_COMMITTER_IDENT)"
+} | "$(dirname "$0")/denylist-check" --override "$list"
+EOF
+  chmod +x "$dir/pre-commit" "$dir/commit-msg"
 }
 
 denylist=$HOME/.config/job-finder/denylist
 if [ -f "$denylist" ] && [[ $main != */private-sources/* ]]; then
   git config tracker.denylist "$denylist"
-  install_denylist_hook
+  install_denylist_hooks
 fi
 
 for d in "$main"/.workflow/*/; do

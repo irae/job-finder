@@ -81,7 +81,10 @@ describe('safeGet', () => {
 
   it('refuses non-HTTP schemes and non-public addresses, including through redirects and DNS', async () => {
     await expect(safeGet('file:///etc/passwd')).rejects.toThrow('Unsupported protocol');
-    for (const url of [base, 'http://10.0.0.1/', 'http://169.254.169.254/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://localhost:1/']) {
+    for (const url of [
+      base, 'http://10.0.0.1/', 'http://169.254.169.254/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://localhost:1/',
+      'http://[2002::1]/', 'http://[64:ff9b::1]/', 'http://[64:ff9b:1::1]/',
+    ]) {
       await expect(safeGet(url)).rejects.toThrow(/Blocked non-public address/);
     }
   });

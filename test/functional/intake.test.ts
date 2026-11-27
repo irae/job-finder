@@ -56,4 +56,5 @@ t.test('a Source gets an error when no Job can be accepted', async t => {
   } });
   t.equal(failed.statusCode, 500);
   t.same(failed.json().results.map((result: { status: string }) => result.status), ['failed-to-write', 'rejected']);
+  t.notOk(failed.body.includes(app.dataDir), failed.body);
 });

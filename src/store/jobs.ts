@@ -136,8 +136,9 @@ export class JobStore {
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
       return { url: job.url, status };
     } catch (error) {
+      console.error('Could not write Intake backup:', error);
       try { rmSync(temp, { force: true }); } catch {}
-      return { url: job.url, status: 'failed-to-write', error: error instanceof Error ? error.message : 'Write failed' };
+      return { url: job.url, status: 'failed-to-write', error: 'Write failed' };
     }
   }
 }

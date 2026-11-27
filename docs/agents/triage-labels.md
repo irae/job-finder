@@ -1,17 +1,17 @@
 # Triage Labels
 
-The skills speak in terms of two category roles and five canonical state roles. This file maps those roles to the actual Forgejo label strings used in this repo's issue tracker.
+The skills speak in terms of two category roles and five canonical state roles. This file maps those roles to the actual label strings used in this repo's Forgejo issue tracker.
 
 ## Categories
 
-| Role in mattpocock/skills | Label in our tracker | Meaning                        |
+| Role in the skills        | Label in our tracker | Meaning                        |
 | ------------------------- | -------------------- | ------------------------------ |
 | `bug`                     | `bug`                | Something is broken            |
 | `enhancement`             | `enhancement`        | New feature or improvement     |
 
 ## States
 
-| Label in mattpocock/skills | Label in our tracker | Meaning                                  |
+| Label in the skills        | Label in our tracker | Meaning                                  |
 | -------------------------- | -------------------- | ---------------------------------------- |
 | `needs-triage`             | `needs-triage`       | Maintainer needs to evaluate this issue  |
 | `needs-info`               | `needs-info`         | Waiting on reporter for more information |

@@ -35,6 +35,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 ## Agent skills
 
+This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implement-spec, code-review and the rest). Its tweaks to them are in `docs/agents/workflow-adjustments.md`; read it before running any of those skills. Before editing `README.md`, read `docs/agents/readme-writing.md`. Machine-specific harness setup, if any, is in the gitignored `AGENTS.local.md` at the main checkout; read it when it exists.
+
 - **Issue tracker**: Forgejo issues, PRs, wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches (`scripts/fj`, `fj`). See `docs/agents/issue-tracker.md`.
 - **Triage labels**: Forgejo label mapping for `/triage` categories and states. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
@@ -43,7 +45,9 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 ## App principles
 
-**Public by default.** Everything tracked in this repo—and filed in its public Forgejo issue tracker—is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's provider setup stay in the gitignored places below. A pre-commit hook rejects staged lines matching a private denylist outside the repo (`tracker.denylist` in git config, set by `scripts/setup-worktree.sh`). Docs and code name models only through public provider ids that pi supports out of the box.
+**Public by default.** The main tracker is a private Forgejo; GitHub gets snapshots of `main`. Everything tracked in this repo, and everything filed in Forgejo, is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's providers, keys and proxy names stay in the gitignored places below. A private denylist outside the repo (`tracker.denylist` in git config) guards it through commit hooks; see "Commit hooks" in `docs/agents/issue-tracker.md`.
+
+**Only the owner publishes to GitHub.** Agents must never push to GitHub or the `github` remote; every push goes to `origin`. Forgejo is the source of truth (ADR 0002).
 
 **Sources are outside the app.** Finding job postings (crawling, manual search, paid plans, country-specific boards) is each user's own business. The app documents Intake and nothing about any particular Source.
 
@@ -54,33 +58,31 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 | Config | `~/.config/job-finder/config.json`, flat JSON |
 | App data: database, Profile attachments and other app files | the data dir set in config (default `data/`, gitignored) |
 | Other persistent, gitignored results | `artifacts/`; prefer it to temporary directories for temporary results the user may want to see |
-| Secrets: `TYPESAFE_API_KEY`, plus any provider keys pi needs | `.env` at the main checkout (gitignored). Other worktrees symlink it. Passed to every pi process |
+| Secrets: `TYPESAFE_API_KEY` | `.env` at the main checkout (gitignored). Other worktrees symlink it. The JEV client loads it when the variable is unset |
 | Test fixtures | `test/fixtures/`, synthetic data only |
 | Judgment samples | `samples/judgment/jobs.json`, a few public Job postings for previews |
 
 **Config is trusted.** Agents write the config from the spec; the app loads it with no schema validation and lets a wrong value throw where it is used.
 
-**Models come from a priority list.** Config holds an ordered list of models per role; the app ships a default list. Each entry is resolved against `pi --list-models`: exact match first, then fuzzy. The first entry that resolves wins.
-
 **Patch over plan.** The schema starts small; migrations are numbered files applied in order (SQL, or a TypeScript script when data has to move). When the schema turns out wrong, add a migration.
 
 ## Coordinator actions
 
-- **Harness.** Launch agents with `pi-matt` by default. Use `delegate_task` with the `pi_matt` provider instance for subagents. If a launch fails, report the failure rather than switching tools or providers.
-- **Native Claude, Codex, Grok, or others.** If the maintainer explicitly requests one of these native harnesses, tell the agent in its launch prompt to skip the `grilling` check. List the skills to load, with paths if needed. Models running inside `pi-matt` do not get this exception.
-- **Implementer worktrees.** Launch every implementer in a new worktree: `delegate_task` with `isolation: "worktree"`, or `t3_thread_launch` with `workspaceStrategy.type: "worktree"`. The task names the issue; the implementer's session start does the rest.
+- **Harness.** Launch agents with the default harness named in `AGENTS.local.md`. If a launch fails, report the failure rather than switching tools or providers.
+- **Other harnesses.** If the maintainer explicitly requests a harness that doesn't load these skills, tell the agent in its launch prompt to skip the `grilling` check. List the skills to load, with paths if needed.
+- **Implementer worktrees.** Launch every implementer as a subagent in its own new worktree. The task names the issue; the implementer's session start does the rest.
 
 ## Building a spec
 
 **Choose the workflow by scope.** For a small, clear change, work directly from the issue in its worktree unless the maintainer asks for a spec. For a larger request, follow the usual grilling, spec, tickets, implementation, and review workflow. Follow the maintainer’s lead if they’ve already chosen a path.
 
-Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level thread (`t3_thread_launch` with `workspaceStrategy.type: "worktree"`), pointing at the spec issue and its tickets folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
+Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level agent session in its own worktree, pointing at the spec issue and its tickets folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
 
 - The spec-manager runs `/implement-spec` from its issue worktree on `<type>-<id>/<mnemonic>`.
-  - **Serial work** (a single unblocked ticket, serial verification, or the post-review fixer) runs directly in the integration worktree (`isolation: "shared"`) and commits unsquashed onto `<type>-<id>/<mnemonic>`.
+  - **Serial work** (a single unblocked ticket, serial verification, or the post-review fixer) runs as a subagent directly in the integration worktree and commits unsquashed onto `<type>-<id>/<mnemonic>`.
   - **Parallel tickets** each run in their own ticket worktree (`<type>-<id>.<NN>/<mnemonic>`); the integration worktree stays idle while parallel worktrees run so merge order never collides.
 - The spec-manager merges each finished parallel ticket branch unsquashed into `<type>-<id>/<mnemonic>` and deletes its ticket branch, keeping the ticket worktree around to recycle for later parallel waves or reviewers. Do **not** open a draft PR during `/implement-spec`.
 - After the last ticket: run `/code-review` over `main...<integration branch>`, recycling idle ticket worktrees (or using the integration worktree if none exist) so reviewers can inspect or run commands/servers in isolation without colliding.
-- One fresh fixer fixes the review findings in the integration worktree (`isolation: "shared"`), committing unsquashed onto `<type>-<id>/<mnemonic>` so the full ticket and fix history lives on one branch (and the same fixer can be resumed in place for CI or follow-up feedback).
-- Push `<type>-<id>/<mnemonic>`, open a normal PR per `docs/agents/issue-tracker.md`, and verify Forgejo CI passes before handing off for maintainer review. Only after the maintainer approves, squash-merge into `main` and remove the issue worktree and all recycled ticket worktrees.
+- One fresh fixer fixes the review findings in the integration worktree, committing unsquashed onto `<type>-<id>/<mnemonic>` so the full ticket and fix history lives on one branch (and the same fixer can be resumed in place for CI or follow-up feedback).
+- Push `<type>-<id>/<mnemonic>`, open a normal PR per `docs/agents/issue-tracker.md`, and verify Forgejo CI passes before handing off for maintainer review. Only after the maintainer approves, merge it into `main` with a merge commit and remove the issue worktree and all recycled ticket worktrees.
 - Questions go to the coordinator thread first; the coordinator escalates to the maintainer when needed.
