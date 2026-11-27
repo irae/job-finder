@@ -24,7 +24,11 @@ cat > "$dir/pre-commit" <<'HOOK'
 check=$(git rev-parse --show-toplevel)/scripts/check-paired-files.sh
 if [ -f "$check" ]; then bash "$check" || exit 1; fi
 list=$(git config --get tracker.denylist || true)
-[ -n "$list" ] && [ -f "$list" ] || exit 0
+[ -n "$list" ] || exit 0
+if [ ! -f "$list" ]; then
+  printf 'Configured denylist file not found: %s\n' "$list" >&2
+  exit 1
+fi
 git diff --cached --no-color --no-ext-diff -U0 --diff-filter=ACMR | awk '
   /^diff --git / {h = 1; next}
   h && /^\+\+\+ / {f = substr($0, 7); next}
@@ -35,7 +39,11 @@ cat > "$dir/commit-msg" <<'HOOK'
 #!/usr/bin/env bash
 # job-finder-hook
 list=$(git config --get tracker.denylist || true)
-[ -n "$list" ] && [ -f "$list" ] || exit 0
+[ -n "$list" ] || exit 0
+if [ ! -f "$list" ]; then
+  printf 'Configured denylist file not found: %s\n' "$list" >&2
+  exit 1
+fi
 ident() { git var "$1" | sed -E 's/ [0-9]+ [+-][0-9]{4}$//'; }
 {
   sed 's/^/message\t/' "$1"

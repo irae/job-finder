@@ -138,6 +138,22 @@ echo v4 >> "$main/${pairs[0]}" && git -C "$main" add "${pairs[0]}"
 if commit -m 'half pair without denylist' 2>/dev/null; then echo 'pre-commit skipped pairs without a denylist' >&2; exit 1; fi
 git -C "$main" reset -q --hard HEAD
 
+git -C "$main" config tracker.denylist ''
+commit --allow-empty -m 'secret-token with empty denylist setting'
+git -C "$main" config tracker.denylist "$tmp/missing-denylist"
+if commit --allow-empty -m 'clean but denylist is missing' 2>"$tmp/missing.err"; then
+  echo 'pre-commit allowed a commit with a missing configured denylist' >&2
+  exit 1
+fi
+grep -q 'Configured denylist file not found' "$tmp/missing.err"
+printf 'clean message\n' > "$tmp/message"
+if (cd "$main" && .git/hooks/commit-msg "$tmp/message") 2>"$tmp/missing.err"; then
+  echo 'commit-msg passed with a missing configured denylist' >&2
+  exit 1
+fi
+grep -q 'Configured denylist file not found' "$tmp/missing.err"
+git -C "$main" config --unset tracker.denylist
+
 # Installer is idempotent, upgrades legacy denylist hooks and leaves foreign hooks alone.
 before=$(cat "$main/.git/hooks/pre-commit")
 (cd "$main" && bash scripts/install-hooks.sh)

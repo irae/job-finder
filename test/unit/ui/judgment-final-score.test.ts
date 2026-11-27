@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
+import JobRow from '../../../ui/JobRow.vue';
 import { mountApp, stubFetch } from './helpers.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -59,11 +60,43 @@ test('JudgmentPage lets a Prompt without Job or Outlet be ready to try while not
   await flushPromises();
 });
 
+test('JudgmentPage blocks Use in Inbox on a saved Prompt with Job and Outlet', async () => {
+  const calls = stubFetch({
+    '/api/prompts/': (init?: RequestInit) => JSON.parse(init!.body as string),
+    '/api/prompts': [{ ...scratch, context: '<Job> <Outlet>' }],
+    '/api/pipeline': { finalScorePromptId: null },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(true);
+  expect(wrapper.text()).toContain('Remove the Outlet pill to use in Inbox.');
+  expect(calls.some(call => call.init?.method === 'PUT')).toBe(false);
+});
+
+const previewJob = { url: 'https://example.com/e', title: 'E', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
+const score = (id: number, score: number) => ({ status: 'Answered', model: 'jev-test', state: 'Expanded', questions: {},
+  evaluatedAt: '2026-01-02T00:00:00.000Z', answers: { [id]: { type: 'score', score, confidence: 1, legend: { 0: 'Poor', 1: 'Great' }, probabilities: { 0: 1 - score, 1: score } } } });
+
+test.each([10, null])('Preview all uses a Stale fallback without marking the Job Incomplete (Final Score Prompt: %s)', async finalScorePromptId => {
+  const source = { ...scratch, context: '<Job>', enabled: true };
+  stubFetch({
+    '/api/prompts': [final, source],
+    '/api/pipeline': { finalScorePromptId },
+    '/api/judgment/preview-jobs': { source: 'examples', jobs: [previewJob] },
+    '/api/judgment/preview/answer': { results: [{ promptId: source.id, outcome: score(2, 1) }, { promptId: 10, outcome: null }] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await flushPromises();
+  const row = wrapper.getComponent(JobRow);
+  expect(row.props('job').incomplete).toBe(false);
+  expect(row.get('.score-num').text()).toBe('Final Score 100');
+  expect(row.get('.score-label').text()).toBe('stale');
+});
+
 test('Preview all Prompts in use includes the Final Score Prompt: real Final Score in Inbox mode, first highlighted row in Detailed mode', async () => {
   const upstream = { ...base, id: 12, title: 'Upstream', context: '<Job>', enabled: true, questions: [{ ...rating, id: 3, instructions: 'Pay?' }] };
-  const score = (id: number, score: number) => ({ status: 'Answered', model: 'jev-test', state: 'Expanded', questions: {},
-    evaluatedAt: '2026-01-02T00:00:00.000Z', answers: { [id]: { type: 'score', score, confidence: 1, legend: { 0: 'Poor', 1: 'Great' }, probabilities: { 0: 1 - score, 1: score } } } });
-  const job = { url: 'https://example.com/e', title: 'E', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
+  const job = previewJob;
   const calls = stubFetch({
     '/api/prompts': [final, scratch, upstream],
     '/api/pipeline': { finalScorePromptId: 10 },

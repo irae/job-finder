@@ -5,7 +5,8 @@ import { finalScoreIssues, inboxIssues, isObject, parsePrompt } from '../judgmen
 import type { Job, PreviewJob } from '../jobs/job.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JobEvidence } from '../judgment/inputs.ts';
-import { usesOutlet, type JudgmentStore } from '../store/judgments.ts';
+import { usesPill } from '../judgment/pills.ts';
+import type { JudgmentStore } from '../store/judgments.ts';
 import type { Outcome } from '../judgment/evaluate.ts';
 import type { Prompt } from '../judgment/prompt.ts';
 import { json as route, readJson, RequestError } from './http.ts';
@@ -103,7 +104,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
       };
       const results = [];
       for (const prompt of prompts) {
-        const fresh = usesOutlet(prompt) && !job.description.state
+        const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
           ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '' };
         results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet }) : { outcome: fresh, reused: false } });
       }

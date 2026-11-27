@@ -32,7 +32,7 @@ t.test('selects, persists across restart, and clears the Final Score Prompt', as
 t.test('rejects ineligible Final Score Prompts with a reason', async t => {
   const cases: [PromptDraft, string][] = [
     [{ ...final, id: 11, archived: true }, 'Restore the Prompt.'],
-    [{ ...final, id: 12, context: '<Job> <Outlet>', enabled: true }, 'Turn off Use in Inbox.'],
+    [{ ...final, id: 12, context: '<Job>', enabled: true }, 'Turn off Use in Inbox. Insert the Outlet pill.'],
     [{ ...final, id: 13, context: '<Job>' }, 'Insert the Outlet pill.'],
     [{ ...final, id: 14, questions: [] }, 'Add a Rating question.'],
     [{ ...final, id: 15, questions: [rating, noul] }, 'Use only Rating questions.'],
@@ -68,6 +68,14 @@ t.test('saves and previews Prompts without Job or Outlet, but requires Job for U
   t.equal(preview.statusCode, 200);
   t.equal(preview.json().results[0].outcome.status, 'Answered');
   t.same(calls, ['Candidate only']);
+});
+
+t.test('a saved Prompt with Job and Outlet cannot be turned on for Use in Inbox', async t => {
+  const prompt = { ...final, id: 21, context: '<Job> <Outlet>' };
+  t.equal((await savePrompt(prompt)).statusCode, 200);
+  const refused = await savePrompt({ ...prompt, enabled: true });
+  t.equal(refused.statusCode, 400);
+  t.same(refused.json(), { error: 'Fix these issues before using this Prompt in the Inbox: Remove the Outlet pill to use in Inbox.' });
 });
 
 t.test('guards the selected Final Score Prompt against breaking edits, Use in Inbox, and archiving', async t => {

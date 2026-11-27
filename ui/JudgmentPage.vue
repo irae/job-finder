@@ -84,6 +84,7 @@ const finalScorePrompt = computed(() => prompts.value.find(prompt => prompt.id =
 const previewPrompts = computed(() => previewAll.value
   ? promptsInUse.value.length && finalScorePrompt.value ? [...promptsInUse.value, finalScorePrompt.value] : promptsInUse.value
   : saved.value && !saved.value.archived ? [saved.value] : []);
+const inboxOutletBlocked = computed(() => saved.value && !saved.value.enabled && usesPill(saved.value.context, '<Outlet>'));
 const runIssues = computed(() => draft.value.enabled ? inboxIssues(draft.value) : promptIssues(draft.value));
 const previewIssues = computed(() => previewAll.value ? [] : previewPrompts.value.flatMap(prompt => promptIssues(prompt)));
 const previewDocuments = computed(() => PILLS.filter(pill => pill.scope === 'candidate' &&
@@ -270,6 +271,7 @@ async function setInboxEnabled(event: Event) {
   if (!prompt || prompt.archived || isFinalScore.value) return;
   const field = event.target as HTMLInputElement;
   const enabled = field.checked;
+  if (enabled && inboxOutletBlocked.value) { field.checked = false; return; }
   await persist({ ...copy(prompt), enabled }, enabled ? 'Prompt now in use in the Inbox.' : 'Prompt removed from the Inbox.', copy(draft.value));
   field.checked = drafts.value[prompt.id]?.enabled ?? prompt.enabled;
 }
@@ -393,15 +395,16 @@ const previewRows = computed(() => targetJobs.value.map(job => {
     return { prompt, outcome, reused: entry?.reused ?? false, judgment };
   }).toSorted((a, b) => Number(!!b.judgment.finalScore) - Number(!!a.judgment.finalScore));
   const lines = judgmentLines(groups.map(group => group.judgment));
+  const inUse = groups.filter(group => !group.judgment.finalScore);
   const final = groups.find(group => group.judgment.finalScore && group.judgment.answer);
   const ratings = final ? judgmentLines([{ ...final.judgment, finalScore: undefined }]).flatMap(line => line.normalized === null ? [] : [line.normalized])
     : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = groups.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
     ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, applied: false, appliedAt: null, lastSeen: '',
-    state, incomplete: groups.some(group => !group.judgment.answer),
+    state, incomplete: inUse.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
-    finalScoreStale: false, lastJudged: null,
+    finalScoreStale: previewAll.value && !final && inUse.some(group => group.judgment.answer !== null), lastJudged: null,
   };
   return { job: listed, groups, lines };
 }));
@@ -488,13 +491,14 @@ const jobNote = computed(() => !jobs.value.length
               </template>
               <div v-if="saved" class="jpx2-toolbar jpx2-edge jpx2-prompt-actions">
                 <label v-if="!draft.archived" class="jpx2-check">
-                  <input :checked="draft.enabled" :disabled="saving || isFinalScore" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
+                  <input :checked="draft.enabled" :disabled="saving || isFinalScore || inboxOutletBlocked" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
                 </label>
                 <button id="jpx2-archive" type="button" class="jpx2-btn jpx2-quiet-btn"
                   :disabled="saving || dirty || isFinalScore" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
               </div>
             </div>
             <p v-if="isFinalScore" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
+            <p v-else-if="!draft.archived && inboxOutletBlocked" class="jpx2-help">Remove the Outlet pill to use in Inbox.</p>
             <div v-if="finalScoreBlocks.length" class="jpx2-run-issues">
               <strong>Before you save</strong>
               <ul class="jpx2-issues-list"><li v-for="issue in finalScoreBlocks" :key="issue">{{ issue }}</li></ul>

@@ -83,7 +83,11 @@ export function promptIssues(prompt: PromptDraft) {
 }
 
 export function inboxIssues(prompt: PromptDraft) {
-  return [!usesPill(prompt.context, '<Job>') ? 'Insert the Job pill.' : '', ...promptIssues(prompt)].filter(Boolean);
+  return [
+    !usesPill(prompt.context, '<Job>') ? 'Insert the Job pill.' : '',
+    usesPill(prompt.context, '<Outlet>') ? 'Remove the Outlet pill to use in Inbox.' : '',
+    ...promptIssues(prompt),
+  ].filter(Boolean);
 }
 
 export function finalScoreIssues(prompt: PromptDraft) {

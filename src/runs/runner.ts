@@ -193,6 +193,7 @@ export class RunRunner {
     const { run, sessionId, stop } = active;
     let reason: StopReason = 'completed';
     let message = 'Run completed.';
+    const outlet = usesPill(prompt.context, '<Outlet>');
     try {
       await setImmediate();
       let consecutiveErrors = 0;
@@ -201,8 +202,16 @@ export class RunRunner {
         const { url, title, company } = job;
         await setImmediate();
         if (stop.signal.aborted) break;
-        const input = prepareInput(prompt, job, candidate);
         const label = [title, company].filter(Boolean).join(' · ') || url;
+        const upstream = outlet ? this.judgments.inUse().filter(other => other.id !== prompt.id) : [];
+        const projection = upstream.length ? this.judgments.outletProjections(upstream, candidate, url)(url, job) : null;
+        if (outlet && (!projection || projection.judgments.some(item => !item.answer))) {
+          const event = this.runs.skipJob(sessionId, url, new Date(this.now()).toISOString(), `${label}: skipped because Outlet has no complete set of In use Judgments.`);
+          run.total--;
+          this.log(active, event);
+          continue;
+        }
+        const input = prepareInput(prompt, projection ? { ...job, outlet: projection.renderOutlet() } : job, candidate);
         let retries = 0;
         for (;;) {
           let delay: number | undefined;

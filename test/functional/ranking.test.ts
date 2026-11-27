@@ -225,4 +225,11 @@ t.test('the selected Final Score Prompt controls ranking; Not judged falls back 
   t.match(detail.json(), { job: { finalScore: 100, finalScoreStale: true }, judgments: [
     {}, {}, { prompt: { id: 3 }, state: 'Stale', finalScore: true },
   ] });
+
+  for (const prompt of [fit, pay]) {
+    t.equal((await put(`/api/prompts/${prompt.id}`, { ...prompt, enabled: false })).statusCode, 200);
+  }
+  t.match((await inject(app.handler, '/api/jobs?view=inbox')).json(), {
+    inbox: { stale: 2, notScored: 5 }, result: { stale: 2, notScored: 5 },
+  }, 'leftover Final Score Judgments count as Stale but not as answers from Prompts in use');
 });

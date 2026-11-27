@@ -81,6 +81,50 @@ t.test('Outlet Runs skip Jobs with Not judged In use Prompts and send the Outlet
   t.match((await estimate(9, 'not-judged')).json(), { matchingJobs: 0, skippedMissingInUse: 2 });
 });
 
+t.test('Outlet Runs reflect upstream Threshold edits on Jobs still in the queue', async t => {
+  const { save, start, preview, addJobs, calls, settle, hold } = await setup(t);
+  await addJobs(['a', 'b']);
+  await save(upstream(1));
+  await save(final);
+  for (const label of ['a', 'b']) await preview(label, 1);
+  calls.length = 0;
+  const release = hold();
+  try {
+    t.equal((await start(9, 'all')).statusCode, 202);
+    for (let i = 0; i < 100 && !calls.length; i++) await new Promise(r => setTimeout(r, 5));
+    t.equal(calls.length, 1, 'the first Job is in flight before the edit');
+    t.equal((await save({ ...upstream(1), questions: [noul(10, 0.95)] })).statusCode, 200);
+  } finally { release(); }
+  await settle();
+  t.equal(calls.length, 2);
+  t.match(calls[0]?.state, /Result: yes/);
+  t.match(calls[1]?.state, /Result: no/);
+});
+
+for (const change of ['none in use', 'new Not judged Prompt']) {
+  t.test(`Outlet Runs skip queued Jobs when upstream changes to ${change}`, async t => {
+    const { save, start, preview, addJobs, calls, settle, hold, runs } = await setup(t);
+    await addJobs(['a', 'b']);
+    await save(upstream(1));
+    await save(final);
+    for (const label of ['a', 'b']) await preview(label, 1);
+    calls.length = 0;
+    const release = hold();
+    let runId: number;
+    try {
+      const started = await start(9, 'all');
+      t.equal(started.statusCode, 202);
+      runId = started.json().run.id;
+      for (let i = 0; i < 100 && !calls.length; i++) await new Promise(r => setTimeout(r, 5));
+      t.equal(calls.length, 1);
+      t.equal((await save(change === 'none in use' ? { ...upstream(1), enabled: false } : upstream(2))).statusCode, 200);
+    } finally { release(); }
+    await settle();
+    t.equal(calls.length, 1, 'no call with an incomplete Outlet');
+    t.match((await runs()).find((run: { id: number }) => run.id === runId), { status: 'completed', jobs: 1, answered: 1, failed: 0 });
+  });
+}
+
 t.test('Stale Outlet selection follows upstream re-runs and Threshold edits, and Stop/Resume works by Unique Prompt', async t => {
   let upNoul = 0.9;
   const { app, save, estimate, start, preview, addJobs, calls, settle, hold, request, runs } = await setup(t, async input =>

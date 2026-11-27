@@ -27,7 +27,6 @@ type JudgmentTarget = { url: string; prompt: PromptDraft };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall };
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
-export const usesOutlet = (prompt: PromptDraft) => usesPill(prompt.context, '<Outlet>');
 
 export class JudgmentStore {
   private db: DatabaseSync;
@@ -128,7 +127,7 @@ export class JudgmentStore {
   }
 
   previewAnswer(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments) {
-    if (usesOutlet(target.prompt)) {
+    if (usesPill(target.prompt.context, '<Outlet>')) {
       const upstream = this.inUse();
       const { judgments, renderOutlet } = this.outletProjections(upstream, candidate, target.url)(target.url, job);
       if (!upstream.length || judgments.some(item => item.state !== 'Answered')) return null;
@@ -201,7 +200,7 @@ export class JudgmentStore {
     const candidate = await this.candidate([...prompts, ...upstream]);
     const problems: { promptId: number; reason: string }[] = [];
     const ready = prompts.filter(prompt => {
-      const [reason] = usesOutlet(prompt) && !upstream.length ? [noneInUse] : readinessIssues(prompt, candidate);
+      const [reason] = usesPill(prompt.context, '<Outlet>') && !upstream.length ? [noneInUse] : readinessIssues(prompt, candidate);
       if (reason) problems.push({ promptId: prompt.id, reason });
       return !reason;
     });
@@ -220,7 +219,7 @@ export class JudgmentStore {
       };
       for (const prompt of ready) {
         let evidence = job;
-        if (usesOutlet(prompt) && !job.description.state) {
+        if (usesPill(prompt.context, '<Outlet>') && !job.description.state) {
           const fresh = await this.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome);
           if (!('outlet' in fresh)) {
             results.push({ url, promptId: prompt.id, outcome: fresh, reused: false });
@@ -379,7 +378,7 @@ export class JudgmentStore {
         finalScoreStale, lastJudged: latestDates.get(url) ?? null,
       };
       return { triage, judgments, dealBreaker, rawScore, hasStale: finalScoreStale || inUse.some(item => item.state === 'Stale'),
-        hasAnswers: projected.some(item => item.answer !== null) };
+        hasAnswers: inUse.some(item => item.answer !== null) };
     };
     return { prompts, candidate, project };
   }
