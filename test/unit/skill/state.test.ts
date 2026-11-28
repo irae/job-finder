@@ -185,7 +185,7 @@ describe('normalizeCandidateName', () => {
   it('normalizes PDF names with the same rule as Job Finder', () => {
     for (const name of [
       'Jane Doe – Résumé (2026).PDF', 'a<b>c:d"e/f\\g|h?i*j.pdf', 'tab\there\u0001\u007f.pdf', '  .cv. . .pdf', '..pdf',
-      'CON.pdf', 'lpt9.pdf', 'com0.pdf', '.pdf', 'Re\u0301sume\u0301.pdf', `${'a'.repeat(300)}.pdf`,
+      'CON.pdf', 'CON.notes.pdf', 'lpt9.pdf', 'com0.pdf', '.pdf', 'Re\u0301sume\u0301.pdf', `${'a'.repeat(300)}.pdf`,
       `${'é'.repeat(150)}.pdf`, `a${'😀'.repeat(60)}.pdf`, `${'a'.repeat(194)}. b.pdf`,
     ]) {
       expect(normalizeCandidateName(name, '.pdf')).toBe(normalizeCandidateFileName(name));
@@ -197,6 +197,8 @@ describe('normalizeCandidateName', () => {
     expect(normalizeCandidateName('Staff / Principal: 2026?', '.md')).toBe('Staff - Principal- 2026-.md');
     expect(normalizeCandidateName('notes.MD', '.md')).toBe('notes.md');
     expect(normalizeCandidateName('aux', '.md')).toBe('aux-.md');
+    expect(normalizeCandidateName('NUL.notes', '.md')).toBe('NUL-.notes.md');
+    expect(normalizeCandidateName('Aux.v2.md', '.md')).toBe('Aux-.v2.md');
     expect(normalizeCandidateName(' . ', '.md')).toBe('candidate-file.md');
     expect(normalizeCandidateName('é'.repeat(150), '.md')).toBe(`${'é'.repeat(98)}.md`);
   });

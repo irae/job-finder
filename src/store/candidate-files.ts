@@ -22,9 +22,8 @@ function capStem(stem: string, bytes: number) {
 const trimStem = (stem: string) => stem.replace(/^[ .]+|[ .]+$/g, '');
 
 function cleanStem(name: string) {
-  let stem = trimStem(name.normalize('NFC').replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-'));
-  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) stem += '-';
-  return stem || 'candidate-file';
+  const stem = trimStem(name.normalize('NFC').replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-'));
+  return stem.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, '$1-') || 'candidate-file';
 }
 
 function withSuffix(stem: string, suffix: string) {
