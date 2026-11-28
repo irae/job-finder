@@ -20,15 +20,21 @@ import {
   bridgeLogPath,
   bridgeMetaPath,
   browserProfileDir,
+  candidateDir,
+  candidateListChanged,
   ensurePrivateDir,
   ensureStateDirs,
   listQueueFiles,
   normalizeBaseUrl,
+  parseCandidateList,
+  planCandidateFiles,
+  pruneCandidateDir,
   readBridgeMeta,
   readStoredToken,
   resolveAuthFilePath,
   resolveBaseUrl,
   resolveStateDir,
+  writeCandidateManifest,
   writeFileAtomic,
   type BridgeMeta,
 } from './state.ts';
@@ -101,15 +107,11 @@ function controlRequest(
   });
 }
 
-async function queryRunningBridge(
-  stateDir: string,
-  includeContext = false,
-): Promise<{ meta: BridgeMeta; status: Record<string, unknown> } | null> {
+async function queryRunningBridge(stateDir: string): Promise<{ meta: BridgeMeta; status: Record<string, unknown> } | null> {
   const meta = readBridgeMeta(stateDir);
   if (!meta) return null;
   try {
-    const path = includeContext ? '/status?context=1' : '/status';
-    const res = await controlRequest(meta, 'GET', path);
+    const res = await controlRequest(meta, 'GET', '/status');
     if (res.statusCode === 200) return { meta, status: res.body };
   } catch {}
   return null;
@@ -141,7 +143,7 @@ function requireValidToken(authPath: string, baseUrl: string): string {
 
 async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
   ensureStateDirs(stateDir);
-  const existing = await queryRunningBridge(stateDir, true);
+  const existing = await queryRunningBridge(stateDir);
   if (existing) {
     printJson(existing.status);
     return;
@@ -162,7 +164,7 @@ async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
   const deadline = Date.now() + 10_000;
   let lastStatus: Record<string, unknown> | null = null;
   while (Date.now() < deadline) {
-    const running = await queryRunningBridge(stateDir, true);
+    const running = await queryRunningBridge(stateDir);
     if (running) {
       lastStatus = running.status;
       if (running.status.status !== 'connecting') {
@@ -310,48 +312,44 @@ function cmdClaim(stateDir: string, fileArg?: string) {
   ensurePrivateDir(tabDir);
   const destPath = join(tabDir, filename);
   renameSync(candidate, destPath);
-  printJson({ tabId, file: filename, path: destPath });
+  let list: unknown;
+  try { list = (JSON.parse(readFileSync(destPath, 'utf8')) as { candidate?: unknown }).candidate; } catch {}
+  printJson({ tabId, file: filename, path: destPath, candidateChanged: candidateListChanged(stateDir, list) });
 }
 
-async function cmdSyncPdfs(stateDir: string, baseUrl: string, authPath: string) {
+async function cmdSync(stateDir: string, baseUrl: string, authPath: string) {
   ensureStateDirs(stateDir);
   const token = requireValidToken(authPath, baseUrl);
-  const listRes = await fetch(`${baseUrl}/api/agent/candidate-files`, {
-    headers: { authorization: `Bearer ${token}` },
-  });
+  const headers = { authorization: `Bearer ${token}` };
+  const listRes = await fetch(`${baseUrl}/api/agent/candidate-files`, { headers });
   if (!listRes.ok) {
     const body = await listRes.text();
-    throw new Error(`Failed to list candidate PDFs (${listRes.status}): ${body}`);
+    throw new Error(`Failed to list Candidate files (${listRes.status}): ${body}`);
   }
-  const { files } = (await listRes.json()) as { files: Array<{ path: string }> };
-  const candidateDir = join(stateDir, 'candidate');
-  const downloaded: string[] = [];
-
-  for (const entry of files) {
-    const rel = entry.path;
-    if (!rel || rel.includes('\0') || rel.startsWith('/') || rel.startsWith('\\')
-      || rel.split(/[\\/]/).includes('..') || !/\.pdf$/i.test(rel)) {
-      continue;
-    }
-    const dlRes = await fetch(`${baseUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(rel)}`, {
-      headers: { authorization: `Bearer ${token}` },
-    });
+  const list = parseCandidateList(((await listRes.json()) as { files?: unknown }).files);
+  if (!list) throw new Error('Job Finder returned an invalid Candidate list');
+  const planned = planCandidateFiles(stateDir, list);
+  const downloads: Array<{ path: string; bytes: Uint8Array }> = [];
+  for (const entry of planned) {
+    const dlRes = await fetch(`${baseUrl}${entry.url}`, { headers });
     if (!dlRes.ok) {
       const body = await dlRes.text();
-      throw new Error(`Failed to download ${rel} (${dlRes.status}): ${body}`);
+      throw new Error(`Failed to download ${entry.name} (${dlRes.status}): ${body}`);
     }
-    const bytes = new Uint8Array(await dlRes.arrayBuffer());
-    const segments = rel.split('/');
-    let dir = candidateDir;
-    for (const seg of segments.slice(0, -1)) {
-      dir = join(dir, seg);
-      ensurePrivateDir(dir);
-    }
-    const dest = join(candidateDir, ...segments);
-    writeFileAtomic(dest, bytes, 0o600);
-    downloaded.push(rel);
+    downloads.push({ path: entry.path, bytes: new Uint8Array(await dlRes.arrayBuffer()) });
   }
-  printJson({ dir: candidateDir, files: downloaded });
+  for (const { path, bytes } of downloads) {
+    ensurePrivateDir(dirname(path));
+    writeFileAtomic(path, bytes, 0o600);
+  }
+  pruneCandidateDir(stateDir, planned.map(entry => entry.path));
+  writeCandidateManifest(stateDir, planned);
+  const inUse = (kind: 'profile' | 'preferences') => planned.find(entry => entry.kind === kind && entry.inUse)?.path ?? null;
+  printJson({
+    dir: candidateDir(stateDir),
+    inUse: { profile: inUse('profile'), preferences: inUse('preferences') },
+    files: planned.map(({ type, kind, name, inUse: used, path }) => ({ type, kind, name, inUse: used, path })),
+  });
 }
 
 async function cmdProof(baseUrl: string, authPath: string, jobId?: string, proofFile?: string) {
@@ -403,15 +401,15 @@ async function main() {
     case 'claim':
       cmdClaim(stateDir, cli.args[0]);
       return;
-    case 'sync-pdfs':
-      await cmdSyncPdfs(stateDir, baseUrl, authPath);
+    case 'sync':
+      await cmdSync(stateDir, baseUrl, authPath);
       return;
     case 'proof':
       await cmdProof(baseUrl, authPath, cli.args[0], cli.args[1]);
       return;
     default:
       process.stderr.write(
-        'Usage: node cli.ts <start|status|stop|otp <code>|wait|claim <file>|sync-pdfs|proof <jobId> <json>> [--url <url>] [--name <name>] [--state-dir <dir>]\n',
+        'Usage: node cli.ts <start|status|stop|otp <code>|wait|claim <file>|sync|proof <jobId> <json>> [--url <url>] [--name <name>] [--state-dir <dir>]\n',
       );
       process.exit(1);
   }

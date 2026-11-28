@@ -9,6 +9,7 @@ import {
   ensurePrivateDir,
   ensureStateDirs,
   listQueueFiles,
+  normalizeCandidateName,
   normalizeBaseUrl,
   readConfig,
   readStoredToken,
@@ -21,6 +22,7 @@ import {
   writeFileAtomic,
   writeStoredToken,
 } from '../../../skills/job-finder-apply/scripts/state.ts';
+import { normalizeCandidateFileName } from '../../../src/store/candidate-files.ts';
 
 const dirs: string[] = [];
 
@@ -175,5 +177,26 @@ describe('auth token and queue helpers', () => {
     const payloadPath = join(stateDir, 'queue', 'job.json');
     writeFileAtomic(payloadPath, '{"type":"apply"}\n');
     expect(statSync(payloadPath).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe('normalizeCandidateName', () => {
+  it('normalizes PDF names with the same rule as Job Finder', () => {
+    for (const name of [
+      'Jane Doe – Résumé (2026).PDF', 'a<b>c:d"e/f\\g|h?i*j.pdf', 'tab\there\u0001\u007f.pdf', '  .cv. . .pdf', '..pdf',
+      'CON.pdf', 'lpt9.pdf', 'com0.pdf', '.pdf', 'Re\u0301sume\u0301.pdf', `${'a'.repeat(300)}.pdf`,
+      `${'é'.repeat(150)}.pdf`, `a${'😀'.repeat(60)}.pdf`, `${'a'.repeat(194)}. b.pdf`,
+    ]) {
+      expect(normalizeCandidateName(name, '.pdf')).toBe(normalizeCandidateFileName(name));
+    }
+  });
+
+  it('turns a Candidate document title into a Markdown file name', () => {
+    expect(normalizeCandidateName('Backend roles', '.md')).toBe('Backend roles.md');
+    expect(normalizeCandidateName('Staff / Principal: 2026?', '.md')).toBe('Staff - Principal- 2026-.md');
+    expect(normalizeCandidateName('notes.MD', '.md')).toBe('notes.md');
+    expect(normalizeCandidateName('aux', '.md')).toBe('aux-.md');
+    expect(normalizeCandidateName(' . ', '.md')).toBe('candidate-file.md');
+    expect(normalizeCandidateName('é'.repeat(150), '.md')).toBe(`${'é'.repeat(98)}.md`);
   });
 });

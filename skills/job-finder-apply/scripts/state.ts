@@ -200,6 +200,29 @@ export function slugifyJob(job: Record<string, unknown>): string {
   return slug || 'job';
 }
 
+const MAX_NAME_BYTES = 200;
+const trimStem = (stem: string) => stem.replace(/^[ .]+|[ .]+$/g, '');
+
+function capStem(stem: string, bytes: number) {
+  let kept = '';
+  let used = 0;
+  for (const char of stem) {
+    used += Buffer.byteLength(char);
+    if (used > bytes) break;
+    kept += char;
+  }
+  return kept;
+}
+
+export function normalizeCandidateName(name: string, extension: '.pdf' | '.md'): string {
+  const normalized = name.normalize('NFC');
+  const bare = normalized.toLowerCase().endsWith(extension) ? normalized.slice(0, -extension.length) : normalized;
+  let stem = trimStem(bare.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-'));
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(stem)) stem += '-';
+  stem ||= 'candidate-file';
+  return `${trimStem(capStem(stem, MAX_NAME_BYTES - Buffer.byteLength(extension))) || 'candidate-file'}${extension}`;
+}
+
 export function bridgeMetaPath(stateDir: string): string {
   return join(stateDir, 'bridge.json');
 }
@@ -220,4 +243,103 @@ export function readBridgeMeta(stateDir: string): BridgeMeta | null {
   } catch {
     return null;
   }
+}
+
+export type CandidateEntry = {
+  type: 'pdf' | 'markdown';
+  kind?: 'profile' | 'preferences';
+  name: string;
+  inUse?: boolean;
+  date: string;
+  modifiedAt: string;
+  size: number;
+  url: string;
+};
+export type SyncedCandidateEntry = CandidateEntry & { path: string };
+export type CandidateManifest = { syncedAt: string; files: SyncedCandidateEntry[] };
+
+const candidateFolders = { pdf: 'files', profile: 'profiles', preferences: 'preferences' } as const;
+
+export function candidateDir(stateDir: string): string {
+  return join(stateDir, 'candidate');
+}
+
+export function candidateManifestPath(stateDir: string): string {
+  return join(candidateDir(stateDir), 'manifest.json');
+}
+
+function isCandidateEntry(value: unknown): value is CandidateEntry {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const entry = value as Record<string, unknown>;
+  const kindOk = entry.type === 'pdf' ? entry.kind === undefined
+    : entry.type === 'markdown' && (entry.kind === 'profile' || entry.kind === 'preferences');
+  return kindOk && typeof entry.name === 'string' && entry.name.length > 0
+    && typeof entry.date === 'string' && typeof entry.modifiedAt === 'string' && typeof entry.size === 'number'
+    && typeof entry.url === 'string' && entry.url.startsWith('/api/agent/');
+}
+
+export function parseCandidateList(value: unknown): CandidateEntry[] | null {
+  if (!Array.isArray(value)) return null;
+  return value.filter(isCandidateEntry).map(entry => ({
+    type: entry.type,
+    ...(entry.type === 'markdown' ? { kind: entry.kind, inUse: entry.inUse === true } : {}),
+    name: entry.name, date: entry.date, modifiedAt: entry.modifiedAt, size: entry.size, url: entry.url,
+  }));
+}
+
+export function planCandidateFiles(stateDir: string, list: CandidateEntry[]): SyncedCandidateEntry[] {
+  const taken = new Set<string>();
+  return list.map(entry => {
+    const folder = join(candidateDir(stateDir), candidateFolders[entry.kind ?? 'pdf']);
+    const extension = entry.type === 'pdf' ? '.pdf' : '.md';
+    const wanted = normalizeCandidateName(entry.name, extension);
+    let name = wanted;
+    for (let n = 2; taken.has(join(folder, name).toLowerCase()); n++) {
+      name = normalizeCandidateName(`${wanted.slice(0, -extension.length)} (${n})`, extension);
+    }
+    taken.add(join(folder, name).toLowerCase());
+    return { ...entry, path: join(folder, name) };
+  });
+}
+
+export function pruneCandidateDir(stateDir: string, keep: string[]) {
+  const root = candidateDir(stateDir);
+  const kept = new Set([candidateManifestPath(stateDir), ...keep]);
+  const folders = new Set(Object.values(candidateFolders).map(folder => join(root, folder)));
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (folders.has(path) && entry.isDirectory()) {
+      for (const child of readdirSync(path)) {
+        if (!kept.has(join(path, child))) rmSync(join(path, child), { recursive: true, force: true });
+      }
+    } else if (!kept.has(path)) {
+      rmSync(path, { recursive: true, force: true });
+    }
+  }
+}
+
+export function writeCandidateManifest(stateDir: string, files: SyncedCandidateEntry[]) {
+  const manifest: CandidateManifest = { syncedAt: new Date().toISOString(), files };
+  writeFileAtomic(candidateManifestPath(stateDir), `${JSON.stringify(manifest, null, 2)}\n`, 0o600);
+}
+
+export function readCandidateManifest(stateDir: string): { syncedAt: string; files: CandidateEntry[] } | null {
+  try {
+    const parsed = JSON.parse(readFileSync(candidateManifestPath(stateDir), 'utf8')) as { syncedAt?: unknown; files?: unknown };
+    const files = parseCandidateList(parsed.files);
+    if (typeof parsed.syncedAt !== 'string' || !files) return null;
+    return { syncedAt: parsed.syncedAt, files };
+  } catch {
+    return null;
+  }
+}
+
+const listKey = (list: CandidateEntry[]) => JSON.stringify(list
+  .map(entry => [entry.url, entry.type, entry.kind ?? null, entry.name, entry.inUse ?? null, entry.date, entry.modifiedAt, entry.size])
+  .sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
+
+export function candidateListChanged(stateDir: string, value: unknown): boolean {
+  const manifest = readCandidateManifest(stateDir);
+  const list = parseCandidateList(value);
+  return !manifest || !list || listKey(list) !== listKey(manifest.files);
 }

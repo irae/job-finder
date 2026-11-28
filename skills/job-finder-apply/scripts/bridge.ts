@@ -24,7 +24,7 @@ import {
 
 type BridgeStatus = 'connecting' | 'handshake' | 'connected' | 'disconnected';
 type OtpResult =
-  | { ok: true; status: 'connected'; expiresAt: string; profile: string | null; preferences: string | null }
+  | { ok: true; status: 'connected'; expiresAt: string; candidate: unknown[] }
   | { ok: false; error: string; attemptsRemaining: number | null };
 
 function parseArgs(argv: string[]) {
@@ -76,8 +76,7 @@ async function main() {
   let authMode: 'token' | 'handshake' | null = null;
   let expiresAt: string | null = null;
   let connectedAt: string | null = null;
-  let profile: string | null = null;
-  let preferences: string | null = null;
+  let candidate: unknown[] = [];
   let lastError: string | null = null;
   let attemptsRemaining: number | null = null;
   let retryWithHandshake = false;
@@ -150,8 +149,7 @@ async function main() {
 
       if (msg.type === 'auth:ok') {
         expiresAt = typeof msg.expiresAt === 'string' ? msg.expiresAt : null;
-        profile = typeof msg.profile === 'string' ? msg.profile : null;
-        preferences = typeof msg.preferences === 'string' ? msg.preferences : null;
+        candidate = Array.isArray(msg.candidate) ? msg.candidate : [];
         writeConfig(stateDir, { url: baseUrl });
         if (typeof msg.token === 'string' && msg.token && expiresAt) {
           writeStoredToken(authPath, { token: msg.token, expiresAt, url: baseUrl, name });
@@ -163,7 +161,7 @@ async function main() {
         lastError = null;
         attemptsRemaining = null;
         appendLog({ event: 'connected', expiresAt });
-        resolvePendingOtp({ ok: true, status: 'connected', expiresAt: expiresAt ?? '', profile, preferences });
+        resolvePendingOtp({ ok: true, status: 'connected', expiresAt: expiresAt ?? '', candidate });
         return;
       }
 
@@ -185,6 +183,7 @@ async function main() {
       }
 
       if (msg.type === 'apply') {
+        if (Array.isArray(msg.candidate)) candidate = msg.candidate;
         const job = msg.job && typeof msg.job === 'object' && !Array.isArray(msg.job)
           ? (msg.job as Record<string, unknown>)
           : {};
@@ -234,7 +233,6 @@ async function main() {
     const reqUrl = new URL(req.url ?? '/', 'http://localhost');
     const pathname = reqUrl.pathname;
     if (req.method === 'GET' && pathname === '/status') {
-      const includeContext = reqUrl.searchParams.get('context') === '1' && status === 'connected';
       sendJson(res, 200, {
         status,
         url: baseUrl,
@@ -247,7 +245,7 @@ async function main() {
         lastError,
         attemptsRemaining,
         queue: listQueueFiles(stateDir),
-        ...(includeContext ? { profile, preferences } : {}),
+        ...(status === 'connected' ? { candidate } : {}),
       });
       return;
     }
