@@ -48,11 +48,12 @@ export class CandidateStore {
   save(id: number, title: unknown, markdown: unknown, lastSavedDate: unknown): CandidateDocument {
     return this.transaction(() => {
       const row = this.found(id);
-      const fields = this.validate(row.kind, title, markdown, id);
       if (lastSavedDate !== row.saved_at) throw new RequestError(409, 'Changed elsewhere, reload to see the latest version');
+      const fields = this.validate(row.kind, title, markdown, id);
       if (fields.title !== row.title || fields.markdown !== row.markdown) {
+        const savedAt = new Date(Math.max(Date.now(), Date.parse(row.saved_at) + 1)).toISOString();
         this.db.prepare('UPDATE candidate_documents SET title = ?, markdown = ?, saved_at = ? WHERE id = ?')
-          .run(fields.title, fields.markdown, new Date().toISOString(), id);
+          .run(fields.title, fields.markdown, savedAt, id);
       }
       return this.get(id);
     });

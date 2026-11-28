@@ -25,17 +25,8 @@ export function candidateRoutes(store: CandidateStore) {
       const { title, markdown, lastSavedDate } = await body(req);
       return store.save(Number(id), title, markdown, lastSavedDate);
     }, failure),
-    use: json(async (req, { id = '' }: { id?: string }) => {
-      await readJson(req);
-      return store.use(Number(id));
-    }, failure),
-    archive: json(async (req, { id = '' }: { id?: string }) => {
-      await readJson(req);
-      return store.archive(Number(id));
-    }, failure),
-    restore: json(async (req, { id = '' }: { id?: string }) => {
-      await readJson(req);
-      return store.restore(Number(id));
-    }, failure),
+    use: json((_req, { id = '' }: { id?: string }) => store.use(Number(id)), failure),
+    archive: json((_req, { id = '' }: { id?: string }) => store.archive(Number(id)), failure),
+    restore: json((_req, { id = '' }: { id?: string }) => store.restore(Number(id)), failure),
   };
 }

@@ -14,9 +14,9 @@ const list = async (app: App, kind = 'profile') => {
 };
 const create = (app: App, payload: object) => inject(app.handler, { method: 'POST', url: '/api/candidate/documents', payload });
 const save = (app: App, id: number, payload: object) => inject(app.handler, { method: 'PUT', url: `/api/candidate/documents/${id}`, payload });
-const use = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/use`, payload: {} });
-const archive = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/archive`, payload: {} });
-const restore = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/restore`, payload: {} });
+const use = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/use`, headers: { 'content-type': 'application/json' } });
+const archive = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/archive`, headers: { 'content-type': 'application/json' } });
+const restore = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/restore`, headers: { 'content-type': 'application/json' } });
 
 t.test('the first document created of a kind is in use and is listed with its dates', async t => {
   const app = testApp(t);
@@ -87,6 +87,27 @@ t.test('a save based on an older saved date is refused with 409 and changes noth
   t.match(stale.json(), { error: /changed elsewhere, reload/i });
   t.equal((await save(app, created.id, { title: 'Profile', markdown: 'Three' })).statusCode, 409);
   t.same(await list(app), [elsewhere]);
+
+  const other = (await create(app, { kind: 'profile', title: 'Other', markdown: 'Four' })).json() as Document;
+  t.equal((await save(app, created.id, { title: 'Other', markdown: 'Three', lastSavedDate: created.savedDate })).statusCode, 409);
+  t.equal((await save(app, other.id, { title: 'Other', markdown: '', lastSavedDate: created.savedDate })).statusCode, 409);
+});
+
+t.test('back-to-back changed saves get strictly increasing saved dates', async t => {
+  const app = testApp(t);
+  const RealDate = Date;
+  const frozen = RealDate.parse('2026-11-28T12:00:00.000Z');
+  globalThis.Date = class extends RealDate {
+    constructor(...args: [] | [string | number]) { super(...(args.length ? args : [frozen]) as [number]); }
+    static now() { return frozen; }
+  } as DateConstructor;
+  t.teardown(() => { globalThis.Date = RealDate; });
+  let document = (await create(app, { kind: 'profile', title: 'Fast', markdown: 'v0' })).json() as Document;
+  for (let n = 1; n <= 5; n++) {
+    const saved = (await save(app, document.id, { title: 'Fast', markdown: `v${n}`, lastSavedDate: document.savedDate })).json() as Document;
+    t.ok(saved.savedDate > document.savedDate, `save ${n} moved the saved date forward`);
+    document = saved;
+  }
 });
 
 t.test('blank Markdown, an empty title, a duplicate title and an unknown kind are refused with 400', async t => {
