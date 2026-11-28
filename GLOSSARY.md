@@ -56,7 +56,7 @@ A JSON record written to disk under `data/apply-proofs/` when an external Browse
 _Avoid_: Receipt, submission log, Apply Form
 
 **Browser Agent**:
-An external interactive AI agent paired with Job Finder over WebSocket via a 6-digit OTP handshake. It receives Job details plus Candidate Profile and Preferences Markdown to fill application forms in a visible browser for human review before submission, and posts an Apply Proof afterward.
+An external interactive AI agent paired with Job Finder over WebSocket via a 6-digit OTP handshake. With each Job it receives a list of the Candidate documents and Candidate files it can download, uses the in-use Profile and Candidate Preferences to fill application forms in a visible browser for human review before submission, and posts an Apply Proof afterward.
 _Avoid_: Scraper, autofiller, headless runner
 
 **Incomplete**:
@@ -70,15 +70,22 @@ _Avoid_: Deleted, dismissed, hidden
 ### Judging jobs
 
 **Candidate**:
-The person being matched to Jobs, as the app knows them: their Profile, what they bring to a Job, and their Candidate Preferences, what they want from it.
+The person being matched to Jobs, as the app knows them: their Profile, what they bring to a Job, their Candidate Preferences, what they want from it, and their Candidate files.
 _Avoid_: User, applicant
 
+**Candidate document**:
+A Profile or Candidate Preferences: a Markdown document a Prompt can read.
+
+**Candidate file**:
+A PDF the person uploads for a Browser Agent to attach to applications, such as a resume or cover letter. The app only stores and lists Candidate files; it never reads them or knows how each is used.
+_Avoid_: Attachment, resume, document
+
 **Profile**:
-The person's skills and experience that a Judgment compares a Job against when its Prompt uses it.
+The person's skills and experience that a Judgment compares a Job against when its Prompt uses it. Several titled Profiles can be kept, such as one per kind of role; exactly one is in use. A resume PDF is a Candidate file, not the Profile.
 _Avoid_: CV, resume
 
 **Candidate Preferences**:
-What the person wants from their next Job, such as pay, work arrangement, or responsibilities, kept as one Markdown document apart from the Profile and read only by Prompts that use it.
+What the person wants from their next Job, such as pay, work arrangement, or responsibilities, kept as Markdown apart from the Profile and read only by Prompts that use it. Several titled Candidate Preferences can be kept; exactly one is in use.
 _Avoid_: Taste, requirements, wishlist
 
 **Eligible**:
@@ -125,7 +132,7 @@ A Yes / No Question whose no hides the Job when Hide deal breakers is on. Stale 
 _Avoid_: Knockout, filter
 
 **In use**:
-A Prompt the Inbox reads, switched on with Use in Inbox. Several can be in use at once. A run asks JEV only when there is no matching answer for the Prompt and Job.
+A Prompt the Inbox reads, switched on with Use in Inbox, or the Profile or Candidate Preferences every Prompt reads, chosen with Use in Judgments. Several Prompts can be in use at once, but only one Profile and one Candidate Preferences. A run asks JEV only when there is no matching answer for the Prompt and Job.
 _Avoid_: Active, enabled
 
 **Judgment**:
