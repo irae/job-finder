@@ -5,7 +5,9 @@ import type { AgentHub } from '../agent/hub.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import type { JobDetail } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
+import { listCandidateEntries } from '../agent/candidate-list.ts';
 import type { CandidateFiles } from '../store/candidate-files.ts';
+import type { CandidateStore } from '../store/candidate.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { readJson, RequestError, respond } from './http.ts';
@@ -70,17 +72,35 @@ export function postApplyProof(store: JobStore, agent: AgentHub) {
   };
 }
 
-export function getAgentCandidateFiles(files: CandidateFiles, agent: AgentHub) {
+export function getAgentCandidateFiles(documents: CandidateStore, files: CandidateFiles, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
-      const listed = files.list()
-        .map(file => ({ path: file.name, size: file.size, modifiedAt: file.uploadedAt }))
-        .sort((a, b) => a.path.localeCompare(b.path));
-      respond(res, 200, { files: listed });
+      const archived = new URL(req.url ?? '/', 'http://localhost').searchParams.get('archived') === '1';
+      respond(res, 200, { files: listCandidateEntries(documents, files, { archived }) });
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not list Candidate files' });
+    }
+  };
+}
+
+export function downloadAgentCandidateDocument(documents: CandidateStore, agent: AgentHub) {
+  return (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
+    try {
+      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      if (!/^\d+$/.test(id)) throw new RequestError(404, 'Candidate document not found');
+      const body = Buffer.from(documents.get(Number(id)).markdown);
+      res.writeHead(200, {
+        'content-type': 'text/markdown; charset=utf-8',
+        'content-length': String(body.length),
+        'x-content-type-options': 'nosniff',
+        'cache-control': 'no-store',
+      });
+      res.end(body);
+    } catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+      else respond(res, 500, { error: 'Could not download Candidate document' });
     }
   };
 }

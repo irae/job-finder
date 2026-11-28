@@ -98,8 +98,8 @@ export class CandidateStore {
     return { title: trimmed, markdown };
   }
 
-  private get(id: number) {
-    const row = this.row(id)!;
+  get(id: number) {
+    const row = this.found(id);
     return this.read(row, this.inUseId(row.kind));
   }
 
