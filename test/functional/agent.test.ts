@@ -78,8 +78,12 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   t.equal(ok.type, 'auth:ok');
   t.match(String(ok.token), /^[0-9a-f]{64}$/);
   t.equal(ok.expiresAt, '2026-11-25T08:00:00.000Z');
-  t.equal(ok.profile, '# Jane Doe\nStaff Engineer');
-  t.equal(ok.preferences, 'Remote only');
+  t.equal(Object.hasOwn(ok, 'profile'), false);
+  t.equal(Object.hasOwn(ok, 'preferences'), false);
+  t.same((ok.candidate as Record<string, unknown>[]).map(entry => [entry.type, entry.kind, entry.name, entry.inUse]), [
+    ['markdown', 'profile', 'Profile', true],
+    ['markdown', 'preferences', 'Candidate Preferences', true],
+  ]);
 
   const connected = await sse.next();
   t.equal(connected.status, 'connected');
@@ -111,8 +115,8 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   const reconnOk = await reconnected.next();
   t.equal(reconnOk.type, 'auth:ok');
   t.equal(reconnOk.expiresAt, '2026-11-25T08:00:00.000Z');
-  t.equal(reconnOk.profile, '# Jane Doe\nStaff Engineer');
-  t.equal(reconnOk.preferences, 'Remote only');
+  t.equal(Object.hasOwn(reconnOk, 'profile'), false);
+  t.same(reconnOk.candidate, ok.candidate);
   const reconnState = await sse2.next();
   t.equal(reconnState.status, 'connected');
   t.equal(reconnState.name, 'Test Agent');
@@ -225,7 +229,7 @@ t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and cancels 
   await expired.closed;
 });
 
-t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/preferences, marks read, and enforces 15s per-URL cooldown', async t => {
+t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current Candidate list, marks read, and enforces 15s per-URL cooldown', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
   const app = testApp(t, { agentTiming: { now: () => now } });
   const { httpUrl, wsUrl } = await listen(app, t);
@@ -261,8 +265,8 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
 
   const { client, authOk } = await pairAgent(httpUrl, wsUrl);
   t.teardown(() => client.ws.close());
-  t.equal(authOk.profile, '# Jane Doe\nSenior Engineer');
-  t.equal(authOk.preferences, 'Remote only, $180k+');
+  t.equal(Object.hasOwn(authOk, 'profile'), false);
+  t.same((authOk.candidate as Record<string, unknown>[]).map(entry => entry.name), ['Profile', 'Candidate Preferences']);
 
   const apply1 = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(apply1.status, 200);
@@ -275,6 +279,7 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
   t.equal(wsMsg.sentAt, '2026-11-24T20:00:00.000Z');
   t.equal(Object.hasOwn(wsMsg, 'profile'), false);
   t.equal(Object.hasOwn(wsMsg, 'preferences'), false);
+  t.same(wsMsg.candidate, authOk.candidate);
   const job = wsMsg.job as Record<string, unknown>;
   t.equal(job.id, id1);
   t.equal(job.url, url1);
@@ -292,10 +297,17 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
   const cooldown = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(cooldown.status, 429);
 
+  mkdirSync(join(app.dataDir, 'candidate-files'), { recursive: true });
+  writeFileSync(join(app.dataDir, 'candidate-files', 'resume.pdf'), '%PDF-1.4\n');
+  await setCandidateDocument(app, 'profile', '# Jane Doe\nPrincipal Engineer');
   const otherUrl = await fetch(`${httpUrl}/api/jobs/${id2}/apply`, { method: 'POST' });
   t.equal(otherUrl.status, 200);
   const wsMsg2 = await client.next();
   t.equal((wsMsg2.job as Record<string, unknown>).url, url2);
+  const sentList = wsMsg2.candidate as Record<string, unknown>[];
+  t.same(sentList.map(entry => [entry.type, entry.name, entry.size]), [
+    ['pdf', 'resume.pdf', 9], ['markdown', 'Profile', 29], ['markdown', 'Candidate Preferences', 19],
+  ]);
 
   now += 15_000;
   const afterCooldown = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });

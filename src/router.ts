@@ -18,12 +18,12 @@ import { pipelineRoutes } from './routes/pipeline.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 import type { AgentHub } from './agent/hub.ts';
 import { candidateFileRoutes } from './routes/candidate-files.ts';
-import { CandidateFiles } from './store/candidate-files.ts';
+import type { CandidateFiles } from './store/candidate-files.ts';
 import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidateFile, getAgentCandidateFiles, postApply, postApplyProof, streamAgent } from './routes/agent.ts';
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
-  agent: AgentHub, dataDir: string, fetchPage?: PageFetcher,
+  agent: AgentHub, files: CandidateFiles, fetchPage?: PageFetcher,
   examples?: () => ExampleJob[], showAllInArchive = false, logJudgmentAction?: (message: string) => void,
 ) {
   const router = Router({
@@ -55,7 +55,6 @@ export function createRouter(
   router.on('POST', '/api/candidate/documents/:id/use', candidate.use);
   router.on('POST', '/api/candidate/documents/:id/archive', candidate.archive);
   router.on('POST', '/api/candidate/documents/:id/restore', candidate.restore);
-  const files = new CandidateFiles(dataDir);
   const candidateFiles = candidateFileRoutes(files);
   router.on('GET', '/api/candidate/files', candidateFiles.list);
   router.on('POST', '/api/candidate/files', candidateFiles.upload);

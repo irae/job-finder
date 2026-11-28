@@ -11,6 +11,8 @@ import { CandidateStore } from './store/candidate.ts';
 import { JudgmentStore } from './store/judgments.ts';
 import { RunStore } from './store/runs.ts';
 import { RunRunner, type RunTiming } from './runs/runner.ts';
+import { listCandidateEntries } from './agent/candidate-list.ts';
+import { CandidateFiles } from './store/candidate-files.ts';
 import { AgentHub, type AgentTiming, type UpgradeServer } from './agent/hub.ts';
 
 export type AppOptions = {
@@ -31,13 +33,11 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const judgments = new JudgmentStore(db, candidates, runs);
   const jev = options.jev ?? callJev;
   const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
-  const agent = new AgentHub(db, options.agentTiming, async () => ({
-    profile: candidates.inUse('profile')?.markdown ?? null,
-    preferences: candidates.inUse('preferences')?.markdown ?? null,
-  }));
+  const files = new CandidateFiles(dataDir);
+  const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const router = createRouter(
     new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
-    jev, agent, dataDir, options.fetchPage, options.exampleJobs,
+    jev, agent, files, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
