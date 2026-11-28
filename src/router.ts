@@ -17,6 +17,8 @@ import type { RunStore } from './store/runs.ts';
 import { pipelineRoutes } from './routes/pipeline.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 import type { AgentHub } from './agent/hub.ts';
+import { candidateFileRoutes } from './routes/candidate-files.ts';
+import { CandidateFiles } from './store/candidate-files.ts';
 import { disconnectAgent, downloadAgentCandidateFile, getAgentCandidateFiles, postApply, postApplyProof, streamAgent } from './routes/agent.ts';
 
 export function createRouter(
@@ -52,6 +54,13 @@ export function createRouter(
   router.on('GET', '/api/candidate/preferences', candidate.preferences);
   router.on('PUT', '/api/candidate/preferences/selected', candidate.selectPreferences);
   router.on('POST', '/api/candidate/refresh', candidate.refresh);
+  const files = new CandidateFiles(dataDir);
+  const candidateFiles = candidateFileRoutes(files);
+  router.on('GET', '/api/candidate/files', candidateFiles.list);
+  router.on('POST', '/api/candidate/files', candidateFiles.upload);
+  router.on('POST', '/api/candidate/files/replace', candidateFiles.replace);
+  router.on('GET', '/api/candidate/files/:name', candidateFiles.open);
+  router.on('DELETE', '/api/candidate/files/:name', candidateFiles.delete);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
   const pipeline = pipelineRoutes(judgments);
@@ -69,8 +78,8 @@ export function createRouter(
   router.on('GET', '/api/runs/stream', streamRuns(runner));
   router.on('GET', '/api/agent/stream', streamAgent(agent));
   router.on('POST', '/api/agent/disconnect', disconnectAgent(agent));
-  router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(dataDir, agent));
-  router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(dataDir, agent));
+  router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(files, agent));
+  router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
   return router;
 }

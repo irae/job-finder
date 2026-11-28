@@ -374,7 +374,7 @@ t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object bo
   t.equal(expiredRes.status, 401);
 });
 
-t.test('GET /api/agent/candidate-files and /download expose PDFs only and block traversal or symlink escapes', async t => {
+t.test('GET /api/agent/candidate-files and /download serve candidate-files, ignore data/profile, and block traversal or symlink escapes', async t => {
   const app = testApp(t);
   const { httpUrl, wsUrl } = await listen(app, t);
 
@@ -387,51 +387,56 @@ t.test('GET /api/agent/candidate-files and /download expose PDFs only and block 
   t.teardown(() => client.ws.close());
   const headers = { authorization: `Bearer ${token}` };
 
+  const profileDir = join(app.dataDir, 'profile');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'old-resume.pdf'), '%PDF-1.4\nOLD');
+
   const emptyRes = await fetch(`${httpUrl}/api/agent/candidate-files`, { headers });
   t.equal(emptyRes.status, 200);
   t.same(await emptyRes.json(), { files: [] });
 
-  const profileDir = join(app.dataDir, 'profile');
-  mkdirSync(join(profileDir, 'nested'), { recursive: true });
+  const filesDir = join(app.dataDir, 'candidate-files');
+  mkdirSync(join(filesDir, 'nested'), { recursive: true });
   const pdfBytes = Buffer.from('%PDF-1.4\n%fake-pdf-bytes\n');
-  const nestedPdfBytes = Buffer.from('%PDF-1.4\n%nested-pdf\n');
-  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
-  writeFileSync(join(profileDir, 'nested', 'PORTFOLIO.PDF'), nestedPdfBytes);
-  writeFileSync(join(profileDir, 'notes.md'), '# Notes');
-  writeFileSync(join(profileDir, 'meta.json'), '{}');
-  writeFileSync(join(profileDir, 'archive.zip'), 'PK');
+  const upperPdfBytes = Buffer.from('%PDF-1.4\n%upper-pdf\n');
+  writeFileSync(join(filesDir, 'resume.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, 'PORTFOLIO.PDF'), upperPdfBytes);
+  writeFileSync(join(filesDir, 'nested', 'hidden.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, 'notes.md'), '# Notes');
   const secretOutside = join(app.dataDir, 'secret.pdf');
   writeFileSync(secretOutside, '%PDF-1.4\nSECRET');
-  symlinkSync(secretOutside, join(profileDir, 'escape.pdf'));
+  symlinkSync(secretOutside, join(filesDir, 'escape.pdf'));
 
   const listRes = await fetch(`${httpUrl}/api/agent/candidate-files`, { headers });
   t.equal(listRes.status, 200);
   const listed = await listRes.json() as { files: Array<{ path: string; size: number; modifiedAt: string }> };
-  t.same(listed.files.map(f => f.path), ['nested/PORTFOLIO.PDF', 'resume.pdf']);
-  t.equal(listed.files[0]!.size, nestedPdfBytes.length);
+  t.same(listed.files.map(f => f.path), ['PORTFOLIO.PDF', 'resume.pdf']);
+  t.equal(listed.files[0]!.size, upperPdfBytes.length);
   t.equal(listed.files[1]!.size, pdfBytes.length);
   t.equal(typeof listed.files[0]!.modifiedAt, 'string');
 
-  const dlRes = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=nested/PORTFOLIO.PDF`, { headers });
+  const dlRes = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
   t.equal(dlRes.status, 200);
   t.equal(dlRes.headers.get('content-type'), 'application/pdf');
   t.match(dlRes.headers.get('content-disposition') ?? '', /^attachment; filename="PORTFOLIO\.PDF"$/);
-  t.same(Buffer.from(await dlRes.arrayBuffer()), nestedPdfBytes);
+  t.same(Buffer.from(await dlRes.arrayBuffer()), upperPdfBytes);
 
   for (const badPath of [
     '',
     'notes.md',
     '../secret.pdf',
     '/etc/passwd.pdf',
-    'escape.pdf',
+    'nested/hidden.pdf',
     'nested/../../secret.pdf',
   ]) {
     const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(badPath)}`, { headers });
     t.equal(res.status, 400, `rejected ${badPath || '(empty)'}`);
   }
 
-  const missingPdf = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=does-not-exist.pdf`, { headers });
-  t.equal(missingPdf.status, 404);
+  for (const missing of ['does-not-exist.pdf', 'escape.pdf', 'old-resume.pdf']) {
+    const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${missing}`, { headers });
+    t.equal(res.status, 404, `missing ${missing}`);
+  }
 });
 
 t.test('malformed WebSocket frames are handled cleanly without crashing the server', async t => {

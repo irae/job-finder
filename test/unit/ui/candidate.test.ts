@@ -13,7 +13,7 @@ test('the Candidate page opens on the Profile tab with the selected Profile as r
   const { wrapper } = await mountApp('/candidate');
   expect(wrapper.find('h1').text()).toBe('Candidate');
   expect(wrapper.findAll('[role="tab"]').map(tab => [tab.text(), tab.attributes('aria-selected')]))
-    .toEqual([['Profile', 'true'], ['Candidate Preferences', 'false']]);
+    .toEqual([['Profile', 'true'], ['Candidate Preferences', 'false'], ['Candidate files', 'false']]);
   const panels = wrapper.findAll('section.panel');
   expect(panels.map(panel => panel.get('.panel-title').text())).toEqual(['selected profile', 'content']);
   expect(panels[0]!.get('.profile-bar .path').text()).toBe('data/profile/new.md · newest first');
@@ -25,7 +25,23 @@ test('the Candidate page opens on the Profile tab with the selected Profile as r
   expect(wrapper.text()).toContain('Switching the Profile makes Judgments from Prompts that use <Profile> Stale.');
   expect(wrapper.find('textarea').exists()).toBe(false);
   expect(wrapper.findAll('main button').map(button => button.text() || button.attributes('title')))
-    .toEqual(['Profile', 'Candidate Preferences', 'Refresh']);
+    .toEqual(['Profile', 'Candidate Preferences', 'Candidate files', 'Refresh']);
+});
+
+test('the Candidate files tab lists the Candidate files', async () => {
+  stubFetch({
+    '/api/profile': profile,
+    '/api/candidate/preferences': preferences,
+    '/api/candidate/files': { files: [{ name: 'CV.pdf', size: 2048, uploadedAt: '2026-11-25T13:04:00.000Z' }] },
+  });
+  const { wrapper } = await mountApp('/candidate');
+  await wrapper.get('#candidate-tab-files').trigger('click');
+  await flushPromises();
+  expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'false', 'true']);
+  expect(wrapper.get('#candidate-panel').attributes('aria-labelledby')).toBe('candidate-tab-files');
+  expect(wrapper.get('.candidate-files .panel-title').text()).toBe('candidate files');
+  expect(wrapper.get('tbody a').attributes('href')).toBe('/api/candidate/files/CV.pdf');
+  expect(wrapper.text()).toContain('PDFs the Browser Agent can attach to applications.');
 });
 
 test('the Profile route and the sidebar Candidate item land on the Candidate page', async () => {
@@ -43,7 +59,7 @@ test('the Candidate Preferences tab renders the file as read-only Markdown witho
   } });
   const { wrapper } = await mountApp('/candidate');
   await wrapper.get('[role="tab"]:nth-child(2)').trigger('click');
-  expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'true']);
+  expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'true', 'false']);
   expect(wrapper.findAll('select')).toHaveLength(1);
   const panels = wrapper.findAll('section.panel');
   expect(panels.map(panel => panel.get('.panel-title').text())).toEqual(['candidate preferences', 'content']);

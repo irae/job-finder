@@ -73,10 +73,13 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   });
 
   const profileDir = join(app.dataDir, 'profile');
-  mkdirSync(join(profileDir, 'nested'), { recursive: true });
+  const filesDir = join(app.dataDir, 'candidate-files');
+  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(filesDir, { recursive: true });
   const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
-  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
-  writeFileSync(join(profileDir, 'nested', 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, 'resume.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(profileDir, 'old-resume.pdf'), pdfBytes);
   writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
   writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only, $180k+');
 
@@ -211,17 +214,18 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(syncRes.code, 0, syncRes.stderr);
   const synced = JSON.parse(syncRes.stdout) as { dir: string; files: string[] };
   t.equal(synced.dir, join(stateDir, 'candidate'));
-  t.same(synced.files, ['nested/cv-en.pdf', 'resume.pdf']);
+  t.same(synced.files, ['cv-en.pdf', 'resume.pdf']);
   t.same(readFileSync(join(stateDir, 'candidate', 'resume.pdf')), pdfBytes);
-  t.same(readFileSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')), pdfBytes);
+  t.same(readFileSync(join(stateDir, 'candidate', 'cv-en.pdf')), pdfBytes);
+  t.notOk(existsSync(join(stateDir, 'candidate', 'old-resume.pdf')));
   t.notOk(existsSync(join(stateDir, 'candidate', 'notes.md')));
   if (process.platform !== 'win32') {
     t.equal(statSync(join(stateDir, 'config.json')).mode & 0o777, 0o600);
     t.equal(statSync(join(stateDir, 'browser-profile')).mode & 0o777, 0o700);
     t.equal(statSync(join(stateDir, 'bridge.log')).mode & 0o777, 0o600);
     t.equal(statSync(join(stateDir, 'tabs', claimed.tabId)).mode & 0o777, 0o700);
-    t.equal(statSync(join(stateDir, 'candidate', 'nested')).mode & 0o777, 0o700);
-    t.equal(statSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')).mode & 0o777, 0o600);
+    t.equal(statSync(join(stateDir, 'candidate')).mode & 0o777, 0o700);
+    t.equal(statSync(join(stateDir, 'candidate', 'cv-en.pdf')).mode & 0o777, 0o600);
   }
 
   const wrongUrlSync = await runCli(['sync-pdfs', '--url', 'http://127.0.0.1:9'], envWithoutUrl);

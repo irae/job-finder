@@ -3,12 +3,13 @@ import MarkdownIt from 'markdown-it';
 import { onMounted, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
+import CandidateFilesTab from './CandidateFilesTab.vue';
 import PageHeader from './PageHeader.vue';
 import { refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 import type { CandidateState, PreferencesState, ProfileState } from '../src/store/candidate.ts';
 
-const tab = ref<'profile' | 'preferences'>('profile');
+const tab = ref<'profile' | 'preferences' | 'files'>('profile');
 const profile = ref<ProfileState | null>(null);
 const preferences = ref<PreferencesState | null>(null);
 const failure = ref('');
@@ -85,7 +86,8 @@ onMounted(() => Promise.all([load(), loadPreferences()]));
   <AppLayout>
     <PageHeader title="Candidate">
       <template v-if="tab === 'profile'">Switching the Profile makes Judgments from Prompts that use &lt;Profile&gt; Stale.</template>
-      <template v-else>Read-only. Replace the file outside the app, then Refresh.</template>
+      <template v-else-if="tab === 'preferences'">Read-only. Replace the file outside the app, then Refresh.</template>
+      <template v-else>PDFs the Browser Agent can attach to applications.</template>
     </PageHeader>
     <div class="candidate-tabs">
       <div class="tabs" role="tablist" aria-label="Candidate documents">
@@ -93,6 +95,8 @@ onMounted(() => Promise.all([load(), loadPreferences()]));
           :aria-selected="tab === 'profile'" @click="tab = 'profile'">Profile</button>
         <button id="candidate-tab-preferences" type="button" role="tab" aria-controls="candidate-panel"
           :aria-selected="tab === 'preferences'" @click="tab = 'preferences'">Candidate Preferences</button>
+        <button id="candidate-tab-files" type="button" role="tab" aria-controls="candidate-panel"
+          :aria-selected="tab === 'files'" @click="tab = 'files'">Candidate files</button>
       </div>
       <button type="button" class="icon-button" title="Refresh" aria-label="Refresh" @click="refresh"><AppIcon name="refresh" /></button>
     </div>
@@ -141,6 +145,7 @@ onMounted(() => Promise.all([load(), loadPreferences()]));
           <div class="description-text" v-html="markdown.render(preferences.content)"></div>
         </section>
       </template>
+      <CandidateFilesTab v-if="tab === 'files'" />
     </div>
   </AppLayout>
 </template>
