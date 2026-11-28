@@ -201,6 +201,40 @@ test('a draft survives switching between the Candidate tabs', async () => {
   expect((wrapper.get('.candidate-editor textarea').element as HTMLTextAreaElement).value).toBe('Draft Profile');
 });
 
+test('an unresolved upload clash survives switching between the Candidate tabs', async () => {
+  documents({}, {
+    '/api/candidate/files?': new Response(JSON.stringify({ file: { name: 'cv (2026-11-28T09-05-09).pdf', size: 2, uploadedAt: '2026-11-28T12:05:09.000Z' }, clashesWith: 'CV.pdf' }), { status: 201 }),
+    '/api/candidate/files': { files: [] },
+  });
+  const { wrapper } = await mountApp('/candidate');
+  await tab(wrapper, 'Candidate files');
+  const input = wrapper.get('input[type="file"]');
+  Object.defineProperty(input.element, 'files', { value: [new File(['%PDF-1'], 'cv.pdf')], configurable: true });
+  await input.trigger('change');
+  await flushPromises();
+  await tab(wrapper, 'Profile');
+  expect(wrapper.get('.candidate-files').attributes('style')).toContain('display: none');
+  await tab(wrapper, 'Candidate files');
+  expect(wrapper.get('.upload-results li').findAll('button').map(button => button.text())).toEqual(['Replace', 'Keep both']);
+});
+
+test('the editor is read-only while a save is in flight', async () => {
+  let finish: (response: Response) => void = () => {};
+  documents({}, {
+    '/api/candidate/documents/2': () => new Promise<Response>(resolve => { finish = resolve; }),
+  });
+  const { wrapper } = await mountApp('/candidate');
+  await clickButton(wrapper, 'Edit');
+  await wrapper.get('.candidate-editor textarea').setValue('Saving this');
+  await clickButton(wrapper, 'Save');
+  const disabled = (selector: string) => wrapper.get(selector).attributes('disabled') !== undefined;
+  expect([disabled('.candidate-editor input'), disabled('.candidate-editor textarea')]).toEqual([true, true]);
+  expect(wrapper.findAll('.candidate-editor button').map(button => button.attributes('disabled') !== undefined)).toEqual([true, true]);
+  finish(new Response(JSON.stringify({ error: 'Changed elsewhere, reload to see the latest version' }), { status: 409 }));
+  await flushPromises();
+  expect([disabled('.candidate-editor input'), disabled('.candidate-editor textarea')]).toEqual([false, false]);
+});
+
 test('leaving or reloading the page with a draft asks first', async () => {
   documents();
   const confirm = vi.fn(() => false);

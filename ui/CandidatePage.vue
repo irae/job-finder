@@ -17,6 +17,7 @@ const kinds = {
   preferences: { label: 'Candidate Preferences', plural: 'Candidate Preferences', token: '<CandidatePreferences>' },
 } as const;
 const tab = ref<CandidateKind | 'files'>('profile');
+const filesOpened = ref(false);
 const tabs = reactive<Record<CandidateKind, DocumentTab>>({
   profile: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false, showArchived: false },
   preferences: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false, showArchived: false },
@@ -154,7 +155,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', unloading));
         <button id="candidate-tab-preferences" type="button" role="tab" aria-controls="candidate-panel"
           :aria-selected="tab === 'preferences'" @click="tab = 'preferences'">Candidate Preferences</button>
         <button id="candidate-tab-files" type="button" role="tab" aria-controls="candidate-panel"
-          :aria-selected="tab === 'files'" @click="tab = 'files'">Candidate files</button>
+          :aria-selected="tab === 'files'" @click="tab = 'files'; filesOpened = true">Candidate files</button>
       </div>
     </div>
     <div id="candidate-panel" role="tabpanel" :aria-labelledby="`candidate-tab-${tab}`">
@@ -182,12 +183,12 @@ onUnmounted(() => window.removeEventListener('beforeunload', unloading));
           <section v-if="current.state.draft" class="panel candidate-editor" aria-labelledby="candidate-editor-title">
             <h2 id="candidate-editor-title" class="panel-title">{{ current.state.draft.id === null ? `new ${current.label}` : `edit ${current.label}` }}</h2>
             <div class="candidate-editor-head">
-              <label>Title <input v-model="current.state.draft.title" class="input-sm" type="text"></label>
+              <label>Title <input v-model="current.state.draft.title" class="input-sm" type="text" :disabled="current.state.busy"></label>
               <button type="button" class="btn-primary" :disabled="current.state.busy || !current.state.draft.title.trim() || !current.state.draft.markdown.trim()"
                 @click="save">Save</button>
               <button type="button" class="btn" :disabled="current.state.busy" @click="discard">Discard changes</button>
             </div>
-            <textarea v-model="current.state.draft.markdown" class="candidate-markdown" :aria-label="`${current.label} Markdown`" spellcheck="false"></textarea>
+            <textarea v-model="current.state.draft.markdown" class="candidate-markdown" :aria-label="`${current.label} Markdown`" spellcheck="false" :disabled="current.state.busy"></textarea>
           </section>
           <section v-else-if="shown" class="panel candidate-document" aria-labelledby="candidate-document-title">
             <h2 id="candidate-document-title" class="panel-title">{{ shown.title }}</h2>
@@ -195,7 +196,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', unloading));
           </section>
         </template>
       </template>
-      <CandidateFilesTab v-else />
+      <CandidateFilesTab v-if="filesOpened" v-show="!current" />
     </div>
   </AppLayout>
 </template>
