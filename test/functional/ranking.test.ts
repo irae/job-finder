@@ -13,7 +13,8 @@ const rating = (id: number, count: number): Question =>
   ({ id, kind: 'score', instructions: `Rating ${id}`, yes: '', no: '', threshold: 0.5, dealBreaker: false, criteria: levels(count) });
 const fit: PromptDraft = {
   id: 1, title: 'Fit', summary: '', context: 'fit <Job>', archived: false, enabled: true,
-  questions: [rating(11, 3), { id: 12, kind: 'noul', instructions: 'Remote?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: true, criteria: [] }],
+  questions: [rating(11, 3), { id: 12, kind: 'noul', instructions: 'Remote?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: true, criteria: [] },
+    { id: 13, kind: 'noul', instructions: 'Qualified?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
 };
 const pay: PromptDraft = {
   id: 2, title: 'Pay', summary: '', context: 'pay <Job>', archived: false, enabled: true,
@@ -28,7 +29,7 @@ function jev({ state, questions }: JevInput) {
   const answers: Record<string, unknown> = state.startsWith('Synthesize')
     ? { 31: score(state.includes('Result: Level 4') ? 0 : 2, 3), 32: score(2, 5) }
     : state.startsWith('fit')
-      ? { 11: score(Number(values.fit), 3), 12: { type: 'noul', noul: Number(values.remote ?? 0.9) } }
+      ? { 11: score(Number(values.fit), 3), 12: { type: 'noul', noul: Number(values.remote ?? 0.9) }, 13: { type: 'noul', noul: Number(values.qualified ?? 0.9) } }
       : { 21: score(Number(values.pay), 5), 22: score(0, 1) };
   return Promise.resolve({ model: 'jev-test', answers: Object.fromEntries(Object.keys(questions).map(id => [id, answers[id]])) });
 }
@@ -108,6 +109,19 @@ t.test('toggles default off: Incomplete Jobs are hidden, Invalid Jobs stay out o
   t.same(await titles('view=archived&incomplete=true'), ['low']);
   t.same(await titles('view=starred'), ['top']);
   t.equal((await inject(app.handler, '/api/jobs?view=inbox&sort=size')).statusCode, 400);
+});
+
+t.test('Question filters use in-use Yes / No answers, including Stale, and hide unanswered Jobs', async t => {
+  const filters = (value: object) => `questionFilters=${encodeURIComponent(JSON.stringify(value))}`;
+  t.same(await titles('view=inbox&incomplete=true'), ['top', 'stale', 'mid', 'failing', 'unfetched']);
+  t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'yes' })}`), ['top', 'stale']);
+  t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'no' })}`), ['mid']);
+  t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'no', '1:999': 'yes' })}`), ['mid']);
+  t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'yes', '1:13': 'yes' })}`), ['top', 'stale']);
+  t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'yes', '1:13': 'no' })}`), []);
+  const counts = await inject(app.handler, `/api/jobs/counts?${filters({ '1:12': 'yes' })}`);
+  t.equal(counts.json().inbox, 2);
+  t.equal((await inject(app.handler, `/api/jobs?view=inbox&${filters({ '999:999': 'yes' })}`)).statusCode, 200);
 });
 
 t.test('Starred can show Invalid Jobs without counting them in the Inbox', async t => {

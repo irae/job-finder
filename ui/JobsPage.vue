@@ -24,6 +24,11 @@ const route = useRoute();
 const view = computed(() => route.meta.view as string);
 const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const settings = ref(viewSettings(view.value));
+const activeQuestionFilters = computed(() => Object.entries(settings.value.questionFilters).filter(([key]) => {
+  const [promptId, questionId] = key.split(':').map(Number);
+  return state.value.status === 'ready' && state.value.prompts.some(prompt => prompt.id === promptId && prompt.questions.some(question => question.id === questionId && question.kind === 'noul'));
+}));
+const filterCount = computed(() => Number(settings.value.hideDealBreakers) + activeQuestionFilters.value.length);
 const list = ref<HTMLOListElement | null>(null);
 const sentinel = ref<HTMLElement | null>(null);
 
@@ -230,7 +235,27 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     </PageHeader>
 
     <div class="jobs-filter" :data-view="view">
-      <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers</label>
+      <details class="jobs-filter-popup">
+        <summary>Filters ({{ filterCount }})</summary>
+        <div class="jobs-filter-options">
+          <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers</label>
+          <template v-for="prompt in state.status === 'ready' ? state.prompts : []" :key="prompt.id">
+            <label v-for="question in prompt.questions.filter(question => question.kind === 'noul')" :key="question.id">
+              <span>{{ question.displayName || question.instructions }}</span>
+              <select :value="settings.questionFilters[`${prompt.id}:${question.id}`] ?? 'off'" :aria-label="`Filter ${question.displayName || question.instructions}`" @change="event => {
+                const value = (event.target as HTMLSelectElement).value;
+                const filters = { ...settings.questionFilters };
+                if (value === 'off') delete filters[`${prompt.id}:${question.id}`];
+                else filters[`${prompt.id}:${question.id}`] = value as 'yes' | 'no';
+                settings.questionFilters = filters;
+                setFilter();
+              }">
+                <option value="off">Off</option><option value="yes">Yes</option><option value="no">No</option>
+              </select>
+            </label>
+          </template>
+        </div>
+      </details>
       <label><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
       <label class="sort-control">Sort by <select v-model="settings.sort" class="jobs-sort" :disabled="state.status === 'loading'" @change="setFilter">
         <option v-for="(label, sort) in sorts" :key="sort" :value="sort">{{ label }}</option>

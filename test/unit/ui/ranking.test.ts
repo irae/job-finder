@@ -28,12 +28,12 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating in 
   await first.wrapper.find('select.jobs-sort').setValue('lastSeen');
   await flushPromises();
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen${page}`);
-  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox&incomplete=inbox');
+  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox,unread,starred,applied,archived&incomplete=inbox');
   expect(first.wrapper.find('.job-title a').attributes('href')).toBe(`/inbox/${job('a').id}`);
   first.wrapper.unmount();
 
   const starred = await mountApp('/starred');
-  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=starred&sort=rating${page}`);
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=starred&hideDealBreakers=true&sort=rating${page}`);
   expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
   starred.wrapper.unmount();
 
@@ -41,6 +41,26 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating in 
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen${page}`);
   expect((again.wrapper.find('input.hide-deal-breakers').element as HTMLInputElement).checked).toBe(true);
   expect((again.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('lastSeen');
+});
+
+test('Filters count active in-use Questions, save Yes / No settings globally, and ignore but retain leftover Questions', async () => {
+  vi.stubEnv('PROD', true);
+  const prompt = { id: 4, title: 'Fit', questions: [
+    { id: 8, kind: 'noul', instructions: 'Remote?', displayName: 'Remote', dealBreaker: false },
+  ] };
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [prompt], jobs: [job('a')] } });
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '4:8': 'no', '9:2': 'yes' }));
+  const { wrapper } = await mountApp('/inbox');
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  expect((wrapper.find('select[aria-label="Filter Remote"]').element as HTMLSelectElement).value).toBe('no');
+  expect(lastCall(calls, '/api/jobs?')).toContain(encodeURIComponent(JSON.stringify({ '4:8': 'no', '9:2': 'yes' })));
+  await wrapper.find('select[aria-label="Filter Remote"]').setValue('yes');
+  await flushPromises();
+  expect(JSON.parse(localStorage.getItem('jobs-question-filters')!)).toEqual({ '4:8': 'yes', '9:2': 'yes' });
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  wrapper.unmount();
+  const again = await mountApp('/starred');
+  expect((again.wrapper.find('select[aria-label="Filter Remote"]').element as HTMLSelectElement).value).toBe('yes');
 });
 
 test('outside production, Show jobs with incomplete data starts on in each view unless that view saved it off', async () => {
@@ -65,7 +85,7 @@ test('the sidebar counts each view with its saved toggles', async () => {
   await flushPromises();
   await wrapper.find('input.hide-deal-breakers').setValue(true);
   await flushPromises();
-  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=starred&incomplete=inbox');
+  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox,unread,starred,applied,archived&incomplete=inbox');
 });
 
 test('rows show the Final Score, dimmed when Stale, and label Jobs with incomplete data', async () => {

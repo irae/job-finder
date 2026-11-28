@@ -3,12 +3,12 @@ import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import { views, type Flags, type ListedJob, type View } from '../jobs/job.ts';
-import { isObject } from '../judgment/prompt.ts';
+import { isObject, resolveAnswer, type Prompt } from '../judgment/prompt.ts';
 import { json, readJson, RequestError } from './http.ts';
 
 const sorts = { rating: 'finalScore', lastSeen: 'lastSeen', posted: 'postedAt', lastJudged: 'lastJudged' } as const;
 type Sort = keyof typeof sorts;
-type Settings = { hideDealBreakers: boolean; incomplete: boolean; sort: Sort };
+type Settings = { hideDealBreakers: boolean; incomplete: boolean; sort: Sort; questionFilters: Record<string, 'yes' | 'no'> };
 
 const query = (req: IncomingMessage) => new URL(req.url ?? '', 'http://localhost').searchParams;
 
@@ -17,9 +17,18 @@ function settings(params: URLSearchParams) {
   if (!views.includes(view as View)) throw new RequestError(400, 'Unknown view');
   const sort = params.get('sort') ?? 'rating';
   if (!Object.hasOwn(sorts, sort)) throw new RequestError(400, 'Unknown sort');
+  let questionFilters: Record<string, 'yes' | 'no'> = {};
+  const rawFilters = params.get('questionFilters');
+  if (rawFilters) {
+    try {
+      const parsed: unknown = JSON.parse(rawFilters);
+      if (isObject(parsed)) questionFilters = Object.fromEntries(Object.entries(parsed).filter((entry): entry is [string, 'yes' | 'no'] =>
+        entry[1] === 'yes' || entry[1] === 'no'));
+    } catch {}
+  }
   return {
     view: view as View,
-    settings: { hideDealBreakers: params.get('hideDealBreakers') === 'true', incomplete: params.get('incomplete') === 'true', sort: sort as Sort },
+    settings: { hideDealBreakers: params.get('hideDealBreakers') === 'true', incomplete: params.get('incomplete') === 'true', sort: sort as Sort, questionFilters },
   };
 }
 
@@ -27,7 +36,17 @@ async function triage(store: JobStore, judgments: JudgmentStore, includeRatings:
   const { prompts, forJob } = await judgments.triageProjections(includeRatings);
   const jobs = store.list().map(job => {
     const { triage, dealBreaker, rawScore, hasStale, hasAnswers } = forJob(job.url);
-    return { job: { ...job, ...triage } satisfies ListedJob, dealBreaker, rawScore, hasStale, hasAnswers };
+    const judgments = forJob(job.url, true).judgments;
+    const questionAnswers = new Map<string, boolean>();
+    for (const prompt of prompts) for (const question of prompt.questions) {
+      if (question.kind !== 'noul') continue;
+      const answer = judgments.find(judgment => judgment.promptId === prompt.id)?.answer?.answers[question.id];
+      if (answer?.type === 'noul') {
+        const result = resolveAnswer(answer, question);
+        if (result.kind === 'noul') questionAnswers.set(`${prompt.id}:${question.id}`, result.yes);
+      }
+    }
+    return { job: { ...job, ...triage } satisfies ListedJob, dealBreaker, rawScore, hasStale, hasAnswers, questionAnswers };
   });
   return { jobs, prompts, forJob };
 }
@@ -44,10 +63,15 @@ function inView({ job }: TriageRow, view: View) {
   }
 }
 
-function visible(row: TriageRow, view: View, { hideDealBreakers, incomplete }: Omit<Settings, 'sort'>, showAll: boolean) {
+function visible(row: TriageRow, view: View, { hideDealBreakers, incomplete, questionFilters }: Omit<Settings, 'sort'>, showAll: boolean, prompts: Prompt[]) {
+  const validFilters = Object.entries(questionFilters).filter(([key]) => {
+    const [promptId, questionId] = key.split(':').map(Number);
+    return prompts.some(prompt => prompt.id === promptId && prompt.questions.some(question => question.id === questionId && question.kind === 'noul'));
+  });
   return showAll || (inView(row, view)
     && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid'))
-    && !(hideDealBreakers && row.dealBreaker));
+    && !(hideDealBreakers && row.dealBreaker)
+    && validFilters.every(([key, expected]) => row.questionAnswers.get(key) === (expected === 'yes')));
 }
 
 function compare(sort: Sort) {
@@ -72,11 +96,11 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
     let next: TriageRow | undefined;
     const order = compare(chosen.sort);
     const hasNeighbors = showAll || inView(target, view);
-    const hidden = !visible(target, view, chosen, showAll);
+    const hidden = !visible(target, view, chosen, showAll, prompts);
     let total = 0;
     let before = 0;
     for (const row of jobs) {
-      if (!visible(row, view, chosen, showAll)) continue;
+      if (!visible(row, view, chosen, showAll, prompts)) continue;
       total++;
       if (!hasNeighbors) continue;
       const relative = order(row, target);
@@ -116,7 +140,7 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
     const offset = pageParam(params, 'offset', 0, 0);
     const { jobs, prompts, forJob } = await triage(store, judgments, true);
     const showAll = view === 'archived' && showAllInArchive;
-    const ordered = jobs.filter(row => visible(row, view, chosen, showAll)).sort(compare(chosen.sort));
+    const ordered = jobs.filter(row => visible(row, view, chosen, showAll, prompts)).sort(compare(chosen.sort));
     const page = ordered.slice(offset, offset + limit);
     const next = offset + page.length;
     const hasMore = next < ordered.length;
@@ -146,11 +170,12 @@ export function getJobCounts(store: JobStore, judgments: JudgmentStore, showAllI
     const params = query(req);
     const on = (toggle: string) => new Set(params.get(toggle)?.split(','));
     const [hideDealBreakers, incomplete] = [on('hideDealBreakers'), on('incomplete')];
-    const { jobs } = await triage(store, judgments, false);
+    const questionFilters = settings(params).settings.questionFilters;
+    const { jobs, prompts } = await triage(store, judgments, false);
     return Object.fromEntries(views.map(view => {
-      const chosen = { hideDealBreakers: hideDealBreakers.has(view), incomplete: incomplete.has(view) };
+      const chosen = { hideDealBreakers: hideDealBreakers.has(view), incomplete: incomplete.has(view), questionFilters };
       const showAll = view === 'archived' && showAllInArchive;
-      return [view, jobs.reduce((count, row) => count + Number(visible(row, view, chosen, showAll)), 0)];
+      return [view, jobs.reduce((count, row) => count + Number(visible(row, view, chosen, showAll, prompts)), 0)];
     }));
   }, 'Could not count Jobs');
 }
