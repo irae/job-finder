@@ -21,11 +21,16 @@ export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sor
 
 export function viewSettings(view: string): ViewSettings {
   const saved = loadSetting<Partial<ViewSettings>>(`jobs-${view}`, {});
-  return { hideDealBreakers: loadSetting<boolean>('jobs-hide-deal-breakers', saved.hideDealBreakers ?? false), incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
+  const legacyInbox = loadSetting<Partial<ViewSettings>>('jobs-inbox', {});
+  return { hideDealBreakers: loadSetting<boolean>('jobs-hide-deal-breakers', legacyInbox.hideDealBreakers ?? false), incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
 }
 
 export function saveViewSettings(view: string, settings: ViewSettings) {
   saveSetting(`jobs-${view}`, { incomplete: settings.incomplete, sort: settings.sort });
+  void refreshCounts();
+}
+
+export function saveSharedFilterSettings(settings: Pick<ViewSettings, 'hideDealBreakers' | 'questionFilters'>) {
   saveSetting('jobs-hide-deal-breakers', settings.hideDealBreakers);
   saveSetting('jobs-question-filters', settings.questionFilters);
   void refreshCounts();

@@ -2,6 +2,7 @@
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
 import { encodeJobId } from '../../../ui/job-id.ts';
+import { viewSettings, saveViewSettings } from '../../../ui/triage.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
 const job = (name: string, fields: object = {}) => ({
@@ -15,7 +16,7 @@ const page = '&limit=50&offset=0';
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); localStorage.clear(); });
 
-test('each view keeps its own toggles and sort, defaulting to off and Rating in production, and sends them to the API', async () => {
+test('views share Hide deal breakers while keeping incomplete-data and sort preferences separate', async () => {
   vi.stubEnv('PROD', true);
   const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a')] } });
   const first = await mountApp('/inbox');
@@ -43,24 +44,58 @@ test('each view keeps its own toggles and sort, defaulting to off and Rating in 
   expect((again.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('lastSeen');
 });
 
-test('Filters count active in-use Questions, save Yes / No settings globally, and ignore but retain leftover Questions', async () => {
+test('Filters refresh Questions when opened, count current in-use filters, and retain leftovers', async () => {
   vi.stubEnv('PROD', true);
   const prompt = { id: 4, title: 'Fit', questions: [
     { id: 8, kind: 'noul', instructions: 'Remote?', displayName: 'Remote', dealBreaker: false },
   ] };
-  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [prompt], jobs: [job('a')] } });
-  localStorage.setItem('jobs-question-filters', JSON.stringify({ '4:8': 'no', '9:2': 'yes' }));
+  const current = { id: 7, title: 'Current', enabled: true, archived: false, questions: [
+    { id: 10, kind: 'noul', instructions: 'Eligible?', displayName: 'Eligible', dealBreaker: false },
+  ] };
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [prompt], jobs: [job('a')] }, '/api/prompts': [current] });
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '4:8': 'no', '9:2': 'yes', '7:10': 'yes' }));
   const { wrapper } = await mountApp('/inbox');
-  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
-  expect((wrapper.find('select[aria-label="Filter Remote"]').element as HTMLSelectElement).value).toBe('no');
-  expect(lastCall(calls, '/api/jobs?')).toContain(encodeURIComponent(JSON.stringify({ '4:8': 'no', '9:2': 'yes' })));
-  await wrapper.find('select[aria-label="Filter Remote"]').setValue('yes');
+  (wrapper.find('details.jobs-filter-popup').element as HTMLDetailsElement).open = true;
+  await wrapper.find('details.jobs-filter-popup').trigger('toggle');
   await flushPromises();
-  expect(JSON.parse(localStorage.getItem('jobs-question-filters')!)).toEqual({ '4:8': 'yes', '9:2': 'yes' });
+  expect(calls.some(call => call.url === '/api/prompts')).toBe(true);
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  expect(wrapper.find('select[aria-label="Filter Remote"]').exists()).toBe(false);
+  expect((wrapper.find('select[aria-label="Filter Eligible"]').element as HTMLSelectElement).value).toBe('yes');
+  expect(lastCall(calls, '/api/jobs?')).toContain(encodeURIComponent(JSON.stringify({ '4:8': 'no', '9:2': 'yes', '7:10': 'yes' })));
+  await wrapper.find('select[aria-label="Filter Eligible"]').setValue('no');
+  await flushPromises();
+  expect(JSON.parse(localStorage.getItem('jobs-question-filters')!)).toEqual({ '4:8': 'no', '9:2': 'yes', '7:10': 'no' });
   expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
   wrapper.unmount();
   const again = await mountApp('/starred');
-  expect((again.wrapper.find('select[aria-label="Filter Remote"]').element as HTMLSelectElement).value).toBe('yes');
+  (again.wrapper.find('details.jobs-filter-popup').element as HTMLDetailsElement).open = true;
+  await again.wrapper.find('details.jobs-filter-popup').trigger('toggle');
+  await flushPromises();
+  expect((again.wrapper.find('select[aria-label="Filter Eligible"]').element as HTMLSelectElement).value).toBe('no');
+});
+
+test('a deterministic legacy Hide deal breakers fallback survives per-view setting changes', () => {
+  localStorage.setItem('jobs-inbox', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'rating' }));
+  localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: true, sort: 'rating' }));
+  const calls = stubFetch({ '/api/jobs/counts': {} });
+  const starred = viewSettings('starred');
+  expect(starred.hideDealBreakers).toBe(true);
+  saveViewSettings('starred', { ...starred, sort: 'posted' });
+  expect(localStorage.getItem('jobs-hide-deal-breakers')).toBeNull();
+  expect(viewSettings('inbox').hideDealBreakers).toBe(true);
+  expect(calls.some(call => call.url.startsWith('/api/jobs/counts'))).toBe(true);
+});
+
+test('an empty filtered list points to the active Question filters', async () => {
+  vi.stubEnv('PROD', true);
+  localStorage.setItem('jobs-inbox', JSON.stringify({ incomplete: true, sort: 'rating' }));
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '4:8': 'yes' }));
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [{ id: 4, title: 'Fit', questions: [
+    { id: 8, kind: 'noul', instructions: 'Remote?', displayName: 'Remote' },
+  ] }], jobs: [] } });
+  const { wrapper } = await mountApp('/inbox');
+  expect(wrapper.find('.panel-message').text()).toContain('Turn off the active Question filters in Filters.');
 });
 
 test('outside production, Show jobs with incomplete data starts on in each view unless that view saved it off', async () => {
@@ -76,7 +111,7 @@ test('outside production, Show jobs with incomplete data starts on in each view 
   expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
 });
 
-test('the sidebar counts each view with its saved toggles', async () => {
+test('the sidebar counts per-view incomplete settings and shared Hide deal breakers', async () => {
   vi.stubEnv('PROD', true);
   const calls = stubFetch({ '/api/jobs/counts': { inbox: 1, unread: 0, starred: 2, archived: 0 }, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
@@ -255,6 +290,6 @@ test('Load more fetches the next page, a failed page keeps the loaded rows with 
 
   await wrapper.find('select.jobs-sort').setValue('posted');
   await flushPromises();
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&incomplete=true&sort=posted&limit=50&offset=0');
-  expect(wrapper.findAll('.job-row')).toHaveLength(50);
+  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&incomplete=true&sort=posted&limit=100&offset=0');
+  expect(wrapper.findAll('.job-row')).toHaveLength(100);
 });

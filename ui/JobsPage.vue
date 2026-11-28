@@ -9,7 +9,7 @@ import AppLayout from './AppLayout.vue';
 import { jobName, plural } from './format.ts';
 import JobRow from './JobRow.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, changes, refreshCounts, requestJudgment, restore, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
+import { archive, changes, refreshCounts, requestJudgment, restore, saveSharedFilterSettings, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
 
 type ListedJob = BaseJob & { judgments: CompactJudgment[] };
 type Page = { jobs: ListedJob[]; total: number; hasMore: boolean; nextOffset: number | null; inbox: { total: number; unread: number; stale: number; notScored: number }; result: { stale: number; notScored: number }; prompts: Prompt[] };
@@ -24,9 +24,13 @@ const route = useRoute();
 const view = computed(() => route.meta.view as string);
 const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const settings = ref(viewSettings(view.value));
-const activeQuestionFilters = computed(() => Object.entries(settings.value.questionFilters).filter(([key]) => {
+const filterPrompts = ref<Prompt[] | null>(null);
+const filterLoading = ref(false);
+const filterQuestions = computed(() => filterPrompts.value ?? (state.value.status === 'ready' ? state.value.prompts : []));
+const activeQuestionFilters = computed(() => Object.entries(settings.value.questionFilters).flatMap(([key, answer]) => {
   const [promptId, questionId] = key.split(':').map(Number);
-  return state.value.status === 'ready' && state.value.prompts.some(prompt => prompt.id === promptId && prompt.questions.some(question => question.id === questionId && question.kind === 'noul'));
+  const question = filterQuestions.value.find(prompt => prompt.id === promptId)?.questions.find(question => question.id === questionId && question.kind === 'noul');
+  return question ? [{ key, answer, label: question.displayName || question.instructions }] : [];
 }));
 const filterCount = computed(() => Number(settings.value.hideDealBreakers) + activeQuestionFilters.value.length);
 const list = ref<HTMLOListElement | null>(null);
@@ -34,7 +38,27 @@ const sentinel = ref<HTMLElement | null>(null);
 
 function setFilter() {
   saveViewSettings(view.value, settings.value);
-  void loadJobs();
+  void loadJobs(true);
+}
+
+function setSharedFilters() {
+  saveSharedFilterSettings(settings.value);
+  void loadJobs(true);
+}
+
+let filterRequest = 0;
+async function filterPopupToggled(event: Event) {
+  if (!(event.target instanceof HTMLDetailsElement) || !event.target.open) return;
+  const current = ++filterRequest;
+  filterLoading.value = true;
+  try {
+    const response = await fetch('/api/prompts');
+    if (!response.ok) return;
+    const prompts = await response.json() as Prompt[];
+    if (current === filterRequest) filterPrompts.value = prompts.filter(prompt => prompt.enabled && !prompt.archived);
+  } catch {} finally {
+    if (current === filterRequest) filterLoading.value = false;
+  }
 }
 
 const starError = ref('');
@@ -235,11 +259,12 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     </PageHeader>
 
     <div class="jobs-filter" :data-view="view">
-      <details class="jobs-filter-popup">
+      <details class="jobs-filter-popup" @toggle="filterPopupToggled">
         <summary>Filters ({{ filterCount }})</summary>
         <div class="jobs-filter-options">
-          <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers</label>
-          <template v-for="prompt in state.status === 'ready' ? state.prompts : []" :key="prompt.id">
+          <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setSharedFilters"> Hide deal breakers</label>
+          <p v-if="filterLoading" role="status">Loading Questions…</p>
+          <template v-else v-for="prompt in filterQuestions" :key="prompt.id">
             <label v-for="question in prompt.questions.filter(question => question.kind === 'noul')" :key="question.id">
               <span>{{ question.displayName || question.instructions }}</span>
               <select :value="settings.questionFilters[`${prompt.id}:${question.id}`] ?? 'off'" :aria-label="`Filter ${question.displayName || question.instructions}`" @change="event => {
@@ -248,7 +273,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
                 if (value === 'off') delete filters[`${prompt.id}:${question.id}`];
                 else filters[`${prompt.id}:${question.id}`] = value as 'yes' | 'no';
                 settings.questionFilters = filters;
-                setFilter();
+                setSharedFilters();
               }">
                 <option value="off">Off</option><option value="yes">Yes</option><option value="no">No</option>
               </select>
@@ -272,7 +297,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
         <button class="retry" type="button" @click="loadJobs()">Try again</button>
       </div>
       <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-        <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
+        <p v-if="settings.hideDealBreakers || !settings.incomplete || activeQuestionFilters.length"><strong>No Jobs match these filters.</strong><template v-if="activeQuestionFilters.length"> Turn off the active Question filters in Filters.</template><template v-if="settings.hideDealBreakers"> Turn off Hide deal breakers.</template><template v-if="!settings.incomplete"> Turn on Show jobs with incomplete data.</template> <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
         <p v-else-if="view === 'unread'"><strong>Nothing unread.</strong> Every Inbox Job has been opened or marked Read.</p>
         <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
         <p v-else-if="view === 'applied'"><strong>No Applied Jobs yet.</strong> Mark a Job Applied from its detail page once you apply.</p>

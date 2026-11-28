@@ -75,6 +75,7 @@ const jobs = async (query: string, target: { handler: typeof app.handler } = app
   return response.json().jobs as Listed[];
 };
 const titles = async (query: string) => (await jobs(query)).map(job => job.title);
+const filters = (value: object) => `questionFilters=${encodeURIComponent(JSON.stringify(value))}`;
 
 t.test('without a Final Score Prompt, fallback averages usable Ratings from every Prompt in use and stays Stale', async t => {
   const byTitle = Object.fromEntries((await jobs('view=inbox&incomplete=true')).map(job => [job.title, job]));
@@ -112,7 +113,6 @@ t.test('toggles default off: Incomplete Jobs are hidden, Invalid Jobs stay out o
 });
 
 t.test('Question filters use in-use Yes / No answers, including Stale, and hide unanswered Jobs', async t => {
-  const filters = (value: object) => `questionFilters=${encodeURIComponent(JSON.stringify(value))}`;
   t.same(await titles('view=inbox&incomplete=true'), ['top', 'stale', 'mid', 'failing', 'unfetched']);
   t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'yes' })}`), ['top', 'stale']);
   t.same(await titles(`view=inbox&incomplete=true&${filters({ '1:12': 'no' })}`), ['mid']);
@@ -166,6 +166,8 @@ t.test('detail Next and Previous follow the view\'s toggles and sort', async t =
   t.match(await detail('mid', 'view=inbox&incomplete=true'), { next: encodeJobId(url('failing')) });
   t.match(await detail('top', 'view=inbox&sort=lastSeen'), { previous: encodeJobId(url('stale')), next: null });
   t.match(await detail('mid', 'view=inbox&hideDealBreakers=true'), { previous: encodeJobId(url('stale')), next: null, hidden: true, position: null, total: 2 });
+  t.match(await detail('stale', `view=inbox&incomplete=true&${filters({ '1:12': 'yes' })}`), { previous: encodeJobId(url('top')), next: null, hidden: false, position: 2, total: 2 });
+  t.match(await detail('mid', `view=inbox&incomplete=true&${filters({ '1:12': 'yes' })}`), { previous: encodeJobId(url('stale')), next: null, hidden: true, position: null, total: 2 });
   t.match(await detail('failing', 'view=inbox'), { previous: encodeJobId(url('mid')), next: null, hidden: true });
   t.match(await detail('invalid', 'view=starred&incomplete=true'), { previous: encodeJobId(url('failing')), next: null, hidden: false });
   t.match(await detail('invalid', 'view=inbox&incomplete=true'), { previous: null, next: null, hidden: true });
