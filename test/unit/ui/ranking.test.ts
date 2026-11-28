@@ -22,10 +22,15 @@ test('views share Hide deal breakers while keeping incomplete-data and sort pref
   const first = await mountApp('/inbox');
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&sort=rating${page}`);
   expect((first.wrapper.find('select.jobs-sort').element as HTMLSelectElement).value).toBe('rating');
+  expect(first.wrapper.find('.jobs-filter-options input.show-incomplete').exists()).toBe(true);
+  expect(first.wrapper.find('.jobs-filter > label input.show-incomplete').exists()).toBe(false);
   await first.wrapper.find('input.hide-deal-breakers').setValue(true);
   await flushPromises();
+  expect(first.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
   await first.wrapper.find('input.show-incomplete').setValue(true);
   await flushPromises();
+  expect(first.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (2)');
+  expect(JSON.parse(localStorage.getItem('jobs-inbox')!).incomplete).toBe(true);
   await first.wrapper.find('select.jobs-sort').setValue('lastSeen');
   await flushPromises();
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen${page}`);
@@ -71,7 +76,7 @@ test('Filters refresh Questions when opened, count current in-use filters, and r
   expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
   jobsPrompts = [];
   currentPrompts = [];
-  await wrapper.find('.show-incomplete').setValue(true);
+  await wrapper.find('select.jobs-sort').setValue('lastSeen');
   await flushPromises();
   expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
   await wrapper.find('.jobs-filter-popup summary').trigger('click');
@@ -128,6 +133,14 @@ test('a deterministic legacy Hide deal breakers fallback survives per-view setti
   expect(lastCall(calls, '/api/jobs/counts')).toContain('hideDealBreakers=inbox,unread,starred,applied,archived');
 });
 
+test('an empty list points to Filters for the incomplete-data toggle', async () => {
+  vi.stubEnv('PROD', true);
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { jobs: [] } });
+  const { wrapper } = await mountApp('/inbox');
+  expect(wrapper.find('.panel-message').text()).toContain('Turn on Show jobs with incomplete data in the Filters popup.');
+  expect(wrapper.find('.jobs-filter-options input.show-incomplete').exists()).toBe(true);
+});
+
 test('an empty filtered list points to the active Question filters', async () => {
   vi.stubEnv('PROD', true);
   localStorage.setItem('jobs-inbox', JSON.stringify({ incomplete: true, sort: 'rating' }));
@@ -139,20 +152,36 @@ test('an empty filtered list points to the active Question filters', async () =>
   expect(wrapper.find('.panel-message').text()).toContain('Turn off the active Question filters in Filters.');
 });
 
-test('outside production, Show jobs with incomplete data starts on in each view unless that view saved it off', async () => {
-  localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: false, sort: 'rating' }));
+test('Show jobs with incomplete data defaults off, counts in Filters, and keeps per-view saved values', async () => {
+  vi.stubEnv('PROD', false);
+  localStorage.setItem('jobs-starred', JSON.stringify({ incomplete: true, sort: 'rating' }));
   const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('a')] } });
   const inbox = await mountApp('/inbox');
+  expect((inbox.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
+  expect(inbox.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
+  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&sort=rating${page}`);
+  await inbox.wrapper.find('input.show-incomplete').setValue(true);
+  await flushPromises();
+  expect(inbox.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  expect(JSON.parse(localStorage.getItem('jobs-inbox')!).incomplete).toBe(true);
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&incomplete=true&sort=rating${page}`);
-  expect((inbox.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(true);
-  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?incomplete=inbox,unread,applied,archived');
   inbox.wrapper.unmount();
+
   const starred = await mountApp('/starred');
-  expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=starred&sort=rating${page}`);
-  expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(false);
+  expect((starred.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(true);
+  expect(starred.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  await starred.wrapper.find('input.show-incomplete').setValue(false);
+  await flushPromises();
+  expect(starred.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
+  expect(JSON.parse(localStorage.getItem('jobs-starred')!).incomplete).toBe(false);
+  starred.wrapper.unmount();
+
+  const again = await mountApp('/inbox');
+  expect((again.wrapper.find('input.show-incomplete').element as HTMLInputElement).checked).toBe(true);
+  expect(again.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
 });
 
-test('the sidebar counts per-view incomplete settings and shared Hide deal breakers', async () => {
+test('filter settings count per-view incomplete data and shared Hide deal breakers', async () => {
   vi.stubEnv('PROD', true);
   const calls = stubFetch({ '/api/jobs/counts': { inbox: 1, unread: 0, starred: 2, archived: 0 }, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
@@ -362,6 +391,6 @@ test('Load more fetches the next page, a failed page keeps the loaded rows with 
 
   await wrapper.find('select.jobs-sort').setValue('posted');
   await flushPromises();
-  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&incomplete=true&sort=posted&limit=100&offset=0');
+  expect(lastCall(calls, '/api/jobs?')).toBe('/api/jobs?view=inbox&sort=posted&limit=100&offset=0');
   expect(wrapper.findAll('.job-row')).toHaveLength(100);
 });

@@ -124,6 +124,7 @@ test('opening the posting from the list marks the Job Read', async () => {
 });
 
 test('opening the detail page marks an unread Job Read once, and the view reaches the API', async () => {
+  localStorage.setItem('jobs-starred', JSON.stringify({ incomplete: true, sort: 'rating' }));
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     [`/api/jobs/${id}?`]: detail(),

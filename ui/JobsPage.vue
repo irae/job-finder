@@ -32,7 +32,7 @@ const activeQuestionFilters = computed(() => Object.entries(settings.value.quest
   const question = filterQuestions.value.find(prompt => prompt.id === promptId)?.questions.find(question => question.id === questionId && question.kind === 'noul');
   return question ? [{ key, answer, label: question.displayName || question.instructions }] : [];
 }));
-const filterCount = computed(() => Number(settings.value.hideDealBreakers) + activeQuestionFilters.value.length);
+const filterCount = computed(() => Number(settings.value.hideDealBreakers) + Number(settings.value.incomplete) + activeQuestionFilters.value.length);
 const list = ref<HTMLOListElement | null>(null);
 const sentinel = ref<HTMLElement | null>(null);
 
@@ -272,7 +272,8 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
       <details class="jobs-filter-popup" @toggle="filterPopupToggled">
         <summary>Filters ({{ filterCount }})</summary>
         <div class="jobs-filter-options">
-          <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setSharedFilters"> Hide deal breakers</label>
+          <label class="filter-checkbox"><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setSharedFilters"> Hide deal breakers</label>
+          <label class="filter-checkbox"><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
           <p v-if="filterLoading" role="status">Loading Questions…</p>
           <template v-else v-for="prompt in filterQuestions" :key="prompt.id">
             <label v-for="question in prompt.questions.filter(question => question.kind === 'noul')" :key="question.id">
@@ -291,7 +292,6 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
           </template>
         </div>
       </details>
-      <label><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
       <label class="sort-control">Sort by <select v-model="settings.sort" class="jobs-sort" :disabled="state.status === 'loading'" @change="setFilter">
         <option v-for="(label, sort) in sorts" :key="sort" :value="sort">{{ label }}</option>
       </select></label>
@@ -307,7 +307,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
         <button class="retry" type="button" @click="loadJobs()">Try again</button>
       </div>
       <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-        <p v-if="settings.hideDealBreakers || !settings.incomplete || activeQuestionFilters.length"><strong>No Jobs match these filters.</strong><template v-if="activeQuestionFilters.length"> Turn off the active Question filters in Filters.</template><template v-if="settings.hideDealBreakers"> Turn off Hide deal breakers.</template><template v-if="!settings.incomplete"> Turn on Show jobs with incomplete data.</template> <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
+        <p v-if="settings.hideDealBreakers || !settings.incomplete || activeQuestionFilters.length"><strong>No Jobs match these filters.</strong><template v-if="activeQuestionFilters.length"> Turn off the active Question filters in Filters.</template><template v-if="settings.hideDealBreakers"> Turn off Hide deal breakers.</template><template v-if="!settings.incomplete"> Turn on Show jobs with incomplete data in the Filters popup.</template> <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
         <p v-else-if="view === 'unread'"><strong>Nothing unread.</strong> Every Inbox Job has been opened or marked Read.</p>
         <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
         <p v-else-if="view === 'applied'"><strong>No Applied Jobs yet.</strong> Mark a Job Applied from its detail page once you apply.</p>

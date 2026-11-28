@@ -1,7 +1,6 @@
 import { ref } from 'vue';
 
 import { views, type Flags } from '../src/jobs/job.ts';
-import { env } from './env.ts';
 import { jobName } from './format.ts';
 import { loadSetting, saveSetting } from './local-settings.ts';
 import type { IconName } from './icons.ts';
@@ -26,7 +25,7 @@ function hideDealBreakersSetting() {
 
 export function viewSettings(view: string): ViewSettings {
   const saved = loadSetting<Partial<ViewSettings>>(`jobs-${view}`, {});
-  return { hideDealBreakers: hideDealBreakersSetting(), incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
+  return { hideDealBreakers: hideDealBreakersSetting(), incomplete: saved.incomplete ?? false, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
 }
 
 export function saveViewSettings(view: string, settings: ViewSettings) {
