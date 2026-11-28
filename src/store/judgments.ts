@@ -85,8 +85,8 @@ export class JudgmentStore {
 
   candidate(prompts: PromptDraft[]) {
     return loadCandidate(prompts, {
-      profile: async () => await this.candidates.profile() ?? '',
-      preferences: async () => (await this.candidates.preferences()).content ?? '',
+      profile: async () => this.candidates.inUse('profile')?.markdown ?? '',
+      preferences: async () => this.candidates.inUse('preferences')?.markdown ?? '',
     });
   }
 

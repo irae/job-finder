@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { openSse, seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 async function listen(app: ReturnType<typeof createApp>, t: { teardown: (cb: () => void) => unknown }) {
   app.attachWebSocket(app.server);
@@ -48,9 +48,8 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   const app = testApp(t, options);
   const { httpUrl, wsUrl } = await listen(app, t);
 
-  mkdirSync(join(app.dataDir, 'profile'), { recursive: true });
-  writeFileSync(join(app.dataDir, 'profile', 'cv.md'), '# Jane Doe\nStaff Engineer');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only');
+  await setCandidateDocument(app, 'profile', '# Jane Doe\nStaff Engineer');
+  await setCandidateDocument(app, 'preferences', 'Remote only');
 
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());
@@ -225,9 +224,8 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
   const app = testApp(t, { agentTiming: { now: () => now } });
   const { httpUrl, wsUrl } = await listen(app, t);
 
-  mkdirSync(join(app.dataDir, 'profile'), { recursive: true });
-  writeFileSync(join(app.dataDir, 'profile', 'cv.md'), '# Jane Doe\nSenior Engineer');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only, $180k+');
+  await setCandidateDocument(app, 'profile', '# Jane Doe\nSenior Engineer');
+  await setCandidateDocument(app, 'preferences', 'Remote only, $180k+');
 
   const url1 = 'https://example.com/jobs/apply-1';
   const url2 = 'https://example.com/jobs/apply-2';

@@ -1,11 +1,10 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/preferences-${label}`;
 const prompt = (id: number, context: string): PromptDraft => ({ id, title: `Prompt ${id}`, summary: '', context, archived: false,
@@ -25,8 +24,7 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
   const post = (path: string, payload: object) => request({ method: 'POST', url: path, payload });
   const save = (draft: PromptDraft) => request({ method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
-  const writePreferences = (content: string) => writeFileSync(join(app.dataDir, 'preferences.md'), content);
-  const refresh = () => post('/api/candidate/refresh', {});
+  const writePreferences = (markdown: string) => setCandidateDocument(app, 'preferences', markdown);
   const addJobs = async (...labels: string[]) => {
     await post('/api/intake', { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) });
     for (const label of labels) {
@@ -39,21 +37,21 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
   const batch = () => post('/api/judgment/starred-batch', { promptId: 'all' });
   const judge = (label: string, payload = {}) => post(`/api/jobs/${encodeJobId(url(label))}/judge`, payload);
   const detail = async (label: string) => (await request(`/api/jobs/${encodeJobId(url(label))}?view=inbox`)).json();
-  return { app, states, diagnostics, request, post, save, writePreferences, refresh, addJobs, preview, batch, judge, detail };
+  return { app, states, diagnostics, request, post, save, writePreferences, addJobs, preview, batch, judge, detail };
 }
 
 t.test('Preview expands Candidate Preferences in the same single pass as the Job', async t => {
   const { states, save, writePreferences, addJobs, preview } = setup(t);
-  writePreferences('USD 150k <Job> or more');
+  await writePreferences('USD 150k <Job> or more');
   await addJobs('a');
   t.equal((await save(withPreferences)).statusCode, 200);
   t.match(await preview('a', 1), [{ outcome: { status: 'Answered', state: 'Page a\n\nWants:\nUSD 150k <Job> or more' } }]);
   t.same(states, ['Page a\n\nWants:\nUSD 150k <Job> or more']);
 });
 
-t.test('missing or blank Candidate Preferences skip only the Prompts that need them', async t => {
-  const { states, diagnostics, request, post, save, writePreferences, refresh, addJobs, preview, batch, judge } = setup(t);
-  const reason = 'Missing Candidate Preferences content. Select a non-blank Markdown file in Candidate Preferences, or add preferences.md in the data directory and click Refresh.';
+t.test('with no Candidate Preferences in use, only the Prompts that need them are skipped', async t => {
+  const { states, diagnostics, request, post, save, addJobs, preview, batch, judge } = setup(t);
+  const reason = 'Missing Candidate Preferences content. Save Candidate Preferences on Candidate and put them in use.';
   await addJobs('preview', 'judge');
   await save(withPreferences);
   await save(jobOnly);
@@ -62,8 +60,6 @@ t.test('missing or blank Candidate Preferences skip only the Prompts that need t
     { promptId: 2, outcome: { status: 'Answered' } },
   ]);
 
-  writePreferences(' \n');
-  t.equal((await refresh()).statusCode, 200);
   const judged = await judge('judge');
   t.equal(judged.statusCode, 200);
   t.match(judged.json(), { evaluated: 1, problems: [{ promptId: 1, reason }],
@@ -87,45 +83,75 @@ t.test('missing or blank Candidate Preferences skip only the Prompts that need t
   ]);
 });
 
-t.test('replacing, removing and restoring preferences affects only the Judgments using them after Refresh', async t => {
-  const { app, states, post, save, writePreferences, refresh, addJobs, batch, judge, detail } = setup(t);
-  const lookup = async () => (await post('/api/judgment/preview/answer', { jobUrl: url('a'), promptId: 'all' })).json().results;
-  const original = 'Prefer remote';
-  writePreferences(original);
+for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['preferences', '<CandidatePreferences>', 'Candidate Preferences']] as const) {
+  t.test(`saving and switching the in-use ${label} affects only the Judgments of Prompts that use ${token}`, async t => {
+    const { states, request, post, save, addJobs, batch, judge, detail } = setup(t);
+    const other = kind === 'profile' ? 'preferences' : 'profile';
+    const documents = async (which: string = kind) => (await request(`/api/candidate/documents?kind=${which}`)).json().documents;
+    const edit = async (document: { id: number; title: string; markdown: string; savedDate: string }, changes: object) => {
+      const response = await request({ method: 'PUT', url: `/api/candidate/documents/${document.id}`,
+        payload: { title: document.title, markdown: document.markdown, lastSavedDate: document.savedDate, ...changes } });
+      t.equal(response.statusCode, 200, response.body);
+      return response.json();
+    };
+    const create = async (which: string, title: string, markdown: string) =>
+      (await post('/api/candidate/documents', { kind: which, title, markdown })).json();
+    const judgmentStates = async () => (await detail('a')).judgments.map((judgment: { state: string }) => judgment.state);
+    const original = await create(kind, 'Original', 'First');
+    await create(other, 'Other', 'Unrelated');
+    await addJobs('a');
+    await save(prompt(1, `<Job>\n${token}`));
+    await save(prompt(2, `<Job>\n${kind === 'profile' ? '<CandidatePreferences>' : '<Profile>'}`));
+    await save({ ...jobOnly, id: 3 });
+    t.match((await batch()).json(), { answered: 3, reused: 0 });
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+
+    const retitled = await edit(original, { title: 'Renamed' });
+    const same = await edit(retitled, {});
+    t.equal(same.savedDate, retitled.savedDate);
+    const spare = await create(kind, 'Spare', 'Not in use');
+    await edit(spare, { markdown: 'Still not in use' });
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+
+    const changed = await edit(same, { markdown: 'Second' });
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    t.match((await judge('a', { mode: 'stale' })).json(), { evaluated: 1 });
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+
+    await edit(changed, { markdown: 'First' });
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+
+    t.equal((await post(`/api/candidate/documents/${spare.id}/use`, {})).statusCode, 200);
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    const [, inUse] = await documents();
+    t.match(inUse, { id: spare.id, inUse: true });
+    t.equal((await post(`/api/candidate/documents/${original.id}/use`, {})).statusCode, 200);
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+    t.match((await batch()).json(), { answered: 0, reused: 3 });
+    t.same(states.map(state => state.split('\n').at(-1)).sort(), ['First', 'Page a', 'Second', 'Unrelated']);
+  });
+}
+
+t.test('with no Profile in use, Prompts that use it are Not judged as missing', async t => {
+  const { states, save, addJobs, preview } = setup(t);
   await addJobs('a');
-  await save(withPreferences);
+  await save(prompt(1, '<Job>\n<Profile>'));
   await save(jobOnly);
-  t.match((await batch()).json(), { answered: 2, reused: 0 });
-  t.match(await detail('a'), { judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
-
-  writePreferences('Prefer hybrid');
-  t.match((await batch()).json(), { answered: 0, reused: 2 });
-  t.equal((await refresh()).statusCode, 200);
-  t.match(await detail('a'), { judgments: [{ state: 'Stale' }, { state: 'Answered' }] });
-  t.match(await lookup(), [{ outcome: null }, { outcome: { status: 'Answered', state: 'Job:\nPage a' } }]);
-  t.match((await judge('a', { mode: 'stale' })).json(), { evaluated: 1, judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
-
-  rmSync(join(app.dataDir, 'preferences.md'));
-  t.equal((await refresh()).statusCode, 200);
-  t.match(await detail('a'), { judgments: [{ state: 'Stale', answer: { status: 'Answered' } }, { state: 'Answered' }] });
-  t.match(await lookup(), [{ outcome: null }, { outcome: { status: 'Answered' } }]);
-
-  writePreferences(original);
-  t.equal((await refresh()).statusCode, 200);
-  t.match(await detail('a'), { judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
-  t.match(await lookup(), [{ outcome: { state: `Page a\n\nWants:\n${original}` } }, { outcome: { status: 'Answered' } }]);
-  t.match((await batch()).json(), { answered: 0, reused: 2 });
-  t.same(states, [`Page a\n\nWants:\n${original}`, 'Job:\nPage a', 'Page a\n\nWants:\nPrefer hybrid']);
+  t.match(await preview('a'), [
+    { promptId: 1, outcome: { status: 'Not judged', reason: 'Missing Profile content. Save a Profile on Candidate and put it in use.' } },
+    { promptId: 2, outcome: { status: 'Answered' } },
+  ]);
+  t.same(states, ['Job:\nPage a']);
 });
 
 t.test('Preview all reads the Candidate documents once for the action, before the first JEV call', async t => {
-  const { states, save, writePreferences, refresh, addJobs, preview } = setup(t, async state => {
-    if (state === 'Job:\nPage a') {
-      writePreferences('Second');
-      t.equal((await refresh()).statusCode, 200);
-    }
+  let writePreferences!: (markdown: string) => Promise<unknown>;
+  const setupResult = setup(t, async state => {
+    if (state === 'Job:\nPage a') await writePreferences('Second');
   });
-  writePreferences('First');
+  const { states, save, addJobs, preview } = setupResult;
+  writePreferences = setupResult.writePreferences;
+  await writePreferences('First');
   await addJobs('a');
   await save({ ...jobOnly, id: 1 });
   await save({ ...withPreferences, id: 2 });
@@ -135,12 +161,11 @@ t.test('Preview all reads the Candidate documents once for the action, before th
 });
 
 t.test('a pre-feature Judgment and unfinished Run still match a Prompt using only the Profile', async t => {
-  const { app, states, request, save, writePreferences, refresh, addJobs, preview, detail } = setup(t);
+  const { app, states, request, save, writePreferences, addJobs, preview, detail } = setup(t);
   const legacy = { ...prompt(1, '<Job>\n\nCandidate:\n<Profile>'), title: 'Fit' };
   await addJobs('A');
   await save(legacy);
-  mkdirSync(join(app.dataDir, 'profile'));
-  writeFileSync(join(app.dataDir, 'profile', 'resume.md'), 'Resume');
+  await setCandidateDocument(app, 'profile', 'Resume');
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   try {
     const date = '2026-01-01T00:00:00.000Z';
@@ -152,8 +177,7 @@ t.test('a pre-feature Judgment and unfinished Run still match a Prompt using onl
       VALUES (91, 'run', 'all', 'stopped', 'manual', 1, ?, ?, ?, 1, 1, 0, 0, 0, 0, 0, 0, 0)`)
       .run('f27cc2bee4bc1e7b57da7582a2b00523bf86d029e6ca73fff22053ed9f942b53', date, date);
   } finally { db.close(); }
-  writePreferences('An unrelated new document');
-  await refresh();
+  await writePreferences('An unrelated new document');
   t.match(await detail('A'), { judgments: [{ state: 'Answered' }] });
   t.match(await preview('A', 1), [{ outcome: { status: 'Answered', state: 'Page A\n\nCandidate:\nResume' }, reused: true }]);
   t.match((await request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 1, resumableRun: { id: 91 } });

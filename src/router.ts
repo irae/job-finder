@@ -41,7 +41,7 @@ export function createRouter(
   router.on('GET', '/api/status', json(() => ({
     environment: process.env.JOB_FINDER_ENV ?? 'local',
     promptsInUse: judgments.inUse().length,
-    selectedProfile: candidates.selectedProfile(),
+    profileInUse: candidates.inUse('profile')?.title ?? null,
     totalJobs: store.count(),
   }), 'Could not load status'));
   router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
@@ -49,11 +49,10 @@ export function createRouter(
   router.on('POST', '/api/jobs/:id/apply-proof', postApplyProof(store, agent));
   router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
   const candidate = candidateRoutes(candidates);
-  router.on('GET', '/api/profile', candidate.profile);
-  router.on('PUT', '/api/profile/selected', candidate.select);
-  router.on('GET', '/api/candidate/preferences', candidate.preferences);
-  router.on('PUT', '/api/candidate/preferences/selected', candidate.selectPreferences);
-  router.on('POST', '/api/candidate/refresh', candidate.refresh);
+  router.on('GET', '/api/candidate/documents', candidate.list);
+  router.on('POST', '/api/candidate/documents', candidate.create);
+  router.on('PUT', '/api/candidate/documents/:id', candidate.save);
+  router.on('POST', '/api/candidate/documents/:id/use', candidate.use);
   const files = new CandidateFiles(dataDir);
   const candidateFiles = candidateFileRoutes(files);
   router.on('GET', '/api/candidate/files', candidateFiles.list);

@@ -8,7 +8,6 @@ import { usesPill } from '../judgment/pills.ts';
 import { RequestError } from '../routes/http.ts';
 import { eligibleForJudgment } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
-import type { CandidateStore } from '../store/candidate.ts';
 import type { RunEvent, RunSelection, RunStore, StopReason } from '../store/runs.ts';
 
 export type ActiveRunSnapshot = {
@@ -48,14 +47,12 @@ export class RunRunner {
   private db: DatabaseSync;
   private runs: RunStore;
   private judgments: JudgmentStore;
-  private candidates: CandidateStore;
   private jev: Jev;
 
-  constructor(db: DatabaseSync, runs: RunStore, judgments: JudgmentStore, candidates: CandidateStore, jev: Jev, timing: RunTiming = {}) {
+  constructor(db: DatabaseSync, runs: RunStore, judgments: JudgmentStore, jev: Jev, timing: RunTiming = {}) {
     this.db = db;
     this.runs = runs;
     this.judgments = judgments;
-    this.candidates = candidates;
     this.jev = jev;
     this.now = timing.now ?? Date.now;
     this.sleep = timing.sleep ?? (async (ms, signal) => {
@@ -135,7 +132,6 @@ export class RunRunner {
     const startedAt = new Date(started).toISOString();
     const { runId, sessionId, sessionNumber, resumed, event } = this.runs.startSession({
       promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt),
-      profilePath: candidate.profile ? this.candidates.selectedProfile() : null,
       model: JEV_MODEL, selection: scope, startedAt, jobs: total, notFetched, invalid,
     });
     const run: ActiveRunSnapshot = {

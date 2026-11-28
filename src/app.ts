@@ -20,25 +20,21 @@ export type AppOptions = {
   showAllJobsInArchive?: boolean;
   runTiming?: RunTiming;
   agentTiming?: AgentTiming;
-  readCandidateFile?: (path: string) => Promise<string>;
   logJudgmentAction?: (message: string) => void;
   uiDir?: string;
 };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
-  const candidates = new CandidateStore(db, dataDir, { readFile: options.readCandidateFile });
+  const candidates = new CandidateStore(db);
   const runs = new RunStore(db);
   const judgments = new JudgmentStore(db, candidates, runs);
   const jev = options.jev ?? callJev;
-  const runner = new RunRunner(db, runs, judgments, candidates, jev, options.runTiming);
-  const agent = new AgentHub(db, options.agentTiming, async () => {
-    const [profile, preferences] = await Promise.all([
-      candidates.profile(),
-      candidates.preferences().then(result => result.content),
-    ]);
-    return { profile, preferences };
-  });
+  const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
+  const agent = new AgentHub(db, options.agentTiming, async () => ({
+    profile: candidates.inUse('profile')?.markdown ?? null,
+    preferences: candidates.inUse('preferences')?.markdown ?? null,
+  }));
   const router = createRouter(
     new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
     jev, agent, dataDir, options.fetchPage, options.exampleJobs,

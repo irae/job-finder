@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -219,4 +219,24 @@ it('013 adds applied, applied_at and apply_proof_path to existing and fresh data
       applied: 0, applied_at: null, apply_proof_path: null,
     });
   } finally { fresh.close(); }
+});
+
+it('014 forgets the file-backed Profile and Candidate Preferences selections and imports no documents', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '014').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  const settings = before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)');
+  for (const [key, value] of [['selectedProfile', 'resume.md'], ['selectedPreferences', 'prefs.md'], ['finalScorePromptId', '3']]) settings.run(key, value);
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'finalScorePromptId', value: '3' }]);
+    expect(db.prepare('SELECT count(*) AS count FROM candidate_documents').get()).toEqual({ count: 0 });
+  } finally { db.close(); }
 });

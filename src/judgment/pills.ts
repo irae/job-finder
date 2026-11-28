@@ -13,9 +13,9 @@ export const PILLS = [
   { token: '<JobMetadata>', label: 'Job Metadata', scope: 'job', expand: job => renderJobMetadata(job.intake) },
   { token: '<Outlet>', label: 'Outlet', scope: 'job', expand: job => job.outlet ?? '' },
   { token: '<Profile>', label: 'Profile', scope: 'candidate', document: 'profile',
-    missing: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' },
+    missing: 'Missing Profile content. Save a Profile on Candidate and put it in use.' },
   { token: '<CandidatePreferences>', label: 'Candidate Preferences', scope: 'candidate', document: 'preferences',
-    missing: 'Missing Candidate Preferences content. Select a non-blank Markdown file in Candidate Preferences, or add preferences.md in the data directory and click Refresh.' },
+    missing: 'Missing Candidate Preferences content. Save Candidate Preferences on Candidate and put them in use.' },
 ] as const satisfies readonly (JobPill | CandidatePill)[];
 
 export type Pill = (typeof PILLS)[number];

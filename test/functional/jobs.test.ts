@@ -1,12 +1,12 @@
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { createApp } from '../../src/app.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
 
 const app = testApp(t);
 const noMetadata = { locations: [], remote: null, hybrid: null, salary: null };
@@ -122,17 +122,14 @@ t.test('GET /api/status reports the environment from JOB_FINDER_ENV', async t =>
   t.match((await inject(app.handler, '/api/status')).json(), { environment: 'prod' });
 });
 
-t.test('GET /api/status reports the selected Profile, Prompts in use and all stored Jobs', async t => {
+t.test('GET /api/status reports the in-use Profile, Prompts in use and all stored Jobs', async t => {
   const app = testApp(t);
   const status = () => inject(app.handler, '/api/status');
   const empty = await status();
   t.equal(empty.statusCode, 200);
-  t.same(empty.json(), { environment: 'local', promptsInUse: 0, selectedProfile: null, totalJobs: 0 });
+  t.same(empty.json(), { environment: 'local', promptsInUse: 0, profileInUse: null, totalJobs: 0 });
 
-  const root = join(app.dataDir, 'profile');
-  mkdirSync(root, { recursive: true });
-  writeFileSync(join(root, 'synthetic.md'), '# Synthetic Profile');
-  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/profile/selected', payload: { path: 'synthetic.md' } })).statusCode, 200);
+  await setCandidateDocument(app, 'profile', '# Synthetic Profile');
   const draft = {
     title: 'Fit', summary: '', context: '<Job>', archived: false,
     questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
@@ -143,7 +140,7 @@ t.test('GET /api/status reports the selected Profile, Prompts in use and all sto
   const url = 'https://example.com/archived';
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }] } })).statusCode, 200);
   await setJobFlags(app, url, { archived: true });
-  t.same((await status()).json(), { environment: 'local', promptsInUse: 1, selectedProfile: 'synthetic.md', totalJobs: 1 });
+  t.same((await status()).json(), { environment: 'local', promptsInUse: 1, profileInUse: 'Profile', totalJobs: 1 });
   t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, applied: 0, archived: 1 });
 });
 

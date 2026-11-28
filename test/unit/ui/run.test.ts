@@ -123,7 +123,7 @@ test('a refused JEV batch shows the server message as an alert', async () => {
 });
 
 test('a one-Job preview surfaces a blocked Prompt as an alert, not a failed JEV call', async () => {
-  const reason = 'Missing Candidate Preferences content. Select a non-blank Markdown file in Candidate Preferences, or add preferences.md in the data directory and click Refresh.';
+  const reason = 'Missing Candidate Preferences content. Save Candidate Preferences on Candidate and put them in use.';
   stubFetch(handlers({ '/api/judgment/preview': { results: [
     { promptId: 7, reused: false, outcome: { status: 'Not judged', reason } },
   ] } }));

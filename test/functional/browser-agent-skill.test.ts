@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { openSse, seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 
@@ -81,7 +81,8 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   writeFileSync(join(filesDir, 'cv-en.pdf'), pdfBytes);
   writeFileSync(join(profileDir, 'old-resume.pdf'), pdfBytes);
   writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only, $180k+');
+  await setCandidateDocument(app, 'profile', '# Candidate Profile\nJane Doe\n');
+  await setCandidateDocument(app, 'preferences', 'Remote only, $180k+');
 
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());

@@ -1,13 +1,12 @@
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { join } from 'node:path';
-import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { createApp } from '../../src/app.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
 
 const noul = { id: 7001, kind: 'noul', instructions: ' Can this Job be remote? ', yes: 'Remote allowed', no: 'Office required', threshold: 0.7, dealBreaker: true, criteria: [] } as const;
 const prompt: PromptDraft = {
@@ -104,10 +103,6 @@ t.test('previews saved mixed questions using sample evidence and the configured 
       { ...noul, kind: 'choice', id: 7003, instructions: 'Team?', criteria: [{ id: 601, name: 'UI', description: '' }, { id: 602, name: 'Platform', description: ' Tooling ' }] },
     ],
   };
-  const profileDir = join(app.dataDir, 'profile');
-  const profileFile = join(profileDir, 'custom-resume.md');
-  mkdirSync(profileDir);
-  writeFileSync(profileFile, 'Configured test Profile <Job>');
   const sample = 'https://example.com/sample';
   const save = (source: PromptDraft) => inject(app.handler, { method: 'PUT', url: `/api/prompts/${source.id}`, payload: source });
   const post = (payload: object, url = '/api/judgment/preview') => inject(app.handler, { method: 'POST', url, payload });
@@ -116,7 +111,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
     return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
   };
   t.equal((await save({ ...draft, title: 'Mixed' })).statusCode, 200);
-  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/profile/selected', payload: { path: 'custom-resume.md' } })).statusCode, 200);
+  await setCandidateDocument(app, 'profile', 'Configured test Profile <Job>');
   const response = await preview();
   t.equal(response.statusCode, 200);
   const state = 'Hello <Profile> $& then Configured test Profile <Job> and Hello <Profile> $&';
@@ -154,9 +149,6 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
   t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview/answer')).json().results, [{ promptId: draft.id, outcome: null }]);
   t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: invalid_response']);
-  unlinkSync(profileFile);
-  await inject(app.handler, '/api/profile');
-  t.same((await preview()).json(), { status: 'Not judged', reason: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' });
   t.equal(calls.length, 2);
   await save({ ...draft, title: 'Mixed', questions: [], enabled: false });
   t.same((await preview()).json(), { status: 'Not judged', reason: 'Add a question.' });
