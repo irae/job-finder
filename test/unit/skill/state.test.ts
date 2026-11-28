@@ -11,6 +11,7 @@ import {
   listQueueFiles,
   normalizeCandidateName,
   normalizeBaseUrl,
+  planCandidateFiles,
   readConfig,
   readStoredToken,
   resolveAuthFilePath,
@@ -198,5 +199,20 @@ describe('normalizeCandidateName', () => {
     expect(normalizeCandidateName('aux', '.md')).toBe('aux-.md');
     expect(normalizeCandidateName(' . ', '.md')).toBe('candidate-file.md');
     expect(normalizeCandidateName('é'.repeat(150), '.md')).toBe(`${'é'.repeat(98)}.md`);
+  });
+});
+
+describe('planCandidateFiles', () => {
+  const entry = (name: string) => ({
+    type: 'markdown' as const, kind: 'profile' as const, name, inUse: false,
+    date: '2026-11-20T10:00:00.000Z', modifiedAt: '2026-11-20T10:00:00.000Z', size: 1, url: `/api/agent/x/${name.length}`,
+  });
+
+  it('keeps the collision suffix when distinct long titles share a capped prefix', () => {
+    const prefix = 'a'.repeat(197);
+    const planned = planCandidateFiles('/state', [entry(`${prefix}one`), entry(`${prefix}two`), entry(`${prefix}three`)]);
+    const names = planned.map(file => file.path.split('/').pop()!);
+    expect(names).toEqual([`${'a'.repeat(197)}.md`, `${'a'.repeat(193)} (2).md`, `${'a'.repeat(193)} (3).md`]);
+    for (const name of names) expect(Buffer.byteLength(name)).toBeLessThanOrEqual(200);
   });
 });

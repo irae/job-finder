@@ -295,7 +295,8 @@ export function planCandidateFiles(stateDir: string, list: CandidateEntry[]): Sy
     const wanted = normalizeCandidateName(entry.name, extension);
     let name = wanted;
     for (let n = 2; taken.has(join(folder, name).toLowerCase()); n++) {
-      name = normalizeCandidateName(`${wanted.slice(0, -extension.length)} (${n})`, extension);
+      const suffix = ` (${n})${extension}`;
+      name = `${trimStem(capStem(wanted.slice(0, -extension.length), MAX_NAME_BYTES - Buffer.byteLength(suffix)))}${suffix}`;
     }
     taken.add(join(folder, name).toLowerCase());
     return { ...entry, path: join(folder, name) };
