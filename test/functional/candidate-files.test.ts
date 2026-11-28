@@ -77,11 +77,11 @@ t.test('a clashing name is saved with the browser local time and reports the ori
   const response = await upload(app, 'cv.PDF', pdf('new'), '2026-11-28T21:05:09');
   t.equal(response.statusCode, 201, response.body);
   t.same(response.json().clashesWith, 'CV.pdf');
-  t.equal(response.json().file.name, 'cv (2026-11-28T21-05-09).pdf');
-  t.same(readdirSync(join(app.dataDir, 'candidate-files')).sort(), ['CV.pdf', 'cv (2026-11-28T21-05-09).pdf']);
+  t.equal(response.json().file.name, 'CV (2026-11-28T21-05-09).pdf');
+  t.same(readdirSync(join(app.dataDir, 'candidate-files')).sort(), ['CV (2026-11-28T21-05-09).pdf', 'CV.pdf']);
   const again = await upload(app, 'cv.pdf', pdf('newer'), '2026-11-28T21:05:09');
   t.equal(again.json().clashesWith, 'CV.pdf');
-  t.equal(again.json().file.name, 'cv (2026-11-28T21-05-09-2).pdf');
+  t.equal(again.json().file.name, 'CV (2026-11-28T21-05-09-2).pdf');
   const badTime = await upload(app, 'cv.pdf', pdf('x'), '2026-11-28 21:05');
   t.equal(badTime.statusCode, 400);
 });
@@ -127,6 +127,21 @@ t.test('Replace deletes the original and gives the new file its name; Keep both 
   t.same((await list(app)).map(file => file.name).sort(),
     ['CV (2026-11-29T08-00-00).pdf', 'CV.pdf', 'Cover letter.pdf', 'Gone (2026-11-29T09-00-00).pdf']);
   t.same(readFileSync(join(app.dataDir, 'candidate-files', 'CV.pdf')), pdf('new'));
+});
+
+t.test('Replace works when the clashing upload spells the name with longer UTF-8 case variants', async t => {
+  const app = testApp(t);
+  const original = `${'Ⱥ'.repeat(65)}.pdf`;
+  await upload(app, original, pdf('old'));
+  const clash = (await upload(app, `${'ⱥ'.repeat(65)}.pdf`, pdf('new'))).json();
+  t.equal(clash.clashesWith, original);
+  t.equal(clash.file.name, `${'Ⱥ'.repeat(65)} (2026-11-28T09-15-30).pdf`);
+  const replaced = await inject(app.handler, {
+    method: 'POST', url: '/api/candidate/files/replace', payload: { name: clash.file.name, original },
+  });
+  t.equal(replaced.statusCode, 200, replaced.body);
+  t.same((await list(app)).map(file => file.name), [original]);
+  t.same(readFileSync(join(app.dataDir, 'candidate-files', original)), pdf('new'));
 });
 
 t.test('lists files newest first with size and upload time, ignoring anything but plain PDFs', async t => {

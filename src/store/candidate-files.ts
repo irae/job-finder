@@ -80,7 +80,7 @@ export class CandidateFiles {
     const clashesWith = taken.get(wanted.toLowerCase()) ?? null;
     let name = wanted;
     if (clashesWith) {
-      const stem = wanted.slice(0, -'.pdf'.length);
+      const stem = clashesWith.slice(0, -'.pdf'.length);
       const stamp = localTime.replaceAll(':', '-');
       name = withSuffix(stem, ` (${stamp}).pdf`);
       for (let n = 2; taken.has(name.toLowerCase()); n++) name = withSuffix(stem, ` (${stamp}-${n}).pdf`);
