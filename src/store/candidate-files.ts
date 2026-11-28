@@ -23,7 +23,7 @@ const trimStem = (stem: string) => stem.replace(/^[ .]+|[ .]+$/g, '');
 
 function cleanStem(name: string) {
   const stem = trimStem(name.normalize('NFC').replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-'));
-  return stem.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, '$1-') || 'candidate-file';
+  return stem.replace(/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])( *)(?=\.|$)/i, '$1-$2') || 'candidate-file';
 }
 
 function withSuffix(stem: string, suffix: string) {

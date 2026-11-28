@@ -218,7 +218,7 @@ export function normalizeCandidateName(name: string, extension: '.pdf' | '.md'):
   const normalized = name.normalize('NFC');
   const bare = normalized.toLowerCase().endsWith(extension) ? normalized.slice(0, -extension.length) : normalized;
   const stem = trimStem(bare.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-'))
-    .replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, '$1-') || 'candidate-file';
+    .replace(/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])( *)(?=\.|$)/i, '$1-$2') || 'candidate-file';
   return `${trimStem(capStem(stem, MAX_NAME_BYTES - Buffer.byteLength(extension))) || 'candidate-file'}${extension}`;
 }
 

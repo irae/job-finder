@@ -23,6 +23,10 @@ test('suffixes Windows reserved stems with a dash, ignoring case', () => {
   expect(normalizeCandidateFileName('CON.notes.pdf')).toBe('CON-.notes.pdf');
   expect(normalizeCandidateFileName('nul.tar.gz.pdf')).toBe('nul-.tar.gz.pdf');
   expect(normalizeCandidateFileName('console.notes.pdf')).toBe('console.notes.pdf');
+  expect(normalizeCandidateFileName('COM¹.pdf')).toBe('COM¹-.pdf');
+  expect(normalizeCandidateFileName('lpt³.notes.pdf')).toBe('lpt³-.notes.pdf');
+  expect(normalizeCandidateFileName('CON .notes.pdf')).toBe('CON- .notes.pdf');
+  expect(normalizeCandidateFileName('aux  .pdf')).toBe('aux-.pdf');
 });
 
 test('names an empty stem candidate-file', () => {
