@@ -52,7 +52,9 @@ test('Filters refresh Questions when opened, count current in-use filters, and r
   const current = { id: 7, title: 'Current', enabled: true, archived: false, questions: [
     { id: 10, kind: 'noul', instructions: 'Eligible?', displayName: 'Eligible', dealBreaker: false },
   ] };
-  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [prompt], jobs: [job('a')] }, '/api/prompts': [current] });
+  let jobsPrompts = [prompt];
+  let currentPrompts = [current];
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': () => ({ prompts: jobsPrompts, jobs: [job('a')] }), '/api/prompts': () => currentPrompts });
   localStorage.setItem('jobs-question-filters', JSON.stringify({ '4:8': 'no', '9:2': 'yes', '7:10': 'yes' }));
   const { wrapper } = await mountApp('/inbox');
   (wrapper.find('details.jobs-filter-popup').element as HTMLDetailsElement).open = true;
@@ -67,24 +69,40 @@ test('Filters refresh Questions when opened, count current in-use filters, and r
   await flushPromises();
   expect(JSON.parse(localStorage.getItem('jobs-question-filters')!)).toEqual({ '4:8': 'no', '9:2': 'yes', '7:10': 'no' });
   expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  jobsPrompts = [];
+  currentPrompts = [];
+  await wrapper.find('.show-incomplete').setValue(true);
+  await flushPromises();
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
+  await wrapper.find('.jobs-filter-popup summary').trigger('click');
+  await wrapper.find('.jobs-filter-popup summary').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('select[aria-label="Filter Eligible"]').exists()).toBe(false);
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
   wrapper.unmount();
   const again = await mountApp('/starred');
   (again.wrapper.find('details.jobs-filter-popup').element as HTMLDetailsElement).open = true;
   await again.wrapper.find('details.jobs-filter-popup').trigger('toggle');
   await flushPromises();
-  expect((again.wrapper.find('select[aria-label="Filter Eligible"]').element as HTMLSelectElement).value).toBe('no');
+  expect(again.wrapper.find('select[aria-label="Filter Eligible"]').exists()).toBe(false);
+  expect(again.wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
+  expect(JSON.parse(localStorage.getItem('jobs-question-filters')!)).toHaveProperty('7:10', 'no');
 });
 
-test('a deterministic legacy Hide deal breakers fallback survives per-view setting changes', () => {
+test('a deterministic legacy Hide deal breakers fallback survives per-view setting changes', async () => {
   localStorage.setItem('jobs-inbox', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'rating' }));
   localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: true, sort: 'rating' }));
   const calls = stubFetch({ '/api/jobs/counts': {} });
   const starred = viewSettings('starred');
   expect(starred.hideDealBreakers).toBe(true);
   saveViewSettings('starred', { ...starred, sort: 'posted' });
-  expect(localStorage.getItem('jobs-hide-deal-breakers')).toBeNull();
+  expect(localStorage.getItem('jobs-hide-deal-breakers')).toBe('true');
   expect(viewSettings('inbox').hideDealBreakers).toBe(true);
-  expect(calls.some(call => call.url.startsWith('/api/jobs/counts'))).toBe(true);
+  const inbox = viewSettings('inbox');
+  saveViewSettings('inbox', { ...inbox, sort: 'posted' });
+  await flushPromises();
+  expect(viewSettings('inbox').hideDealBreakers).toBe(true);
+  expect(lastCall(calls, '/api/jobs/counts')).toContain('hideDealBreakers=inbox,unread,starred,applied,archived');
 });
 
 test('an empty filtered list points to the active Question filters', async () => {

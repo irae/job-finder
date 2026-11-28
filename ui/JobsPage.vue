@@ -46,18 +46,19 @@ function setSharedFilters() {
   void loadJobs(true);
 }
 
-let filterRequest = 0;
+let filterLoadRequest = 0;
 async function filterPopupToggled(event: Event) {
   if (!(event.target instanceof HTMLDetailsElement) || !event.target.open) return;
-  const current = ++filterRequest;
+  const loadRequest = ++filterLoadRequest;
+  const current = ++questionListRequest;
   filterLoading.value = true;
   try {
     const response = await fetch('/api/prompts');
     if (!response.ok) return;
     const prompts = await response.json() as Prompt[];
-    if (current === filterRequest) filterPrompts.value = prompts.filter(prompt => prompt.enabled && !prompt.archived);
+    if (current === questionListRequest) filterPrompts.value = prompts.filter(prompt => prompt.enabled && !prompt.archived);
   } catch {} finally {
-    if (current === filterRequest) filterLoading.value = false;
+    if (loadRequest === filterLoadRequest) filterLoading.value = false;
   }
 }
 
@@ -81,15 +82,20 @@ async function fetchPage(offset: number, limit: number): Promise<Page> {
 }
 
 let request = 0;
+let questionListRequest = 0;
 async function loadJobs(silent = false) {
   const current = ++request;
+  const questionVersion = ++questionListRequest;
   more.value = 'idle';
   const ready = state.value.status === 'ready' ? state.value : null;
   const limit = silent && ready ? Math.max(pageSize, ready.jobs.length) : pageSize;
   if (!silent || !ready) state.value = { status: 'loading' };
   try {
     const page = await fetchPage(0, limit);
-    if (current === request) state.value = { status: 'ready', ...page };
+    if (current === request) {
+      state.value = { status: 'ready', ...page };
+      if (questionVersion === questionListRequest) filterPrompts.value = page.prompts;
+    }
   } catch {
     if (current === request) state.value = { status: 'error' };
   }

@@ -19,13 +19,18 @@ export const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted 
 export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sort: keyof typeof sorts; questionFilters: Record<string, 'yes' | 'no'> };
 
 
+function hideDealBreakersSetting() {
+  const legacyInbox = loadSetting<Partial<ViewSettings>>('jobs-inbox', {});
+  return loadSetting<boolean>('jobs-hide-deal-breakers', legacyInbox.hideDealBreakers ?? false);
+}
+
 export function viewSettings(view: string): ViewSettings {
   const saved = loadSetting<Partial<ViewSettings>>(`jobs-${view}`, {});
-  const legacyInbox = loadSetting<Partial<ViewSettings>>('jobs-inbox', {});
-  return { hideDealBreakers: loadSetting<boolean>('jobs-hide-deal-breakers', legacyInbox.hideDealBreakers ?? false), incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
+  return { hideDealBreakers: hideDealBreakersSetting(), incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
 }
 
 export function saveViewSettings(view: string, settings: ViewSettings) {
+  if (localStorage.getItem('jobs-hide-deal-breakers') === null) saveSetting('jobs-hide-deal-breakers', hideDealBreakersSetting());
   saveSetting(`jobs-${view}`, { incomplete: settings.incomplete, sort: settings.sort });
   void refreshCounts();
 }
