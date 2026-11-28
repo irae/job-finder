@@ -77,7 +77,7 @@ async function upload(event: Event) {
   if (!chosen.length) return;
   uploading.value = true;
   failure.value = '';
-  results.value = [];
+  results.value = results.value.filter(result => result.clash);
   try {
     for (const file of chosen) results.value.push(await uploadOne(file));
   } finally {

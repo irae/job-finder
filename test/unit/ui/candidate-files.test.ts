@@ -139,6 +139,24 @@ test('asks Replace or Keep both for each clashing upload', async () => {
   ]);
 });
 
+test('a new upload keeps the unresolved Replace or Keep both choices from the last one', async () => {
+  stubFetch({
+    '/api/candidate/files?': (init?: RequestInit) => {
+      const name = (init?.body as File).name;
+      if (name === 'cv.pdf') return json({ file: { name: 'cv (2026-11-28T09-05-09).pdf', size: 2, uploadedAt: '2026-11-28T12:05:09.000Z' }, clashesWith: 'CV.pdf' }, 201);
+      return json({ file: { name, size: 2, uploadedAt: '2026-11-28T12:06:00.000Z' }, clashesWith: null }, 201);
+    },
+    '/api/candidate/files': { files },
+  });
+  const wrapper = await mountTab();
+  await choose(wrapper, [new File(['%PDF-1'], 'cv.pdf'), new File(['%PDF-1'], 'first.pdf')]);
+  await choose(wrapper, [new File(['%PDF-1'], 'second.pdf')]);
+  expect(resultRows(wrapper)).toEqual([
+    'cv.pdf: CV.pdf already exists. Saved as cv (2026-11-28T09-05-09).pdf. [Replace] [Keep both]',
+    'second.pdf: Uploaded.',
+  ]);
+});
+
 test('a failed Replace keeps the choice open and says why', async () => {
   stubFetch({
     '/api/candidate/files/replace': json({ error: 'Candidate file not found' }, 404),
