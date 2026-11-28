@@ -4,6 +4,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import AppLayout from './AppLayout.vue';
 import CandidateFilesTab from './CandidateFilesTab.vue';
+import { loadSetting, saveSetting } from './local-settings.ts';
 import PageHeader from './PageHeader.vue';
 import { refreshCounts, refreshStatus, showToast } from './triage.ts';
 
@@ -16,8 +17,16 @@ const kinds = {
   profile: { label: 'Profile', plural: 'Profiles', token: '<Profile>' },
   preferences: { label: 'Candidate Preferences', plural: 'Candidate Preferences', token: '<CandidatePreferences>' },
 } as const;
-const tab = ref<CandidateKind | 'files'>('profile');
-const filesOpened = ref(false);
+type Tab = CandidateKind | 'files';
+const storedTab = loadSetting<unknown>('candidate-tab', 'profile');
+const tab = ref<Tab>(storedTab === 'preferences' || storedTab === 'files' ? storedTab : 'profile');
+const filesOpened = ref(tab.value === 'files');
+
+function openTab(next: Tab) {
+  tab.value = next;
+  if (next === 'files') filesOpened.value = true;
+  saveSetting('candidate-tab', next);
+}
 const tabs = reactive<Record<CandidateKind, DocumentTab>>({
   profile: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false, showArchived: false },
   preferences: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false, showArchived: false },
@@ -151,11 +160,11 @@ onUnmounted(() => window.removeEventListener('beforeunload', unloading));
     <div class="candidate-tabs">
       <div class="tabs" role="tablist" aria-label="Candidate">
         <button id="candidate-tab-profile" type="button" role="tab" aria-controls="candidate-panel"
-          :aria-selected="tab === 'profile'" @click="tab = 'profile'">Profile</button>
+          :aria-selected="tab === 'profile'" @click="openTab('profile')">Profile</button>
         <button id="candidate-tab-preferences" type="button" role="tab" aria-controls="candidate-panel"
-          :aria-selected="tab === 'preferences'" @click="tab = 'preferences'">Candidate Preferences</button>
+          :aria-selected="tab === 'preferences'" @click="openTab('preferences')">Candidate Preferences</button>
         <button id="candidate-tab-files" type="button" role="tab" aria-controls="candidate-panel"
-          :aria-selected="tab === 'files'" @click="tab = 'files'; filesOpened = true">Candidate files</button>
+          :aria-selected="tab === 'files'" @click="openTab('files')">Candidate files</button>
       </div>
     </div>
     <div id="candidate-panel" role="tabpanel" :aria-labelledby="`candidate-tab-${tab}`">

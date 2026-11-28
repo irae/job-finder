@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { mountApp, stubFetch } from './helpers.ts';
 
 enableAutoUnmount(afterEach);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 const doc = (id: number, kind: string, title: string, markdown: string, inUse = false) => ({
   id, kind, title, markdown, createdDate: '2026-11-01T10:00:00.000Z', savedDate: `2026-11-0${id}T10:00:00.000Z`, archivedDate: null, inUse,
@@ -233,6 +233,26 @@ test('the editor is read-only while a save is in flight', async () => {
   finish(new Response(JSON.stringify({ error: 'Changed elsewhere, reload to see the latest version' }), { status: 409 }));
   await flushPromises();
   expect([disabled('.candidate-editor input'), disabled('.candidate-editor textarea')]).toEqual([false, false]);
+});
+
+test('the Candidate page reopens on the last selected tab and falls back to Profile', async () => {
+  documents({}, { '/api/candidate/files': { files: [] } });
+  const first = await mountApp('/candidate');
+  await tab(first.wrapper, 'Candidate Preferences');
+  first.wrapper.unmount();
+  const selected = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+    wrapper.findAll('[role="tab"]').find(tab => tab.attributes('aria-selected') === 'true')!.text();
+  const second = await mountApp('/candidate');
+  expect(selected(second.wrapper)).toBe('Candidate Preferences');
+  expect(second.wrapper.get('.candidate-document h1').text()).toBe('Pay');
+  await tab(second.wrapper, 'Candidate files');
+  second.wrapper.unmount();
+  const third = await mountApp('/candidate');
+  expect(selected(third.wrapper)).toBe('Candidate files');
+  expect(third.wrapper.find('.candidate-files').exists()).toBe(true);
+  third.wrapper.unmount();
+  localStorage.setItem('candidate-tab', 'resume');
+  expect(selected((await mountApp('/candidate')).wrapper)).toBe('Profile');
 });
 
 test('leaving or reloading the page with a draft asks first', async () => {
