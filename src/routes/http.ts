@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream';
 
 export function respond(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
@@ -21,10 +22,8 @@ export async function sendFile(res: ServerResponse, path: string, headers: Recor
   let size;
   try { size = (await handle.stat()).size; }
   catch (error) { await handle.close(); throw error; }
-  const stream = handle.createReadStream();
-  stream.on('error', () => res.destroy());
   res.writeHead(200, { ...headers, 'content-length': String(size) });
-  stream.pipe(res);
+  pipeline(handle.createReadStream(), res, () => {});
 }
 
 export class RequestError extends Error {

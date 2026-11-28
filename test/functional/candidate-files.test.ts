@@ -1,6 +1,10 @@
 import t from 'tap';
 import { inject } from 'light-my-request';
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { open } from 'node:fs/promises';
+import { get } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { CandidateFiles } from '../../src/store/candidate-files.ts';
 import { testApp } from './helpers.ts';
@@ -191,6 +195,33 @@ t.test('a file deleted after its name is checked opens as 404', async t => {
   const response = await inject(app.handler, { method: 'GET', url: '/api/candidate/files/gone.pdf' });
   t.equal(response.statusCode, 404, response.body);
   t.match(response.json(), { error: 'Candidate file not found' });
+});
+
+t.test('an aborted download closes the file', async t => {
+  const app = testApp(t);
+  const dir = join(app.dataDir, 'candidate-files');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'big.pdf'), Buffer.concat([pdf('big'), Buffer.alloc(32 * 1024 * 1024)]));
+  const probe = await open(join(dir, 'big.pdf'));
+  const FileHandle = probe.constructor as { prototype: { stat: () => Promise<unknown> } };
+  await probe.close();
+  const stat = FileHandle.prototype.stat;
+  const opened: { fd: number }[] = [];
+  FileHandle.prototype.stat = function (this: { fd: number }) { opened.push(this); return stat.call(this); };
+  t.teardown(() => { FileHandle.prototype.stat = stat; });
+  app.server.listen(0, '127.0.0.1');
+  await once(app.server, 'listening');
+  t.teardown(() => new Promise<void>(resolve => app.server.close(() => resolve())));
+  const { port } = app.server.address() as AddressInfo;
+  await new Promise<void>((resolve, reject) => {
+    const request = get(`http://127.0.0.1:${port}/api/candidate/files/big.pdf`, response => {
+      response.once('data', () => { request.destroy(); resolve(); });
+    });
+    request.on('error', error => { if (!request.destroyed) reject(error); });
+  });
+  const closed = () => opened.length === 1 && opened[0]!.fd === -1;
+  for (let i = 0; i < 100 && !closed(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+  t.ok(closed(), 'the file handle is closed');
 });
 
 t.test('deletes a file', async t => {
