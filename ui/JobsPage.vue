@@ -83,6 +83,11 @@ async function fetchPage(offset: number, limit: number): Promise<Page> {
 
 let request = 0;
 let questionListRequest = 0;
+function applyPage(page: Page, questionVersion: number) {
+  state.value = { status: 'ready', ...page };
+  if (questionVersion === questionListRequest) filterPrompts.value = page.prompts;
+}
+
 async function loadJobs(silent = false) {
   const current = ++request;
   const questionVersion = ++questionListRequest;
@@ -92,10 +97,7 @@ async function loadJobs(silent = false) {
   if (!silent || !ready) state.value = { status: 'loading' };
   try {
     const page = await fetchPage(0, limit);
-    if (current === request) {
-      state.value = { status: 'ready', ...page };
-      if (questionVersion === questionListRequest) filterPrompts.value = page.prompts;
-    }
+    if (current === request) applyPage(page, questionVersion);
   } catch {
     if (current === request) state.value = { status: 'error' };
   }
@@ -105,12 +107,13 @@ async function loadMore() {
   const ready = state.value.status === 'ready' ? state.value : null;
   if (!ready?.hasMore || ready.nextOffset === null || more.value === 'loading' || placing) return;
   const current = request;
+  const questionVersion = ++questionListRequest;
   more.value = 'loading';
   try {
     const page = await fetchPage(ready.nextOffset, pageSize);
     if (current !== request || state.value.status !== 'ready') return;
     const known = new Set(state.value.jobs.map(job => job.id));
-    state.value = { ...state.value, ...page, jobs: [...state.value.jobs, ...page.jobs.filter(job => !known.has(job.id))] };
+    applyPage({ ...state.value, ...page, jobs: [...state.value.jobs, ...page.jobs.filter(job => !known.has(job.id))] }, questionVersion);
     more.value = 'idle';
     await nextTick();
     rewatch();
@@ -166,6 +169,7 @@ async function judge(job: ListedJob, mode: Mode) {
   }
   void refreshCounts();
   const current = ++request;
+  const questionVersion = ++questionListRequest;
   more.value = 'idle';
   const loaded = state.value.status === 'ready' ? state.value.jobs.length : 0;
   let page: Page;
@@ -176,21 +180,21 @@ async function judge(job: ListedJob, mode: Mode) {
     return;
   }
   if (current !== request) { delete judging[job.id]; return; }
-  await placeJudgedRow(job.id, jobName(job), page, current, report.missingFinalScorePrompt);
+  await placeJudgedRow(job.id, jobName(job), page, current, questionVersion, report.missingFinalScorePrompt);
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const canAnimate = (element: Element) => typeof element.animate === 'function';
 
 let placing = false;
-async function placeJudgedRow(id: string, name: string, page: Page, current: number, missingFinalScorePrompt: boolean) {
+async function placeJudgedRow(id: string, name: string, page: Page, current: number, questionVersion: number, missingFinalScorePrompt: boolean) {
   const items = () => [...(list.value?.children ?? [])] as HTMLElement[];
   const old = items().find(item => item.dataset.id === id);
   const index = page.jobs.findIndex(job => job.id === id);
   const apply = async () => {
     delete judging[id];
     if (current !== request) return false;
-    state.value = { status: 'ready', ...page };
+    applyPage(page, questionVersion);
     await nextTick();
     if (index < 0 && !missingFinalScorePrompt) showToast('check', `Judged ${name} · it moved outside the loaded Jobs in this view`);
     return true;

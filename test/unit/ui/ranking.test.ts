@@ -89,6 +89,29 @@ test('Filters refresh Questions when opened, count current in-use filters, and r
   expect(JSON.parse(localStorage.getItem('jobs-question-filters')!)).toHaveProperty('7:10', 'no');
 });
 
+test('reopening the same Filters popup refreshes Prompts without a Jobs reload', async () => {
+  vi.stubEnv('PROD', true);
+  const inUse = { id: 7, title: 'Current', enabled: true, archived: false, questions: [
+    { id: 10, kind: 'noul', instructions: 'Eligible?', displayName: 'Eligible', dealBreaker: false },
+  ] };
+  let prompts = [inUse];
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [], jobs: [job('a')] }, '/api/prompts': () => prompts });
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '7:10': 'yes' }));
+  const { wrapper } = await mountApp('/inbox');
+  const popup = wrapper.find('details.jobs-filter-popup');
+  (popup.element as HTMLDetailsElement).open = true;
+  await popup.trigger('toggle');
+  await flushPromises();
+  expect(wrapper.find('select[aria-label="Filter Eligible"]').exists()).toBe(true);
+  await popup.find('summary').trigger('click');
+  prompts = [];
+  await popup.find('summary').trigger('click');
+  await flushPromises();
+  expect(calls.filter(call => call.url.startsWith('/api/jobs?'))).toHaveLength(1);
+  expect(wrapper.find('select[aria-label="Filter Eligible"]').exists()).toBe(false);
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
+});
+
 test('a deterministic legacy Hide deal breakers fallback survives per-view setting changes', async () => {
   localStorage.setItem('jobs-inbox', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'rating' }));
   localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: false, incomplete: true, sort: 'rating' }));
@@ -160,19 +183,22 @@ test('Inbox shows Final Score only in its primary gauge and refreshes a fallback
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
   const question = (id: number, name: string) => ({ id, kind: 'score', instructions: name, displayName: name,
     yes: '', no: '', threshold: 0.5, dealBreaker: false, criteria: [{ id: 1, name: 'Low' }, { id: 2, name: 'High' }] });
-  const prompts = [{ id: 1, title: 'Upstream', questions: [question(10, 'Role fit')] }, { id: 2, title: 'Synthesis', questions: [question(20, 'Overall fit')] }];
+  const yesNo = { id: 30, kind: 'noul', instructions: 'Remote?', displayName: 'Remote', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] };
+  const prompts = [{ id: 1, title: 'Upstream', questions: [question(10, 'Role fit'), yesNo] }, { id: 2, title: 'Synthesis', questions: [question(20, 'Overall fit')] }];
   const answered = (promptId: number, answerId: number) => ({ promptId, state: 'Answered', evaluatedAt: null,
     answer: { status: 'Answered', model: 'jev-test', answers: { [answerId]: { type: 'score', score: 1,
       legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0, 1: 1 } } } } });
   const fallback = job('fallback', { finalScore: 100, finalScoreStale: true, judgments: [answered(1, 10)] });
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '1:30': 'yes' }));
+  let jobRequests = 0;
+  const jobs = [job('scored', { finalScore: 100, judgments: [answered(1, 10), { ...answered(2, 20), finalScore: true }] }), fallback];
   const calls = stubFetch({
-    '/api/jobs/counts': {}, '/api/jobs?': { prompts, jobs: [
-      job('scored', { finalScore: 100, judgments: [answered(1, 10), { ...answered(2, 20), finalScore: true }] }), fallback,
-    ] },
+    '/api/jobs/counts': {}, '/api/jobs?': () => ({ prompts: ++jobRequests === 1 ? prompts : [], jobs }),
     [`/api/jobs/${fallback.id}/judge`]: { missingFinalScorePrompt: true, evaluated: 0 },
   });
   const { wrapper } = await mountApp('/inbox');
   const [scored, stale] = wrapper.findAll('.job-row');
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
   expect(scored!.get('.score-num').text()).toBe('Final Score 100');
   expect(scored!.get('.score-bar > span').attributes('style')).toBe('width: 100%;');
   expect(scored!.findAll('.gauge')).toHaveLength(1);
@@ -181,6 +207,7 @@ test('Inbox shows Final Score only in its primary gauge and refreshes a fallback
   await flushPromises();
   expect(calls.find(call => call.url.endsWith('/judge'))?.init?.body).toBe(JSON.stringify({ mode: 'stale' }));
   expect(wrapper.get('[role=status].toast .msg').text()).toBe('Final Score Prompt missing, row must stay stale');
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
   expect(wrapper.findAll('.job-row')[1]!.find('button.score-refresh').exists()).toBe(true);
 });
 
@@ -288,6 +315,33 @@ test('a long view loads 50 Jobs at a time as the bottom of the list scrolls near
   expect(wrapper.findAll('.job-row .job-title a').at(-1)!.text()).toBe('job-119');
   expect(wrapper.find('.load-more').exists()).toBe(false);
   expect(wrapper.find('#list-title').text()).toBe('inbox · 120 · by rating · (3/2 stale/not scored)');
+});
+
+test('Load more refreshes the Question list from its Jobs response', async () => {
+  vi.stubGlobal('IntersectionObserver', undefined);
+  vi.stubEnv('PROD', true);
+  const prompt = { id: 3, title: 'Fit', enabled: true, archived: false, questions: [
+    { id: 8, kind: 'noul', instructions: 'Remote?', displayName: 'Remote', dealBreaker: false },
+  ] };
+  const calls = stubFetch({
+    '/api/jobs/counts': {}, '/api/prompts': [prompt],
+    '/api/jobs?': () => {
+      const request = calls.filter(call => call.url.startsWith('/api/jobs?')).length;
+      return request === 1
+        ? { prompts: [prompt], jobs: [job('first')], total: 2, hasMore: true, nextOffset: 1 }
+        : { prompts: [], jobs: [job('second')], total: 2, hasMore: false, nextOffset: null };
+    },
+  });
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '3:8': 'yes' }));
+  const { wrapper } = await mountApp('/inbox');
+  (wrapper.find('details.jobs-filter-popup').element as HTMLDetailsElement).open = true;
+  await wrapper.find('details.jobs-filter-popup').trigger('toggle');
+  await flushPromises();
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (1)');
+  await wrapper.find('button.load-more-button').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
+  expect(wrapper.find('select[aria-label="Filter Remote"]').exists()).toBe(false);
 });
 
 test('Load more fetches the next page, a failed page keeps the loaded rows with an inline retry, and changing sort starts over', async () => {
