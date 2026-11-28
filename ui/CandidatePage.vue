@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it';
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import AppLayout from './AppLayout.vue';
+import CandidateFilesTab from './CandidateFilesTab.vue';
 import PageHeader from './PageHeader.vue';
 import { refreshCounts, refreshStatus, showToast } from './triage.ts';
 
@@ -167,7 +168,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', unloading));
           </section>
         </template>
       </template>
-      <p v-else class="summary">Candidate files are not available yet.</p>
+      <CandidateFilesTab v-else />
     </div>
   </AppLayout>
 </template>

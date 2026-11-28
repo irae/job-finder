@@ -52,6 +52,27 @@ test('the Candidate page opens on the in-use Profile, rendered as Markdown witho
   expect(wrapper.find('button[title="Refresh"]').exists()).toBe(false);
 });
 
+test('the Candidate files tab lists the Candidate files', async () => {
+  documents({}, { '/api/candidate/files': { files: [{ name: 'CV.pdf', size: 2048, uploadedAt: '2026-11-25T13:04:00.000Z' }] } });
+  const { wrapper } = await mountApp('/candidate');
+  await wrapper.get('#candidate-tab-files').trigger('click');
+  await flushPromises();
+  expect(wrapper.findAll('[role="tab"]').map(tab => tab.attributes('aria-selected'))).toEqual(['false', 'false', 'true']);
+  expect(wrapper.get('#candidate-panel').attributes('aria-labelledby')).toBe('candidate-tab-files');
+  expect(wrapper.get('.candidate-files .panel-title').text()).toBe('candidate files');
+  expect(wrapper.get('tbody a').attributes('href')).toBe('/api/candidate/files/CV.pdf');
+  expect(wrapper.text()).toContain('PDFs the Browser Agent can attach to applications.');
+});
+
+test('the Profile route and the sidebar Candidate item land on the Candidate page', async () => {
+  documents();
+  const { wrapper, router } = await mountApp('/profile');
+  expect(router.currentRoute.value.path).toBe('/candidate');
+  const item = wrapper.get('.nav-item[href="/candidate"]');
+  expect(item.text()).toBe('Candidate');
+  expect(item.attributes('aria-current')).toBe('page');
+});
+
 test('the picker shows another document and Use in Judgments puts it in use', async () => {
   let inUse = 2;
   const calls = documents({}, {
