@@ -96,13 +96,11 @@ export class CandidateFiles {
     if (typeof original !== 'string' || !isPlainName(original) || normalizeCandidateFileName(original) !== original) {
       throw new RequestError(400, 'Invalid Candidate file name');
     }
-    if (original === name) throw new RequestError(400, 'A file cannot replace itself');
-    const target = join(this.dir, original);
-    try {
-      if (!lstatSync(target).isFile()) throw new RequestError(400, 'Only a Candidate file can be replaced');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const suffix = /( \(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(?:-\d+)?\)\.pdf)$/.exec(path)?.[1];
+    if (!suffix || withSuffix(original.slice(0, -'.pdf'.length), suffix).toLowerCase() !== (name as string).toLowerCase()) {
+      throw new RequestError(400, `${name as string} is not an upload that clashed with ${original}`);
     }
+    const target = this.path(original);
     renameSync(path, target);
     return this.describe(original, target);
   }

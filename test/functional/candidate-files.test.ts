@@ -112,6 +112,20 @@ t.test('Replace deletes the original and gives the new file its name; Keep both 
     t.ok([400, 404].includes(response.statusCode), `rejected ${JSON.stringify(payload)}: ${response.statusCode}`);
   }
   t.same((await list(app)).map(file => file.name).sort(), ['CV (2026-11-29T08-00-00).pdf', 'CV.pdf']);
+
+  await upload(app, 'Cover letter.pdf', pdf('letter'));
+  await upload(app, 'Gone (2026-11-29T09-00-00).pdf', pdf('orphan'));
+  for (const [payload, status] of [
+    [{ name: 'Cover letter.pdf', original: 'CV.pdf' }, 400],
+    [{ name: kept.file.name, original: 'Cover letter.pdf' }, 400],
+    [{ name: 'Gone (2026-11-29T09-00-00).pdf', original: 'Gone.pdf' }, 404],
+  ] as const) {
+    const response = await inject(app.handler, { method: 'POST', url: '/api/candidate/files/replace', payload });
+    t.equal(response.statusCode, status, `rejected ${JSON.stringify(payload)}`);
+  }
+  t.same((await list(app)).map(file => file.name).sort(),
+    ['CV (2026-11-29T08-00-00).pdf', 'CV.pdf', 'Cover letter.pdf', 'Gone (2026-11-29T09-00-00).pdf']);
+  t.same(readFileSync(join(app.dataDir, 'candidate-files', 'CV.pdf')), pdf('new'));
 });
 
 t.test('lists files newest first with size and upload time, ignoring anything but plain PDFs', async t => {
