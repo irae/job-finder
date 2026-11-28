@@ -74,10 +74,10 @@ it('reports Job Page state first, then Prompt issues, then missing Candidate doc
     .toEqual({ status: 'Invalid', reason: 'The Job Page has no usable description.' });
   expect(prepareInput(prompt('<Profile>'), { description: { state: 'Not fetched', text: null }, intake: null }, blank))
     .toEqual({ status: 'Not fetched', reason: 'The Job Page has not been fetched yet.' });
-  expect(prepareInput(prompt('<Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' });
-  expect(prepareInput(prompt('<Job> <Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.' });
+  expect(prepareInput(prompt('<Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Save a Profile on Candidate and put it in use.' });
+  expect(prepareInput(prompt('<Job> <Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Save a Profile on Candidate and put it in use.' });
   expect(readinessIssues({ ...prompt('<Profile>'), questions: [] }, blank))
-    .toEqual(['Add a question.', 'Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.']);
+    .toEqual(['Add a question.', 'Missing Profile content. Save a Profile on Candidate and put it in use.']);
   expect(readinessIssues(prompt('<Job>'), blank)).toEqual([]);
 });
 

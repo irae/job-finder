@@ -20,13 +20,13 @@ Environment variables override config values:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `JOB_FINDER_DATA_DIR` | `data` | Directory for `jobs.sqlite`, cached pages, `profile/`, `preferences.md`, and `apply-proofs/` |
+| `JOB_FINDER_DATA_DIR` | `data` | Directory for `jobs.sqlite`, cached pages, `candidate-files/`, and `apply-proofs/` |
 | `JOB_FINDER_PORT` | `3000` | HTTP server port |
 | `JOB_FINDER_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker) |
 | `JOB_FINDER_ENV` | `local` | Environment label shown in the sidebar (`production` hides incomplete jobs by default) |
 | `TYPESAFE_API_KEY` | — | Bearer token for JEV System 1 scoring (also loaded from `.env` in the repo root if present) |
 
-Place your personal Markdown profile and optional resume PDFs under `<dataDir>/profile/`, and your job preferences Markdown at `<dataDir>/preferences.md` (or inside `profile/` and select it in the **Candidate** screen).
+Write your Profile and Candidate Preferences as Markdown on the **Candidate** screen. You can keep several of each; the one marked in use is what Judgments read. Upload optional resume PDFs from the **Candidate files** tab; they are stored in `<dataDir>/candidate-files/`.
 
 ## Run locally with Node
 

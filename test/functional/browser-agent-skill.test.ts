@@ -1,12 +1,13 @@
 import t from 'tap';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { inject } from 'light-my-request';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { openSse, seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 
@@ -53,7 +54,7 @@ function spawnCli(args: string[], env: Record<string, string>): {
   return { child, done };
 }
 
-t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + log tail, claim, sync-pdfs, and apply-proof', async t => {
+t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + log tail, claim, sync, and apply-proof', async t => {
   const app = testApp(t);
   const httpUrl = await listen(app, t);
   const stateDir = mkdtempSync(join(tmpdir(), 'jf-skill-e2e-'));
@@ -73,12 +74,22 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   });
 
   const profileDir = join(app.dataDir, 'profile');
-  mkdirSync(join(profileDir, 'nested'), { recursive: true });
+  const filesDir = join(app.dataDir, 'candidate-files');
+  mkdirSync(profileDir, { recursive: true });
+  mkdirSync(filesDir, { recursive: true });
   const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
-  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
-  writeFileSync(join(profileDir, 'nested', 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, 'resume.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, '履歴書.pdf'), pdfBytes);
+  writeFileSync(join(profileDir, 'old-resume.pdf'), pdfBytes);
   writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only, $180k+');
+  await setCandidateDocument(app, 'profile', '# Candidate Profile\nJane Doe\n');
+  const backend = await inject(app.handler, { method: 'POST', url: '/api/candidate/documents',
+    payload: { kind: 'profile', title: 'Backend: platform roles', markdown: '# Backend\n' } });
+  t.equal(backend.statusCode, 201);
+  await setCandidateDocument(app, 'preferences', 'Remote only, $180k+');
+  const listedNames = ['resume.pdf', 'cv-en.pdf', '履歴書.pdf', 'Backend: platform roles', 'Profile', 'Candidate Preferences'];
+  const namesOf = (list: unknown) => (list as { name: string }[]).map(entry => entry.name).sort();
 
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());
@@ -91,7 +102,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(started.browserProfileDir, join(stateDir, 'browser-profile'));
   t.ok(existsSync(join(stateDir, 'browser-profile')));
   t.equal(Object.hasOwn(started, 'profile'), false);
-  t.equal(Object.hasOwn(started, 'preferences'), false);
+  t.equal(Object.hasOwn(started, 'candidate'), false);
 
   const handshake = await sse.next();
   t.equal(handshake.status, 'handshake');
@@ -111,8 +122,9 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   const okOtpBody = JSON.parse(okOtpRes.stdout) as Record<string, unknown>;
   t.equal(okOtpBody.ok, true);
   t.equal(okOtpBody.status, 'connected');
-  t.equal(okOtpBody.profile, '# Candidate Profile\nJane Doe\n');
-  t.equal(okOtpBody.preferences, 'Remote only, $180k+');
+  t.equal(Object.hasOwn(okOtpBody, 'profile'), false);
+  t.equal(Object.hasOwn(okOtpBody, 'preferences'), false);
+  t.same(namesOf(okOtpBody.candidate), [...listedNames].sort());
   t.ok(existsSync(join(stateDir, 'token.json')));
 
   const connected = await sse.next();
@@ -137,8 +149,8 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(restarted.status, 'connected');
   t.equal(restarted.url, httpUrl);
   t.equal(restarted.browserProfileDir, join(stateDir, 'browser-profile'));
-  t.equal(restarted.profile, '# Candidate Profile\nJane Doe\n');
-  t.equal(restarted.preferences, 'Remote only, $180k+');
+  t.equal(Object.hasOwn(restarted, 'profile'), false);
+  t.same(namesOf(restarted.candidate), [...listedNames].sort());
   const reconnected = await sse.next();
   t.equal(reconnected.status, 'connected');
 
@@ -148,7 +160,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(statusBody.status, 'connected');
   t.equal(statusBody.browserProfileDir, join(stateDir, 'browser-profile'));
   t.equal(Object.hasOwn(statusBody, 'profile'), false);
-  t.equal(Object.hasOwn(statusBody, 'preferences'), false);
+  t.same(namesOf(statusBody.candidate), [...listedNames].sort());
 
   const leftoverName = '2026-11-24T19-00-00-000Z-leftover.json';
   writeFileSync(join(stateDir, 'queue', leftoverName), JSON.stringify({ type: 'apply', leftover: true }));
@@ -197,34 +209,107 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.equal(queuedPayload.job.url, jobUrl);
   t.equal(Object.hasOwn(queuedPayload, 'profile'), false);
   t.equal(Object.hasOwn(queuedPayload, 'preferences'), false);
+  t.same(namesOf((queuedPayload as { candidate?: unknown }).candidate), [...listedNames].sort());
 
   const claimRes = await runCli(['claim', waitEvent.file], env);
   t.equal(claimRes.code, 0, claimRes.stderr);
-  const claimed = JSON.parse(claimRes.stdout) as { tabId: string; file: string; path: string };
+  const claimed = JSON.parse(claimRes.stdout) as { tabId: string; file: string; path: string; candidateChanged: boolean };
   t.match(claimed.tabId, /^[0-9a-f]{12}$/);
   t.equal(claimed.file, waitEvent.file);
   t.equal(claimed.path, join(stateDir, 'tabs', claimed.tabId, waitEvent.file));
   t.notOk(existsSync(queuedPath));
   t.ok(existsSync(claimed.path));
+  t.equal(claimed.candidateChanged, true, 'never synced');
 
-  const syncRes = await runCli(['sync-pdfs'], envWithoutUrl);
+  const candidateDir = join(stateDir, 'candidate');
+  mkdirSync(join(candidateDir, 'files'), { recursive: true });
+  mkdirSync(join(candidateDir, 'profiles'), { recursive: true });
+  mkdirSync(join(candidateDir, 'legacy'), { recursive: true });
+  writeFileSync(join(candidateDir, 'old-flat.pdf'), pdfBytes);
+  writeFileSync(join(candidateDir, 'legacy', 'nested.pdf'), pdfBytes);
+  writeFileSync(join(candidateDir, 'files', 'deleted.pdf'), pdfBytes);
+  writeFileSync(join(candidateDir, 'profiles', 'Archived.md'), '# Gone');
+
+  const syncRes = await runCli(['sync'], envWithoutUrl);
   t.equal(syncRes.code, 0, syncRes.stderr);
-  const synced = JSON.parse(syncRes.stdout) as { dir: string; files: string[] };
-  t.equal(synced.dir, join(stateDir, 'candidate'));
-  t.same(synced.files, ['nested/cv-en.pdf', 'resume.pdf']);
-  t.same(readFileSync(join(stateDir, 'candidate', 'resume.pdf')), pdfBytes);
-  t.same(readFileSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')), pdfBytes);
-  t.notOk(existsSync(join(stateDir, 'candidate', 'notes.md')));
+  const synced = JSON.parse(syncRes.stdout) as {
+    dir: string;
+    inUse: { profile: string | null; preferences: string | null };
+    files: { type: string; kind?: string; name: string; inUse?: boolean; path: string }[];
+  };
+  t.equal(synced.dir, candidateDir);
+  const profilePath = join(candidateDir, 'profiles', 'Profile.md');
+  const preferencesPath = join(candidateDir, 'preferences', 'Candidate Preferences.md');
+  t.same(synced.inUse, { profile: profilePath, preferences: preferencesPath });
+  t.same(synced.files.map(entry => [entry.type, entry.kind, entry.name, entry.inUse, entry.path]).sort(), [
+    ['markdown', 'preferences', 'Candidate Preferences', true, preferencesPath],
+    ['markdown', 'profile', 'Backend: platform roles', false, join(candidateDir, 'profiles', 'Backend- platform roles.md')],
+    ['markdown', 'profile', 'Profile', true, profilePath],
+    ['pdf', undefined, 'cv-en.pdf', undefined, join(candidateDir, 'files', 'cv-en.pdf')],
+    ['pdf', undefined, 'resume.pdf', undefined, join(candidateDir, 'files', 'resume.pdf')],
+    ['pdf', undefined, '履歴書.pdf', undefined, join(candidateDir, 'files', '履歴書.pdf')],
+  ]);
+  t.same(readFileSync(join(candidateDir, 'files', '履歴書.pdf')), pdfBytes);
+  t.same(readFileSync(join(candidateDir, 'files', 'resume.pdf')), pdfBytes);
+  t.same(readFileSync(join(candidateDir, 'files', 'cv-en.pdf')), pdfBytes);
+  t.equal(readFileSync(profilePath, 'utf8'), '# Candidate Profile\nJane Doe\n');
+  t.equal(readFileSync(join(candidateDir, 'profiles', 'Backend- platform roles.md'), 'utf8'), '# Backend\n');
+  t.equal(readFileSync(preferencesPath, 'utf8'), 'Remote only, $180k+');
+  for (const stale of ['old-flat.pdf', 'legacy', join('files', 'deleted.pdf'), join('profiles', 'Archived.md'), join('files', 'old-resume.pdf')]) {
+    t.notOk(existsSync(join(candidateDir, stale)), `removed ${stale}`);
+  }
+  const manifest = JSON.parse(readFileSync(join(candidateDir, 'manifest.json'), 'utf8')) as { syncedAt: string; files: { name: string; path: string }[] };
+  t.equal(typeof manifest.syncedAt, 'string');
+  t.same(namesOf(manifest.files), [...listedNames].sort());
+
+  async function applyAndClaim(url: string, title: string) {
+    const intake = await fetch(`${httpUrl}/api/intake`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ source: 'e2e', jobs: [{ url, title, company: 'Acme Labs' }] }),
+    });
+    t.equal(intake.status, 200);
+    seedJobPage(app, url, 'Role details.');
+    const before = new Set(readdirSync(join(stateDir, 'queue')));
+    const applied = await fetch(`${httpUrl}/api/jobs/${encodeJobId(url)}/apply`, { method: 'POST' });
+    t.equal(applied.status, 200);
+    let file: string | undefined;
+    for (let i = 0; i < 100 && !file; i++) {
+      file = readdirSync(join(stateDir, 'queue')).find(name => !before.has(name) && name.endsWith('.json'));
+      if (!file) await new Promise(r => setTimeout(r, 30));
+    }
+    t.ok(file, 'queued the Apply');
+    const res = await runCli(['claim', file!], env);
+    t.equal(res.code, 0, res.stderr);
+    return JSON.parse(res.stdout) as { candidateChanged: boolean };
+  }
+
+  t.equal((await applyAndClaim('https://example.com/jobs/e2e-unchanged', 'Unchanged')).candidateChanged, false);
+
+  const deleted = await inject(app.handler, { method: 'DELETE', url: '/api/candidate/files/cv-en.pdf' });
+  t.equal(deleted.statusCode < 300, true, deleted.body);
+  await setCandidateDocument(app, 'profile', '# Candidate Profile\nJane Doe, updated\n');
+  t.equal((await applyAndClaim('https://example.com/jobs/e2e-changed', 'Changed')).candidateChanged, true);
+
+  const resync = await runCli(['sync'], envWithoutUrl);
+  t.equal(resync.code, 0, resync.stderr);
+  t.notOk(existsSync(join(candidateDir, 'files', 'cv-en.pdf')));
+  t.equal(readFileSync(profilePath, 'utf8'), '# Candidate Profile\nJane Doe, updated\n');
+  t.equal((await applyAndClaim('https://example.com/jobs/e2e-resynced', 'Resynced')).candidateChanged, false);
+
   if (process.platform !== 'win32') {
     t.equal(statSync(join(stateDir, 'config.json')).mode & 0o777, 0o600);
     t.equal(statSync(join(stateDir, 'browser-profile')).mode & 0o777, 0o700);
     t.equal(statSync(join(stateDir, 'bridge.log')).mode & 0o777, 0o600);
     t.equal(statSync(join(stateDir, 'tabs', claimed.tabId)).mode & 0o777, 0o700);
-    t.equal(statSync(join(stateDir, 'candidate', 'nested')).mode & 0o777, 0o700);
-    t.equal(statSync(join(stateDir, 'candidate', 'nested', 'cv-en.pdf')).mode & 0o777, 0o600);
+    t.equal(statSync(join(stateDir, 'candidate')).mode & 0o777, 0o700);
+    t.equal(statSync(join(stateDir, 'candidate', 'files')).mode & 0o777, 0o700);
+    t.equal(statSync(join(stateDir, 'candidate', 'files', 'resume.pdf')).mode & 0o777, 0o600);
+    t.equal(statSync(profilePath).mode & 0o777, 0o600);
+    t.equal(statSync(join(stateDir, 'candidate', 'manifest.json')).mode & 0o777, 0o600);
   }
 
-  const wrongUrlSync = await runCli(['sync-pdfs', '--url', 'http://127.0.0.1:9'], envWithoutUrl);
+  const wrongUrlSync = await runCli(['sync', '--url', 'http://127.0.0.1:9'], envWithoutUrl);
   t.not(wrongUrlSync.code, 0);
   t.match(wrongUrlSync.stderr, /paired with/i);
 

@@ -1,12 +1,14 @@
 import t from 'tap';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { inject } from 'light-my-request';
 import { connect, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { openSse, seedJobPage, testApp } from './helpers.ts';
+import { CandidateFiles } from '../../src/store/candidate-files.ts';
+import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 async function listen(app: ReturnType<typeof createApp>, t: { teardown: (cb: () => void) => unknown }) {
   app.attachWebSocket(app.server);
@@ -48,9 +50,8 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   const app = testApp(t, options);
   const { httpUrl, wsUrl } = await listen(app, t);
 
-  mkdirSync(join(app.dataDir, 'profile'), { recursive: true });
-  writeFileSync(join(app.dataDir, 'profile', 'cv.md'), '# Jane Doe\nStaff Engineer');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only');
+  await setCandidateDocument(app, 'profile', '# Jane Doe\nStaff Engineer');
+  await setCandidateDocument(app, 'preferences', 'Remote only');
 
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());
@@ -78,8 +79,12 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   t.equal(ok.type, 'auth:ok');
   t.match(String(ok.token), /^[0-9a-f]{64}$/);
   t.equal(ok.expiresAt, '2026-11-25T08:00:00.000Z');
-  t.equal(ok.profile, '# Jane Doe\nStaff Engineer');
-  t.equal(ok.preferences, 'Remote only');
+  t.equal(Object.hasOwn(ok, 'profile'), false);
+  t.equal(Object.hasOwn(ok, 'preferences'), false);
+  t.same((ok.candidate as Record<string, unknown>[]).map(entry => [entry.type, entry.kind, entry.name, entry.inUse]), [
+    ['markdown', 'profile', 'Profile', true],
+    ['markdown', 'preferences', 'Candidate Preferences', true],
+  ]);
 
   const connected = await sse.next();
   t.equal(connected.status, 'connected');
@@ -111,8 +116,8 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   const reconnOk = await reconnected.next();
   t.equal(reconnOk.type, 'auth:ok');
   t.equal(reconnOk.expiresAt, '2026-11-25T08:00:00.000Z');
-  t.equal(reconnOk.profile, '# Jane Doe\nStaff Engineer');
-  t.equal(reconnOk.preferences, 'Remote only');
+  t.equal(Object.hasOwn(reconnOk, 'profile'), false);
+  t.same(reconnOk.candidate, ok.candidate);
   const reconnState = await sse2.next();
   t.equal(reconnState.status, 'connected');
   t.equal(reconnState.name, 'Test Agent');
@@ -163,6 +168,11 @@ t.test('OTP attempt limit and TTL expiry close the handshake socket', async t =>
   await c2.closed;
   t.same(await sse.next(), { status: 'disconnected' });
 });
+
+async function createDocument(app: { handler: Parameters<typeof inject>[0] }, kind: 'profile' | 'preferences', title: string, markdown: string) {
+  const response = await inject(app.handler, { method: 'POST', url: '/api/candidate/documents', payload: { kind, title, markdown } });
+  return response.json() as { id: number; createdDate: string; savedDate: string };
+}
 
 async function pairAgent(httpUrl: string, wsUrl: string, name = 'Paired Agent') {
   const sse = openSse(`${httpUrl}/api/agent/stream`);
@@ -220,14 +230,13 @@ t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and cancels 
   await expired.closed;
 });
 
-t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/preferences, marks read, and enforces 15s per-URL cooldown', async t => {
+t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current Candidate list, marks read, and enforces 15s per-URL cooldown', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
   const app = testApp(t, { agentTiming: { now: () => now } });
   const { httpUrl, wsUrl } = await listen(app, t);
 
-  mkdirSync(join(app.dataDir, 'profile'), { recursive: true });
-  writeFileSync(join(app.dataDir, 'profile', 'cv.md'), '# Jane Doe\nSenior Engineer');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Remote only, $180k+');
+  await setCandidateDocument(app, 'profile', '# Jane Doe\nSenior Engineer');
+  await setCandidateDocument(app, 'preferences', 'Remote only, $180k+');
 
   const url1 = 'https://example.com/jobs/apply-1';
   const url2 = 'https://example.com/jobs/apply-2';
@@ -257,8 +266,8 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
 
   const { client, authOk } = await pairAgent(httpUrl, wsUrl);
   t.teardown(() => client.ws.close());
-  t.equal(authOk.profile, '# Jane Doe\nSenior Engineer');
-  t.equal(authOk.preferences, 'Remote only, $180k+');
+  t.equal(Object.hasOwn(authOk, 'profile'), false);
+  t.same((authOk.candidate as Record<string, unknown>[]).map(entry => entry.name), ['Profile', 'Candidate Preferences']);
 
   const apply1 = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(apply1.status, 200);
@@ -271,6 +280,7 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
   t.equal(wsMsg.sentAt, '2026-11-24T20:00:00.000Z');
   t.equal(Object.hasOwn(wsMsg, 'profile'), false);
   t.equal(Object.hasOwn(wsMsg, 'preferences'), false);
+  t.same(wsMsg.candidate, authOk.candidate);
   const job = wsMsg.job as Record<string, unknown>;
   t.equal(job.id, id1);
   t.equal(job.url, url1);
@@ -288,10 +298,17 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail without profile/p
   const cooldown = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(cooldown.status, 429);
 
+  mkdirSync(join(app.dataDir, 'candidate-files'), { recursive: true });
+  writeFileSync(join(app.dataDir, 'candidate-files', 'resume.pdf'), '%PDF-1.4\n');
+  await setCandidateDocument(app, 'profile', '# Jane Doe\nPrincipal Engineer');
   const otherUrl = await fetch(`${httpUrl}/api/jobs/${id2}/apply`, { method: 'POST' });
   t.equal(otherUrl.status, 200);
   const wsMsg2 = await client.next();
   t.equal((wsMsg2.job as Record<string, unknown>).url, url2);
+  const sentList = wsMsg2.candidate as Record<string, unknown>[];
+  t.same(sentList.map(entry => [entry.type, entry.name, entry.size]), [
+    ['pdf', 'resume.pdf', 9], ['markdown', 'Profile', 29], ['markdown', 'Candidate Preferences', 19],
+  ]);
 
   now += 15_000;
   const afterCooldown = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
@@ -374,7 +391,7 @@ t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object bo
   t.equal(expiredRes.status, 401);
 });
 
-t.test('GET /api/agent/candidate-files and /download expose PDFs only and block traversal or symlink escapes', async t => {
+t.test('GET /api/agent/candidate-files lists Candidate files and non-archived Candidate documents with bearer-authenticated downloads', async t => {
   const app = testApp(t);
   const { httpUrl, wsUrl } = await listen(app, t);
 
@@ -391,47 +408,123 @@ t.test('GET /api/agent/candidate-files and /download expose PDFs only and block 
   t.equal(emptyRes.status, 200);
   t.same(await emptyRes.json(), { files: [] });
 
-  const profileDir = join(app.dataDir, 'profile');
-  mkdirSync(join(profileDir, 'nested'), { recursive: true });
+  const filesDir = join(app.dataDir, 'candidate-files');
+  mkdirSync(filesDir, { recursive: true });
   const pdfBytes = Buffer.from('%PDF-1.4\n%fake-pdf-bytes\n');
-  const nestedPdfBytes = Buffer.from('%PDF-1.4\n%nested-pdf\n');
-  writeFileSync(join(profileDir, 'resume.pdf'), pdfBytes);
-  writeFileSync(join(profileDir, 'nested', 'PORTFOLIO.PDF'), nestedPdfBytes);
-  writeFileSync(join(profileDir, 'notes.md'), '# Notes');
-  writeFileSync(join(profileDir, 'meta.json'), '{}');
-  writeFileSync(join(profileDir, 'archive.zip'), 'PK');
-  const secretOutside = join(app.dataDir, 'secret.pdf');
-  writeFileSync(secretOutside, '%PDF-1.4\nSECRET');
-  symlinkSync(secretOutside, join(profileDir, 'escape.pdf'));
+  writeFileSync(join(filesDir, 'Résumé 2026.pdf'), pdfBytes);
+  utimesSync(join(filesDir, 'Résumé 2026.pdf'), new Date('2026-11-20T10:00:00.000Z'), new Date('2026-11-20T10:00:00.000Z'));
+
+  const profile = await setCandidateDocument(app, 'profile', '# Jane Doe\nStaff Engineer ✓') as { id: number; createdDate: string; savedDate: string };
+  const backend = await createDocument(app, 'profile', 'Backend roles', '# Jane\nBackend');
+  const old = await createDocument(app, 'profile', 'Old profile', '# Old');
+  const archived = await inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${old.id}/archive`, payload: {} });
+  t.equal(archived.statusCode, 200);
+  const preferences = await setCandidateDocument(app, 'preferences', 'Remote only') as { id: number };
 
   const listRes = await fetch(`${httpUrl}/api/agent/candidate-files`, { headers });
   t.equal(listRes.status, 200);
-  const listed = await listRes.json() as { files: Array<{ path: string; size: number; modifiedAt: string }> };
-  t.same(listed.files.map(f => f.path), ['nested/PORTFOLIO.PDF', 'resume.pdf']);
-  t.equal(listed.files[0]!.size, nestedPdfBytes.length);
-  t.equal(listed.files[1]!.size, pdfBytes.length);
-  t.equal(typeof listed.files[0]!.modifiedAt, 'string');
+  const { files } = await listRes.json() as { files: Record<string, unknown>[] };
+  t.same(files, [
+    {
+      type: 'pdf', name: 'Résumé 2026.pdf', date: '2026-11-20T10:00:00.000Z', modifiedAt: '2026-11-20T10:00:00.000Z',
+      size: pdfBytes.length, url: '/api/agent/candidate-files/download?path=R%C3%A9sum%C3%A9%202026.pdf',
+    },
+    {
+      type: 'markdown', kind: 'profile', name: 'Backend roles', inUse: false, date: backend.createdDate,
+      modifiedAt: backend.savedDate, size: 14, url: `/api/agent/candidate-documents/${backend.id}`,
+    },
+    {
+      type: 'markdown', kind: 'profile', name: 'Profile', inUse: true, date: profile.createdDate,
+      modifiedAt: profile.savedDate, size: 29, url: `/api/agent/candidate-documents/${profile.id}`,
+    },
+    {
+      type: 'markdown', kind: 'preferences', name: 'Candidate Preferences', inUse: true, date: files[3]!.date,
+      modifiedAt: files[3]!.modifiedAt, size: 11, url: `/api/agent/candidate-documents/${preferences.id}`,
+    },
+  ]);
 
-  const dlRes = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=nested/PORTFOLIO.PDF`, { headers });
+  const withArchived = await fetch(`${httpUrl}/api/agent/candidate-files?archived=1`, { headers });
+  const archivedList = (await withArchived.json() as { files: Record<string, unknown>[] }).files;
+  t.same(archivedList.map(entry => [entry.name, entry.archived]), [
+    ['Résumé 2026.pdf', undefined], ['Backend roles', undefined], ['Old profile', true], ['Profile', undefined], ['Candidate Preferences', undefined],
+  ]);
+
+  const pdfRes = await fetch(`${httpUrl}${files[0]!.url}`, { headers });
+  t.equal(pdfRes.status, 200);
+  t.equal(pdfRes.headers.get('content-type'), 'application/pdf');
+  t.same(Buffer.from(await pdfRes.arrayBuffer()), pdfBytes);
+
+  const mdRes = await fetch(`${httpUrl}${files[2]!.url}`, { headers });
+  t.equal(mdRes.status, 200);
+  t.equal(mdRes.headers.get('content-type'), 'text/markdown; charset=utf-8');
+  t.equal(mdRes.headers.get('x-content-type-options'), 'nosniff');
+  t.equal(await mdRes.text(), '# Jane Doe\nStaff Engineer ✓');
+
+  const archivedMd = await fetch(`${httpUrl}/api/agent/candidate-documents/${old.id}`, { headers });
+  t.equal(await archivedMd.text(), '# Old');
+
+  t.equal((await fetch(`${httpUrl}/api/agent/candidate-documents/${profile.id}`)).status, 401);
+  t.equal((await fetch(`${httpUrl}/api/agent/candidate-documents/999`, { headers })).status, 404);
+  t.equal((await fetch(`${httpUrl}/api/agent/candidate-documents/nope`, { headers })).status, 404);
+});
+
+t.test('GET /api/agent/candidate-files/download serves only plain files directly inside candidate-files', async t => {
+  const app = testApp(t);
+  const { httpUrl, wsUrl } = await listen(app, t);
+  const { client, token } = await pairAgent(httpUrl, wsUrl);
+  t.teardown(() => client.ws.close());
+  const headers = { authorization: `Bearer ${token}` };
+
+  const profileDir = join(app.dataDir, 'profile');
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, 'old-resume.pdf'), '%PDF-1.4\nOLD');
+  const filesDir = join(app.dataDir, 'candidate-files');
+  mkdirSync(join(filesDir, 'nested'), { recursive: true });
+  const upperPdfBytes = Buffer.from('%PDF-1.4\n%upper-pdf\n');
+  writeFileSync(join(filesDir, 'PORTFOLIO.PDF'), upperPdfBytes);
+  writeFileSync(join(filesDir, 'nested', 'hidden.pdf'), upperPdfBytes);
+  writeFileSync(join(filesDir, 'notes.md'), '# Notes');
+  const secretOutside = join(app.dataDir, 'secret.pdf');
+  writeFileSync(secretOutside, '%PDF-1.4\nSECRET');
+  symlinkSync(secretOutside, join(filesDir, 'escape.pdf'));
+
+  const listed = await (await fetch(`${httpUrl}/api/agent/candidate-files`, { headers })).json() as { files: { name: string }[] };
+  t.same(listed.files.map(file => file.name), ['PORTFOLIO.PDF']);
+
+  const dlRes = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
   t.equal(dlRes.status, 200);
-  t.equal(dlRes.headers.get('content-type'), 'application/pdf');
-  t.match(dlRes.headers.get('content-disposition') ?? '', /^attachment; filename="PORTFOLIO\.PDF"$/);
-  t.same(Buffer.from(await dlRes.arrayBuffer()), nestedPdfBytes);
+  t.equal(dlRes.headers.get('content-disposition'), `attachment; filename="PORTFOLIO.PDF"; filename*=UTF-8''PORTFOLIO.PDF`);
+  t.same(Buffer.from(await dlRes.arrayBuffer()), upperPdfBytes);
 
-  for (const badPath of [
-    '',
-    'notes.md',
-    '../secret.pdf',
-    '/etc/passwd.pdf',
-    'escape.pdf',
-    'nested/../../secret.pdf',
+  for (const [name, disposition] of [
+    ['Jane – CV.pdf', `attachment; filename="Jane _ CV.pdf"; filename*=UTF-8''Jane%20%E2%80%93%20CV.pdf`],
+    ['履歴書.pdf', `attachment; filename="___.pdf"; filename*=UTF-8''%E5%B1%A5%E6%AD%B4%E6%9B%B8.pdf`],
   ]) {
+    writeFileSync(join(filesDir, name!), upperPdfBytes);
+    const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(name!)}`, { headers });
+    t.equal(res.status, 200, name);
+    t.equal(res.headers.get('content-disposition'), disposition);
+    t.same(Buffer.from(await res.arrayBuffer()), upperPdfBytes);
+  }
+
+  for (const badPath of ['', 'notes.md', '../secret.pdf', '/etc/passwd.pdf', 'nested/hidden.pdf', 'nested/../../secret.pdf']) {
     const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(badPath)}`, { headers });
     t.equal(res.status, 400, `rejected ${badPath || '(empty)'}`);
   }
+  for (const missing of ['does-not-exist.pdf', 'escape.pdf', 'old-resume.pdf']) {
+    const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${missing}`, { headers });
+    t.equal(res.status, 404, `missing ${missing}`);
+  }
 
-  const missingPdf = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=does-not-exist.pdf`, { headers });
-  t.equal(missingPdf.status, 404);
+  const checked = CandidateFiles.prototype.path;
+  CandidateFiles.prototype.path = function (name) {
+    const path = checked.call(this, name);
+    unlinkSync(path);
+    return path;
+  };
+  t.teardown(() => { CandidateFiles.prototype.path = checked; });
+  const raced = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
+  t.equal(raced.status, 404, 'a file deleted after its name is checked');
 });
 
 t.test('malformed WebSocket frames are handled cleanly without crashing the server', async t => {

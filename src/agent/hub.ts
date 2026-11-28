@@ -5,6 +5,7 @@ import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { isObject } from '../judgment/prompt.ts';
 import { RequestError } from '../routes/http.ts';
+import type { CandidateEntry } from './candidate-list.ts';
 
 export type AgentStatus =
   | { status: 'disconnected' }
@@ -17,11 +18,6 @@ export type AgentTiming = {
   tokenTtlMs?: number;
   cooldownMs?: number;
   pingIntervalMs?: number;
-};
-
-export type CandidateContext = {
-  profile: string | null;
-  preferences: string | null;
 };
 
 type UpgradeListener = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
@@ -79,19 +75,19 @@ export class AgentHub {
   private otpTtlMs: number;
   private tokenTtlMs: number;
   private cooldownMs: number;
-  private loadCandidateContext: () => Promise<CandidateContext>;
+  private loadCandidateList: () => CandidateEntry[];
 
   constructor(
     db: DatabaseSync,
     timing: AgentTiming = {},
-    loadCandidateContext: () => Promise<CandidateContext> = async () => ({ profile: null, preferences: null }),
+    loadCandidateList: () => CandidateEntry[] = () => [],
   ) {
     this.db = db;
     this.now = timing.now ?? Date.now;
     this.otpTtlMs = timing.otpTtlMs ?? 3 * 60 * 1000;
     this.tokenTtlMs = timing.tokenTtlMs ?? 12 * 60 * 60 * 1000;
     this.cooldownMs = timing.cooldownMs ?? 15 * 1000;
-    this.loadCandidateContext = loadCandidateContext;
+    this.loadCandidateList = loadCandidateList;
     const pingIntervalMs = timing.pingIntervalMs ?? 30 * 1000;
     this.heartbeat = setInterval(() => this.ping(), pingIntervalMs);
     this.heartbeat.unref();
@@ -177,7 +173,8 @@ export class AgentHub {
     this.assertCanApply(url);
     const now = this.now();
     const sentAt = new Date(now).toISOString();
-    this.connected!.ws.send(JSON.stringify({ type: 'apply', sentAt, job: payload.job }));
+    const candidate = this.loadCandidateList();
+    this.connected!.ws.send(JSON.stringify({ type: 'apply', sentAt, job: payload.job, candidate }));
     this.cooldowns.set(url, now);
     return { ok: true as const, sentAt };
   }
@@ -287,18 +284,16 @@ export class AgentHub {
       }
       if (this.connected?.ws === ws) return;
 
-      if (msg.type === 'auth') {
-        void this.handleTokenAuth(ws, msg).catch(() => {
-          sendWs(ws, { type: 'auth:error', reason: 'Could not load candidate context' });
+      if (msg.type === 'auth' || msg.type === 'auth:verify') {
+        try {
+          if (msg.type === 'auth') this.handleTokenAuth(ws, msg);
+          else this.handleAuthVerify(ws, msg);
+        } catch {
+          sendWs(ws, { type: 'auth:error', reason: 'Could not list Candidate files' });
           ws.close();
-        });
+        }
       } else if (msg.type === 'auth:request') {
         this.handleAuthRequest(ws, msg);
-      } else if (msg.type === 'auth:verify') {
-        void this.handleAuthVerify(ws, msg).catch(() => {
-          sendWs(ws, { type: 'auth:error', reason: 'Could not load candidate context' });
-          ws.close();
-        });
       } else {
         sendWs(ws, { type: 'auth:error', reason: 'Authentication required' });
         ws.close();
@@ -306,7 +301,7 @@ export class AgentHub {
     });
   }
 
-  private async handleTokenAuth(ws: WebSocket, msg: Record<string, unknown>) {
+  private handleTokenAuth(ws: WebSocket, msg: Record<string, unknown>) {
     const token = typeof msg.token === 'string' ? msg.token : '';
     const stored = this.verifyToken(token);
     if (!stored) {
@@ -314,14 +309,7 @@ export class AgentHub {
       ws.close();
       return;
     }
-    const { profile, preferences } = await this.loadCandidateContext();
-    if (this.closed || ws.readyState !== WebSocket.OPEN) return;
-    const stillValid = this.verifyToken(token);
-    if (!stillValid) {
-      sendWs(ws, { type: 'auth:error', reason: 'Invalid or expired token' });
-      ws.close();
-      return;
-    }
+    const candidate = this.loadCandidateList();
     if (this.handshake) {
       const oldHandshake = this.handshake.ws;
       this.clearHandshake();
@@ -332,9 +320,9 @@ export class AgentHub {
       this.connected = null;
       oldConnected.close();
     }
-    const name = normalizeName(msg.name) ?? stillValid.name;
+    const name = normalizeName(msg.name) ?? stored.name;
     this.connected = { ws, name, connectedAt: new Date(this.now()).toISOString(), isAlive: true };
-    sendWs(ws, { type: 'auth:ok', expiresAt: stillValid.expiresAt, profile, preferences });
+    sendWs(ws, { type: 'auth:ok', expiresAt: stored.expiresAt, candidate });
     this.broadcast();
   }
 
@@ -372,7 +360,7 @@ export class AgentHub {
     this.broadcast();
   }
 
-  private async handleAuthVerify(ws: WebSocket, msg: Record<string, unknown>) {
+  private handleAuthVerify(ws: WebSocket, msg: Record<string, unknown>) {
     if (!this.handshake || this.handshake.ws !== ws) {
       sendWs(ws, { type: 'auth:error', reason: 'No active handshake on this connection' });
       ws.close();
@@ -401,18 +389,14 @@ export class AgentHub {
     }
     const name = this.handshake.name;
     this.clearHandshake(ws);
-    const { profile, preferences } = await this.loadCandidateContext();
-    if (this.closed || ws.readyState !== WebSocket.OPEN) {
-      this.broadcast();
-      return;
-    }
+    const candidate = this.loadCandidateList();
     const token = randomBytes(32).toString('hex');
     const expiresAt = new Date(this.now() + this.tokenTtlMs).toISOString();
     const stored: StoredAuth = { tokenHash: sha256(token), expiresAt, name };
     this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('agentAuth', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(stored));
     this.connected = { ws, name, connectedAt: new Date(this.now()).toISOString(), isAlive: true };
-    sendWs(ws, { type: 'auth:ok', token, expiresAt, profile, preferences });
+    sendWs(ws, { type: 'auth:ok', token, expiresAt, candidate });
     this.broadcast();
   }
 }

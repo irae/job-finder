@@ -1,10 +1,11 @@
 import { ref } from 'vue';
+import { loadSetting, saveSetting } from './local-settings.ts';
 
 export type JudgmentMode = 'inbox' | 'detailed';
 
-export const judgmentMode = ref<JudgmentMode>(localStorage.getItem('judgment-mode') === 'detailed' ? 'detailed' : 'inbox');
+export const judgmentMode = ref<JudgmentMode>(loadSetting<unknown>('judgment-mode', 'inbox') === 'detailed' ? 'detailed' : 'inbox');
 
 export function setJudgmentMode(mode: JudgmentMode) {
   judgmentMode.value = mode;
-  localStorage.setItem('judgment-mode', mode);
+  saveSetting('judgment-mode', mode);
 }

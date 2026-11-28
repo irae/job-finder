@@ -83,7 +83,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       <strong>job-finder<template v-if="appStatus"> · {{ appStatus.environment }}</template></strong>
       <template v-if="appStatus">
         {{ plural(appStatus.promptsInUse, 'Prompt') }} in use ·
-        <RouterLink v-if="appStatus.selectedProfile" to="/candidate">{{ appStatus.selectedProfile }}</RouterLink><template v-else>no profile</template>
+        <RouterLink v-if="appStatus.profileInUse" to="/candidate">{{ appStatus.profileInUse }}</RouterLink><template v-else>no profile</template>
         · {{ plural(appStatus.totalJobs, 'Job') }}
       </template>
     </div>

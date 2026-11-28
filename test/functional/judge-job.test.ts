@@ -158,39 +158,6 @@ t.test('missing and stale modes run the Final Score Prompt against the newly jud
   t.match((await get('/api/runs')).runs[0], { kind: 'single', prompts: 2, answered: 2, calls: [{ promptId: 2 }, { promptId: 1 }] });
 });
 
-t.test('stale mode selects and judges against the same Job evidence when Intake changes during Candidate loading', async t => {
-  let start!: () => void;
-  let finish!: () => void;
-  const reading = new Promise<void>(resolve => { start = resolve; });
-  const release = new Promise<void>(resolve => { finish = resolve; });
-  const states: string[] = [];
-  const { judge, intake, fetchPage, save } = setup(t, {
-    readCandidateFile: async () => { start(); await release; return 'Remote preferred'; },
-    jev: async ({ state }) => { states.push(state); return answer; },
-  });
-
-  await intake();
-  fetchPage();
-  await save({ ...prompt, context: '<Job>\n<JobMetadata>' });
-  t.equal((await judge()).statusCode, 200);
-  await intake('New Company');
-  await save({ ...prompt, id: 2, context: '<Job>\n<CandidatePreferences>' });
-
-  const judging = judge({ mode: 'stale' });
-  await reading;
-  try {
-    await intake();
-  } finally { finish(); }
-  const response = await judging;
-  t.equal(response.statusCode, 200, response.body);
-  t.match(response.json(), { evaluated: 1, reused: 0, judgments: [
-    { promptId: 1, state: 'Answered' }, { promptId: 2, state: 'Not judged' },
-  ] });
-  t.equal(states.length, 2);
-  t.match(states[0], /Company: Original Company\n/);
-  t.match(states[1], /Company: New Company\n/);
-});
-
 t.test('when every JEV call fails, the run is logged but no Judgment is saved', async t => {
   const errors = t.capture(console, 'error');
   const { judge, intake, fetchPage, get, save } = setup(t, { jev: async () => { throw new Error('stub failure'); } });

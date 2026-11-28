@@ -1,8 +1,29 @@
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { pipeline } from 'node:stream';
 
 export function respond(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
+}
+
+export const contentDisposition = (type: 'inline' | 'attachment', name: string) =>
+  `${type}; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${
+    encodeURIComponent(name).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+
+export async function sendFile(res: ServerResponse, path: string, headers: Record<string, string>, missing: string) {
+  let handle;
+  try { handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)); }
+  catch (error) {
+    if (['ENOENT', 'ELOOP'].includes((error as NodeJS.ErrnoException).code ?? '')) throw new RequestError(404, missing);
+    throw error;
+  }
+  let size;
+  try { size = (await handle.stat()).size; }
+  catch (error) { await handle.close(); throw error; }
+  res.writeHead(200, { ...headers, 'content-length': String(size) });
+  pipeline(handle.createReadStream(), res, () => {});
 }
 
 export class RequestError extends Error {

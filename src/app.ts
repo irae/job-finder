@@ -11,6 +11,8 @@ import { CandidateStore } from './store/candidate.ts';
 import { JudgmentStore } from './store/judgments.ts';
 import { RunStore } from './store/runs.ts';
 import { RunRunner, type RunTiming } from './runs/runner.ts';
+import { listCandidateEntries } from './agent/candidate-list.ts';
+import { CandidateFiles } from './store/candidate-files.ts';
 import { AgentHub, type AgentTiming, type UpgradeServer } from './agent/hub.ts';
 
 export type AppOptions = {
@@ -20,28 +22,22 @@ export type AppOptions = {
   showAllJobsInArchive?: boolean;
   runTiming?: RunTiming;
   agentTiming?: AgentTiming;
-  readCandidateFile?: (path: string) => Promise<string>;
   logJudgmentAction?: (message: string) => void;
   uiDir?: string;
 };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
-  const candidates = new CandidateStore(db, dataDir, { readFile: options.readCandidateFile });
+  const candidates = new CandidateStore(db);
   const runs = new RunStore(db);
   const judgments = new JudgmentStore(db, candidates, runs);
   const jev = options.jev ?? callJev;
-  const runner = new RunRunner(db, runs, judgments, candidates, jev, options.runTiming);
-  const agent = new AgentHub(db, options.agentTiming, async () => {
-    const [profile, preferences] = await Promise.all([
-      candidates.profile(),
-      candidates.preferences().then(result => result.content),
-    ]);
-    return { profile, preferences };
-  });
+  const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
+  const files = new CandidateFiles(dataDir);
+  const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const router = createRouter(
     new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
-    jev, agent, dataDir, options.fetchPage, options.exampleJobs,
+    jev, agent, files, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {

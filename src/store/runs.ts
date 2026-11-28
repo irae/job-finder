@@ -22,7 +22,7 @@ export type StoredRun = Omit<RunSummary, 'endedAt' | 'promptId' | 'promptTitle' 
 export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[] };
 export type RunSelection = 'not-judged' | 'stale' | 'all';
 export type RunStart = {
-  promptId: number; promptTitle: string; promptDigest: string; promptSnapshot: string; profilePath: string | null; model: string;
+  promptId: number; promptTitle: string; promptDigest: string; promptSnapshot: string; model: string;
   selection: RunSelection; startedAt: string; jobs: number; notFetched: number; invalid: number;
 };
 export type RunEvent = {
@@ -133,16 +133,16 @@ export class RunStore {
           .run(start.selection, start.jobs, sessionNumber, start.notFetched, start.invalid, runId);
       } else {
         const { lastInsertRowid } = this.db.prepare(`INSERT INTO runs (kind, scope, status, prompt_id, prompt_title, prompt_digest,
-          prompt_snapshot, profile_path, model, started_at, jobs_count, prompts_count, answered, reused, failed,
+          prompt_snapshot, model, started_at, jobs_count, prompts_count, answered, reused, failed,
           not_fetched, invalid, input_tokens, output_tokens)
-          VALUES ('run', ?, 'running', ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, ?, 0, 0)`)
+          VALUES ('run', ?, 'running', ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, ?, 0, 0)`)
           .run(start.selection, start.promptId, start.promptTitle, start.promptDigest, start.promptSnapshot,
-            start.profilePath, start.model, start.startedAt, start.jobs, start.notFetched, start.invalid);
+            start.model, start.startedAt, start.jobs, start.notFetched, start.invalid);
         runId = Number(lastInsertRowid);
       }
       const { lastInsertRowid } = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at,
-        not_fetched, invalid, prompt_snapshot, profile_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(runId, sessionNumber, start.selection, start.startedAt, start.notFetched, start.invalid, start.promptSnapshot, start.profilePath);
+        not_fetched, invalid, prompt_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+        .run(runId, sessionNumber, start.selection, start.startedAt, start.notFetched, start.invalid, start.promptSnapshot);
       const sessionId = Number(lastInsertRowid);
       const event: RunEvent = { at: start.startedAt, level: 'info', kind: previous ? 'resume' : 'start',
         message: `${previous ? 'Resumed' : 'Started'} ${start.promptTitle}` };

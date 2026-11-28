@@ -1,132 +1,134 @@
-import { readdirSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { RequestError } from '../routes/http.ts';
 
-export type ProfileState = { files: string[]; selected: string | null; content: string | null };
-export type PreferencesState = ProfileState & { path: string };
-export type CandidateState = { profile: ProfileState; preferences: PreferencesState };
-type Entry = { loaded: boolean; content: string | null; loading: Promise<string | null> | null };
+export type CandidateKind = 'profile' | 'preferences';
+export type CandidateDocument = {
+  id: number; kind: CandidateKind; title: string; markdown: string;
+  createdDate: string; savedDate: string; archivedDate: string | null; inUse: boolean;
+};
+type Row = { id: number; kind: CandidateKind; title: string; markdown: string; created_at: string; saved_at: string; archived_at: string | null };
+
+const names: Record<CandidateKind, string> = { profile: 'Profile', preferences: 'Candidate Preferences' };
+const inUseKey = (kind: CandidateKind) => `${kind}InUse`;
+
+export function isCandidateKind(value: unknown): value is CandidateKind {
+  return value === 'profile' || value === 'preferences';
+}
 
 export class CandidateStore {
   private db: DatabaseSync;
-  private root: string;
-  private preferencesPath: string;
-  private readFile: (path: string) => Promise<string>;
-  private selection: string | null | undefined;
-  private entries = new Map<string, Entry>();
 
-  constructor(db: DatabaseSync, dataDir: string, options: { readFile?: (path: string) => Promise<string> } = {}) {
-    this.db = db;
-    this.root = join(dataDir, 'profile');
-    this.preferencesPath = join(dataDir, 'preferences.md');
-    this.readFile = options.readFile ?? (path => readFile(path, 'utf8'));
+  constructor(db: DatabaseSync) { this.db = db; }
+
+  list(kind: CandidateKind): CandidateDocument[] {
+    const inUse = this.inUseId(kind);
+    return (this.db.prepare('SELECT * FROM candidate_documents WHERE kind = ?').all(kind) as Row[])
+      .map(row => this.read(row, inUse))
+      .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) || a.id - b.id);
   }
 
-  files(): string[] {
-    let entries;
-    try { entries = readdirSync(this.root, { recursive: true, withFileTypes: true }); }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-      throw error;
-    }
-    return entries.filter(entry => entry.isFile() && entry.name.endsWith('.md'))
-      .map(entry => {
-        const path = relative(this.root, join(entry.parentPath, entry.name));
-        return { path, modified: statSync(join(this.root, path)).mtimeMs };
-      })
-      .sort((a, b) => b.modified - a.modified || a.path.localeCompare(b.path))
-      .map(file => file.path);
+  inUse(kind: CandidateKind): CandidateDocument | null {
+    const id = this.inUseId(kind);
+    const row = id === null ? undefined : this.row(id);
+    return row && row.kind === kind ? this.read(row, id) : null;
   }
 
-  selectedProfile(): string | null {
-    if (this.selection === undefined) this.selection = this.resolve(this.files());
-    return this.selection;
-  }
-
-  async profile(): Promise<string | null> {
-    const path = this.selectedProfile();
-    return path === null ? null : this.read(join(this.root, path));
-  }
-
-  async profileState(force = false): Promise<ProfileState> {
-    const files = this.files();
-    if (!this.selection || !files.includes(this.selection)) this.selection = this.resolve(files);
-    const selected = this.selection;
-    return { files, selected, content: selected === null ? null : await this.read(join(this.root, selected), force) };
-  }
-
-  async select(path: unknown): Promise<ProfileState | null> {
-    const files = this.files();
-    if (typeof path !== 'string' || !files.includes(path)) return null;
-    const content = await this.read(join(this.root, path));
-    this.selection = path;
-    this.save(path);
-    return { files, selected: path, content };
-  }
-
-  async preferences(force = false) {
-    const selected = this.db.prepare("SELECT value FROM system_settings WHERE key = 'selectedPreferences'").get() as { value: string } | undefined;
-    const path = selected ? join(this.root, selected.value) : this.preferencesPath;
-    return { selected: selected?.value ?? null, path, content: await this.read(path, force) };
-  }
-
-  async preferencesState(force = false): Promise<PreferencesState> {
-    return { files: this.files(), ...await this.preferences(force) };
-  }
-
-  async selectPreferences(path: unknown): Promise<PreferencesState | null> {
-    const files = this.files();
-    if (path !== null && (typeof path !== 'string' || !files.includes(path))) return null;
-    const file = path === null ? this.preferencesPath : join(this.root, path);
-    const content = await this.read(file);
-    if (path === null) this.db.prepare("DELETE FROM system_settings WHERE key = 'selectedPreferences'").run();
-    else this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('selectedPreferences', ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(path);
-    return { files, selected: path, path: file, content };
-  }
-
-  async refresh(): Promise<CandidateState> {
-    const [profile, preferences] = await Promise.all([this.profileState(true), this.preferencesState(true)]);
-    return { profile, preferences };
-  }
-
-  private async read(path: string, force = false): Promise<string | null> {
-    let entry = this.entries.get(path);
-    if (!entry) this.entries.set(path, entry = { loaded: false, content: null, loading: null });
-    if (!entry.loading) {
-      if (entry.loaded && !force) return entry.content;
-      const current = entry;
-      current.loaded = false;
-      current.loading = this.readFile(path).catch(error => {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-        console.error(`Could not read Candidate document ${path}:`, error);
-        throw new RequestError(500, 'Could not read Candidate document');
-      }).then(content => {
-        current.content = content;
-        current.loaded = true;
-        return content;
-      }).finally(() => { current.loading = null; });
-    }
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new RequestError(503, 'Timed out after 5 seconds reading a Candidate document. Try again.')), 5_000);
+  create(kind: CandidateKind, title: unknown, markdown: unknown): CandidateDocument {
+    const fields = this.validate(kind, title, markdown);
+    const now = new Date().toISOString();
+    return this.transaction(() => {
+      const { lastInsertRowid } = this.db.prepare(`INSERT INTO candidate_documents (kind, title, markdown, created_at, saved_at)
+        VALUES (?, ?, ?, ?, ?)`).run(kind, fields.title, fields.markdown, now, now);
+      const id = Number(lastInsertRowid);
+      if (!this.inUse(kind)) this.setInUse(kind, id);
+      return this.get(id);
     });
-    try { return await Promise.race([entry.loading, timeout]); }
-    finally { clearTimeout(timer); }
   }
 
-  private resolve(files: string[]) {
-    const row = this.db.prepare("SELECT value FROM system_settings WHERE key = 'selectedProfile'").get() as { value: string } | undefined;
-    const path = row && files.includes(row.value) ? row.value : files[0];
-    if (path === undefined) return null;
-    if (path !== row?.value) this.save(path);
-    return path;
+  save(id: number, title: unknown, markdown: unknown, lastSavedDate: unknown): CandidateDocument {
+    return this.transaction(() => {
+      const row = this.found(id);
+      if (lastSavedDate !== row.saved_at) throw new RequestError(409, 'Changed elsewhere, reload to see the latest version');
+      const fields = this.validate(row.kind, title, markdown, id);
+      if (fields.title !== row.title || fields.markdown !== row.markdown) {
+        const savedAt = new Date(Math.max(Date.now(), Date.parse(row.saved_at) + 1)).toISOString();
+        this.db.prepare('UPDATE candidate_documents SET title = ?, markdown = ?, saved_at = ? WHERE id = ?')
+          .run(fields.title, fields.markdown, savedAt, id);
+      }
+      return this.get(id);
+    });
   }
 
-  private save(path: string) {
-    this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('selectedProfile', ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(path);
+  use(id: number): CandidateDocument {
+    return this.transaction(() => {
+      const row = this.found(id);
+      if (row.archived_at) throw new RequestError(400, `Restore ${row.title} before putting it in use`);
+      this.setInUse(row.kind, id);
+      return this.get(id);
+    });
+  }
+
+  archive(id: number): CandidateDocument {
+    return this.transaction(() => {
+      const row = this.found(id);
+      if (row.id === this.inUseId(row.kind)) throw new RequestError(400, `Put another ${names[row.kind]} in use before archiving ${row.title}`);
+      if (!row.archived_at) this.db.prepare('UPDATE candidate_documents SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+      return this.get(id);
+    });
+  }
+
+  restore(id: number): CandidateDocument {
+    this.found(id);
+    this.db.prepare('UPDATE candidate_documents SET archived_at = NULL WHERE id = ?').run(id);
+    return this.get(id);
+  }
+
+  private found(id: number) {
+    const row = this.row(id);
+    if (!row) throw new RequestError(404, 'Candidate document not found');
+    return row;
+  }
+
+  private validate(kind: CandidateKind, title: unknown, markdown: unknown, id?: number) {
+    if (typeof markdown !== 'string' || !markdown.trim()) throw new RequestError(400, `Write the ${names[kind]} Markdown before saving`);
+    const trimmed = typeof title === 'string' ? title.trim() : '';
+    if (!trimmed) throw new RequestError(400, `Give the ${names[kind]} a title`);
+    const clash = (this.db.prepare('SELECT id, title FROM candidate_documents WHERE kind = ?').all(kind) as { id: number; title: string }[])
+      .find(row => row.id !== id && row.title.toLowerCase() === trimmed.toLowerCase());
+    if (clash) throw new RequestError(400, `A ${names[kind]} titled "${clash.title}" already exists`);
+    return { title: trimmed, markdown };
+  }
+
+  get(id: number) {
+    const row = this.found(id);
+    return this.read(row, this.inUseId(row.kind));
+  }
+
+  private row(id: number) {
+    return this.db.prepare('SELECT * FROM candidate_documents WHERE id = ?').get(id) as Row | undefined;
+  }
+
+  private read(row: Row, inUse: number | null): CandidateDocument {
+    return { id: row.id, kind: row.kind, title: row.title, markdown: row.markdown, createdDate: row.created_at,
+      savedDate: row.saved_at, archivedDate: row.archived_at, inUse: row.id === inUse };
+  }
+
+  private inUseId(kind: CandidateKind) {
+    const row = this.db.prepare('SELECT value FROM system_settings WHERE key = ?').get(inUseKey(kind)) as { value: string } | undefined;
+    return row ? Number(row.value) : null;
+  }
+
+  private setInUse(kind: CandidateKind, id: number) {
+    this.db.prepare(`INSERT INTO system_settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(inUseKey(kind), String(id));
+  }
+
+  private transaction<T>(work: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 }
