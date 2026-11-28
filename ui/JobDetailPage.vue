@@ -54,7 +54,7 @@ async function loadJob(silent = false) {
   if (!silent) state.value = { status: 'loading' };
   try {
     const baseSettings = viewSettings(listView.value);
-    const detailSettings = view.value === 'judgment' ? { ...baseSettings, hideDealBreakers: false, incomplete: true } : baseSettings;
+    const detailSettings = view.value === 'judgment' ? { ...baseSettings, hideDealBreakers: false, incomplete: true, questionFilters: {} } : baseSettings;
     const response = await fetch(`/api/jobs/${jobId.value}?view=${listView.value}${settingsQuery(detailSettings)}`);
     if (current !== request) return;
     if (response.status === 404) { state.value = { status: 'missing' }; return; }

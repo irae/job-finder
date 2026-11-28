@@ -9,7 +9,7 @@ import AppLayout from './AppLayout.vue';
 import { jobName, plural } from './format.ts';
 import JobRow from './JobRow.vue';
 import PageHeader from './PageHeader.vue';
-import { archive, changes, refreshCounts, requestJudgment, restore, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
+import { archive, changes, refreshCounts, requestJudgment, restore, saveSharedFilterSettings, saveViewSettings, setFlags, settingsQuery, showToast, sorts, viewSettings } from './triage.ts';
 
 type ListedJob = BaseJob & { judgments: CompactJudgment[] };
 type Page = { jobs: ListedJob[]; total: number; hasMore: boolean; nextOffset: number | null; inbox: { total: number; unread: number; stale: number; notScored: number }; result: { stale: number; notScored: number }; prompts: Prompt[] };
@@ -24,12 +24,42 @@ const route = useRoute();
 const view = computed(() => route.meta.view as string);
 const viewTitle = computed(() => view.value[0]!.toUpperCase() + view.value.slice(1));
 const settings = ref(viewSettings(view.value));
+const filterPrompts = ref<Prompt[] | null>(null);
+const filterLoading = ref(false);
+const filterQuestions = computed(() => filterPrompts.value ?? (state.value.status === 'ready' ? state.value.prompts : []));
+const activeQuestionFilters = computed(() => Object.entries(settings.value.questionFilters).flatMap(([key, answer]) => {
+  const [promptId, questionId] = key.split(':').map(Number);
+  const question = filterQuestions.value.find(prompt => prompt.id === promptId)?.questions.find(question => question.id === questionId && question.kind === 'noul');
+  return question ? [{ key, answer, label: question.displayName || question.instructions }] : [];
+}));
+const filterCount = computed(() => Number(settings.value.hideDealBreakers) + Number(settings.value.incomplete) + activeQuestionFilters.value.length);
 const list = ref<HTMLOListElement | null>(null);
 const sentinel = ref<HTMLElement | null>(null);
 
 function setFilter() {
   saveViewSettings(view.value, settings.value);
-  void loadJobs();
+  void loadJobs(true);
+}
+
+function setSharedFilters() {
+  saveSharedFilterSettings(settings.value);
+  void loadJobs(true);
+}
+
+let filterLoadRequest = 0;
+async function filterPopupToggled(event: Event) {
+  if (!(event.target instanceof HTMLDetailsElement) || !event.target.open) return;
+  const loadRequest = ++filterLoadRequest;
+  const current = ++questionListRequest;
+  filterLoading.value = true;
+  try {
+    const response = await fetch('/api/prompts');
+    if (!response.ok) return;
+    const prompts = await response.json() as Prompt[];
+    if (current === questionListRequest) filterPrompts.value = prompts.filter(prompt => prompt.enabled && !prompt.archived);
+  } catch {} finally {
+    if (loadRequest === filterLoadRequest) filterLoading.value = false;
+  }
 }
 
 const starError = ref('');
@@ -52,15 +82,22 @@ async function fetchPage(offset: number, limit: number): Promise<Page> {
 }
 
 let request = 0;
+let questionListRequest = 0;
+function applyPage(page: Page, questionVersion: number) {
+  state.value = { status: 'ready', ...page };
+  if (questionVersion === questionListRequest) filterPrompts.value = page.prompts;
+}
+
 async function loadJobs(silent = false) {
   const current = ++request;
+  const questionVersion = ++questionListRequest;
   more.value = 'idle';
   const ready = state.value.status === 'ready' ? state.value : null;
   const limit = silent && ready ? Math.max(pageSize, ready.jobs.length) : pageSize;
   if (!silent || !ready) state.value = { status: 'loading' };
   try {
     const page = await fetchPage(0, limit);
-    if (current === request) state.value = { status: 'ready', ...page };
+    if (current === request) applyPage(page, questionVersion);
   } catch {
     if (current === request) state.value = { status: 'error' };
   }
@@ -70,12 +107,13 @@ async function loadMore() {
   const ready = state.value.status === 'ready' ? state.value : null;
   if (!ready?.hasMore || ready.nextOffset === null || more.value === 'loading' || placing) return;
   const current = request;
+  const questionVersion = ++questionListRequest;
   more.value = 'loading';
   try {
     const page = await fetchPage(ready.nextOffset, pageSize);
     if (current !== request || state.value.status !== 'ready') return;
     const known = new Set(state.value.jobs.map(job => job.id));
-    state.value = { ...state.value, ...page, jobs: [...state.value.jobs, ...page.jobs.filter(job => !known.has(job.id))] };
+    applyPage({ ...state.value, ...page, jobs: [...state.value.jobs, ...page.jobs.filter(job => !known.has(job.id))] }, questionVersion);
     more.value = 'idle';
     await nextTick();
     rewatch();
@@ -131,6 +169,7 @@ async function judge(job: ListedJob, mode: Mode) {
   }
   void refreshCounts();
   const current = ++request;
+  const questionVersion = ++questionListRequest;
   more.value = 'idle';
   const loaded = state.value.status === 'ready' ? state.value.jobs.length : 0;
   let page: Page;
@@ -141,21 +180,21 @@ async function judge(job: ListedJob, mode: Mode) {
     return;
   }
   if (current !== request) { delete judging[job.id]; return; }
-  await placeJudgedRow(job.id, jobName(job), page, current, report.missingFinalScorePrompt);
+  await placeJudgedRow(job.id, jobName(job), page, current, questionVersion, report.missingFinalScorePrompt);
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const canAnimate = (element: Element) => typeof element.animate === 'function';
 
 let placing = false;
-async function placeJudgedRow(id: string, name: string, page: Page, current: number, missingFinalScorePrompt: boolean) {
+async function placeJudgedRow(id: string, name: string, page: Page, current: number, questionVersion: number, missingFinalScorePrompt: boolean) {
   const items = () => [...(list.value?.children ?? [])] as HTMLElement[];
   const old = items().find(item => item.dataset.id === id);
   const index = page.jobs.findIndex(job => job.id === id);
   const apply = async () => {
     delete judging[id];
     if (current !== request) return false;
-    state.value = { status: 'ready', ...page };
+    applyPage(page, questionVersion);
     await nextTick();
     if (index < 0 && !missingFinalScorePrompt) showToast('check', `Judged ${name} · it moved outside the loaded Jobs in this view`);
     return true;
@@ -230,8 +269,29 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     </PageHeader>
 
     <div class="jobs-filter" :data-view="view">
-      <label><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Hide deal breakers</label>
-      <label><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
+      <details class="jobs-filter-popup" @toggle="filterPopupToggled">
+        <summary>Filters ({{ filterCount }})</summary>
+        <div class="jobs-filter-options">
+          <label class="filter-checkbox"><input v-model="settings.hideDealBreakers" class="hide-deal-breakers" type="checkbox" :disabled="state.status === 'loading'" @change="setSharedFilters"> Hide deal breakers</label>
+          <label class="filter-checkbox"><input v-model="settings.incomplete" class="show-incomplete" type="checkbox" :disabled="state.status === 'loading'" @change="setFilter"> Show jobs with incomplete data</label>
+          <p v-if="filterLoading" role="status">Loading Questions…</p>
+          <template v-else v-for="prompt in filterQuestions" :key="prompt.id">
+            <label v-for="question in prompt.questions.filter(question => question.kind === 'noul')" :key="question.id">
+              <span>{{ question.displayName || question.instructions }}</span>
+              <select :value="settings.questionFilters[`${prompt.id}:${question.id}`] ?? 'off'" :aria-label="`Filter ${question.displayName || question.instructions}`" @change="event => {
+                const value = (event.target as HTMLSelectElement).value;
+                const filters = { ...settings.questionFilters };
+                if (value === 'off') delete filters[`${prompt.id}:${question.id}`];
+                else filters[`${prompt.id}:${question.id}`] = value as 'yes' | 'no';
+                settings.questionFilters = filters;
+                setSharedFilters();
+              }">
+                <option value="off">Off</option><option value="yes">Yes</option><option value="no">No</option>
+              </select>
+            </label>
+          </template>
+        </div>
+      </details>
       <label class="sort-control">Sort by <select v-model="settings.sort" class="jobs-sort" :disabled="state.status === 'loading'" @change="setFilter">
         <option v-for="(label, sort) in sorts" :key="sort" :value="sort">{{ label }}</option>
       </select></label>
@@ -247,7 +307,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
         <button class="retry" type="button" @click="loadJobs()">Try again</button>
       </div>
       <div v-else-if="!state.jobs.length" class="panel-message" role="status">
-        <p v-if="settings.hideDealBreakers || !settings.incomplete"><strong>No Jobs match these filters.</strong> Turn on Show jobs with incomplete data, or turn off Hide deal breakers, to see more Jobs. <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
+        <p v-if="settings.hideDealBreakers || !settings.incomplete || activeQuestionFilters.length"><strong>No Jobs match these filters.</strong><template v-if="activeQuestionFilters.length"> Turn off the active Question filters in Filters.</template><template v-if="settings.hideDealBreakers"> Turn off Hide deal breakers.</template><template v-if="!settings.incomplete"> Turn on Show jobs with incomplete data in the Filters popup.</template> <template v-if="view === 'starred'">Star a Job to add it here.</template><template v-else-if="view === 'applied'">Mark a Job Applied from its detail page to add it here.</template><template v-else-if="view === 'archived'">Archive a Job to add it here.</template></p>
         <p v-else-if="view === 'unread'"><strong>Nothing unread.</strong> Every Inbox Job has been opened or marked Read.</p>
         <p v-else-if="view === 'starred'"><strong>No Starred Jobs yet.</strong> Star a Job to see it here.</p>
         <p v-else-if="view === 'applied'"><strong>No Applied Jobs yet.</strong> Mark a Job Applied from its detail page once you apply.</p>

@@ -32,8 +32,9 @@ test('every list view lists all Jobs', async () => {
 test('the Applied view shows its empty state when no Jobs are Applied', async () => {
   stubFetch({ '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/applied');
-  expect(wrapper.find('.panel-message').text()).toContain('No Applied Jobs yet.');
-  expect(wrapper.find('.panel-message').text()).toContain('Mark a Job Applied from its detail page once you apply.');
+  expect(wrapper.find('.panel-message').text()).toContain('No Jobs match these filters.');
+  expect(wrapper.find('.panel-message').text()).toContain('Turn on Show jobs with incomplete data in the Filters popup.');
+  expect(wrapper.find('.panel-message').text()).toContain('Mark a Job Applied from its detail page to add it here.');
 });
 
 test('/help/browser-agent renders the setup guide with skill path, instance URL, pairing code, and apply flow', async () => {
@@ -63,6 +64,7 @@ test('unknown paths, including the old Jobs routes, show Page not found with an 
 
 
 test('detail is reached from the list, Next and Previous stay in the view, the breadcrumb returns to it', async () => {
+  localStorage.setItem('jobs-starred', JSON.stringify({ incomplete: true, sort: 'rating' }));
   const calls = stubFetch({ '/api/jobs': { jobs }, [`/api/jobs/${jobs[0]!.id}?`]: () => detail(0) });
   const { wrapper, router } = await mountApp('/starred');
   await wrapper.findAll('.job-row .job-title a')[0]!.trigger('click');

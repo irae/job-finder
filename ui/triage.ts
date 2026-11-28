@@ -1,7 +1,6 @@
 import { ref } from 'vue';
 
 import { views, type Flags } from '../src/jobs/job.ts';
-import { env } from './env.ts';
 import { jobName } from './format.ts';
 import { loadSetting, saveSetting } from './local-settings.ts';
 import type { IconName } from './icons.ts';
@@ -16,29 +15,45 @@ export const toast = ref<{ icon: IconName; message: string; undo?: () => Promise
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 export const sorts = { rating: 'Rating', lastSeen: 'Last seen', posted: 'Posted date', lastJudged: 'Last judged' } as const;
-export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sort: keyof typeof sorts };
+export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sort: keyof typeof sorts; questionFilters: Record<string, 'yes' | 'no'> };
 
+
+function hideDealBreakersSetting() {
+  const legacyInbox = loadSetting<Partial<ViewSettings>>('jobs-inbox', {});
+  return loadSetting<boolean>('jobs-hide-deal-breakers', legacyInbox.hideDealBreakers ?? false);
+}
 
 export function viewSettings(view: string): ViewSettings {
   const saved = loadSetting<Partial<ViewSettings>>(`jobs-${view}`, {});
-  return { hideDealBreakers: saved.hideDealBreakers ?? false, incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating' };
+  return { hideDealBreakers: hideDealBreakersSetting(), incomplete: saved.incomplete ?? false, sort: saved.sort ?? 'rating', questionFilters: loadSetting('jobs-question-filters', {}) };
 }
 
 export function saveViewSettings(view: string, settings: ViewSettings) {
-  saveSetting(`jobs-${view}`, settings);
+  if (localStorage.getItem('jobs-hide-deal-breakers') === null) saveSetting('jobs-hide-deal-breakers', hideDealBreakersSetting());
+  saveSetting(`jobs-${view}`, { incomplete: settings.incomplete, sort: settings.sort });
   void refreshCounts();
 }
 
-export function settingsQuery({ hideDealBreakers, incomplete, sort }: ViewSettings) {
-  return `${hideDealBreakers ? '&hideDealBreakers=true' : ''}${incomplete ? '&incomplete=true' : ''}&sort=${sort}`;
+export function saveSharedFilterSettings(settings: Pick<ViewSettings, 'hideDealBreakers' | 'questionFilters'>) {
+  saveSetting('jobs-hide-deal-breakers', settings.hideDealBreakers);
+  saveSetting('jobs-question-filters', settings.questionFilters);
+  void refreshCounts();
+}
+
+export function settingsQuery({ hideDealBreakers, incomplete, sort, questionFilters }: ViewSettings) {
+  const filters = Object.keys(questionFilters).length ? `&questionFilters=${encodeURIComponent(JSON.stringify(questionFilters))}` : '';
+  return `${hideDealBreakers ? '&hideDealBreakers=true' : ''}${incomplete ? '&incomplete=true' : ''}${filters}&sort=${sort}`;
 }
 
 let countsRequest = 0;
 export async function refreshCounts() {
   const current = ++countsRequest;
-  const query = (['hideDealBreakers', 'incomplete'] as const)
+  const toggles = (['hideDealBreakers', 'incomplete'] as const)
     .map(toggle => [toggle, views.filter(view => viewSettings(view)[toggle]).join(',')])
     .filter(([, on]) => on).map(([toggle, on]) => `${toggle}=${on}`).join('&');
+  const filters = viewSettings('inbox').questionFilters;
+  const questionFilters = Object.keys(filters).length ? `questionFilters=${encodeURIComponent(JSON.stringify(filters))}` : '';
+  const query = [toggles, questionFilters].filter(Boolean).join('&');
   try {
     const response = await fetch(`/api/jobs/counts${query ? `?${query}` : ''}`);
     const next = response.ok ? await response.json() : null;

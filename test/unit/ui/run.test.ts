@@ -145,6 +145,7 @@ test('a one-Job preview shows the same counters in the results bar', async () =>
 
 test('a Starred Job opens under /judgment, steps through all Starred Jobs regardless of Starred filters, and the breadcrumb restores preview state', async () => {
   localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'posted' }));
+  localStorage.setItem('jobs-question-filters', JSON.stringify({ '1:12': 'no' }));
   const detail = { job: { ...pickerJob('A'), lastSeen: '2026-01-01T00:00:00.000Z', starred: true, read: true, archived: false,
     description: null, state: null, finalScore: null, finalScoreStale: false, minYearsExp: null, maxYearsExp: null },
   previous: null, next: 'id-b', hidden: false, position: 1, total: 2, judgments: [] };
