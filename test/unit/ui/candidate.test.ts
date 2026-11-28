@@ -43,7 +43,7 @@ test('the Candidate page opens on the in-use Profile, rendered as Markdown witho
   const select = wrapper.get('.candidate-bar select');
   expect(select.findAll('option').map(option => option.text())).toEqual(['Manager', 'Staff engineer (in use)']);
   expect((select.element as HTMLSelectElement).value).toBe('2');
-  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', true]]);
+  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', true], ['Archive', false]]);
   const content = wrapper.get('.candidate-document .description-text');
   expect(content.get('h1').text()).toBe('Jane Doe');
   expect(content.find('img').exists()).toBe(false);
@@ -84,7 +84,7 @@ test('the picker shows another document and Use in Judgments puts it in use', as
   await wrapper.get('.candidate-bar select').setValue('1');
   await flushPromises();
   expect(wrapper.get('.candidate-document h1').text()).toBe('Manager');
-  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', false]]);
+  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', false], ['Archive', false]]);
   await clickButton(wrapper, 'Use in Judgments');
   const post = calls.find(call => call.url === '/api/candidate/documents/1/use')!;
   expect(post.init).toMatchObject({ method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
@@ -103,7 +103,7 @@ test('Edit shows the title and Markdown in a monospace editor and disables the p
   expect(textarea.classes()).toContain('candidate-markdown');
   expect(wrapper.find('.candidate-document .description-text').exists()).toBe(false);
   expect(wrapper.get('.candidate-bar select').attributes('disabled')).toBeDefined();
-  expect(buttons(wrapper)).toEqual([['Edit', true], ['New', true], ['Use in Judgments', true]]);
+  expect(buttons(wrapper)).toEqual([['Edit', true], ['New', true], ['Use in Judgments', true], ['Archive', true]]);
   expect(wrapper.findAll('.candidate-editor button').map(button => button.text())).toEqual(['Save', 'Discard changes']);
 
   await textarea.setValue(' \n');
@@ -194,7 +194,7 @@ test('a draft survives switching between the Candidate tabs', async () => {
   await wrapper.get('.candidate-editor textarea').setValue('Draft Profile');
   await tab(wrapper, 'Candidate Preferences');
   expect(wrapper.get('.candidate-document h1').text()).toBe('Pay');
-  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', true]]);
+  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', true], ['Archive', false]]);
   await tab(wrapper, 'Candidate files');
   expect(wrapper.find('.candidate-bar').exists()).toBe(false);
   await tab(wrapper, 'Profile');
@@ -227,6 +227,99 @@ test('leaving or reloading the page with a draft asks first', async () => {
   await router.push('/runs');
   expect(router.currentRoute.value.path).toBe('/runs');
   expect(unload()).toBe(false);
+});
+
+const archivedDoc = { ...doc(4, 'profile', 'Old CV', '# Old CV\n\nRetired'), archivedDate: '2026-11-10T10:00:00.000Z' };
+const options = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+  wrapper.get('.candidate-bar select').findAll('option').map(option => option.text());
+const showArchived = (wrapper: Awaited<ReturnType<typeof mountApp>>['wrapper']) =>
+  wrapper.get<HTMLInputElement>('.candidate-bar input[type="checkbox"]');
+
+test('archived documents are hidden until Show archived is ticked on that tab, then marked with Restore instead of Archive', async () => {
+  documents({ profile: [...profiles, archivedDoc], preferences: [...preferences, { ...doc(5, 'preferences', 'Onsite', 'Onsite'), archivedDate: '2026-11-10T10:00:00.000Z' }] });
+  const { wrapper } = await mountApp('/candidate');
+  expect(options(wrapper)).toEqual(['Manager', 'Staff engineer (in use)']);
+  expect(wrapper.get('.candidate-bar label').text()).toBe('Show archived');
+  expect(showArchived(wrapper).element.checked).toBe(false);
+
+  await showArchived(wrapper).setValue(true);
+  expect(options(wrapper)).toEqual(['Manager', 'Staff engineer (in use)', 'Old CV (archived)']);
+  expect((wrapper.get('.candidate-bar select').element as HTMLSelectElement).value).toBe('2');
+  await wrapper.get('.candidate-bar select').setValue('4');
+  await flushPromises();
+  expect(wrapper.get('.candidate-document h1').text()).toBe('Old CV');
+  expect(buttons(wrapper)).toEqual([['Edit', false], ['New', false], ['Use in Judgments', true], ['Restore', false]]);
+
+  await tab(wrapper, 'Candidate Preferences');
+  expect(showArchived(wrapper).element.checked).toBe(false);
+  expect(options(wrapper)).toEqual(['Remote (in use)']);
+  await tab(wrapper, 'Profile');
+  expect(showArchived(wrapper).element.checked).toBe(true);
+  await showArchived(wrapper).setValue(false);
+  expect(options(wrapper)).toEqual(['Manager', 'Staff engineer (in use)']);
+  expect(wrapper.get('.candidate-document h1').text()).toBe('Jane Doe');
+  await showArchived(wrapper).setValue(true);
+  expect(wrapper.get('.candidate-document h1').text()).toBe('Jane Doe');
+});
+
+test('Show archived is offered only when a document of that kind is archived', async () => {
+  documents();
+  const { wrapper } = await mountApp('/candidate');
+  expect(wrapper.find('.candidate-bar input[type="checkbox"]').exists()).toBe(false);
+});
+
+test('Archive hides the shown document and Restore brings it back', async () => {
+  let archived: string | null = null;
+  const calls = documents({}, {
+    '/api/candidate/documents?kind=profile': () => ({ documents: [{ ...profiles[0], archivedDate: archived }, profiles[1]] }),
+    '/api/candidate/documents/1/archive': () => ({ ...profiles[0], archivedDate: archived = '2026-11-20T10:00:00.000Z' }),
+    '/api/candidate/documents/1/restore': () => ({ ...profiles[0], archivedDate: archived = null }),
+  });
+  const { wrapper } = await mountApp('/candidate');
+  await wrapper.get('.candidate-bar select').setValue('1');
+  await flushPromises();
+  await clickButton(wrapper, 'Archive');
+  expect(calls.find(call => call.url === '/api/candidate/documents/1/archive')!.init).toMatchObject({ method: 'POST', body: '{}' });
+  expect(options(wrapper)).toEqual(['Staff engineer (in use)']);
+  expect(wrapper.get('.candidate-document h1').text()).toBe('Jane Doe');
+  expect(wrapper.get('[role="status"]').text()).toContain('Archived Manager.');
+
+  await showArchived(wrapper).setValue(true);
+  await wrapper.get('.candidate-bar select').setValue('1');
+  await flushPromises();
+  await clickButton(wrapper, 'Restore');
+  expect(calls.find(call => call.url === '/api/candidate/documents/1/restore')!.init).toMatchObject({ method: 'POST', body: '{}' });
+  expect(options(wrapper)).toEqual(['Manager', 'Staff engineer (in use)']);
+  expect(wrapper.get('.candidate-document h1').text()).toBe('Manager');
+  expect(buttons(wrapper).at(-1)).toEqual(['Archive', false]);
+  expect(wrapper.get('[role="status"]').text()).toContain('Restored Manager.');
+});
+
+test('archiving the in-use document shows why it was refused', async () => {
+  documents({}, {
+    '/api/candidate/documents/2/archive': new Response(JSON.stringify({ error: 'Put another Profile in use before archiving Staff engineer' }), { status: 400 }),
+  });
+  const { wrapper } = await mountApp('/candidate');
+  await clickButton(wrapper, 'Archive');
+  expect(wrapper.get('[role="alert"]').text()).toBe('Put another Profile in use before archiving Staff engineer');
+  expect(options(wrapper)).toEqual(['Manager', 'Staff engineer (in use)']);
+});
+
+test('Show archived is disabled while editing and off again on the next visit', async () => {
+  documents({ profile: [...profiles, archivedDoc] });
+  const { wrapper, router } = await mountApp('/candidate');
+  await showArchived(wrapper).setValue(true);
+  await clickButton(wrapper, 'Edit');
+  expect(showArchived(wrapper).attributes('disabled')).toBeDefined();
+  await clickButton(wrapper, 'Discard changes');
+  expect(showArchived(wrapper).attributes('disabled')).toBeUndefined();
+
+  await router.push('/runs');
+  await flushPromises();
+  await router.push('/candidate');
+  await flushPromises();
+  expect(showArchived(wrapper).element.checked).toBe(false);
+  expect(options(wrapper)).toEqual(['Manager', 'Staff engineer (in use)']);
 });
 
 test('a failed load says so', async () => {

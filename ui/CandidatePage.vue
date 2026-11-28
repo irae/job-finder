@@ -10,7 +10,7 @@ import { refreshCounts, refreshStatus, showToast } from './triage.ts';
 import type { CandidateDocument, CandidateKind } from '../src/store/candidate.ts';
 
 type Draft = { id: number | null; title: string; markdown: string; lastSavedDate: string | null };
-type DocumentTab = { documents: CandidateDocument[]; shownId: number | null; draft: Draft | null; failure: string; loaded: boolean; busy: boolean };
+type DocumentTab = { documents: CandidateDocument[]; shownId: number | null; draft: Draft | null; failure: string; loaded: boolean; busy: boolean; showArchived: boolean };
 
 const kinds = {
   profile: { label: 'Profile', plural: 'Profiles', token: '<Profile>' },
@@ -18,14 +18,16 @@ const kinds = {
 } as const;
 const tab = ref<CandidateKind | 'files'>('profile');
 const tabs = reactive<Record<CandidateKind, DocumentTab>>({
-  profile: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false },
-  preferences: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false },
+  profile: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false, showArchived: false },
+  preferences: { documents: [], shownId: null, draft: null, failure: '', loaded: false, busy: false, showArchived: false },
 });
 const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
 
 const current = computed(() => tab.value === 'files' ? null : { kind: tab.value, ...kinds[tab.value], state: tabs[tab.value] });
-const listed = computed(() => current.value?.state.documents.filter(document => !document.archivedDate) ?? []);
-const shown = computed(() => current.value?.state.documents.find(document => document.id === current.value!.state.shownId) ?? null);
+const listed = computed(() => current.value?.state.documents.filter(document => current.value!.state.showArchived || !document.archivedDate) ?? []);
+const anyArchived = computed(() => current.value?.state.documents.some(document => document.archivedDate) ?? false);
+const shown = computed(() => listed.value.find(document => document.id === current.value!.state.shownId)
+  ?? listed.value.find(document => document.inUse) ?? listed.value[0] ?? null);
 const hasDraft = () => Object.values(tabs).some(state => state.draft);
 
 async function request<T>(url: string, fallback: string, init?: RequestInit) {
@@ -42,9 +44,7 @@ async function load(kind: CandidateKind, show?: number) {
   try {
     const { documents } = await request<{ documents: CandidateDocument[] }>(`/api/candidate/documents?kind=${kind}`, `Could not load the ${kinds[kind].plural}`);
     state.documents = documents;
-    const id = show ?? state.shownId;
-    state.shownId = documents.some(document => document.id === id) ? id
-      : (documents.find(document => document.inUse) ?? documents.find(document => !document.archivedDate))?.id ?? null;
+    state.shownId = show ?? state.shownId;
     state.loaded = true;
   } catch (error) { state.failure = (error as Error).message; }
 }
@@ -103,6 +103,27 @@ async function use() {
   finally { state.busy = false; }
 }
 
+async function archive() {
+  const document = shown.value;
+  if (!current.value || !document) return;
+  const { kind, state } = current.value;
+  const action = document.archivedDate ? 'restore' : 'archive';
+  state.failure = '';
+  state.busy = true;
+  try {
+    await request<CandidateDocument>(`/api/candidate/documents/${document.id}/${action}`, `Could not ${action} it`, post({}));
+    await load(kind);
+    showToast('user', `${action === 'archive' ? 'Archived' : 'Restored'} ${document.title}.`);
+  } catch (error) { state.failure = (error as Error).message; }
+  finally { state.busy = false; }
+}
+
+function toggleArchived(event: Event) {
+  if (!current.value) return;
+  current.value.state.shownId = shown.value?.id ?? null;
+  current.value.state.showArchived = (event.target as HTMLInputElement).checked;
+}
+
 function select(event: Event) {
   if (current.value) current.value.state.shownId = Number((event.target as HTMLSelectElement).value);
 }
@@ -141,15 +162,21 @@ onUnmounted(() => window.removeEventListener('beforeunload', unloading));
         <p v-if="current.state.failure" role="alert">{{ current.state.failure }}</p>
         <template v-if="current.state.loaded">
           <div class="candidate-bar">
-            <select v-if="listed.length" class="input-sm" :aria-label="current.label" :value="current.state.shownId ?? ''"
-              :disabled="!!current.state.draft" @change="select">
-              <option v-for="document in listed" :key="document.id" :value="document.id">{{ document.title }}{{ document.inUse ? ' (in use)' : '' }}</option>
-            </select>
-            <p v-else class="summary">No {{ current.label }} yet.</p>
+            <div class="candidate-picker">
+              <select v-if="listed.length" class="input-sm" :aria-label="current.label" :value="shown?.id ?? ''"
+                :disabled="!!current.state.draft" @change="select">
+                <option v-for="document in listed" :key="document.id" :value="document.id">{{ document.title }}{{ document.inUse ? ' (in use)' : '' }}{{ document.archivedDate ? ' (archived)' : '' }}</option>
+              </select>
+              <p v-else class="summary">No {{ current.label }} yet.</p>
+              <label v-if="anyArchived" class="candidate-show-archived">
+                <input type="checkbox" :checked="current.state.showArchived" :disabled="!!current.state.draft" @change="toggleArchived"> Show archived
+              </label>
+            </div>
             <div class="candidate-actions">
               <button v-if="shown" type="button" class="btn" :disabled="!!current.state.draft" @click="edit">Edit</button>
               <button type="button" class="btn" :disabled="!!current.state.draft" @click="create">New</button>
-              <button v-if="shown" type="button" class="btn" :disabled="!!current.state.draft || shown.inUse || current.state.busy" @click="use">Use in Judgments</button>
+              <button v-if="shown" type="button" class="btn" :disabled="!!current.state.draft || shown.inUse || !!shown.archivedDate || current.state.busy" @click="use">Use in Judgments</button>
+              <button v-if="shown" type="button" class="btn" :disabled="!!current.state.draft || current.state.busy" @click="archive">{{ shown.archivedDate ? 'Restore' : 'Archive' }}</button>
             </div>
           </div>
           <section v-if="current.state.draft" class="panel candidate-editor" aria-labelledby="candidate-editor-title">

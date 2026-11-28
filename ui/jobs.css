@@ -353,6 +353,8 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .btn:disabled { color: var(--quiet); background: var(--tint); cursor: default; }
 .candidate-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin-top: 16px; }
 .candidate-bar .summary { margin: 0; }
+.candidate-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.candidate-show-archived { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .candidate-bar select { min-width: 16rem; max-width: 100%; padding: 4px 6px; }
 .candidate-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .candidate-document { padding: 18px 20px; }
