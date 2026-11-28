@@ -94,8 +94,8 @@ Every active job lands in the **Inbox**, ranked by overall score. Triage works l
 When you are ready to apply, Job Finder pairs with an external AI browser agent using the bundled portable skill in [`skills/job-finder-apply/`](skills/job-finder-apply/SKILL.md):
 
 1. The agent connects over WebSocket and completes an interactive **6-digit OTP handshake** shown in the sidebar, receiving a persisted 12-hour Bearer token.
-2. It syncs your resume PDFs once per session strictly as upload file paths (with a guardrail never to read or parse PDF contents).
-3. Clicking **Apply** on a job sends the stripped posting details plus your profile and preferences Markdown over WebSocket.
+2. It syncs your resume PDFs and your profile and job preferences documents to local files, deleting any you removed; PDFs are used strictly as upload file paths (with a guardrail never to read or parse PDF contents).
+3. Clicking **Apply** on a job sends the stripped posting details plus the current list of your files and documents over WebSocket, so the agent re-syncs when anything changed.
 4. The agent opens the posting in a visible shared browser session, fills multi-step forms and drafts tailored answers grounded in your profile, **stops before the final Submit button** for your review, and—once you confirm submission—posts a JSON application receipt back to mark the job **Applied**.
 
 ---
