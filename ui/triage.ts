@@ -3,6 +3,7 @@ import { ref } from 'vue';
 import { views, type Flags } from '../src/jobs/job.ts';
 import { env } from './env.ts';
 import { jobName } from './format.ts';
+import { loadSetting, saveSetting } from './local-settings.ts';
 import type { IconName } from './icons.ts';
 
 export type TriageJob = Flags & { id: string; url: string; title: string | null };
@@ -19,12 +20,12 @@ export type ViewSettings = { hideDealBreakers: boolean; incomplete: boolean; sor
 
 
 export function viewSettings(view: string): ViewSettings {
-  const saved = JSON.parse(localStorage.getItem(`jobs-${view}`) ?? '{}') as Partial<ViewSettings>;
+  const saved = loadSetting<Partial<ViewSettings>>(`jobs-${view}`, {});
   return { hideDealBreakers: saved.hideDealBreakers ?? false, incomplete: saved.incomplete ?? !env.production, sort: saved.sort ?? 'rating' };
 }
 
 export function saveViewSettings(view: string, settings: ViewSettings) {
-  localStorage.setItem(`jobs-${view}`, JSON.stringify(settings));
+  saveSetting(`jobs-${view}`, settings);
   void refreshCounts();
 }
 
