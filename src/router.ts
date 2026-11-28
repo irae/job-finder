@@ -54,7 +54,8 @@ export function createRouter(
   router.on('GET', '/api/candidate/preferences', candidate.preferences);
   router.on('PUT', '/api/candidate/preferences/selected', candidate.selectPreferences);
   router.on('POST', '/api/candidate/refresh', candidate.refresh);
-  const candidateFiles = candidateFileRoutes(new CandidateFiles(dataDir));
+  const files = new CandidateFiles(dataDir);
+  const candidateFiles = candidateFileRoutes(files);
   router.on('GET', '/api/candidate/files', candidateFiles.list);
   router.on('POST', '/api/candidate/files', candidateFiles.upload);
   router.on('POST', '/api/candidate/files/replace', candidateFiles.replace);
@@ -77,8 +78,8 @@ export function createRouter(
   router.on('GET', '/api/runs/stream', streamRuns(runner));
   router.on('GET', '/api/agent/stream', streamAgent(agent));
   router.on('POST', '/api/agent/disconnect', disconnectAgent(agent));
-  router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(dataDir, agent));
-  router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(dataDir, agent));
+  router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(files, agent));
+  router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));
   router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
   return router;
 }

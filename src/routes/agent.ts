@@ -1,10 +1,11 @@
-import { createReadStream, readdirSync, realpathSync, statSync } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename } from 'node:path';
 import type { AgentHub } from '../agent/hub.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import type { JobDetail } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
+import type { CandidateFiles } from '../store/candidate-files.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { readJson, RequestError, respond } from './http.ts';
@@ -69,42 +70,14 @@ export function postApplyProof(store: JobStore, agent: AgentHub) {
   };
 }
 
-function isInside(root: string, target: string) {
-  const rel = relative(root, target);
-  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
-}
-
-export function getAgentCandidateFiles(dataDir: string, agent: AgentHub) {
-  const profileDir = join(dataDir, 'profile');
+export function getAgentCandidateFiles(files: CandidateFiles, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
-      let realRoot: string;
-      try { realRoot = realpathSync(profileDir); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return respond(res, 200, { files: [] });
-        throw error;
-      }
-      const entries = readdirSync(realRoot, { recursive: true, withFileTypes: true });
-      const files: Array<{ path: string; size: number; modifiedAt: string }> = [];
-      for (const entry of entries) {
-        if (!/\.pdf$/i.test(entry.name) || (!entry.isFile() && !entry.isSymbolicLink())) continue;
-        const full = join(entry.parentPath, entry.name);
-        let real: string;
-        let stat;
-        try {
-          real = realpathSync(full);
-          stat = statSync(real);
-        } catch { continue; }
-        if (!stat.isFile() || !isInside(realRoot, real)) continue;
-        files.push({
-          path: relative(realRoot, full).split(sep).join('/'),
-          size: stat.size,
-          modifiedAt: stat.mtime.toISOString(),
-        });
-      }
-      files.sort((a, b) => a.path.localeCompare(b.path));
-      respond(res, 200, { files });
+      const listed = files.list()
+        .map(file => ({ path: file.name, size: file.size, modifiedAt: file.uploadedAt }))
+        .sort((a, b) => a.path.localeCompare(b.path));
+      respond(res, 200, { files: listed });
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not list Candidate files' });
@@ -112,41 +85,21 @@ export function getAgentCandidateFiles(dataDir: string, agent: AgentHub) {
   };
 }
 
-export function downloadAgentCandidateFile(dataDir: string, agent: AgentHub) {
-  const profileDir = join(dataDir, 'profile');
+export function downloadAgentCandidateFile(files: CandidateFiles, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
-      const rel = new URL(req.url ?? '/', 'http://localhost').searchParams.get('path');
-      if (!rel || rel.includes('\0') || isAbsolute(rel) || rel.startsWith('/') || rel.startsWith('\\')
-        || rel.split(/[\\/]/).includes('..') || !/\.pdf$/i.test(rel)) {
-        throw new RequestError(400, 'Invalid PDF path');
-      }
-      let realRoot: string;
-      try { realRoot = realpathSync(profileDir); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new RequestError(404, 'File not found');
-        throw error;
-      }
-      const candidate = resolve(realRoot, rel);
-      if (!isInside(realRoot, candidate)) throw new RequestError(400, 'Invalid PDF path');
-      let realFile: string;
-      try { realFile = realpathSync(candidate); }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new RequestError(404, 'File not found');
-        throw error;
-      }
-      if (!isInside(realRoot, realFile)) throw new RequestError(400, 'Invalid PDF path');
-      const stat = statSync(realFile);
-      if (!stat.isFile()) throw new RequestError(404, 'File not found');
-      const filename = basename(realFile).replace(/["\\\r\n]/g, '_');
+      const name = new URL(req.url ?? '/', 'http://localhost').searchParams.get('path');
+      const path = files.path(name);
+      const stat = statSync(path);
+      const filename = basename(path).replace(/["\\\r\n]/g, '_');
       res.writeHead(200, {
         'content-type': 'application/pdf',
         'content-disposition': `attachment; filename="${filename}"`,
         'content-length': String(stat.size),
         'cache-control': 'no-store',
       });
-      createReadStream(realFile).pipe(res);
+      createReadStream(path).pipe(res);
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not download Candidate file' });
