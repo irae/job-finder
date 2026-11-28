@@ -18,16 +18,28 @@ _Avoid_: Import, ingest, upload
 One opening, identified by its posting URL. The same posting URL submitted twice, by any Source, is the same Job.
 _Avoid_: Posting, listing, opening
 
-**Job Page**:
-A cached copy of a Job's own description page, kept so Judgments never need to fetch it again. It is the only source of the Job description for Judgment; a Prompt may also include separate Job Metadata from Intake.
-_Avoid_: Description, snapshot, cache
+**Intake description**:
+The description text a Source submitted with a Job through Intake, if any. It is the first source tried for the Job's Description.
+_Avoid_: Posting text
 
-**Not fetched**:
-A Job that came in through Intake and has no Job Page yet. It cannot be judged until it is fetched.
-_Avoid_: Pending, new
+**Job Page**:
+A cached copy of a Job's own description page, kept so it never needs to be fetched again. It is fetched only when the Intake description is missing or fails the Description Check, and is the second source tried for the Job's Description.
+_Avoid_: Snapshot, cache
+
+**Description**:
+The text a Judgment reads about a Job: its Intake description if that passed the Description Check, otherwise its Job Page's description if that passed. A Job has at most one Description.
+_Avoid_: Job text, body
+
+**Description Check**:
+The Pipeline step that decides whether a candidate Description is a usable posting. It runs on the Intake description first and, only if that is missing or fails, on the fetched Job Page.
+_Avoid_: Preflight, quality check
+
+**Unchecked**:
+A Job that came in through Intake and is neither Invalid nor has a Description yet, because its Description Check has not finished. It cannot be judged until it has a Description.
+_Avoid_: Not fetched, pending, new
 
 **Invalid**:
-A fetched Job whose Job Page yielded no usable description. It is never judged, never Starred, and stays out of every list except Starred.
+A Job with no Description because neither source passed: the Intake description is missing or failed, and the Job Page failed the Description Check, answered with an error, or had no text. It is never judged, never Starred, and stays out of every list except Starred.
 _Avoid_: Skipped (it sounds like a choice), broken, failed
 
 ### Reviewing jobs
@@ -60,7 +72,7 @@ An external interactive AI agent paired with Job Finder over WebSocket via a 6-d
 _Avoid_: Scraper, autofiller, headless runner
 
 **Incomplete**:
-A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Not fetched, Invalid, or Not judged for that Prompt. In production, lists hide Incomplete Jobs unless the person asks to see them; outside production, each list shows them until the person turns that off. Invalid Jobs stay hidden even when shown, except in Starred.
+A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Unchecked, Invalid, or Not judged for that Prompt. In production, lists hide Incomplete Jobs unless the person asks to see them; outside production, each list shows them until the person turns that off. Invalid Jobs stay hidden even when shown, except in Starred.
 _Avoid_: Unjudged, pending
 
 **Archived**:
@@ -117,8 +129,8 @@ A Context template placeholder (`<Outlet>`) that renders Judgments from earlier 
 _Avoid_: PipelineOutput, pipeline output
 
 **Job Metadata**:
-The structured details from a Job's latest Intake submission, such as title, salary, locations and work arrangement, that a Prompt can include with its Job Metadata placeholder. It is Intake evidence, read alongside the Job Page, not a replacement for it.
-_Avoid_: Intake description, posting data
+The structured details from a Job's latest Intake submission, such as title, salary, locations and work arrangement, that a Prompt can include with its Job Metadata placeholder. It is Intake evidence, read alongside the Description, not a replacement for it.
+_Avoid_: Posting data
 
 **Question**:
 One typed ask in a Prompt: Yes / No, Rating, or Single choice. Each carries its own instructions and answer criteria.
@@ -136,7 +148,7 @@ A Prompt the Inbox reads, switched on with Use in Inbox, or the Profile or Candi
 _Avoid_: Active, enabled
 
 **Judgment**:
-The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time. For each Prompt in use a Job is Not fetched, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
+The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time. For each Prompt in use a Job is Unchecked, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
 _Avoid_: Score, evaluation, rating
 
 **Input**:
@@ -150,7 +162,7 @@ A Judgment made against an Input version that is no longer current. Its answers 
 A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept as Judgments, current or Stale. A failed JEV call saves no Judgment. A later Preview or new Run can ask again, but resuming the same Run skips Jobs that already had a non-429 attempt.
 
 **Not judged**:
-A Job that has a usable description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed.
+A Job that has a Description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed.
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
@@ -174,8 +186,8 @@ Judging a chosen selection of eligible Inbox Jobs with one saved Prompt on the R
 _Avoid_: Bulk run, batch run, dry run, test run
 
 **Pipeline**:
-The ordered sequence of Judgment steps that turns a Job into Inbox results, ending with the required Final Score Prompt (currently the Prompts in use followed by the Final Score Prompt).
-_Avoid_: Workflow, chain, flow
+The flow a single Job goes through from Intake to the Inbox, starting with the required Description Check and ending with the required Final Score Prompt (currently the Description Check, then the Prompts in use, then the Final Score Prompt).
+_Avoid_: Workflow, chain, flow, automated run
 
 **Final Score Prompt**:
 The saved, non-archived Prompt (not in use on its own) assigned to the Pipeline's required final step, using `<Outlet>` and Rating questions only, to produce a Job's Final Score.
