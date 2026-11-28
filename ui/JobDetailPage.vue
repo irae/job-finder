@@ -213,11 +213,6 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
         </div>
       </section>
       <div class="detail-grid">
-        <section class="panel detail-description" aria-labelledby="description-title">
-          <h2 id="description-title" class="panel-title">description · from the Job Page</h2>
-          <div v-if="state.job.description" class="description-text" v-html="markdown.render(state.job.description)"></div>
-          <p v-else class="missing">No Job Page description.</p>
-        </section>
         <section class="panel detail-facts" aria-labelledby="facts-title">
           <h2 id="facts-title" class="panel-title">job</h2>
           <dl>
@@ -230,6 +225,11 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
             <dt>Triage</dt><dd>{{ triageFact(state.job) }}</dd>
             <dt>Posting</dt><dd><a class="posting-link" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })">{{ hostOf(state.job.url) }} <AppIcon name="ext" /><span class="visually-hidden"> (opens in a new tab)</span></a></dd>
           </dl>
+        </section>
+        <section class="panel detail-description" aria-labelledby="description-title">
+          <h2 id="description-title" class="panel-title">description · from the Job Page</h2>
+          <div v-if="state.job.description" class="description-text" v-html="markdown.render(state.job.description)"></div>
+          <p v-else class="missing">No Job Page description.</p>
         </section>
       </div>
     </template>

@@ -250,8 +250,8 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .judgment-unusable { margin: 8px 0 0; }
 .judgment-summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 46%); align-items: start; gap: 8px 24px; }
 .judgment-summary .gauges { max-width: 510px; justify-self: end; margin-top: 14px; }
-.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 0 24px; align-items: start; }
-.detail-description { padding: 16px 20px 12px; overflow-wrap: anywhere; }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; grid-template-areas: "description facts"; gap: 0 24px; align-items: start; }
+.detail-description { grid-area: description; padding: 16px 20px 12px; overflow-wrap: anywhere; }
 .detail-description > p { margin: 0; }
 .description-text { font-family: var(--sans); font-size: 15.5px; line-height: 1.62; max-width: 74ch; overflow-wrap: anywhere; }
 .description-text > :first-child { margin-top: 0; }
@@ -261,7 +261,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .description-text :is(ul, ol) { padding-left: 22px; }
 .description-text li > :is(p, ul, ol) { margin-bottom: 4px; }
 .description-text a { color: var(--orange-ink); }
-.detail-facts { padding: 14px 16px; overflow-wrap: anywhere; }
+.detail-facts { grid-area: facts; padding: 14px 16px; overflow-wrap: anywhere; }
 .detail-facts dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; font-size: 13px; }
 .detail-facts dt { color: var(--quiet); font-size: 12px; padding-top: 1px; }
 .detail-facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -393,7 +393,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
   .nav-item[aria-current='page'] { border-bottom-color: var(--orange); }
   .main { border-left: 0; padding: 14px 12px 96px; }
   .job-actions { margin-top: 6px; }
-  .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .detail-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "facts" "description"; gap: 0; }
   .detail-actions .spacer { display: none; }
 }
 

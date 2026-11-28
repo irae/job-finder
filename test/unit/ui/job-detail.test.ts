@@ -107,7 +107,7 @@ test('JobDetailPage Judgment panel shows the Final Score and Inbox-like tags bes
   stubFetch({ '/api/jobs/': detail({ finalScore: 84 }, [answered]) });
   const { wrapper } = await open();
   const panels = wrapper.findAll('section.panel > h2').map(heading => heading.text());
-  expect(panels).toEqual(['judgment', 'description · from the Job Page', 'job']);
+  expect(panels).toEqual(['judgment', 'job', 'description · from the Job Page']);
   const head = wrapper.find('.judgment-head');
   expect(head.find('.final .n').text()).toBe('84');
   expect(head.find('.final .of').text()).toBe('/100');
