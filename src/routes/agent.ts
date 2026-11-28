@@ -10,7 +10,7 @@ import type { CandidateFiles } from '../store/candidate-files.ts';
 import type { CandidateStore } from '../store/candidate.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
-import { readJson, RequestError, respond } from './http.ts';
+import { contentDisposition, readJson, RequestError, respond } from './http.ts';
 
 export const streamAgent = (agent: AgentHub) => (_req: IncomingMessage, res: ServerResponse) => {
   agent.subscribe(res);
@@ -112,10 +112,9 @@ export function downloadAgentCandidateFile(files: CandidateFiles, agent: AgentHu
       const name = new URL(req.url ?? '/', 'http://localhost').searchParams.get('path');
       const path = files.path(name);
       const stat = statSync(path);
-      const filename = basename(path).replace(/["\\\r\n]/g, '_');
       res.writeHead(200, {
         'content-type': 'application/pdf',
-        'content-disposition': `attachment; filename="${filename}"`,
+        'content-disposition': contentDisposition('attachment', basename(path)),
         'content-length': String(stat.size),
         'cache-control': 'no-store',
       });

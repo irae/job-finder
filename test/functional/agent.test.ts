@@ -492,8 +492,19 @@ t.test('GET /api/agent/candidate-files/download serves only plain files directly
 
   const dlRes = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
   t.equal(dlRes.status, 200);
-  t.match(dlRes.headers.get('content-disposition') ?? '', /^attachment; filename="PORTFOLIO\.PDF"$/);
+  t.equal(dlRes.headers.get('content-disposition'), `attachment; filename="PORTFOLIO.PDF"; filename*=UTF-8''PORTFOLIO.PDF`);
   t.same(Buffer.from(await dlRes.arrayBuffer()), upperPdfBytes);
+
+  for (const [name, disposition] of [
+    ['Jane – CV.pdf', `attachment; filename="Jane _ CV.pdf"; filename*=UTF-8''Jane%20%E2%80%93%20CV.pdf`],
+    ['履歴書.pdf', `attachment; filename="___.pdf"; filename*=UTF-8''%E5%B1%A5%E6%AD%B4%E6%9B%B8.pdf`],
+  ]) {
+    writeFileSync(join(filesDir, name!), upperPdfBytes);
+    const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(name!)}`, { headers });
+    t.equal(res.status, 200, name);
+    t.equal(res.headers.get('content-disposition'), disposition);
+    t.same(Buffer.from(await res.arrayBuffer()), upperPdfBytes);
+  }
 
   for (const badPath of ['', 'notes.md', '../secret.pdf', '/etc/passwd.pdf', 'nested/hidden.pdf', 'nested/../../secret.pdf']) {
     const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(badPath)}`, { headers });

@@ -5,6 +5,10 @@ export function respond(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 
+export const contentDisposition = (type: 'inline' | 'attachment', name: string) =>
+  `${type}; filename="${name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${
+    encodeURIComponent(name).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`)}`;
+
 export class RequestError extends Error {
   status: number;
   readonly details?: Record<string, unknown>;

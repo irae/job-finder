@@ -80,6 +80,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
   writeFileSync(join(filesDir, 'resume.pdf'), pdfBytes);
   writeFileSync(join(filesDir, 'cv-en.pdf'), pdfBytes);
+  writeFileSync(join(filesDir, '履歴書.pdf'), pdfBytes);
   writeFileSync(join(profileDir, 'old-resume.pdf'), pdfBytes);
   writeFileSync(join(profileDir, 'notes.md'), '# Candidate Profile\nJane Doe\n');
   await setCandidateDocument(app, 'profile', '# Candidate Profile\nJane Doe\n');
@@ -87,7 +88,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
     payload: { kind: 'profile', title: 'Backend: platform roles', markdown: '# Backend\n' } });
   t.equal(backend.statusCode, 201);
   await setCandidateDocument(app, 'preferences', 'Remote only, $180k+');
-  const listedNames = ['resume.pdf', 'cv-en.pdf', 'Backend: platform roles', 'Profile', 'Candidate Preferences'];
+  const listedNames = ['resume.pdf', 'cv-en.pdf', '履歴書.pdf', 'Backend: platform roles', 'Profile', 'Candidate Preferences'];
   const namesOf = (list: unknown) => (list as { name: string }[]).map(entry => entry.name).sort();
 
   const sse = openSse(`${httpUrl}/api/agent/stream`);
@@ -246,7 +247,9 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
     ['markdown', 'profile', 'Profile', true, profilePath],
     ['pdf', undefined, 'cv-en.pdf', undefined, join(candidateDir, 'files', 'cv-en.pdf')],
     ['pdf', undefined, 'resume.pdf', undefined, join(candidateDir, 'files', 'resume.pdf')],
+    ['pdf', undefined, '履歴書.pdf', undefined, join(candidateDir, 'files', '履歴書.pdf')],
   ]);
+  t.same(readFileSync(join(candidateDir, 'files', '履歴書.pdf')), pdfBytes);
   t.same(readFileSync(join(candidateDir, 'files', 'resume.pdf')), pdfBytes);
   t.same(readFileSync(join(candidateDir, 'files', 'cv-en.pdf')), pdfBytes);
   t.equal(readFileSync(profilePath, 'utf8'), '# Candidate Profile\nJane Doe\n');
