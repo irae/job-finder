@@ -111,6 +111,10 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
     t.equal(same.savedDate, retitled.savedDate);
     const spare = await create(kind, 'Spare', 'Not in use');
     await edit(spare, { markdown: 'Still not in use' });
+    t.equal((await post(`/api/candidate/documents/${spare.id}/archive`, {})).statusCode, 200);
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+    t.equal((await post(`/api/candidate/documents/${original.id}/archive`, {})).statusCode, 400);
+    t.equal((await post(`/api/candidate/documents/${spare.id}/restore`, {})).statusCode, 200);
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
 
     const changed = await edit(same, { markdown: 'Second' });
@@ -125,6 +129,10 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
     t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
     const [, inUse] = await documents();
     t.match(inUse, { id: spare.id, inUse: true });
+    t.equal((await post(`/api/candidate/documents/${original.id}/archive`, {})).statusCode, 200);
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    t.equal((await post(`/api/candidate/documents/${original.id}/restore`, {})).statusCode, 200);
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
     t.equal((await post(`/api/candidate/documents/${original.id}/use`, {})).statusCode, 200);
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
     t.match((await batch()).json(), { answered: 0, reused: 3 });

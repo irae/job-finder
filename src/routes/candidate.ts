@@ -29,5 +29,13 @@ export function candidateRoutes(store: CandidateStore) {
       await readJson(req);
       return store.use(Number(id));
     }, failure),
+    archive: json(async (req, { id = '' }: { id?: string }) => {
+      await readJson(req);
+      return store.archive(Number(id));
+    }, failure),
+    restore: json(async (req, { id = '' }: { id?: string }) => {
+      await readJson(req);
+      return store.restore(Number(id));
+    }, failure),
   };
 }

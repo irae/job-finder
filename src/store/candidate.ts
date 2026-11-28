@@ -47,8 +47,7 @@ export class CandidateStore {
 
   save(id: number, title: unknown, markdown: unknown, lastSavedDate: unknown): CandidateDocument {
     return this.transaction(() => {
-      const row = this.row(id);
-      if (!row) throw new RequestError(404, 'Candidate document not found');
+      const row = this.found(id);
       const fields = this.validate(row.kind, title, markdown, id);
       if (lastSavedDate !== row.saved_at) throw new RequestError(409, 'Changed elsewhere, reload to see the latest version');
       if (fields.title !== row.title || fields.markdown !== row.markdown) {
@@ -60,10 +59,33 @@ export class CandidateStore {
   }
 
   use(id: number): CandidateDocument {
+    return this.transaction(() => {
+      const row = this.found(id);
+      if (row.archived_at) throw new RequestError(400, `Restore ${row.title} before putting it in use`);
+      this.setInUse(row.kind, id);
+      return this.get(id);
+    });
+  }
+
+  archive(id: number): CandidateDocument {
+    return this.transaction(() => {
+      const row = this.found(id);
+      if (row.id === this.inUseId(row.kind)) throw new RequestError(400, `Put another ${names[row.kind]} in use before archiving ${row.title}`);
+      if (!row.archived_at) this.db.prepare('UPDATE candidate_documents SET archived_at = ? WHERE id = ?').run(new Date().toISOString(), id);
+      return this.get(id);
+    });
+  }
+
+  restore(id: number): CandidateDocument {
+    this.found(id);
+    this.db.prepare('UPDATE candidate_documents SET archived_at = NULL WHERE id = ?').run(id);
+    return this.get(id);
+  }
+
+  private found(id: number) {
     const row = this.row(id);
     if (!row) throw new RequestError(404, 'Candidate document not found');
-    this.setInUse(row.kind, id);
-    return this.get(id);
+    return row;
   }
 
   private validate(kind: CandidateKind, title: unknown, markdown: unknown, id?: number) {

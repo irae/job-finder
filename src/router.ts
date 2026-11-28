@@ -53,6 +53,8 @@ export function createRouter(
   router.on('POST', '/api/candidate/documents', candidate.create);
   router.on('PUT', '/api/candidate/documents/:id', candidate.save);
   router.on('POST', '/api/candidate/documents/:id/use', candidate.use);
+  router.on('POST', '/api/candidate/documents/:id/archive', candidate.archive);
+  router.on('POST', '/api/candidate/documents/:id/restore', candidate.restore);
   const files = new CandidateFiles(dataDir);
   const candidateFiles = candidateFileRoutes(files);
   router.on('GET', '/api/candidate/files', candidateFiles.list);

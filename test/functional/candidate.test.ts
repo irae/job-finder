@@ -15,6 +15,8 @@ const list = async (app: App, kind = 'profile') => {
 const create = (app: App, payload: object) => inject(app.handler, { method: 'POST', url: '/api/candidate/documents', payload });
 const save = (app: App, id: number, payload: object) => inject(app.handler, { method: 'PUT', url: `/api/candidate/documents/${id}`, payload });
 const use = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/use`, payload: {} });
+const archive = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/archive`, payload: {} });
+const restore = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/restore`, payload: {} });
 
 t.test('the first document created of a kind is in use and is listed with its dates', async t => {
   const app = testApp(t);
@@ -119,6 +121,65 @@ t.test('blank Markdown, an empty title, a duplicate title and an unknown kind ar
   t.equal((await inject(app.handler, '/api/candidate/documents')).statusCode, 400);
   t.equal((await inject(app.handler, '/api/candidate/documents?kind=resume')).statusCode, 400);
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/candidate/documents', payload: 'x', headers: { 'content-type': 'text/plain' } })).statusCode, 415);
+});
+
+t.test('archiving keeps a document listed with its archived date and restoring clears it', async t => {
+  const app = testApp(t);
+  const inUse = (await create(app, { kind: 'profile', title: 'In use', markdown: 'One' })).json() as Document;
+  const spare = (await create(app, { kind: 'profile', title: 'Spare', markdown: 'Two' })).json() as Document;
+  const archived = await archive(app, spare.id);
+  t.equal(archived.statusCode, 200, archived.body);
+  t.match(archived.json(), { id: spare.id, title: 'Spare', markdown: 'Two', savedDate: spare.savedDate, archivedDate: /Z$/, inUse: false });
+  t.same(await list(app), [{ ...inUse }, archived.json()]);
+  t.equal((await archive(app, spare.id)).json().archivedDate, archived.json().archivedDate);
+
+  const reopened = createApp(app.dataDir);
+  t.teardown(reopened.close);
+  t.same((await list(reopened)).map(document => document.archivedDate), [null, archived.json().archivedDate]);
+
+  const restored = await restore(app, spare.id);
+  t.equal(restored.statusCode, 200, restored.body);
+  t.same(restored.json(), { ...spare, archivedDate: null });
+  t.equal((await restore(app, spare.id)).statusCode, 200);
+  t.same(await list(app), [inUse, spare]);
+  t.equal((await archive(app, 9999)).statusCode, 404);
+  t.equal((await restore(app, 9999)).statusCode, 404);
+  t.equal((await inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${spare.id}/archive` })).statusCode, 415);
+});
+
+t.test('the in-use document cannot be archived and an archived one cannot be put in use', async t => {
+  const app = testApp(t);
+  const first = (await create(app, { kind: 'profile', title: 'First', markdown: 'One' })).json() as Document;
+  const second = (await create(app, { kind: 'profile', title: 'Second', markdown: 'Two' })).json() as Document;
+  const blocked = await archive(app, first.id);
+  t.equal(blocked.statusCode, 400);
+  t.match(blocked.json(), { error: 'Put another Profile in use before archiving First' });
+
+  t.equal((await archive(app, second.id)).statusCode, 200);
+  const refused = await use(app, second.id);
+  t.equal(refused.statusCode, 400);
+  t.match(refused.json(), { error: 'Restore Second before putting it in use' });
+  t.same((await list(app)).map(document => [document.title, document.inUse, !!document.archivedDate]),
+    [['First', true, false], ['Second', false, true]]);
+
+  t.equal((await restore(app, second.id)).statusCode, 200);
+  t.equal((await use(app, second.id)).statusCode, 200);
+  t.equal((await archive(app, first.id)).statusCode, 200);
+  t.same((await list(app)).map(document => [document.title, document.inUse, !!document.archivedDate]),
+    [['First', false, true], ['Second', true, false]]);
+});
+
+t.test('an archived title still counts as taken', async t => {
+  const app = testApp(t);
+  await create(app, { kind: 'profile', title: 'In use', markdown: 'One' });
+  const spare = (await create(app, { kind: 'profile', title: 'Old CV', markdown: 'Two' })).json() as Document;
+  await archive(app, spare.id);
+  const response = await create(app, { kind: 'profile', title: 'old cv', markdown: 'Three' });
+  t.equal(response.statusCode, 400);
+  t.match(response.json(), { error: 'A Profile titled "Old CV" already exists' });
+  const other = (await create(app, { kind: 'profile', title: 'Other', markdown: 'Four' })).json() as Document;
+  t.equal((await save(app, other.id, { title: 'OLD CV', markdown: 'Four', lastSavedDate: other.savedDate })).statusCode, 400);
+  t.equal((await save(app, spare.id, { title: 'Old CV v2', markdown: 'Two', lastSavedDate: spare.savedDate })).statusCode, 200);
 });
 
 t.test('the file-backed Candidate endpoints are gone', async t => {
