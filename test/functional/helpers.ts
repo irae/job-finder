@@ -42,6 +42,19 @@ export async function setJobFlags(app: Pick<ReturnType<typeof testApp>, 'handler
   strictEqual(response.statusCode, 200, response.body);
 }
 
+export async function setCandidateDocument(app: Pick<ReturnType<typeof testApp>, 'handler'>, kind: 'profile' | 'preferences', markdown: string) {
+  const listed = await inject(app.handler, `/api/candidate/documents?kind=${kind}`);
+  strictEqual(listed.statusCode, 200, listed.body);
+  const inUse = (listed.json().documents as { id: number; title: string; savedDate: string; inUse: boolean }[]).find(document => document.inUse);
+  const response = inUse
+    ? await inject(app.handler, { method: 'PUT', url: `/api/candidate/documents/${inUse.id}`,
+      payload: { title: inUse.title, markdown, lastSavedDate: inUse.savedDate } })
+    : await inject(app.handler, { method: 'POST', url: '/api/candidate/documents',
+      payload: { kind, title: kind === 'profile' ? 'Profile' : 'Candidate Preferences', markdown } });
+  strictEqual(response.statusCode < 300, true, response.body);
+  return response.json();
+}
+
 export function openSse(url: string) {
   const controller = new AbortController();
   const events: Record<string, unknown>[] = [];

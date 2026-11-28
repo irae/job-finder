@@ -40,7 +40,7 @@ it('commits each attempt without counting rate limits as failures, then accumula
   const store = new RunStore(db);
   const startedAt = '2026-01-01T00:00:00.000Z';
   const at = '2026-01-01T00:00:01.000Z';
-  const start = { promptId: 3, promptTitle: 'Fit', promptDigest: 'digest', promptSnapshot: '{}', profilePath: null,
+  const start = { promptId: 3, promptTitle: 'Fit', promptDigest: 'digest', promptSnapshot: '{}',
     model: 'stub', selection: 'all' as const, startedAt, jobs: 3, notFetched: 1, invalid: 2 };
   const first = store.startSession(start);
   const call = { url: 'https://example.com/retry', promptId: 3, promptTitle: 'Fit', evaluatedAt: at, durationMs: 80,
@@ -76,11 +76,11 @@ it('commits each attempt without counting rate limits as failures, then accumula
 
 it('rolls back the Judgment and paid call if its event cannot be persisted', async () => {
   const store = new RunStore(db);
-  const judgments = new JudgmentStore(db, new CandidateStore(db, dir), store);
+  const judgments = new JudgmentStore(db, new CandidateStore(db), store);
   const prompt = judgments.savePrompt({ id: 3, title: 'Fit', summary: '', context: '<Job>', enabled: true, archived: false,
     questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }] })!;
   const { sessionId } = store.startSession({ promptId: 3, promptTitle: 'Fit', promptDigest: 'digest', promptSnapshot: '{}',
-    profilePath: null, model: 'stub', selection: 'all', startedAt: '2026-01-01T00:00:00.000Z', jobs: 1, notFetched: 0, invalid: 0 });
+    model: 'stub', selection: 'all', startedAt: '2026-01-01T00:00:00.000Z', jobs: 1, notFetched: 0, invalid: 0 });
   const target = { url: 'https://example.com/atomic', prompt };
   const description = { state: null, text: 'A Job Page' } as const;
   const input = { state: description.text, questions: { 1: { type: 'noul' as const, instructions: 'Fit?' } } };

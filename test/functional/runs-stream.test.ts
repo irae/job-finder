@@ -1,5 +1,4 @@
 import { once } from 'node:events';
-import { mkdirSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,7 +7,7 @@ import type { AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { inject } from 'light-my-request';
 import t from 'tap';
-import { fixture, seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { fixture, seedJobPage, setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
 
 const prompt = {
   id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true,
@@ -90,7 +89,7 @@ t.test('estimates eligible Inbox Jobs and distinguishes Not judged and Stale Jud
   await setJobFlags(app, url('fresh'), { applied: false });
   t.equal((await estimate('wrong')).statusCode, 400);
   await request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, context: '<Job>\n<Profile>' } });
-  t.match((await estimate('all')).json(), { issues: ['Missing Profile content. Add a non-blank Markdown file to the profile folder in the data directory, then refresh and select it in Candidate.'] });
+  t.match((await estimate('all')).json(), { issues: ['Missing Profile content. Save a Profile on Candidate and put it in use.'] });
   const start = (promptId: unknown) => request({ method: 'POST', url: '/api/runs/start', payload: { promptId, selection: 'all' } });
   t.equal((await start(1)).statusCode, 400);
   t.equal((await start('1')).statusCode, 400);
@@ -353,13 +352,15 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
       await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
     } },
   });
-  const profileDir = join(app.dataDir, 'profile');
-  mkdirSync(profileDir, { recursive: true });
-  for (const path of ['first.md', 'second.md']) writeFileSync(join(profileDir, path), 'Same Profile');
-  const select = (path: string) => app.request({ method: 'PUT', url: '/api/profile/selected', payload: { path } });
+  const ids: Record<string, number> = {};
+  for (const title of ['First', 'Second']) {
+    ids[title] = (await app.request({ method: 'POST', url: '/api/candidate/documents',
+      payload: { kind: 'profile', title, markdown: 'Same Profile' } })).json().id;
+  }
+  const select = (title: string) => app.request({ method: 'POST', url: `/api/candidate/documents/${ids[title]}/use`, payload: {} });
   const save = (threshold: number) => app.request({ method: 'PUT', url: '/api/prompts/1',
     payload: { ...prompt, context: '<Job>\n<Profile>', questions: [{ ...prompt.questions[0], threshold }] } });
-  t.equal((await select('first.md')).statusCode, 200);
+  t.equal((await select('First')).statusCode, 200);
   t.equal((await save(0.5)).statusCode, 200);
   t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('a'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
 
@@ -371,7 +372,7 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
     if (packet.event === 'event: end') t.match(packet.data.run, { status: 'stopped', processed: 1, total: 2, reused: 1 });
   }
 
-  t.equal((await select('second.md')).statusCode, 200);
+  t.equal((await select('Second')).statusCode, 200);
   t.equal((await save(0.8)).statusCode, 200);
   t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(),
     { matchingJobs: 1, resumableRun: { id: run.id, processed: 1 } });
@@ -389,7 +390,7 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
   try {
     t.same(db.prepare(`SELECT profile_path, json_extract(prompt_snapshot, '$.questions[0].threshold') AS threshold
       FROM run_sessions WHERE run_id = ? ORDER BY session_number`).all(run.id).map(row => ({ ...row })), [
-      { profile_path: 'first.md', threshold: 0.5 }, { profile_path: 'second.md', threshold: 0.8 },
+      { profile_path: null, threshold: 0.5 }, { profile_path: null, threshold: 0.8 },
     ]);
   } finally { db.close(); }
 });
@@ -430,7 +431,7 @@ t.test('a Job Metadata change keeps the Run resume identity and does not reopen 
   t.match((await estimate('stale')).json(), { matchingJobs: 1, resumableRun: null });
 });
 
-t.test('Refresh leaves a running Run on its original preferences and changes resume identity for the next Run', async t => {
+t.test('saving Candidate Preferences leaves a running Run on its original preferences and changes resume identity for the next Run', async t => {
   const enteredFirst = gate();
   const enteredSecond = gate();
   const releaseFirst = gate();
@@ -444,16 +445,14 @@ t.test('Refresh leaves a running Run on its original preferences and changes res
     if (states.length === 2) { enteredSecond.resolve(); await releaseSecond.promise; }
     return answer;
   } });
-  const path = join(app.dataDir, 'preferences.md');
-  writeFileSync(path, 'First');
+  const write = (markdown: string) => setCandidateDocument(app, 'preferences', markdown);
+  await write('First');
   t.equal((await app.request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, context: '<Job>\n<CandidatePreferences>' } })).statusCode, 200);
   const stream = await listen(t, app);
   const first = frames(await stream(true));
   const { run } = (await app.start()).json();
   await enteredFirst.promise;
-  const refresh = () => app.request({ method: 'POST', url: '/api/candidate/refresh', payload: {} });
-  writeFileSync(path, 'Second');
-  t.equal((await refresh()).statusCode, 200);
+  await write('Second');
   releaseFirst.resolve();
   await enteredSecond.promise;
   t.equal((await app.stop(run)).statusCode, 202);
@@ -468,8 +467,7 @@ t.test('Refresh leaves a running Run on its original preferences and changes res
   t.match((await collect(second)).at(-1), { data: { run: { status: 'completed', answered: 3 } } });
   t.same(states.slice(2), ['a\nSecond', 'b\nSecond', 'c\nSecond']);
 
-  writeFileSync(path, 'First');
-  t.equal((await refresh()).statusCode, 200);
+  await write('First');
   t.match((await estimate()).json(), { matchingJobs: 1, resumableRun: { id: run.id, processed: 2 } });
   const restored = frames(await stream(true));
   t.match((await app.start()).json(), { resumed: true, run: { id: run.id, processed: 2, total: 3 } });

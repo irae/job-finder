@@ -1,93 +1,131 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { inject } from 'light-my-request';
 import t from 'tap';
-import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { createApp } from '../../src/app.ts';
 import { testApp } from './helpers.ts';
 
 type App = { handler: Parameters<typeof inject>[0] };
-const preferences = (app: App) => inject(app.handler, '/api/candidate/preferences');
-const refresh = (app: App) => inject(app.handler, { method: 'POST', url: '/api/candidate/refresh', payload: {} });
+type Document = { id: number; kind: string; title: string; markdown: string; createdDate: string; savedDate: string;
+  archivedDate: string | null; inUse: boolean };
 
-t.test('Candidate Preferences reads preferences.md from the data directory', async t => {
+const list = async (app: App, kind = 'profile') => {
+  const response = await inject(app.handler, `/api/candidate/documents?kind=${kind}`);
+  t.equal(response.statusCode, 200, response.body);
+  return response.json().documents as Document[];
+};
+const create = (app: App, payload: object) => inject(app.handler, { method: 'POST', url: '/api/candidate/documents', payload });
+const save = (app: App, id: number, payload: object) => inject(app.handler, { method: 'PUT', url: `/api/candidate/documents/${id}`, payload });
+const use = (app: App, id: number) => inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${id}/use`, payload: {} });
+
+t.test('the first document created of a kind is in use and is listed with its dates', async t => {
   const app = testApp(t);
-  const path = join(app.dataDir, 'preferences.md');
-  writeFileSync(path, '# Pay\n\nUSD 150k or more');
-  const response = await preferences(app);
-  t.equal(response.statusCode, 200);
-  t.same(response.json(), { files: [], selected: null, path, content: '# Pay\n\nUSD 150k or more' });
+  t.same(await list(app), []);
+  t.same(await list(app, 'preferences'), []);
+  const response = await create(app, { kind: 'profile', title: ' Staff engineer ', markdown: '# Jane\n\nStaff engineer' });
+  t.equal(response.statusCode, 201, response.body);
+  const created = response.json() as Document;
+  t.match(created, { id: Number, kind: 'profile', title: 'Staff engineer', markdown: '# Jane\n\nStaff engineer',
+    createdDate: /Z$/, archivedDate: null, inUse: true });
+  t.equal(created.savedDate, created.createdDate);
+  t.same(await list(app), [created]);
+  t.same(await list(app, 'preferences'), []);
+
+  const second = (await create(app, { kind: 'profile', title: 'Manager', markdown: 'Manager' })).json() as Document;
+  t.equal(second.inUse, false);
+  t.same((await list(app)).map(document => [document.title, document.inUse]), [['Manager', false], ['Staff engineer', true]]);
+
+  const preferences = (await create(app, { kind: 'preferences', title: 'Staff engineer', markdown: 'Remote' })).json() as Document;
+  t.match(preferences, { kind: 'preferences', inUse: true });
+
+  const reopened = createApp(app.dataDir);
+  t.teardown(reopened.close);
+  t.same((await list(reopened)).map(document => [document.title, document.inUse]), [['Manager', false], ['Staff engineer', true]]);
 });
 
-t.test('absent Candidate Preferences report the expected path with no content', async t => {
+t.test('Use in Judgments switches the in-use document of that kind only', async t => {
   const app = testApp(t);
-  t.same((await preferences(app)).json(), { files: [], selected: null, path: join(app.dataDir, 'preferences.md'), content: null });
+  const first = (await create(app, { kind: 'profile', title: 'First', markdown: 'One' })).json() as Document;
+  const second = (await create(app, { kind: 'profile', title: 'Second', markdown: 'Two' })).json() as Document;
+  const preferences = (await create(app, { kind: 'preferences', title: 'Wants', markdown: 'Remote' })).json() as Document;
+  const response = await use(app, second.id);
+  t.equal(response.statusCode, 200, response.body);
+  t.match(response.json(), { id: second.id, inUse: true, savedDate: second.savedDate });
+  t.same((await list(app)).map(document => [document.id, document.inUse]), [[first.id, false], [second.id, true]]);
+  t.same((await list(app, 'preferences')).map(document => document.inUse), [true]);
+  t.equal((await use(app, preferences.id)).statusCode, 200);
+  t.same((await list(app)).map(document => document.inUse), [false, true]);
+  t.equal((await use(app, 9999)).statusCode, 404);
+  t.equal((await inject(app.handler, { method: 'POST', url: `/api/candidate/documents/${first.id}/use` })).statusCode, 415);
 });
 
-t.test('blank Candidate Preferences are returned as written', async t => {
+t.test('saving changes the title and Markdown and the saved date; an unchanged save keeps it', async t => {
   const app = testApp(t);
-  writeFileSync(join(app.dataDir, 'preferences.md'), ' \n');
-  t.equal((await preferences(app)).json().content, ' \n');
+  const created = (await create(app, { kind: 'preferences', title: 'Wants', markdown: 'Remote' })).json() as Document;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const response = await save(app, created.id, { title: 'Wants v2', markdown: 'Remote or hybrid', lastSavedDate: created.savedDate });
+  t.equal(response.statusCode, 200, response.body);
+  const saved = response.json() as Document;
+  t.match(saved, { id: created.id, title: 'Wants v2', markdown: 'Remote or hybrid', createdDate: created.createdDate, inUse: true });
+  t.not(saved.savedDate, created.savedDate);
+  t.same(await list(app, 'preferences'), [saved]);
+
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const unchanged = await save(app, created.id, { title: 'Wants v2', markdown: 'Remote or hybrid', lastSavedDate: saved.savedDate });
+  t.equal(unchanged.statusCode, 200);
+  t.same(unchanged.json(), saved);
+  t.equal((await save(app, 9999, { title: 'X', markdown: 'Y', lastSavedDate: saved.savedDate })).statusCode, 404);
 });
 
-t.test('a replaced, removed or restored preferences file is shown only after Refresh', async t => {
+t.test('a save based on an older saved date is refused with 409 and changes nothing', async t => {
   const app = testApp(t);
-  const path = join(app.dataDir, 'preferences.md');
-  t.equal((await preferences(app)).json().content, null);
-  writeFileSync(path, 'First');
-  t.equal((await preferences(app)).json().content, null);
-  t.same((await refresh(app)).json().preferences, { files: [], selected: null, path, content: 'First' });
-  writeFileSync(path, 'Second');
-  t.equal((await preferences(app)).json().content, 'First');
-  t.equal((await refresh(app)).json().preferences.content, 'Second');
-  t.equal((await preferences(app)).json().content, 'Second');
-  rmSync(path);
-  t.equal((await preferences(app)).json().content, 'Second');
-  t.equal((await refresh(app)).json().preferences.content, null);
-  writeFileSync(path, 'First');
-  t.equal((await refresh(app)).json().preferences.content, 'First');
+  const created = (await create(app, { kind: 'profile', title: 'Profile', markdown: 'One' })).json() as Document;
+  await new Promise(resolve => setTimeout(resolve, 5));
+  const elsewhere = (await save(app, created.id, { title: 'Profile', markdown: 'Two', lastSavedDate: created.savedDate })).json() as Document;
+  const stale = await save(app, created.id, { title: 'Profile', markdown: 'Three', lastSavedDate: created.savedDate });
+  t.equal(stale.statusCode, 409);
+  t.match(stale.json(), { error: /changed elsewhere, reload/i });
+  t.equal((await save(app, created.id, { title: 'Profile', markdown: 'Three' })).statusCode, 409);
+  t.same(await list(app), [elsewhere]);
 });
 
-t.test('a Candidate document read failure does not return an absolute path', async t => {
+t.test('blank Markdown, an empty title, a duplicate title and an unknown kind are refused with 400', async t => {
   const app = testApp(t);
-  const path = join(app.dataDir, 'preferences.md');
-  mkdirSync(path);
-  const response = await preferences(app);
-  t.equal(response.statusCode, 500);
-  t.notOk(response.body.includes(app.dataDir), response.body);
+  const created = (await create(app, { kind: 'profile', title: 'Staff Engineer', markdown: 'One' })).json() as Document;
+  const other = (await create(app, { kind: 'profile', title: 'Manager', markdown: 'Two' })).json() as Document;
+  for (const payload of [
+    { kind: 'profile', title: 'New', markdown: ' \n' },
+    { kind: 'profile', title: 'New' },
+    { kind: 'profile', title: '  ', markdown: 'Three' },
+    { kind: 'profile', markdown: 'Three' },
+    { kind: 'profile', title: 'staff engineer', markdown: 'Three' },
+    { kind: 'profile', title: ' MANAGER ', markdown: 'Three' },
+    { kind: 'resume', title: 'New', markdown: 'Three' },
+    { title: 'New', markdown: 'Three' },
+  ]) {
+    const response = await create(app, payload);
+    t.equal(response.statusCode, 400, JSON.stringify(payload));
+    t.type(response.json().error, 'string');
+  }
+  t.match((await create(app, { kind: 'profile', title: 'STAFF ENGINEER', markdown: 'x' })).json(),
+    { error: 'A Profile titled "Staff Engineer" already exists' });
+  for (const payload of [
+    { title: 'Staff Engineer', markdown: '', lastSavedDate: created.savedDate },
+    { title: '', markdown: 'One', lastSavedDate: created.savedDate },
+    { title: 'manager', markdown: 'One', lastSavedDate: created.savedDate },
+  ]) t.equal((await save(app, created.id, payload)).statusCode, 400, JSON.stringify(payload));
+  t.equal((await save(app, created.id, { title: 'STAFF ENGINEER', markdown: 'One', lastSavedDate: created.savedDate })).statusCode, 200);
+  t.equal((await create(app, { kind: 'preferences', title: 'Manager', markdown: 'Remote' })).statusCode, 201);
+  t.same((await list(app)).map(document => document.title), ['Manager', 'STAFF ENGINEER']);
+  t.equal(other.inUse, false);
+  t.equal((await inject(app.handler, '/api/candidate/documents')).statusCode, 400);
+  t.equal((await inject(app.handler, '/api/candidate/documents?kind=resume')).statusCode, 400);
+  t.equal((await inject(app.handler, { method: 'POST', url: '/api/candidate/documents', payload: 'x', headers: { 'content-type': 'text/plain' } })).statusCode, 415);
 });
 
-t.test('Refresh reports both Candidate documents and needs a JSON request', async t => {
+t.test('the file-backed Candidate endpoints are gone', async t => {
   const app = testApp(t);
-  mkdirSync(join(app.dataDir, 'profile'));
-  writeFileSync(join(app.dataDir, 'profile', 'resume.md'), 'Resume');
-  writeFileSync(join(app.dataDir, 'preferences.md'), 'Prefs');
-  t.same((await refresh(app)).json(), {
-    profile: { files: ['resume.md'], selected: 'resume.md', content: 'Resume' },
-    preferences: { files: ['resume.md'], selected: null, path: join(app.dataDir, 'preferences.md'), content: 'Prefs' },
-  });
-  t.equal((await inject(app.handler, { method: 'POST', url: '/api/candidate/refresh' })).statusCode, 415);
-});
-
-t.test('Judgments use the cached Profile until Refresh', async t => {
-  const prompt: PromptDraft = {
-    id: 1, title: 'Fit', summary: '', context: '<Job> vs <Profile>', archived: false, enabled: true,
-    questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
-  };
-  const states: string[] = [];
-  const app = testApp(t, {
-    jev: async input => { states.push(input.state); return { model: 'm', answers: { 1: { type: 'noul', noul: 0.9 } } }; },
-    exampleJobs: () => [{ title: 'S', company: 'C', page: 'Page', url: 'https://example.com/s' }],
-  });
-  const file = join(app.dataDir, 'profile', 'resume.md');
-  mkdirSync(join(app.dataDir, 'profile'));
-  writeFileSync(file, 'First');
-  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
-  const preview = () => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: 'https://example.com/s', promptId: 1 } });
-  await preview();
-  writeFileSync(file, 'Second');
-  await preview();
-  t.same(states, ['Page vs First']);
-  await refresh(app);
-  await preview();
-  t.same(states, ['Page vs First', 'Page vs Second']);
+  t.equal((await inject(app.handler, '/api/profile')).statusCode, 404);
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/profile/selected', payload: { path: 'a.md' } })).statusCode, 404);
+  t.equal((await inject(app.handler, '/api/candidate/preferences')).statusCode, 404);
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/candidate/preferences/selected', payload: { path: null } })).statusCode, 404);
+  t.equal((await inject(app.handler, { method: 'POST', url: '/api/candidate/refresh', payload: {} })).statusCode, 404);
 });
