@@ -1,4 +1,3 @@
-import { createReadStream, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename } from 'node:path';
 import type { AgentHub } from '../agent/hub.ts';
@@ -10,7 +9,7 @@ import type { CandidateFiles } from '../store/candidate-files.ts';
 import type { CandidateStore } from '../store/candidate.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
-import { contentDisposition, readJson, RequestError, respond } from './http.ts';
+import { contentDisposition, readJson, RequestError, respond, sendFile } from './http.ts';
 
 export const streamAgent = (agent: AgentHub) => (_req: IncomingMessage, res: ServerResponse) => {
   agent.subscribe(res);
@@ -106,19 +105,16 @@ export function downloadAgentCandidateDocument(documents: CandidateStore, agent:
 }
 
 export function downloadAgentCandidateFile(files: CandidateFiles, agent: AgentHub) {
-  return (req: IncomingMessage, res: ServerResponse) => {
+  return async (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
       const name = new URL(req.url ?? '/', 'http://localhost').searchParams.get('path');
       const path = files.path(name);
-      const stat = statSync(path);
-      res.writeHead(200, {
+      await sendFile(res, path, {
         'content-type': 'application/pdf',
         'content-disposition': contentDisposition('attachment', basename(path)),
-        'content-length': String(stat.size),
         'cache-control': 'no-store',
-      });
-      createReadStream(path).pipe(res);
+      }, 'Candidate file not found');
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not download Candidate file' });

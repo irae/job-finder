@@ -1,7 +1,8 @@
 import t from 'tap';
 import { inject } from 'light-my-request';
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CandidateFiles } from '../../src/store/candidate-files.ts';
 import { testApp } from './helpers.ts';
 
 type Listed = { name: string; size: number; uploadedAt: string };
@@ -160,6 +161,21 @@ t.test('opens a file inline as a PDF', async t => {
   t.same(response.rawPayload, pdf('inline'));
   const missing = await inject(app.handler, { method: 'GET', url: '/api/candidate/files/none.pdf' });
   t.equal(missing.statusCode, 404);
+});
+
+t.test('a file deleted after its name is checked opens as 404', async t => {
+  const app = testApp(t);
+  await upload(app, 'gone.pdf', pdf('gone'));
+  const checked = CandidateFiles.prototype.path;
+  CandidateFiles.prototype.path = function (name) {
+    const path = checked.call(this, name);
+    unlinkSync(path);
+    return path;
+  };
+  t.teardown(() => { CandidateFiles.prototype.path = checked; });
+  const response = await inject(app.handler, { method: 'GET', url: '/api/candidate/files/gone.pdf' });
+  t.equal(response.statusCode, 404, response.body);
+  t.match(response.json(), { error: 'Candidate file not found' });
 });
 
 t.test('deletes a file', async t => {

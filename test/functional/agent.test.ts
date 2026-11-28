@@ -1,12 +1,13 @@
 import t from 'tap';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { inject } from 'light-my-request';
 import { connect, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { CandidateFiles } from '../../src/store/candidate-files.ts';
 import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 async function listen(app: ReturnType<typeof createApp>, t: { teardown: (cb: () => void) => unknown }) {
@@ -505,6 +506,17 @@ t.test('GET /api/agent/candidate-files/download serves only plain files directly
     t.equal(res.headers.get('content-disposition'), disposition);
     t.same(Buffer.from(await res.arrayBuffer()), upperPdfBytes);
   }
+
+  const checked = CandidateFiles.prototype.path;
+  CandidateFiles.prototype.path = function (name) {
+    const path = checked.call(this, name);
+    unlinkSync(path);
+    return path;
+  };
+  try {
+    const raced = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
+    t.equal(raced.status, 404, 'a file deleted after its name is checked');
+  } finally { CandidateFiles.prototype.path = checked; }
 
   for (const badPath of ['', 'notes.md', '../secret.pdf', '/etc/passwd.pdf', 'nested/hidden.pdf', 'nested/../../secret.pdf']) {
     const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(badPath)}`, { headers });
