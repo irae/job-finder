@@ -507,17 +507,6 @@ t.test('GET /api/agent/candidate-files/download serves only plain files directly
     t.same(Buffer.from(await res.arrayBuffer()), upperPdfBytes);
   }
 
-  const checked = CandidateFiles.prototype.path;
-  CandidateFiles.prototype.path = function (name) {
-    const path = checked.call(this, name);
-    unlinkSync(path);
-    return path;
-  };
-  try {
-    const raced = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
-    t.equal(raced.status, 404, 'a file deleted after its name is checked');
-  } finally { CandidateFiles.prototype.path = checked; }
-
   for (const badPath of ['', 'notes.md', '../secret.pdf', '/etc/passwd.pdf', 'nested/hidden.pdf', 'nested/../../secret.pdf']) {
     const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${encodeURIComponent(badPath)}`, { headers });
     t.equal(res.status, 400, `rejected ${badPath || '(empty)'}`);
@@ -526,6 +515,16 @@ t.test('GET /api/agent/candidate-files/download serves only plain files directly
     const res = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=${missing}`, { headers });
     t.equal(res.status, 404, `missing ${missing}`);
   }
+
+  const checked = CandidateFiles.prototype.path;
+  CandidateFiles.prototype.path = function (name) {
+    const path = checked.call(this, name);
+    unlinkSync(path);
+    return path;
+  };
+  t.teardown(() => { CandidateFiles.prototype.path = checked; });
+  const raced = await fetch(`${httpUrl}/api/agent/candidate-files/download?path=PORTFOLIO.PDF`, { headers });
+  t.equal(raced.status, 404, 'a file deleted after its name is checked');
 });
 
 t.test('malformed WebSocket frames are handled cleanly without crashing the server', async t => {
