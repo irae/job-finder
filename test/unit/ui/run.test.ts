@@ -14,7 +14,7 @@ const prompt = (id: number, title: string, enabled = true) => ({
 });
 const pickerJob = (name: string) => ({ id: `id-${name.toLowerCase()}`, url: `https://example.com/${name.toLowerCase()}`, title: name, company: 'Co',
   locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
-const starred = { source: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
+const starred = { starredUrls: [], group: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
 const answered = (noul: number) => ({ status: 'Answered', model: 'jev-test', answers: { 1: { type: 'noul', noul } },
   state: 'Expanded', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' });
 const report = {
@@ -56,7 +56,7 @@ test('the Judgment page tries Prompts on Jobs in one panel, with a Judge all Sta
 });
 
 test('Run on every Job in this group is available when the group is Example Jobs', async () => {
-  stubFetch(handlers({ '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ ...pickerJob('E'), id: undefined }] } }));
+  stubFetch(handlers({ '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [{ ...pickerJob('E'), id: undefined }] } }));
   const { wrapper } = await mountApp('/judgment');
   expect((allStarred(wrapper).element as HTMLInputElement).disabled).toBe(false);
 });
@@ -187,7 +187,7 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs regard
 test('a batch keeps the exact Starred picker list while showing its results', async () => {
   let starredJobs = [pickerJob('A')];
   stubFetch(handlers({
-    '/api/judgment/preview-jobs': () => ({ source: 'starred', jobs: starredJobs }),
+    '/api/judgment/preview-jobs': () => ({ group: 'starred', jobs: starredJobs, starredUrls: starredJobs.map(job => job.url) }),
     '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) }] },
     '/api/judgment/starred-batch': () => {
       starredJobs = [];

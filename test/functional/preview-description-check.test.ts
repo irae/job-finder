@@ -50,26 +50,26 @@ t.test('the Description Check Prompt previews either input without changing per-
   await save(check);
   await select();
 
-  const intakeAnswer = await preview({ promptId: 1, jobUrl: url('page'), input: 'intake' });
+  const intakeAnswer = await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'intake' });
   t.match(intakeAnswer.json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
   t.same(inputs, ['Posting: Weak intake text']);
 
-  t.match((await preview({ promptId: 1, jobUrl: url('page'), input: 'page' })).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
+  t.match((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'page' })).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
   t.same(fetches, [url('page')]);
   t.same(inputs, ['Posting: Weak intake text', `Posting: ${pageText}`]);
-  t.match((await preview({ promptId: 1, jobUrl: url('page'), input: 'page' })).json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.match((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'page' })).json(), { results: [{ outcome: { status: 'Answered' } }] });
   t.same(fetches, [url('page')], 'a cached Job Page is not fetched again');
   t.equal(inputs.length, 2, 'a matching digest reuses the saved Judgment');
-  t.match((await preview({ promptId: 1, jobUrl: url('page'), input: 'page' }, '/api/judgment/preview/answer')).json(),
+  t.match((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'page' }, '/api/judgment/preview/answer')).json(),
     { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
 
-  const missing = await preview({ promptId: 1, jobUrl: url('blank'), input: 'intake' });
+  const missing = await preview({ promptId: 1, jobUrl: url('blank'), group: 'invalid', input: 'intake' });
   t.match(missing.json(), { results: [{ promptId: 1, outcome: { status: 'Not judged', reason: /no Intake description/ } }] });
   t.equal(inputs.length, 2);
 
   t.same(stored('page'), { intake: 'failed', page: 'failed' });
   t.same(stored('blank'), { intake: null, page: 'failed' });
-  t.equal((await preview({ promptId: 1, jobUrl: url('page'), input: 'other' })).statusCode, 400);
+  t.equal((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'other' })).statusCode, 400);
 });
 
 t.test('Auto checks Intake first, falls through to Job Page on no, and leaves per-source results untouched', async t => {
@@ -193,7 +193,10 @@ t.test('Preview reports a JEV rate limit without retrying', async t => {
   await select();
   const response = await preview({ promptId: 1, jobUrl: url('limited'), group: 'starred', input: 'auto' });
   t.equal(calls, 1);
-  t.match(response.json(), { results: [{ outcome: { status: 'Not judged', reason: /Rate limited/ } }] });
+  t.match(response.json(), { results: [{ outcome: { status: 'Failed', reason: /Rate limited/ } }] });
+  const batch = await preview({ promptId: 1, group: 'starred', input: 'auto' }, '/api/judgment/starred-batch');
+  t.equal(calls, 2);
+  t.match(batch.json(), { failed: 1, results: [{ outcome: { status: 'Failed', reason: /Rate limited/ } }] });
 });
 
 t.test('passive lookups never fetch a missing Job Page', async t => {
@@ -202,24 +205,25 @@ t.test('passive lookups never fetch a missing Job Page', async t => {
   checks('uncached', 'failed', 'failed');
   await save(check);
   await select();
-  t.same((await preview({ promptId: 1, jobUrl: url('uncached'), input: 'page' }, '/api/judgment/preview/answer')).json(), { results: [{ promptId: 1, outcome: null }] });
+  t.same((await preview({ promptId: 1, jobUrl: url('uncached'), group: 'invalid', input: 'page' }, '/api/judgment/preview/answer')).json(), { results: [{ promptId: 1, outcome: null }] });
+  t.same((await preview({ promptId: 1, jobUrl: url('uncached'), group: 'invalid', input: 'auto' }, '/api/judgment/preview/answer')).json(), { results: [{ promptId: 1, outcome: null }] });
   t.same(fetches, []);
 });
 
-t.test('the Description Check picker lists Starred plus Invalid Jobs and falls back to Example Jobs with both inputs', async t => {
+t.test('the Description Check uses the Example Job text for either input and lists Invalid Jobs in their own group', async t => {
   const { app, inputs, fetches, save, select, intake, checks, preview } = setup(t, {
     exampleJobs: () => [{ url: url('example'), title: 'Example', company: 'Co', page: '\nExample text  ' }],
   });
   await save(check);
   await select();
-  const picker = async (query = '?promptId=1') => (await inject(app.handler, `/api/judgment/preview-jobs${query}`)).json();
-  t.match(await picker(), { source: 'examples', jobs: [{ url: url('example') }] });
-  for (const input of ['intake', 'page']) {
-    t.match((await preview({ promptId: 1, jobUrl: url('example'), input })).json(), { results: [{ outcome: { status: 'Answered' } }] });
+  const picker = async (group: string) => (await inject(app.handler, `/api/judgment/preview-jobs?group=${group}`)).json();
+  t.match(await picker('examples'), { group: 'examples', jobs: [{ url: url('example') }] });
+  for (const input of ['intake', 'page', 'auto']) {
+    t.match((await preview({ promptId: 1, jobUrl: url('example'), group: 'examples', input })).json(), { results: [{ outcome: { status: 'Answered' } }] });
   }
   t.same(inputs, ['Posting: Example text']);
   const exampleBatch = await preview({ promptId: 1, group: 'examples', input: 'page' }, '/api/judgment/starred-batch');
-  t.equal(exampleBatch.statusCode, 200);
+  t.match(exampleBatch.json(), { reused: 1, results: [{ outcome: { status: 'Answered' } }] });
   t.same(fetches, [], 'Example Job Page input uses the checked-in description');
   t.same(inputs, ['Posting: Example text']);
 
@@ -234,16 +238,14 @@ t.test('the Description Check picker lists Starred plus Invalid Jobs and falls b
   await setJobFlags(app, url('overlap'), { starred: true });
   checks('overlap', 'failed', 'failed');
   await setJobFlags(app, url('archived'), { archived: true });
-  const listed = await picker();
-  t.equal(listed.source, 'starred');
-  t.same(listed.jobs.map((job: { url: string }) => job.url), [url('new'), url('overlap'), url('starred'), url('old')]);
-  t.same(listed.starredUrls, [url('starred'), url('overlap')]);
-  t.same((await picker('')).jobs.map((job: { url: string }) => job.url), [url('starred'), url('overlap')], 'other Prompts keep the Starred picker');
-  const batch = await preview({ promptId: 1 }, '/api/judgment/starred-batch');
+  t.same((await picker('invalid')).jobs.map((job: { url: string }) => job.url), [url('new'), url('overlap'), url('old')]);
+  t.same((await picker('starred')).jobs.map((job: { url: string }) => job.url), [url('starred'), url('overlap')]);
+  t.same((await picker('starred')).starredUrls, [url('starred'), url('overlap')]);
+  const batch = await preview({ promptId: 1, group: 'starred', input: 'intake' }, '/api/judgment/starred-batch');
   t.equal(batch.statusCode, 200);
   t.same(batch.json().results.map((job: { url: string }) => job.url), [url('starred'), url('overlap')]);
-  t.match((await preview({ promptId: 1, jobUrl: url('new'), input: 'intake' })).json(), { results: [{ outcome: { status: 'Not judged' } }] });
-  t.equal((await preview({ promptId: 1, jobUrl: url('example'), input: 'intake' })).statusCode, 404);
+  t.match((await preview({ promptId: 1, jobUrl: url('new'), group: 'invalid', input: 'intake' })).json(), { results: [{ outcome: { status: 'Not judged' } }] });
+  t.equal((await preview({ promptId: 1, jobUrl: url('example'), group: 'starred', input: 'intake' })).statusCode, 404);
 });
 
 t.test('an Intake batch skips missing Intake and judges the remaining Starred Jobs using Intake text only', async t => {

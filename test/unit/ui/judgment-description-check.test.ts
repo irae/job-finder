@@ -17,7 +17,7 @@ test('JudgmentPage tags the Description Check Prompt and explains its disabled a
     '/api/prompts/': (init?: RequestInit) => JSON.parse(init!.body as string),
     '/api/prompts': [check, other],
     '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   const records = wrapper.findAll('.jpx2-record');
@@ -46,8 +46,7 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   const calls = stubFetch({
     '/api/prompts': [check, { ...other, enabled: true }],
     '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
-    '/api/judgment/preview-jobs?promptId=20': { source: 'starred', jobs: [job], starredUrls: [] },
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ ...job, url: 'https://example.com/starred' }] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'starred', jobs: [{ ...job, url: 'https://example.com/starred' }] },
     '/api/judgment/preview/answer': { results: [] },
     '/api/judgment/preview': { results: [{ promptId: 20, outcome: { status: 'Not judged', reason: 'No Intake description' }, reused: false }] },
   });
@@ -62,6 +61,8 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   expect(inputSwitch.text()).toContain('Intake description');
   expect(inputSwitch.text()).toContain('Job Page');
   expect(inputSwitch.text()).toContain('Auto');
+  expect(inputSwitch.attributes('disabled')).toBeUndefined();
+  expect(wrapper.get<HTMLInputElement>('input[type="radio"][value="auto"]').element.checked).toBe(true);
   expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
   expect(wrapper.get<HTMLSelectElement>('#jpx2-group').element.value).toBe('starred');
   const options = wrapper.get('.jpx2-preview-options').text();
@@ -90,7 +91,7 @@ test('changing groups invalidates preview answers even when both groups contain 
   const calls = stubFetch({
     '/api/prompts': [check],
     '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
-    '/api/judgment/preview-jobs?group=starred': { group: 'starred', groups: ['starred', 'examples'], jobs: [{ url, title: 'Real Job', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null }], starredUrls: [url] },
+    '/api/judgment/preview-jobs': { group: 'starred', groups: ['starred', 'examples'], jobs: [{ url, title: 'Real Job', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null }], starredUrls: [url] },
     '/api/judgment/preview-jobs?group=examples': { group: 'examples', groups: ['starred', 'examples'], jobs: [{ url, title: 'Example Job', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null }], starredUrls: [url] },
     '/api/judgment/preview/answer': (init?: RequestInit) => {
       const group = JSON.parse(init!.body as string).group;
@@ -113,7 +114,7 @@ test('batch results remain visible for the exact picker snapshot that was judged
   stubFetch({
     '/api/prompts': [check],
     '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
-    '/api/judgment/preview-jobs?group=starred': () => {
+    '/api/judgment/preview-jobs': () => {
       pickerCalls++;
       return batchStarted ? { group: 'starred', groups: ['starred'], jobs: [], starredUrls: [] }
         : { group: 'starred', groups: ['starred'], jobs: [starred], starredUrls: [starred.url] };
@@ -141,8 +142,7 @@ test('the initially selected Description Check loads a group and can batch every
   const calls = stubFetch({
     '/api/prompts': [check],
     '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
-    '/api/judgment/preview-jobs?promptId=20': { source: 'starred', jobs: [job, starred], starredUrls: [starred.url] },
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [starred] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'starred', jobs: [starred] },
     '/api/judgment/preview/answer': { results: [] },
     '/api/judgment/starred-batch/answer': { results: [] },
     '/api/judgment/starred-batch': { jobs: 1, prompts: 1, answered: 0, reused: 0, failed: 0, skipped: 1, unchecked: 0, invalid: 0,

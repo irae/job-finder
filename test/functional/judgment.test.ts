@@ -93,7 +93,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
     },
   });
   const samples = (await inject(app.handler, '/api/judgment/preview-jobs')).json();
-  t.same(samples.source, 'examples');
+  t.same(samples.group, 'examples');
   t.same(samples.jobs[0], { url: 'https://example.com/sample', title: 'Sample UI Job', company: 'Sample Co',
     locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
   const draft: PromptDraft = {
@@ -218,7 +218,7 @@ t.test('JEV batch rejects explicit Job lists using JEV batch terminology', async
   const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch',
     payload: { jobs: ['https://example.com/job'] } });
   t.equal(response.statusCode, 400);
-  t.same(response.json(), { error: 'A JEV batch takes a Job group and its visible Job URLs.' });
+  t.same(response.json(), { error: 'A JEV batch takes a Job group and the URLs it lists.' });
 });
 
 t.test('previews only starred Jobs when any exist, otherwise the examples, and judges nothing instead of substituting a sample', async t => {
@@ -238,7 +238,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', 'job-pages/x', '2026-01-01', `${status} body`, 'selector'); checkPages(db);
   }
   const star = (url: string, starred: boolean) => setJobFlags(app, url, { starred });
-  const picker = async () => (await inject(app.handler, '/api/judgment/preview-jobs')).json() as { source: string; jobs: { url: string }[] };
+  const picker = async () => (await inject(app.handler, '/api/judgment/preview-jobs')).json() as { group: string; jobs: { url: string }[] };
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   const preview = async (jobUrl: string) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
@@ -252,7 +252,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(errorPage, 'http', 404, errorPage, 'text/plain', 'job-pages/x', '2026-01-01', '404 body', 'selector'); checkPages(db);
   await star(noPage!, true);
   const starred = await picker();
-  t.equal(starred.source, 'starred');
+  t.equal(starred.group, 'starred');
   t.same(starred.jobs.map(job => job.url).sort(), [errorPage, noPage, ok].sort());
   t.equal((await preview('https://example.com/example')).statusCode, 404);
   t.equal((await preview(other!)).statusCode, 404);
@@ -261,7 +261,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   t.same((await preview(noPage!)).json(), { status: 'Unchecked', reason: 'The Job has no checked description yet.' });
   t.same(calls, ['200 body']);
   for (const url of [ok!, errorPage!, noPage!]) await star(url, false);
-  t.equal((await picker()).source, 'examples');
+  t.equal((await picker()).group, 'examples');
   t.equal((await preview(ok!)).statusCode, 404);
   t.match((await preview('https://example.com/example')).json(), { status: 'Answered', state: 'example body' });
 });
