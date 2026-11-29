@@ -64,3 +64,44 @@ test('the Pipeline explains eligibility and links to Judgment when no Prompt is 
   expect(wrapper.text()).toContain('No Prompts can be the Final Score Prompt yet.');
   expect(wrapper.get('.summary a').attributes('href')).toBe('/judgment');
 });
+
+const yesNo = { id: 2, kind: 'noul' as const, instructions: 'Complete description?', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
+const check = { ...base, id: 20, title: 'Real posting', context: '<Job> <JobMetadata>', questions: [yesNo] };
+const notCheck = [
+  { ...base, id: 21, title: 'Uses Profile', context: '<Job> <Profile>', questions: [yesNo] },
+  { ...base, id: 22, title: 'Two questions', context: '<Job>', questions: [yesNo, { ...yesNo, id: 3 }] },
+  { ...base, id: 23, title: 'In use check', context: '<Job>', questions: [yesNo], enabled: true },
+];
+
+test('the Pipeline lists None plus eligible Description Check Prompts next to the Final Score select and saves the choice', async () => {
+  const calls = stubFetch({
+    '/api/prompts': [final, check, ...notCheck],
+    '/api/pipeline': (init?: RequestInit) => init?.body
+      ? { finalScorePromptId: 10, descriptionCheckPromptId: JSON.parse(init.body as string).descriptionCheckPromptId }
+      : { finalScorePromptId: 10, descriptionCheckPromptId: null },
+  });
+  const { wrapper } = await mountApp('/pipeline');
+  const select = wrapper.get<HTMLSelectElement>('select[aria-label="Description Check Prompt"]');
+  expect(select.findAll('option').map(option => option.text())).toEqual(['None', 'Real posting']);
+  expect(select.element.value).toBe('');
+  expect(wrapper.text()).not.toContain('No Prompts can be the Description Check Prompt');
+  await select.setValue('20');
+  await flushPromises();
+  expect(JSON.parse(calls.at(-1)!.init!.body as string)).toEqual({ descriptionCheckPromptId: 20 });
+  expect(wrapper.find('.toast').text()).toContain('Description Check Prompt set to Real posting.');
+  expect(select.element.value).toBe('20');
+  expect(wrapper.get<HTMLSelectElement>('select[aria-label="Final Score Prompt"]').element.value).toBe('10');
+  await select.setValue('');
+  await flushPromises();
+  expect(JSON.parse(calls.at(-1)!.init!.body as string)).toEqual({ descriptionCheckPromptId: null });
+  expect(wrapper.find('.toast').text()).toContain('Description Check Prompt cleared.');
+});
+
+test('the Pipeline explains Description Check eligibility and links to Judgment when no Prompt is eligible', async () => {
+  stubFetch({ '/api/prompts': [final, ...notCheck], '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null } });
+  const { wrapper } = await mountApp('/pipeline');
+  expect(wrapper.get('select[aria-label="Description Check Prompt"]').findAll('option').map(option => option.text())).toEqual(['None']);
+  const help = wrapper.get('#description-check-empty');
+  expect(help.text()).toContain('No Prompts can be the Description Check Prompt yet.');
+  expect(help.get('a').attributes('href')).toBe('/judgment');
+});

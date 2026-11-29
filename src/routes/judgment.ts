@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { Jev } from '../judgment/jev.ts';
-import { finalScoreIssues, inboxIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, inboxIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
 import type { Job, PreviewJob } from '../jobs/job.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JobEvidence } from '../judgment/inputs.ts';
@@ -81,6 +81,10 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
       if (store.finalScorePromptId() === prompt.id) {
         const issues = finalScoreIssues(prompt);
         if (issues.length) throw new RequestError(400, `This Prompt is the Final Score Prompt. Deselect it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
+      }
+      if (store.descriptionCheckPromptId() === prompt.id) {
+        const issues = descriptionCheckIssues(prompt);
+        if (issues.length) throw new RequestError(400, `This Prompt is the Description Check Prompt. Deselect it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
       }
       const restoring = store.prompts().some(existing => existing.id === prompt.id && existing.archived);
       const issues = prompt.enabled && !prompt.archived && !restoring ? inboxIssues(prompt) : [];
