@@ -166,11 +166,11 @@ A Job that has a Description but no Answered or Stale Judgment for a Prompt in u
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
-Running one saved Prompt, or every Prompt in use (plus the configured Final Score Prompt), on a single Job (or switching to a JEV batch across all Starred Jobs) from the Judgment screen to inspect answers before a Run. A Preview never reads Stale data—previewing a Prompt with `<Outlet>` evaluates any Not judged or Stale upstream Prompts first—and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
+Running one saved Prompt, or every Prompt in use (plus the configured Final Score Prompt), on a single Job (or switching to a JEV batch across a selected Job group) from the Judgment screen to inspect answers before a Run. A Preview never reads Stale data—previewing a Prompt with `<Outlet>` evaluates any Not judged or Stale upstream Prompts first—and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
-A public **Job** posting checked into the app, used for **Previews** when the picker has no matching **Jobs**.
+A public **Job** posting checked into the app, always available in the **Preview** Job groups.
 _Avoid_: Sample, fixture
 
 **Sample**:
@@ -178,7 +178,7 @@ A set of Jobs to judge together, either picked by hand or drawn at random.
 _Avoid_: Subset
 
 **JEV batch**:
-Judging every Starred Job with one saved Prompt, or every Prompt in use, from the Judgment screen, reusing matching saved answers. How the person checks tuned Prompts on the Jobs they picked.
+Judging every Job in a selected Preview Job group with one saved Prompt, or every Prompt in use, from the Judgment screen, reusing matching saved answers. How the person checks tuned Prompts on the Jobs they picked.
 _Avoid_: Starred Run, dry run, test run
 
 **Run**:

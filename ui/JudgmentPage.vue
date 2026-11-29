@@ -76,6 +76,7 @@ const checkPreview = computed(() => !previewAll.value && isDescriptionCheck.valu
 const pickerUrl = () => `/api/judgment/preview-jobs?group=${encodeURIComponent(group.value)}`;
 const inputChoice = () => checkPreview.value ? { input: checkInput.value } : {};
 const loading = ref(true);
+const pickerLoading = ref(false);
 const saving = ref(false);
 const running = ref(false);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -313,10 +314,13 @@ watch([previewAll, isDescriptionCheck], () => { if (previewAll.value || !isDescr
 
 async function reloadPicker() {
   const url = pickerUrl();
-  const picker = await request<Picker>(url).catch(() => null);
-  if (url !== pickerUrl()) return;
-  if (picker) applyPicker(picker);
-  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  pickerLoading.value = true;
+  try {
+    const picker = await request<Picker>(url).catch(() => null);
+    if (url !== pickerUrl()) return;
+    if (picker) applyPicker(picker);
+    else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  } finally { if (url === pickerUrl()) pickerLoading.value = false; }
 }
 watch(checkPreview, () => { if (!loading.value) void reloadPicker(); });
 
@@ -365,7 +369,7 @@ async function runPreview() {
   const batch = allStarred.value;
   const url = jobUrl.value;
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
-  if (running.value || promptId === undefined || !targetJobs.value.length) return;
+  if (running.value || pickerLoading.value || promptId === undefined || !targetJobs.value.length) return;
   running.value = true;
   previewError.value = '';
   const scope = runScope.value;
@@ -672,7 +676,7 @@ const jobNote = computed(() => !jobs.value.length
               </label>
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
-            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
+            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || pickerLoading || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? (allStarred ? 'Running on every Job…' : 'Running preview…') : 'Run preview' }}</button>
             <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
             <div v-if="previewIssues.length" class="jpx2-run-issues">

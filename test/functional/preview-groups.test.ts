@@ -18,7 +18,8 @@ t.test('group picker caps results, keeps Example Jobs available, and batch runs 
   const jobs = Array.from({ length: 25 }, (_, i) => ({ url: url(i), title: `Title ${i}`, company: `Company ${i}`, description: `Description ${i}` }));
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs } });
   for (let i = 0; i < 25; i++) await setJobFlags(app, url(i), { starred: true });
-  db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed'").run();
+  db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed', applied = CASE WHEN url IN (?, ?, ?, ?, ?) THEN 1 ELSE 0 END").run(...Array.from({ length: 5 }, (_, i) => url(i)));
+
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
 
   const group = async (name: string) => (await inject(app.handler, `/api/judgment/preview-jobs?group=${name}`)).json();
@@ -26,9 +27,11 @@ t.test('group picker caps results, keeps Example Jobs available, and batch runs 
   t.same((await group('invalid')).jobs.length, 20);
   t.same((await group('examples')).jobs.map((job: { url: string }) => job.url), ['https://example.com/example']);
   t.same((await group('invalid')).groups, ['starred', 'invalid', 'best', 'lower', 'deal-breakers', 'examples']);
+  t.ok((await group('invalid')).jobs.some((job: { url: string }) => job.url === url(0)), 'Invalid includes Applied Jobs');
 
   const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'examples' } });
   t.equal(batch.statusCode, 200);
   t.same(batch.json().results.map((result: { url: string }) => result.url), ['https://example.com/example']);
+  t.equal((await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: null } })).statusCode, 400);
   t.equal((await inject(app.handler, '/api/judgment/preview-jobs?group=unknown')).statusCode, 400);
 });

@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import type { JevInput } from '../../src/judgment/jev.ts';
+import { JevError, type JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
 
@@ -103,6 +103,21 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
   t.equal(jevInputs.length, 3);
 });
 
+t.test('Preview reports a JEV rate limit without retrying', async t => {
+  let calls = 0;
+  const { app, save, select, intake, preview } = setup(t, { jev: async () => { calls++; throw new JevError('Rate limited', { httpStatus: 429, retryAfterMs: 0 }); } });
+  await intake([{ url: url('limited'), description: 'Intake text' }]);
+  await setJobFlags(app, url('limited'), { starred: true });
+  await save(check);
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  db.prepare("UPDATE jobs SET intake_check = 'passed' WHERE url = ?").run(url('limited'));
+  db.close();
+  await select();
+  const response = await preview({ promptId: 1, jobUrl: url('limited'), group: 'starred', input: 'auto' });
+  t.equal(calls, 1);
+  t.match(response.json(), { results: [{ outcome: { status: 'Not judged', reason: /Rate limited/ } }] });
+});
+
 t.test('passive lookups never fetch a missing Job Page', async t => {
   const { fetches, save, select, intake, checks, preview } = setup(t);
   await intake([{ url: url('uncached'), description: 'Intake' }]);
@@ -114,7 +129,7 @@ t.test('passive lookups never fetch a missing Job Page', async t => {
 });
 
 t.test('the Description Check picker lists Starred plus Invalid Jobs and falls back to Example Jobs with both inputs', async t => {
-  const { app, inputs, save, select, intake, checks, preview } = setup(t, {
+  const { app, inputs, fetches, save, select, intake, checks, preview } = setup(t, {
     exampleJobs: () => [{ url: url('example'), title: 'Example', company: 'Co', page: '\nExample text  ' }],
   });
   await save(check);
@@ -124,6 +139,10 @@ t.test('the Description Check picker lists Starred plus Invalid Jobs and falls b
   for (const input of ['intake', 'page']) {
     t.match((await preview({ promptId: 1, jobUrl: url('example'), input })).json(), { results: [{ outcome: { status: 'Answered' } }] });
   }
+  t.same(inputs, ['Posting: Example text']);
+  const exampleBatch = await preview({ promptId: 1, group: 'examples', input: 'page' }, '/api/judgment/starred-batch');
+  t.equal(exampleBatch.statusCode, 200);
+  t.same(fetches, [], 'Example Job Page input uses the checked-in description');
   t.same(inputs, ['Posting: Example text']);
 
   await intake([{ url: url('starred'), description: 'Good' }, { url: url('old') }, { url: url('new') }, { url: url('overlap'), description: 'Good' }, { url: url('archived') }]);

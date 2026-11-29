@@ -231,7 +231,7 @@ export class JudgmentStore {
     return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>, evidenceFor?: (url: string) => JobEvidence | undefined) {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>, evidenceFor?: (url: string) => JobEvidence | undefined, scope = 'Starred') {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
@@ -294,7 +294,7 @@ export class JudgmentStore {
       }
     }
     const singlePrompt = prompts.length === 1 ? { promptId: prompts[0]!.id, promptTitle: prompts[0]!.title } : {};
-    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...singlePrompt, ...report }, calls);
+    this.runs.record({ kind: 'batch', scope, startedAt, endedAt: new Date().toISOString(), ...singlePrompt, ...report }, calls);
     return { ...report, results };
   }
 

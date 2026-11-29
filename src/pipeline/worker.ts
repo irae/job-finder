@@ -50,29 +50,29 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
         if (signal.aborted || result === null || stale()) return;
         recordDescriptionCheck(db, url, 'intake', result);
         if (result === 'passed') return;
+        continue;
       }
+      const retryAt = pages.refreshAfter(url);
+      if (retryAt && Date.parse(retryAt) > Date.now()) {
+        schedule(jobId, retryAt);
+        return;
+      }
+      const page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
+        () => !stale() && read(url)?.pageCheck === null);
+      if (signal.aborted) return;
+      if (!page) { enqueue(jobId); return; }
+      if ('kind' in page && page.kind === 'deferred') {
+        schedule(jobId, page.refreshAfter);
+        return;
+      }
+      const cached = pages.get(url);
+      if (!cached) return;
+      const pageText = usablePageDescription(cached);
+      const result = pageText ? await check(pageText) : 'failed';
+      if (signal.aborted || result === null || stale() || read(url)?.pageCheck !== null) return;
+      if (pages.get(url)?.rawFile !== cached?.rawFile || pages.refreshAfter(url)) { enqueue(jobId); return; }
+      recordDescriptionCheck(db, url, 'page', result);
     }
-    if (job.pageCheck !== null) return;
-    const retryAt = pages.refreshAfter(url);
-    if (retryAt && Date.parse(retryAt) > Date.now()) {
-      schedule(jobId, retryAt);
-      return;
-    }
-    const page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
-      () => !stale() && read(url)?.pageCheck === null);
-    if (signal.aborted) return;
-    if (!page) { enqueue(jobId); return; }
-    if ('kind' in page && page.kind === 'deferred') {
-      schedule(jobId, page.refreshAfter);
-      return;
-    }
-    const cached = pages.get(url);
-    if (!cached) return;
-    const pageText = usablePageDescription(cached);
-    const result = pageText ? await check(pageText) : 'failed';
-    if (signal.aborted || result === null || stale() || read(url)?.pageCheck !== null) return;
-    if (pages.get(url)?.rawFile !== cached?.rawFile || pages.refreshAfter(url)) { enqueue(jobId); return; }
-    recordDescriptionCheck(db, url, 'page', result);
   };
 
   const drain = async () => {

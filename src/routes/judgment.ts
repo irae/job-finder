@@ -11,7 +11,7 @@ import type { BatchEvidence, JudgmentStore } from '../store/judgments.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 import { jobPageFetcher, type PageFetcher } from '../jobpages/fetch.ts';
 import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
-import { checkDescription, descriptionCheckEvidence, descriptionCheckOrder, resolveDescriptionCheck } from '../judgment/description-check.ts';
+import { checkDescriptionOnce, descriptionCheckEvidence, descriptionCheckOrder, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import type { Outcome } from '../judgment/evaluate.ts';
 import type { Prompt } from '../judgment/prompt.ts';
 import { json as route, readJson, RequestError } from './http.ts';
@@ -69,8 +69,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
         if (source === 'intake' && text && prompt) {
           const evidence = descriptionCheckEvidence(intake as JobEvidence['intake'], text);
           if (fetch) {
-            const answer = await checkDescription(store, jev, { url, prompt, intake: intake as JobEvidence['intake'], text });
+            const answer = await checkDescriptionOnce(store, jev, { url, prompt, intake: intake as JobEvidence['intake'], text });
             if (!answer) return { issue: 'The Intake description could not be checked.' };
+            if ('error' in answer) return { issue: answer.error };
             if (resolveDescriptionCheck(prompt, answer) === 'passed') return { text };
           } else {
             const candidate = await store.candidate([prompt]);
@@ -141,14 +142,14 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   }
   async function groupJobs(group: JobGroup): Promise<PreviewJob[]> {
     if (group === 'examples') return examples().slice(0, 20).map(previewJob);
-    const listed = group === 'starred' ? jobs.starred() : jobs.list().filter(job => !job.archived && !job.applied);
+    const listed = group === 'starred' ? jobs.starred() : jobs.list().filter(job => !job.archived &&
+      (group === 'invalid' || !job.applied));
     if (group === 'starred') return listed.slice(0, 20).map(previewJob);
     const projections = await store.triageProjections(true);
     const projected = listed.map(job => ({ job, result: projections.forJob(job.url, group !== 'deal-breakers') }));
     const filtered = group === 'invalid' ? projected.filter(({ result }) => result.triage.state === 'Invalid')
-      : group === 'deal-breakers' ? projected.filter(({ result }) => result.dealBreaker)
-      : projected.filter(({ result }) => result.triage.state === null && store.finalScorePrompt() !== null
-        && result.rawScore !== null && result.judgments.some(judgment => judgment.finalScore && judgment.answer !== null));
+      : group === 'deal-breakers' ? projected.filter(({ result }) => result.triage.state !== 'Invalid' && result.dealBreaker)
+      : projected.filter(({ result }) => result.triage.state !== 'Invalid' && result.rawScore !== null);
     if (group === 'best') filtered.sort((a, b) => b.result.rawScore! - a.result.rawScore!);
     if (group === 'lower') filtered.sort((a, b) => a.result.rawScore! - b.result.rawScore!);
     return filtered.slice(0, 20).map(({ job }) => previewJob(job));
@@ -158,15 +159,19 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     const body = await readJson(req);
     if (!isObject(body) || Object.keys(body).some(key => key !== 'promptId' && key !== 'input' && key !== 'group')) throw new RequestError(400, 'A JEV batch takes a Job group, not a Job list.');
     if (!isPromptId(body.promptId)) throw new RequestError(400, 'Expected a saved Prompt ID (or "all")');
-    const group = body.group ?? 'starred';
+    const group = body.group === undefined ? 'starred' : body.group;
     if (typeof group !== 'string' || !jobGroups.includes(group as JobGroup)) throw new RequestError(400, 'Choose a valid Job group.');
     const input = descriptionInput(body.promptId, body.input);
     const prompts = savedPrompts(body.promptId);
     const selected = await groupJobs(group as JobGroup);
     if (!selected.length) throw new RequestError(400, group === 'starred' ? 'Nothing is Starred. Star Jobs or choose another group.' : 'This Job group is empty. Choose another group.');
-    return { prompts, urls: selected.map(job => job.url), input, group };
+    return { prompts, urls: selected.map(job => job.url), input, group: group as JobGroup };
   }
-  async function batchEvidence(url: string, job: JobEvidence, input: DescriptionInput, fetch: boolean): Promise<BatchEvidence> {
+  async function batchEvidence(url: string, job: JobEvidence, input: DescriptionInput, fetch: boolean, group: JobGroup): Promise<BatchEvidence> {
+    if (group === 'examples') {
+      const text = intakeDescription(job.intake);
+      return text ? descriptionCheckEvidence(job.intake, text) : { issue: 'This Example Job has no description.' };
+    }
     const checked = await checkedText(url, job.intake, input, fetch).catch(error => {
       console.error('Description Check Preview could not load Job Page:', error);
       return { issue: 'The Job Page could not be fetched.' };
@@ -256,8 +261,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
           return example ? { description: { state: null, text: example.page.trim() }, intake: { description: example.page } } : undefined;
         };
         const report = await store.starredBatch(urls, prompts, jev,
-          input ? (url, job) => batchEvidence(url, job, input, true) : undefined,
-          group === 'examples' ? exampleEvidence : undefined);
+          input ? (url, job) => batchEvidence(url, job, input, true, group) : undefined,
+          group === 'examples' ? exampleEvidence : undefined, group === 'deal-breakers' ? 'Deal breakers' : group === 'examples' ? 'Example Jobs'
+            : group === 'best' ? 'Best score' : group === 'lower' ? 'Lower score' : group === 'invalid' ? 'Invalid' : 'Starred');
         summarize('Starred batch', report, report.problems.length);
         return report;
       } finally { running = false; }
@@ -272,7 +278,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
           intake: { description: example.page },
         } : undefined);
         if (!stored) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
-        const job = input ? await batchEvidence(url, stored, input, false) : stored;
+        const job = input ? await batchEvidence(url, stored, input, false, group) : stored;
         return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: 'issue' in job ? null : store.previewAnswer({ url, prompt }, job, candidate) }));
       }));
       return { results: results.flat() };
