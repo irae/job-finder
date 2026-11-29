@@ -85,6 +85,27 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   expect(wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.element.disabled).toBe(false);
 });
 
+test('changing groups invalidates preview answers even when both groups contain the same URL', async () => {
+  const url = 'https://example.com/shared';
+  const calls = stubFetch({
+    '/api/prompts': [check],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
+    '/api/judgment/preview-jobs?group=starred': { group: 'starred', groups: ['starred', 'examples'], jobs: [{ url, title: 'Real Job', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null }], starredUrls: [url] },
+    '/api/judgment/preview-jobs?group=examples': { group: 'examples', groups: ['starred', 'examples'], jobs: [{ url, title: 'Example Job', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null }], starredUrls: [url] },
+    '/api/judgment/preview/answer': (init?: RequestInit) => {
+      const group = JSON.parse(init!.body as string).group;
+      return { results: [{ promptId: 20, outcome: { status: 'Not judged', reason: `${group} answer` }, reused: false }] };
+    },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await flushPromises();
+  expect(wrapper.text()).toContain('starred answer');
+  await wrapper.get<HTMLSelectElement>('#jpx2-group').setValue('examples');
+  await flushPromises();
+  expect(wrapper.text()).toContain('examples answer');
+  expect(calls.filter(call => call.url === '/api/judgment/preview/answer')).toHaveLength(2);
+});
+
 test('batch results remain visible for the exact picker snapshot that was judged', async () => {
   const starred = { url: 'https://example.com/starred', title: 'Now excluded', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
   let pickerCalls = 0;

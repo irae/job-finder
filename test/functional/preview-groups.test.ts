@@ -133,6 +133,10 @@ t.test('score groups order fallback Final Scores and a batch runs on a real grou
   t.equal(batch.statusCode, 200);
   t.equal(batch.json().jobs, 20);
   t.equal(batch.json().answered, 20);
+  for (const result of batch.json().results as { url: string }[]) await setJobFlags(app, result.url, { starred: false });
+  const remainder = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 2, group: 'starred' } });
+  t.equal(remainder.json().jobs, 5);
+  t.equal(remainder.json().answered, 5);
 
   const group = async (name: string) => (await inject(app.handler, `/api/judgment/preview-jobs?group=${name}`)).json().jobs as { url: string }[];
   const scoreOf = (job: { url: string }) => Number(job.url.match(/score-(\d+)/)?.[1]) % 3;
@@ -154,10 +158,29 @@ t.test('Deal breaker groups cap large result sets at 20 Jobs', async t => {
   db.close();
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
   for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
-  for (const job of jobs) await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: job.url, group: 'starred' } });
+  const first = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'starred' } });
+  t.equal(first.json().jobs, 20);
+  for (const result of first.json().results as { url: string }[]) await setJobFlags(app, result.url, { starred: false });
+  const remainder = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'starred' } });
+  t.equal(remainder.json().jobs, 5);
 
   const group = await inject(app.handler, '/api/judgment/preview-jobs?group=deal-breakers');
   t.equal(group.json().jobs.length, 20);
+});
+
+t.test('Example Judgments do not leak onto a real Job with the same URL', async t => {
+  const exampleUrl = url('example-only-no');
+  const dealBreakerPrompt = { ...prompt, enabled: true, questions: [{ ...prompt.questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, {
+    jev: async () => ({ model: 'test', answers: { 1: { type: 'noul', noul: 0.1 } } }),
+    exampleJobs: () => [{ url: exampleUrl, title: 'Example', company: 'Co', page: 'Example-only text' }],
+  });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs: [{ url: exampleUrl, description: 'Real Job description' }] } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'examples', urls: [exampleUrl] } });
+  t.equal(batch.json().answered, 1);
+  const group = await inject(app.handler, '/api/judgment/preview-jobs?group=deal-breakers');
+  t.notOk(group.json().jobs.some((job: { url: string }) => job.url === exampleUrl));
 });
 
 t.test('Deal breakers include Stale answers and exclude Invalid Jobs', async t => {

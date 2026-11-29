@@ -338,6 +338,7 @@ const runScope = computed(() => JSON.stringify([
 ]));
 const previewKey = computed(() => JSON.stringify([
   runScope.value,
+  group.value,
   allStarred.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();

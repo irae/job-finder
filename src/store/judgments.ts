@@ -248,7 +248,7 @@ export class JudgmentStore {
     return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>, evidenceFor?: (url: string) => JobEvidence | undefined, scope = 'Starred') {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>, evidenceFor?: (url: string) => JobEvidence | undefined, scope = 'Starred', judgmentUrl = (url: string) => url) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
@@ -265,6 +265,7 @@ export class JudgmentStore {
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       if (!ready.length) break;
+      const targetUrl = judgmentUrl(url);
       const stored = evidenceFor?.(url) ?? readEvidence(url);
       if (!stored) throw new Error(`Batch Job not found: ${url}`);
       const prepared = prepareJob ? await prepareJob(url, stored) : { job: stored, checks: [] };
@@ -287,7 +288,7 @@ export class JudgmentStore {
         const input = prepareInput(prompt, evidence, candidate);
         const digest = 'status' in input ? undefined : inputDigest(prompt, input);
         const checked = prepared.checks.find(record => record.call?.inputDigest === digest);
-        const recorded = checked ? { ...checked, reused: false } : await this.record({ url, prompt }, input, jev);
+        const recorded = checked ? { ...checked, reused: false } : await this.record({ url: targetUrl, prompt }, input, jev);
         if (!checked && recorded.call) calls.push(recorded.call);
         judged.set(prompt.id, recorded);
         return recorded;
@@ -295,7 +296,7 @@ export class JudgmentStore {
       for (const prompt of ready) {
         let evidence = job;
         if (usesPill(prompt.context, '<Outlet>') && !job.description.state) {
-          const fresh = await this.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome);
+          const fresh = await this.freshOutlet(targetUrl, job, candidate, async item => (await judge(item)).outcome);
           if (!('outlet' in fresh)) {
             results.push({ url, promptId: prompt.id, outcome: fresh, reused: false });
             report.failed++;
