@@ -41,9 +41,9 @@ External job sources (your scripts, crawlers, search agents, or manual links)
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Job Finder Core (Node 26 + SQLite WAL + Vue 3)                          │
 │                                                                         │
-│  1. Deterministic Fetch & Extract                                       │
-│     ATS APIs (Greenhouse, Lever, Ashby, Workday, …) + JSON-LD + DOM     │
-│     → cached raw pages on disk + clean Markdown in SQLite (0 LLM cost)  │
+│  1. Background description check                                      │
+│     Check submitted text first; fetch and extract the page if needed   │
+│     → checked description for scoring                                  │
 │                                                                         │
 │  2. System 1 Scoring with JEV (jev-1.14.0)                              │
 │     User-authored rubrics + your profile & preferences                  │
@@ -67,7 +67,7 @@ Identical resubmissions update only the last-seen timestamp without triggering r
 
 ### 2. Deterministic description extraction
 
-Rather than paying LLM tokens to scrape or summarize postings, Job Finder fetches job pages over plain HTTP and public ATS APIs—handling Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Workday, BambooHR, Dover, and Oracle, with `JobPosting` JSON-LD and guarded semantic DOM fallback (`linkedom` + `turndown`)—with caches on disk and SQLite for optimization. Unusable postings are flagged and kept out of scoring.
+Choose a yes/no scoring rubric to check whether submitted text describes a usable job posting. The check runs in the background. If the submission has no usable text, Job Finder fetches the page over plain HTTP or a public ATS API and extracts the description without a model, using `JobPosting` JSON-LD or guarded DOM extraction when needed. The same rubric checks the extracted text. Postings without a passing description are kept out of regular scoring.
 
 ### 3. Calibrated System 1 scoring with JEV
 
@@ -131,7 +131,7 @@ Every dependency and runtime choice was weighed for operational simplicity, fast
 ### Architecture boundaries
 
 - **Core vs. external job sources:** Zero imports, submodules, or board-specific scrapers in the core repo. The HTTP ingestion contract is the sole coupling point.
-- **Deterministic extraction vs. System 1 scoring:** Extraction is audited and tested with synthetic ATS fixtures before any model is called. Scoring consumes only cached posting descriptions and optional structured metadata—never unverified raw HTML.
+- **Deterministic extraction vs. System 1 scoring:** Extraction is tested with synthetic ATS fixtures and runs without a model. Regular scoring consumes checked posting descriptions and optional structured metadata, not raw HTML.
 - **Local policy vs. model inference:** JEV returns raw probabilities and scores; pass thresholds, deal-breaker filtering, and final ranking are pure local reads over stored answers.
 - **Untrusted external content:** Fetched job pages and employer application pages are treated as untrusted input—parsed without script execution, rendered safely, and explicitly defended against prompt injection in the browser-agent skill.
 - **Privacy by default:** Personal data, job sources, and secrets stay outside Git (`.env`, `data/`, `private-sources/`), enforced locally by a git pre-commit denylist hook installed during worktree setup.
@@ -163,7 +163,7 @@ Day-to-day delivery follows Matt Pocock's skills framework plus the repo-specifi
 - [`docs/agents/workflow-adjustments.md`](docs/agents/workflow-adjustments.md) — Every repo tweak to Matt Pocock's skills framework
 - [`docs/agents/readme-writing.md`](docs/agents/readme-writing.md) — Rules keeping this README plain-English and separate from internal jargon
 - [`GLOSSARY.md`](GLOSSARY.md) & [`docs/adr/0001-runs-single-db-and-unique-prompt-resume.md`](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md) — Domain vocabulary and architecture decisions
-- [`docs/jev.md`](docs/jev.md) & [`docs/description-fetching.md`](docs/description-fetching.md) — JEV System 1 contract, cost/accuracy experiments, and fetch semantics
+- [`docs/jev.md`](docs/jev.md) & [`docs/pipeline.md`](docs/pipeline.md) — JEV System 1 contract, cost/accuracy experiments, and background description checks
 - [`research/`](research/) — Primary-source ATS, HTML parser, and extraction benchmarks
 - [`skills/job-finder-apply/SKILL.md`](skills/job-finder-apply/SKILL.md) — Portable WebSocket Browser Agent skill
 

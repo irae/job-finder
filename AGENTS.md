@@ -42,6 +42,7 @@ This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implemen
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
 - **JEV**: read [docs/jev.md](docs/jev.md) only when planning or carrying out JEV-related work.
+- **Pipeline worker**: keep the worker decoupled from the queue implementation so it can move to a separate deployment. Enqueue Job IDs only; keep step state in SQLite. See [docs/pipeline.md](docs/pipeline.md).
 
 ## App principles
 
