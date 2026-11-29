@@ -265,7 +265,7 @@ export class JudgmentStore {
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       if (!ready.length) break;
-      const stored = readEvidence(url) ?? evidenceFor?.(url);
+      const stored = evidenceFor?.(url) ?? readEvidence(url);
       if (!stored) throw new Error(`Batch Job not found: ${url}`);
       const prepared = prepareJob ? await prepareJob(url, stored) : { job: stored, checks: [] };
       calls.push(...prepared.checks.flatMap(record => record.call ? [record.call] : []));

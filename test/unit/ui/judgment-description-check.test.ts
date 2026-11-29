@@ -85,6 +85,35 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   expect(wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.element.disabled).toBe(false);
 });
 
+test('batch results remain visible for the exact picker snapshot that was judged', async () => {
+  const starred = { url: 'https://example.com/starred', title: 'Now excluded', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
+  let pickerCalls = 0;
+  let batchStarted = false;
+  stubFetch({
+    '/api/prompts': [check],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
+    '/api/judgment/preview-jobs?group=starred': () => {
+      pickerCalls++;
+      return batchStarted ? { group: 'starred', groups: ['starred'], jobs: [], starredUrls: [] }
+        : { group: 'starred', groups: ['starred'], jobs: [starred], starredUrls: [starred.url] };
+    },
+    '/api/judgment/starred-batch/answer': { results: [] },
+    '/api/judgment/starred-batch': { jobs: 1, prompts: 1, answered: 0, reused: 0, failed: 0, skipped: 1, unchecked: 0, invalid: 0,
+      failures: [], problems: [], results: [{ url: starred.url, promptId: 20, outcome: { status: 'Not judged', reason: 'The Job Page is rate-limited.' }, reused: false }],
+    },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.setValue(true);
+  await flushPromises();
+  const initialPickerCalls = pickerCalls;
+  batchStarted = true;
+  await button(wrapper, 'Run preview').trigger('click');
+  await flushPromises();
+  expect(pickerCalls).toBe(initialPickerCalls);
+  expect(wrapper.text()).toContain('Now excluded');
+  expect(wrapper.text()).toContain('Auto Description Check stopped');
+});
+
 test('the initially selected Description Check loads a group and can batch every Job in it', async () => {
   const job = { url: 'https://example.com/invalid', title: 'Broken', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
   const starred = { ...job, url: 'https://example.com/starred', title: 'Starred fixture' };
@@ -105,18 +134,18 @@ test('the initially selected Description Check loads a group and can batch every
   await flushPromises();
   expect(wrapper.text()).toContain('Running on all 1 Job in Starred.');
   const batchLookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
-  expect(JSON.parse(batchLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', input: 'auto' });
+  expect(JSON.parse(batchLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', urls: [starred.url], input: 'auto' });
   await button(wrapper, 'Run preview').trigger('click');
   await flushPromises();
   const batch = calls.find(call => call.url === '/api/judgment/starred-batch')!;
-  expect(JSON.parse(batch.init!.body as string)).toEqual({ promptId: 20, group: 'starred', input: 'auto' });
+  expect(JSON.parse(batch.init!.body as string)).toEqual({ promptId: 20, group: 'starred', urls: [starred.url], input: 'auto' });
   expect(wrapper.get('.toast .msg').text()).toBe('JEV batch skipped all 1 Job');
-  expect(wrapper.get('#review [role="alert"]').text()).toContain('No JEV call was made · This Job has no Intake description.');
+  expect(wrapper.get('#review [role="alert"]').text()).toContain('Auto Description Check stopped · This Job has no Intake description.');
   expect(wrapper.get('.jpx2-counters').text()).toContain('skipped1');
 
   await wrapper.get('input[type="radio"][value="page"]').setValue();
   await flushPromises();
   const pageLookup = calls.filter(call => call.url === '/api/judgment/starred-batch/answer').at(-1)!;
-  expect(JSON.parse(pageLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', input: 'page' });
+  expect(JSON.parse(pageLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', urls: [starred.url], input: 'page' });
   expect(wrapper.find('#review [role="alert"]').exists()).toBe(false);
 });

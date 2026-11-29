@@ -84,8 +84,6 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
           }
         }
         if (source === 'page') {
-          const examplePage = examples().find(example => example.url === url)?.page;
-          if (examplePage !== undefined) return examplePage.trim() ? { text: examplePage.trim() } : { issue: 'This Example Job has no description.' };
           const page = await checkedText(url, intake, 'page', fetch);
           return page ? { ...page, checks: [...checks, ...(page.checks ?? [])] } : null;
         }
@@ -101,11 +99,16 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     if (retryAt && Date.parse(retryAt) > Date.now()) return limited(retryAt);
     let page = retryAt ? null : pages.get(url);
     if (!page && fetch) {
-      const fetched = await fetchAndSaveJobPage(pages, fetchPage, url);
-      if (fetched?.kind === 'deferred') return limited(fetched.refreshAfter);
-      const currentRetry = pages.refreshAfter(url);
-      if (currentRetry) return limited(currentRetry);
-      page = pages.get(url);
+      try {
+        const fetched = await fetchAndSaveJobPage(pages, fetchPage, url);
+        if (fetched?.kind === 'deferred') return limited(fetched.refreshAfter);
+        const currentRetry = pages.refreshAfter(url);
+        if (currentRetry) return limited(currentRetry);
+        page = pages.get(url);
+      } catch (error) {
+        console.error('Preview could not load Job Page:', error);
+        return { issue: 'The Job Page could not be fetched.' };
+      }
     }
     if (!page) return null;
     const text = usablePageDescription(page);
@@ -161,15 +164,22 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
 
   async function starredBatchInput(req: IncomingMessage) {
     const body = await readJson(req);
-    if (!isObject(body) || Object.keys(body).some(key => key !== 'promptId' && key !== 'input' && key !== 'group')) throw new RequestError(400, 'A JEV batch takes a Job group, not a Job list.');
+    if (!isObject(body) || Object.keys(body).some(key => key !== 'promptId' && key !== 'input' && key !== 'group' && key !== 'urls')) throw new RequestError(400, 'A JEV batch takes a Job group and its visible Job URLs.');
     if (!isPromptId(body.promptId)) throw new RequestError(400, 'Expected a saved Prompt ID (or "all")');
     const group = body.group === undefined ? 'starred' : body.group;
     if (typeof group !== 'string' || !jobGroups.includes(group as JobGroup)) throw new RequestError(400, 'Choose a valid Job group.');
     const input = descriptionInput(body.promptId, body.input);
     const prompts = savedPrompts(body.promptId);
+    if (body.urls !== undefined && (!Array.isArray(body.urls) || body.urls.length > 20 ||
+      body.urls.some(url => typeof url !== 'string' || !url.trim()) || new Set(body.urls).size !== body.urls.length)) {
+      throw new RequestError(400, 'Choose up to 20 unique Preview Job URLs.');
+    }
     const selected = await groupJobs(group as JobGroup);
-    if (!selected.length) throw new RequestError(400, group === 'starred' ? 'Nothing is Starred. Star Jobs or choose another group.' : 'This Job group is empty. Choose another group.');
-    return { prompts, urls: selected.map(job => job.url), input, group: group as JobGroup };
+    const available = new Set(selected.map(job => job.url));
+    const urls = body.urls === undefined ? [...available] : body.urls as string[];
+    if (urls.some(url => !available.has(url))) throw new RequestError(409, 'The Preview Job group changed. Refresh it before running this batch.');
+    if (!urls.length) throw new RequestError(400, group === 'starred' ? 'Nothing is Starred. Star Jobs or choose another group.' : 'This Job group is empty. Choose another group.');
+    return { prompts, urls, input, group: group as JobGroup };
   }
   async function batchEvidence(url: string, job: JobEvidence, input: DescriptionInput, fetch: boolean, group: JobGroup): Promise<BatchEvidence> {
     if (group === 'examples') {

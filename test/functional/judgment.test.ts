@@ -218,7 +218,7 @@ t.test('JEV batch rejects explicit Job lists using JEV batch terminology', async
   const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch',
     payload: { jobs: ['https://example.com/job'] } });
   t.equal(response.statusCode, 400);
-  t.same(response.json(), { error: 'A JEV batch takes a Job group, not a Job list.' });
+  t.same(response.json(), { error: 'A JEV batch takes a Job group and its visible Job URLs.' });
 });
 
 t.test('previews only starred Jobs when any exist, otherwise the examples, and judges nothing instead of substituting a sample', async t => {

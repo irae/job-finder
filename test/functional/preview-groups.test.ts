@@ -10,9 +10,12 @@ const prompt = { id: 1, title: 'Fit', summary: '', context: '<Job>', archived: f
 const url = (n: number | string) => `https://example.com/${n}`;
 
 t.test('group picker caps results, keeps Example Jobs available, and batch runs exactly that group', async t => {
+  const examples = Array.from({ length: 25 }, (_, i) => ({
+    url: url(`example-${i}`), title: `Example ${i}`, company: 'Co', page: `Example description ${i}`,
+  }));
   const app = testApp(t, {
     jev: async () => ({ model: 'test', answers: { 1: { type: 'noul', noul: 0.9 } } }),
-    exampleJobs: () => [{ url: 'https://example.com/example', title: 'Example', company: 'Co', page: 'Example description' }],
+    exampleJobs: () => examples,
   });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
@@ -26,15 +29,76 @@ t.test('group picker caps results, keeps Example Jobs available, and batch runs 
   const group = async (name: string) => (await inject(app.handler, `/api/judgment/preview-jobs?group=${name}`)).json();
   t.same((await group('starred')).jobs.length, 20);
   t.same((await group('invalid')).jobs.length, 20);
-  t.same((await group('examples')).jobs.map((job: { url: string }) => job.url), ['https://example.com/example']);
+  const listedExamples = (await group('examples')).jobs as { url: string }[];
+  t.equal(listedExamples.length, 20, 'Example Jobs are capped at the displayed 20');
+  t.same(listedExamples.map(job => job.url), examples.slice(0, 20).map(job => job.url));
   t.same((await group('invalid')).groups, ['starred', 'invalid', 'best', 'lower', 'deal-breakers', 'examples']);
   t.ok((await group('invalid')).jobs.some((job: { url: string }) => job.url === url(0)), 'Invalid includes Applied Jobs');
 
-  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'examples' } });
+  const starredPicker = (await group('starred')).jobs as { url: string }[];
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'starred', urls: starredPicker.map(job => job.url) } });
   t.equal(batch.statusCode, 200);
-  t.same(batch.json().results.map((result: { url: string }) => result.url), ['https://example.com/example']);
+  t.same(batch.json().results.map((result: { url: string }) => result.url), starredPicker.map(job => job.url));
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: null } })).statusCode, 400);
   t.equal((await inject(app.handler, '/api/judgment/preview-jobs?group=unknown')).statusCode, 400);
+});
+
+t.test('a Preview batch judges only the Jobs from its visible picker snapshot', async t => {
+  const calls: string[] = [];
+  const app = testApp(t, { jev: async (input: JevInput) => {
+    calls.push(input.state);
+    return { model: 'test', answers: { 1: { type: 'noul', noul: 0.9 } } };
+  } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs: [
+    { url: url('visible'), description: 'Visible description' }, { url: url('other'), description: 'Other description' },
+  ] } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
+  db.close();
+  await setJobFlags(app, url('visible'), { starred: true });
+  await setJobFlags(app, url('other'), { starred: true });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
+
+  const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: {
+    promptId: 1, group: 'starred', urls: [url('visible')],
+  } });
+  t.equal(response.statusCode, 200);
+  t.same(response.json().results.map((result: { url: string }) => result.url), [url('visible')]);
+  t.equal(calls.length, 1, 'no JEV call is made for an unlisted Job');
+});
+
+t.test('a stale Preview picker snapshot is rejected before JEV calls', async t => {
+  let calls = 0;
+  const app = testApp(t, { jev: async () => { calls++; return { model: 'test', answers: { 1: { type: 'noul', noul: 0.9 } } }; } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs: [{ url: url('stale-picker'), description: 'Description' }] } });
+  await setJobFlags(app, url('stale-picker'), { starred: true });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
+  await setJobFlags(app, url('stale-picker'), { starred: false });
+
+  const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: {
+    promptId: 1, group: 'starred', urls: [url('stale-picker')],
+  } });
+  t.equal(response.statusCode, 409);
+  t.equal(calls, 0, 'Jobs that left the selected group are not judged');
+});
+
+t.test('Example Job preview and batch use checked-in text when a real Job shares the URL', async t => {
+  const states: string[] = [];
+  const exampleUrl = url('shared-example');
+  const app = testApp(t, {
+    jev: async (input: JevInput) => { states.push(input.state); return { model: 'test', answers: { 1: { type: 'noul', noul: 0.9 } } }; },
+    exampleJobs: () => [{ url: exampleUrl, title: 'Example', company: 'Co', page: 'Checked-in example text' }],
+  });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs: [{ url: exampleUrl, description: 'Different real Job text' }] } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
+  const single = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: exampleUrl, group: 'examples' } });
+  const singleState = single.json().results[0].outcome.state;
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'examples', urls: [exampleUrl] } });
+  t.equal(batch.statusCode, 200);
+  const batchState = batch.json().results[0].outcome.state;
+  t.equal(batchState, singleState, 'single and batch previews use the same example evidence');
+  t.ok(batchState.includes('Checked-in example text'));
+  t.notOk(batchState.includes('Different real Job text'));
 });
 
 const scoreLevels = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
@@ -69,6 +133,22 @@ t.test('score groups order fallback Final Scores and a batch runs on a real grou
   t.equal(lower.length, 20);
   t.ok(best.every((job, i) => i === 0 || scoreOf(best[i - 1]!) >= scoreOf(job)), 'Best score is descending');
   t.ok(lower.every((job, i) => i === 0 || scoreOf(lower[i - 1]!) <= scoreOf(job)), 'Lower score is ascending');
+});
+
+t.test('Deal breaker groups cap large result sets at 20 Jobs', async t => {
+  const dealBreakerPrompt = { ...prompt, enabled: true, questions: [{ ...prompt.questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, { jev: async () => ({ model: 'test', answers: { 1: { type: 'noul', noul: 0.1 } } }) });
+  const jobs = Array.from({ length: 25 }, (_, i) => ({ url: url(`deal-cap-${i}`), description: `Description ${i}` }));
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
+  db.close();
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
+  for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
+  for (const job of jobs) await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: job.url, group: 'starred' } });
+
+  const group = await inject(app.handler, '/api/judgment/preview-jobs?group=deal-breakers');
+  t.equal(group.json().jobs.length, 20);
 });
 
 t.test('Deal breakers include Stale answers and exclude Invalid Jobs', async t => {

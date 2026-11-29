@@ -56,7 +56,7 @@ _Avoid_: New, unseen
 A Job whose detail page or posting the person opened, or that they marked Read. Only the person changes it: starring, archiving, restoring and new Judgments leave it as it was.
 
 **Starred**:
-A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a JEV batch judges. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
+A Job the person flagged to come back to. Non-Archived Starred Jobs appear in the Starred Preview Job group; a JEV batch judges them only when that group is selected. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
 _Avoid_: Saved, favorite
 
 **Applied**:

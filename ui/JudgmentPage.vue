@@ -354,7 +354,7 @@ watch(previewKey, async (key, _, onCleanup) => {
   const { results } = await request<PreviewResults>(
     batch ? '/api/judgment/starred-batch/answer' : '/api/judgment/preview/answer',
     'POST',
-    batch ? { promptId, group: group.value, ...inputChoice() } : { promptId, jobUrl: url, group: group.value, ...inputChoice() },
+    batch ? { promptId, group: group.value, urls: targetJobs.value.map(job => job.url), ...inputChoice() } : { promptId, jobUrl: url, group: group.value, ...inputChoice() },
   ).catch(() => ({ results: [] }));
   if (!current) return;
   const outcomes: Record<string, StoredOutcome> = {};
@@ -368,6 +368,7 @@ watch(previewKey, async (key, _, onCleanup) => {
 async function runPreview() {
   const batch = allStarred.value;
   const url = jobUrl.value;
+  const batchUrls = targetJobs.value.map(job => job.url);
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
   if (running.value || pickerLoading.value || promptId === undefined || !targetJobs.value.length) return;
   running.value = true;
@@ -378,11 +379,10 @@ async function runPreview() {
   try {
     const outcomes: Record<string, StoredOutcome> = {};
     if (batch) {
-      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, ...inputChoice() });
+      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, urls: batchUrls, ...inputChoice() });
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
-      await reloadPicker();
       if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
       const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
       if (report.failed || report.problems.length) {
@@ -404,6 +404,10 @@ async function runPreview() {
     void refreshStatus();
   } catch (error) {
     previewError.value = error instanceof Error ? error.message : 'Could not run preview.';
+    if (batch && previewError.value.includes('group changed')) {
+      await reloadPicker();
+      previewError.value = 'The Preview Job group changed. Review the refreshed list and run the batch again.';
+    }
     if (batch) showToast('x', `JEV batch could not complete · ${previewError.value}`);
   } finally {
     running.value = false;
@@ -708,7 +712,7 @@ const jobNote = computed(() => !jobs.value.length
                     <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
-                    <strong>No JEV call was made</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
+                    <strong>{{ checkPreview && checkInput === 'auto' ? 'Auto Description Check stopped' : 'No JEV call was made' }}</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
                   </p>
                   <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">
                     <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.status }} · {{ group.outcome.reason }}

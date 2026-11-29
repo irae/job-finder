@@ -135,6 +135,52 @@ t.test('Auto batch records its Description Check call as answered', async t => {
   t.equal(run.calls.length, 1);
 });
 
+t.test('Auto on a real Job fetches its Job Page even when the URL matches an Example Job', async t => {
+  const { app, inputs, fetches, save, select, intake, preview } = setup(t, {
+    jev: async (input: JevInput) => {
+      inputs.push(input.state);
+      return { model: 'jev-test', answers: { 10: { type: 'noul', noul: input.state.includes('Weak intake') ? 0.1 : 0.9 } } };
+    },
+    exampleJobs: () => [{ url: url('overlap'), title: 'Example', company: 'Co', page: 'Example text must not be used' }],
+    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+  });
+  await intake([{ url: url('overlap'), description: 'Weak intake' }]);
+  await setJobFlags(app, url('overlap'), { starred: true });
+  await save(check);
+  await select();
+
+  const response = await preview({ promptId: 1, jobUrl: url('overlap'), group: 'starred', input: 'auto' });
+  t.match(response.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('overlap')]);
+  t.same(inputs, ['Posting: Weak intake', `Posting: ${pageText}`]);
+});
+
+t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t => {
+  const { app, save, select, intake, preview } = setup(t, {
+    jev: async () => ({ model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.1 } } }),
+    fetchPage: async () => { throw new Error('network timeout'); },
+    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+  });
+  await intake([{ url: url('preview-fetch-error'), description: 'Intake text' }, { url: url('batch-fetch-error'), description: 'Intake text' }]);
+  await setJobFlags(app, url('preview-fetch-error'), { starred: true });
+  await setJobFlags(app, url('batch-fetch-error'), { starred: true });
+  await save(check);
+  await select();
+
+  const single = await preview({ promptId: 1, jobUrl: url('preview-fetch-error'), group: 'starred', input: 'auto' });
+  t.equal(single.statusCode, 200);
+  t.match(single.json(), { results: [{ outcome: { status: 'Not judged', reason: /could not be fetched/ } }] });
+  const previewRun = (await inject(app.handler, '/api/runs')).json().runs.find((run: { kind: string }) => run.kind === 'preview');
+  t.equal(previewRun.calls.length, 1, 'single Preview retains the paid Intake check call');
+
+  const batch = await preview({ promptId: 1, group: 'starred', urls: [url('batch-fetch-error')], input: 'auto' }, '/api/judgment/starred-batch');
+  t.equal(batch.statusCode, 200);
+  t.match(batch.json(), { skipped: 1, results: [{ outcome: { status: 'Not judged', reason: /could not be fetched/ } }] });
+  const runs = (await inject(app.handler, '/api/runs')).json().runs;
+  const batchRun = runs.find((run: { kind: string; scope: string }) => run.kind === 'run' && run.scope === 'Starred');
+  t.equal(batchRun.calls.length, 1, 'batch retains the paid Intake check call');
+});
+
 t.test('Preview reports a JEV rate limit without retrying', async t => {
   let calls = 0;
   const { app, save, select, intake, preview } = setup(t, { jev: async () => { calls++; throw new JevError('Rate limited', { httpStatus: 429, retryAfterMs: 0 }); } });

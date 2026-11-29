@@ -371,8 +371,8 @@
   gap: 12px;
 }
 .jpx2-picker-row #jpx2-job {
-  width: min(60%, 52ch);
-  max-width: 60%;
+  width: min(100%, 52ch);
+  max-width: 100%;
 }
 .jpx2-preview-options {
   display: flex;

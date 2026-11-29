@@ -72,7 +72,7 @@ test('checking Judge all Starred Jobs shows saved answers for every Starred Job 
   await allStarred(wrapper).setValue(true);
   await flushPromises();
   const lookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
-  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7, group: 'starred' });
+  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7, group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
   expect(calls.some(call => call.url === '/api/judgment/starred-batch')).toBe(false);
   const rows = wrapper.findAll('.jpx2-result article.job-row');
   expect(rows.map(row => row.get('h3').text())).toEqual(['A', 'B']);
@@ -92,7 +92,7 @@ test('Run preview judges all Starred Jobs without a confirm, lists each Job, and
   expect(confirm).not.toHaveBeenCalled();
   const post = calls.find(call => call.url === '/api/judgment/starred-batch')!;
   expect(post.init!.method).toBe('POST');
-  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, group: 'starred' });
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
   expect(wrapper.text()).not.toContain('Preview results');
   expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
@@ -110,7 +110,7 @@ test('Run preview on all Starred Jobs uses every Prompt in use when Preview all 
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all', group: 'starred' });
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all', group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
   expect(wrapper.get('.toast .msg').text()).toBe('JEV batch complete · 1 answered · 2 reused');
 });
 
@@ -184,15 +184,15 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs regard
   expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(false);
 });
 
-test('Detailed mode links a single Starred Job, an all-blocked batch still shows counters and rows, and a batch refreshes the Starred list', async () => {
+test('a batch keeps the exact Starred picker list while showing its results', async () => {
   let starredJobs = [pickerJob('A')];
   stubFetch(handlers({
     '/api/judgment/preview-jobs': () => ({ source: 'starred', jobs: starredJobs }),
     '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) }] },
     '/api/judgment/starred-batch': () => {
-      starredJobs = [pickerJob('A'), pickerJob('B')];
+      starredJobs = [];
       return {
-        jobs: 2, prompts: 1, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
+        jobs: 1, prompts: 1, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
         failures: [], problems: [{ promptId: 7, reason: 'Missing Profile content.' }], results: [],
       };
     },
@@ -206,5 +206,5 @@ test('Detailed mode links a single Starred Job, an all-blocked batch still shows
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
   expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
-  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
+  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A']);
 });
