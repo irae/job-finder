@@ -26,7 +26,9 @@ Startup and selection of a Prompt after **None** rebuild the queue from Unchecke
 
 ## Preview
 
-On `/judgment`, select the Description Check Prompt and use the switch next to the Job picker to choose **Intake description** or **Job Page**. The picker combines Starred and Invalid Jobs, newest by first Intake, and lists each Job only once. If neither is available, it offers Example Jobs. A JEV batch still uses only Starred Jobs. For the Description Check Prompt it uses the selected input for every Job, skips Jobs missing that input, and never falls back to the other source. An Intake batch does not fetch Job Pages. Both inputs use the same text for an Example Job. Running a Job Page Preview can fetch and cache that Job's page if missing; looking up saved answers does not fetch. Previews save Judgments without changing either source's stored result or the Job's Description. **Preview all Prompts in use** does not include the Description Check Prompt.
+On `/judgment`, select a Job group and a Job. The groups are **Starred**, **Invalid**, **Best score**, **Lower score**, **Deal breakers** and **Example Jobs**, with at most 20 Jobs per group. Example Jobs is always available. Best and Lower score use Inbox Jobs with a Final Score; Deal breakers uses the same resolved-answer rule as Hide deal breakers, including Stale answers. **Run on every Job in this group** batches only the Jobs in the selected group.
+
+The **Intake description**, **Job Page** and **Auto** radio buttons are always visible. They are enabled only for the Description Check Prompt when **Preview all Prompts in use** is unticked; otherwise they are disabled and reset to Auto, which uses the Job's stored Description. Auto follows the Pipeline order: check the Intake description first, then use the Job Page if Intake is missing or resolves no. Fetching a missing Job Page can therefore occur, as can two JEV calls. Explicit Intake and Job Page choices do not fall back to the other source. Looking up saved answers never fetches. Previews save Judgments without changing either source's stored result or the Job's Description.
 
 ## Debug
 
