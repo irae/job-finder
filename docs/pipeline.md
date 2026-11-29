@@ -16,17 +16,17 @@ For a check, `<Job>` is the text under check. The step reuses an Answered Judgme
 
 When a Source resends a Job, Intake enqueues it only if its trimmed Intake description differs byte for byte from the stored one, including one that was added or removed. Migrated Jobs follow the same rule. A changed description clears the Intake result and any Job Page result other than passed; the Job is Unchecked until the worker finishes, unless a passed Job Page still supplies its Description.
 
-The worker checks the new Intake description if there is one, even when the Job already has a Description. If it passes, it becomes the Description, and downstream Judgments go Stale through their input digests. If it fails or is absent, a Job Page that already passed is kept without fetching again; otherwise the usual Job Page path runs. A check still running for the previous description records nothing; the worker checks the Job again with the new one.
+The worker checks the new Intake description if there is one, even when the Job already has a Description. If it passes, it becomes the Description, and downstream Judgments go Stale through their input digests. If it fails or is absent, a Job Page that already passed is kept without fetching again; otherwise the usual Job Page path runs. A check still running for the previous description cannot change the Job's per-source results; the worker checks the Job again with the new description.
 
 ## Background worker
 
 One in-process worker consumes Job IDs one at a time. Producers enqueue IDs, not Job data or Pipeline state. The worker loads the current state from SQLite and records each outcome before starting the next step. The small enqueue/consume interface keeps the worker independent of the queue implementation.
 
-Startup and selection of a Prompt after **None** rebuild the queue from Unchecked Jobs. A deferred Job Page is re-enqueued when its recorded refresh time is due; the worker can process other Jobs meanwhile. JEV HTTP 429 waits and retries the same check using the Runs Retry-After policy. Other JEV failures log to the server console, save no Judgment, and leave the Job Unchecked without retrying it automatically in the same session. The app's `close()` stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
+Startup and selection of a Prompt after **None** rebuild the queue from Unchecked Jobs and Jobs with a passed Job Page and an Intake description still waiting to be checked. A deferred Job Page is re-enqueued when its recorded refresh time is due; the worker can process other Jobs meanwhile. JEV HTTP 429 waits and retries the same check using the Runs Retry-After policy. Other JEV failures log to the server console and save no Judgment. The incomplete check is not retried automatically in the same session. The standalone server handles SIGTERM and SIGINT through the app's `close()`, which stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
 
 ## Preview
 
-On `/judgment`, select the Description Check Prompt and use the switch next to the Job picker to choose **Intake description** or **Job Page**. The picker includes Starred and Invalid Jobs, or Example Jobs if neither is available. Both inputs use the same text for an Example Job. Running a Job Page Preview can fetch and cache that Job's page if missing; looking up saved answers does not fetch. Previews save Judgments without changing either source's stored result or the Job's Description. **Preview all Prompts in use** does not include the Description Check Prompt.
+On `/judgment`, select the Description Check Prompt and use the switch next to the Job picker to choose **Intake description** or **Job Page**. The picker combines Starred and Invalid Jobs, newest by first Intake, and lists each Job only once. If neither is available, it offers Example Jobs. A JEV batch still uses only Starred Jobs. Both inputs use the same text for an Example Job. Running a Job Page Preview can fetch and cache that Job's page if missing; looking up saved answers does not fetch. Previews save Judgments without changing either source's stored result or the Job's Description. **Preview all Prompts in use** does not include the Description Check Prompt.
 
 ## Debug
 
@@ -34,7 +34,7 @@ Debug is a development tool for inspecting how the Pipeline handled a Job. It sh
 
 - the result for each source (passed, failed or not checked), marked "migrated, not checked" when the migration set it without a Judgment
 - which source is the Description
-- the Job Page's HTTP status and fetch time
+- the latest recorded Job Page attempt's HTTP status and time, including a 429 deferral
 - the Description Check Prompt's saved Judgment for each source's current input digest, at the current Threshold
 - the Final Score Prompt's Judgment
 
@@ -48,6 +48,8 @@ Debug is a development tool for inspecting how the Pipeline handled a Job. It sh
 
 With a Description Check Prompt selected, it selects Jobs whose Job Page has not passed and that either have no Intake description or have a current-digest Intake check Judgment that resolves no at the current Threshold. Accepted intakes, Stale intake checks (no Judgment for the current input digest) and migrated Jobs whose Job Page passed are skipped; it never asks JEV about an Intake description. For each selected Job it fetches the Job Page when none is cached or its deferral is due, runs the Job Page check with hash reuse, and records the result. An Intake result that still says passed but now resolves no is recorded as failed, so the Description follows the current Threshold.
 
-With **None**, it only fetches Job Pages for Unchecked Jobs and writes no results.
+With **None**, it only fetches Job Pages for Unchecked Jobs and writes no results. In this mode it can also refresh a plain HTTP cache entry that now maps to a posting API. With a Prompt selected, it checks the cached page as-is unless a deferral is due.
 
-The last lines report selected, fetched, checked, passed, Invalid, deferred and failed Jobs. A Job the worker finishes during the run is skipped before its check, but the two can still fetch the same page; run the backfill when the queue is quiet.
+A selection change stops the current backfill, including any JEV retry wait. Before recording results, the backfill revalidates the Intake and page against the current Prompt and Threshold. It skips work superseded by Intake or by the worker. The worker and backfill can still send overlapping fetch requests, so run the backfill when the queue is quiet.
+
+The last lines report selected, fetched, checked, passed, Invalid, deferred and failed Jobs.
