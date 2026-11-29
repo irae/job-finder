@@ -23,6 +23,7 @@ This repo follows Matt Pocock's skills as written, with the tweaks below. Each t
 ## implement-spec
 
 - The run follows "Building a spec" in `AGENTS.md`.
+- **Handoff.** When the maintainer asks for the spec-manager as a new thread, launching it hands the spec off, and the coordinator's part ends once that thread starts. From then on the spec-manager owns the run. It asks the maintainer its questions and reports completion in its own thread; for this case, that replaces "Questions go to the coordinator thread first" in `AGENTS.md`. Write the launch prompt to match. The coordinator monitors the thread or asks it for replies only when the maintainer explicitly asks for that.
 
 ## code-review
 
