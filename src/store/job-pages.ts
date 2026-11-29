@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Extracted } from '../jobpages/html.ts';
-import { recordDescriptionCheck, type DescriptionCheck } from './description.ts';
+import { jobDescriptionChecksReader, recordDescriptionCheck, uncheckedJobUrls, type DescriptionCheck, type DescriptionSource } from './description.ts';
 
 export interface FetchedPage {
   via: string;
@@ -19,13 +19,6 @@ export interface SavedJobPage extends Omit<FetchedPage, 'body'> {
   rawFile: string;
   description: string | null;
   method: string | null;
-}
-
-export interface BackfillPlan {
-  total: number;
-  cached: number;
-  deferred: number;
-  due: string[];
 }
 
 export const isJson = (contentType: string | null) => /json/i.test(contentType ?? '');
@@ -49,21 +42,16 @@ export class JobPageStore {
 
   constructor(db: DatabaseSync, dataDir: string) { this.db = db; this.dataDir = dataDir; }
 
-  plan(now: string, refetch: (page: { url: string; via: string; finalUrl: string }) => boolean): BackfillPlan {
-    const rows = this.db.prepare(
-      `SELECT jobs.url, job_pages.via, job_pages.final_url AS finalUrl, d.refresh_after AS refreshAfter
-       FROM jobs
-       LEFT JOIN job_pages ON job_pages.url = jobs.url
-       LEFT JOIN job_page_deferrals d ON d.url = jobs.url
-       ORDER BY jobs.first_seen, jobs.url`,
-    ).all() as unknown as { url: string; via: string | null; finalUrl: string; refreshAfter: string | null }[];
-    const plan: BackfillPlan = { total: rows.length, cached: 0, deferred: 0, due: [] };
-    for (const row of rows) {
-      if (row.refreshAfter && row.refreshAfter > now) plan.deferred++;
-      else if (row.via !== null && !refetch({ url: row.url, via: row.via, finalUrl: row.finalUrl })) plan.cached++;
-      else plan.due.push(row.url);
-    }
-    return plan;
+  jobsWithoutPassedPage(): string[] {
+    return (this.db.prepare(`SELECT url FROM jobs WHERE page_check IS NOT 'passed' ORDER BY first_seen, url`).all() as { url: string }[]).map(row => row.url);
+  }
+
+  uncheckedJobUrls(): string[] {
+    return [...uncheckedJobUrls(this.db)];
+  }
+
+  descriptionChecks(url: string) {
+    return jobDescriptionChecksReader(this.db)(url);
   }
 
   get(url: string): SavedJobPage | null {
@@ -94,8 +82,8 @@ export class JobPageStore {
     this.db.prepare('UPDATE job_pages SET description = ?, method = ? WHERE url = ?').run(extracted?.description ?? null, extracted?.method ?? null, url);
   }
 
-  recordCheck(url: string, result: DescriptionCheck) {
-    recordDescriptionCheck(this.db, url, 'page', result);
+  recordCheck(url: string, source: DescriptionSource, result: DescriptionCheck) {
+    recordDescriptionCheck(this.db, url, source, result);
   }
 
   refreshAfter(url: string): string | null {
