@@ -82,6 +82,6 @@ export function createRouter(
   router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(candidates, files, agent));
   router.on('GET', '/api/agent/candidate-documents/:id', downloadAgentCandidateDocument(candidates, agent));
   router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));
-  router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, fetchPage));
+  router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, judgments, jev, fetchPage));
   return router;
 }
