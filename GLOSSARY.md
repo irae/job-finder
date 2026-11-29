@@ -23,7 +23,7 @@ The description text a Source submitted with a Job through Intake, if any. It is
 _Avoid_: Posting text
 
 **Job Page**:
-A cached copy of a Job's own description page, kept so it never needs to be fetched again. It is fetched only when the Intake description is missing or fails the Description Check, and is the second source tried for the Job's Description.
+A cached copy of a **Job**'s own description page. It is the second source tried for the **Description**, after the **Intake description**.
 _Avoid_: Snapshot, cache
 
 **Description**:
@@ -170,7 +170,7 @@ Running one saved Prompt, or every Prompt in use (plus the configured Final Scor
 _Avoid_: Dry Run, test run
 
 **Example Job**:
-A public Job posting checked into the app, used for Previews when no Job is Starred.
+A public **Job** posting checked into the app, used for **Previews** when the picker has no matching **Jobs**.
 _Avoid_: Sample, fixture
 
 **Sample**:

@@ -13,7 +13,7 @@ Job Finder takes raw job postings from whatever external collectors you prefer, 
 Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold:
 
 - **First System 1 scoring project:** Calls JEV (`jev-1.14.0`) for calibrated probabilities, ratings, and categories—not LLM prose—with instant local threshold and deal-breaker re-ranking.
-- **Lean runtime stack:** Node 26 native TypeScript, built-in `node:http` and `node:sqlite` (WAL, 13 migrations), Vue 3, 9 runtime dependencies, Dockerized.
+- **Lean runtime stack:** Node 26 native TypeScript, built-in `node:http` and `node:sqlite` (WAL), Vue 3, 9 runtime dependencies, Dockerized.
 - **Hard architectural boundaries:** External collectors behind `POST /api/intake`, zero-token deterministic extraction, and an out-of-process WebSocket browser agent (OTP-paired, never auto-submits).
 - **Adversarial multi-model UI design:** Competing offline HTML prototypes across Claude (`frontend-design`), Codex, and a design-taste critique pass before writing Vue.
 - **Multi-agent delivery & CI/CD:** Coordinated agent workflow with 40+ test suites, Docker smoke tests, and automated deploy on a private Forgejo (the project's main tracker is a private Forgejo, treated as public, not GitHub).
@@ -25,8 +25,8 @@ Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold
 ![Job Finder Inbox showing roles ranked by overall score, compact scoring tags, rating gauges, deal-breaker filter, and triage sidebar](docs/screenshots/inbox.png)
 *The Inbox: roles ranked by overall score with compact scoring tags, rating gauges, deal-breaker filtering, and Unread/Starred/Applied/Archived views.*
 
-![Scoring debug view showing per-question JEV probabilities, confidence scores, rating levels, and pass thresholds](docs/screenshots/job-detail.png)
-*The Scoring debug view: full per-question JEV probability distributions, confidence scores, and pass thresholds—an internal tuning view, not meant for public use if this became a multi-user product.*
+![Detailed scoring view showing per-question JEV probabilities, confidence scores, rating levels, and pass thresholds](docs/screenshots/job-detail.png)
+*Detailed scoring: inspect per-question JEV probability distributions, confidence scores, and pass thresholds.*
 
 ---
 
@@ -63,7 +63,7 @@ External Browser Agent (skills/job-finder-apply/, zero npm dependencies)
 
 Finding job postings—whether through custom crawlers, search APIs, manual browsing, or private scripts—is intentionally outside Job Finder. The app knows nothing about any specific job board or search strategy. Any external collector simply submits batches of posting URLs (and optional structured metadata like title, company, salary, or locations) to `POST /api/intake`.
 
-Identical resubmissions update only the last-seen timestamp without triggering refetches or re-scoring; changed submissions update metadata and mark only affected rubrics stale.
+Resubmissions with unchanged description text skip the background description check. If the submitted text changes, the app checks it again. Stored scores become stale when the inputs to their rubric change.
 
 ### 2. Deterministic description extraction
 
@@ -86,7 +86,7 @@ Every active job lands in the **Inbox**, ranked by overall score. Triage works l
 - **Unread / Read** tracking that only changes when you inspect or mark a job.
 - **Starred** roles double as your tuning set when iterating on scoring rubrics.
 - **Hide deal-breakers** toggles visibility without archiving or mutating data.
-- **Compact vs. Detailed inspection** switches between scannable row tags and full probability distributions, model versions, and raw context payloads.
+- **Compact vs. Detailed inspection** switches between scannable row tags and per-question probabilities and ratings. A separate Debug view shows which description passed and how the overall score was judged.
 - **One-click Archive** removes noise from the Inbox without ever hard-deleting records.
 
 ### 5. Human-in-the-loop Browser Agent apply flow
@@ -104,7 +104,7 @@ When you are ready to apply, Job Finder pairs with an external AI browser agent 
 
 Job Finder is built for a single operator today, but its boundaries are shaped so it could evolve into a multi-user product without a rewrite:
 
-- **Single-user storage pragmatism:** Keeping everything in one SQLite database (WAL mode, 13 numbered migrations) is a deliberate trade-off—right now the value is in the software, not the infrastructure. A production multi-user deployment would move to a dedicated database server.
+- **Single-user storage pragmatism:** Keeping everything in one SQLite database (WAL mode, numbered migrations) is a deliberate trade-off—right now the value is in the software, not the infrastructure. A production multi-user deployment would move to a dedicated database server.
 - **Multi-rubric data separation & multi-level caching:** Running multiple scoring rubrics side by side lets job-only scoring stay separate from candidate-specific fit. Although not enforced by the system today, a job posting is identical for every candidate, so job-level scores can be computed once and shared across users while only candidate-fit rubrics run per user.
 - **Closed internal Scoring UI:** In a multi-user product, the Scoring editor and the detailed probability debug view shown above would stay closed as an internal product-tuning console rather than an end-user screen.
 
@@ -119,7 +119,7 @@ Every dependency and runtime choice was weighed for operational simplicity, fast
 | Area | Choice | Why |
 | --- | --- | --- |
 | Runtime | **Node >=26** (`node src/main.ts`) | Native TypeScript execution and built-in `node:sqlite` + `node:http` eliminate transpilers, ORMs, and server bundlers. |
-| Storage | **Single SQLite DB (WAL mode)** + 13 numbered migrations | Atomic transactions across jobs, scores, and run telemetry with zero operational overhead ([ADR 0001](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md)). |
+| Storage | **Single SQLite DB (WAL mode)** + numbered migrations | Atomic transactions across jobs, scores, and run telemetry with zero operational overhead ([ADR 0001](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md)). |
 | HTTP & realtime | **`find-my-way`**, **`ws`**, native SSE | Minimal routing, WebSocket agent bridge, and server-sent events for live runs with zero framework bloat. |
 | HTML extraction | **`linkedom`** + **`turndown`** | Benchmarked against Cheerio, unified/rehype, and `node-html-markdown` in [`research/html-parsing-and-markdown.md`](research/html-parsing-and-markdown.md); single DOM parse, no script execution, safe under deeply nested hostile markup. |
 | Scoring engine | **TypeSafe JEV (`jev-1.14.0`)** | Pinned System 1 model for reproducible thresholds; per-job calls chosen over grouped calls after controlled experiments showed cross-job context shifted probabilities ([`docs/jev.md`](docs/jev.md)). |
