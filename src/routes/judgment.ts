@@ -55,6 +55,10 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   }
   const isPromptId = (promptId: unknown) => promptId === 'all' || Number.isInteger(promptId);
   const isDescriptionCheck = (promptId: unknown) => promptId !== 'all' && promptId === store.descriptionCheckPromptId();
+  const exampleEvidence = (url: string): JobEvidence | undefined => {
+    const example = examples().find(item => item.url === url);
+    return example ? { description: { state: null, text: example.page.trim() }, intake: { description: example.page } } : undefined;
+  };
   function descriptionInput(promptId: unknown, input: unknown): DescriptionInput | null {
     const descriptionCheck = isDescriptionCheck(promptId);
     if (input !== undefined && (!descriptionCheck || (input !== 'intake' && input !== 'page' && input !== 'auto'))) {
@@ -271,11 +275,6 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       if (running) throw new RequestError(409, 'A JEV batch is already in progress');
       running = true;
       try {
-        const exampleByUrl = new Map(examples().map(example => [example.url, example]));
-        const exampleEvidence = (url: string): JobEvidence | undefined => {
-          const example = exampleByUrl.get(url);
-          return example ? { description: { state: null, text: example.page.trim() }, intake: { description: example.page } } : undefined;
-        };
         const report = await store.starredBatch(urls, prompts, jev,
           input ? (url, job) => batchEvidence(url, job, input, true, group) : undefined,
           group === 'examples' ? exampleEvidence : undefined, group === 'deal-breakers' ? 'Deal breakers' : group === 'examples' ? 'Example Jobs'
@@ -288,11 +287,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const { prompts, urls, input, group } = await starredBatchInput(req);
       const candidate = await store.candidate([...prompts, ...store.inUse()]);
       const results = await Promise.all(urls.map(async url => {
-        const example = group === 'examples' ? examples().find(item => item.url === url) : undefined;
-        const stored = store.evidence(url) ?? (example ? {
-          description: { state: null, text: example.page.trim() },
-          intake: { description: example.page },
-        } : undefined);
+        const stored = (group === 'examples' ? exampleEvidence(url) : undefined) ?? store.evidence(url);
         if (!stored) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
         const prepared = input ? await batchEvidence(url, stored, input, false, group) : { job: stored, checks: [] };
         return prompts.map(prompt => ({ url, promptId: prompt.id,

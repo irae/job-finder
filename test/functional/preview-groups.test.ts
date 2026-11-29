@@ -82,23 +82,32 @@ t.test('a stale Preview picker snapshot is rejected before JEV calls', async t =
   t.equal(calls, 0, 'Jobs that left the selected group are not judged');
 });
 
-t.test('Example Job preview and batch use checked-in text when a real Job shares the URL', async t => {
-  const states: string[] = [];
+t.test('Example Job preview, batch, and batch-answer lookup use checked-in text on URL collision', async t => {
   const exampleUrl = url('shared-example');
   const app = testApp(t, {
-    jev: async (input: JevInput) => { states.push(input.state); return { model: 'test', answers: { 1: { type: 'noul', noul: 0.9 } } }; },
+    jev: async () => ({ model: 'test', answers: { 1: { type: 'noul', noul: 0.9 } } }),
     exampleJobs: () => [{ url: exampleUrl, title: 'Example', company: 'Co', page: 'Checked-in example text' }],
   });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs: [{ url: exampleUrl, description: 'Different real Job text' }] } });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  db.prepare("UPDATE jobs SET intake_check = 'passed' WHERE url = ?").run(exampleUrl);
+  db.close();
+  await setJobFlags(app, exampleUrl, { starred: true });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
+  const real = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: exampleUrl, group: 'starred' } });
+  t.ok(real.json().results[0].outcome.state.includes('Different real Job text'));
   const single = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: exampleUrl, group: 'examples' } });
   const singleState = single.json().results[0].outcome.state;
-  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'examples', urls: [exampleUrl] } });
+  t.ok(singleState.includes('Checked-in example text'));
+  const payload = { promptId: 1, group: 'examples', urls: [exampleUrl] };
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload });
   t.equal(batch.statusCode, 200);
   const batchState = batch.json().results[0].outcome.state;
   t.equal(batchState, singleState, 'single and batch previews use the same example evidence');
-  t.ok(batchState.includes('Checked-in example text'));
-  t.notOk(batchState.includes('Different real Job text'));
+  const lookup = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch/answer', payload });
+  const lookupState = lookup.json().results[0].outcome.state;
+  t.equal(lookupState, batchState, 'passive batch lookup returns the saved Example Job answer');
+  t.notOk(lookupState.includes('Different real Job text'));
 });
 
 const scoreLevels = Array.from({ length: 3 }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
