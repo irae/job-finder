@@ -23,13 +23,12 @@ export function postIntake(store: JobStore, pipeline: Pick<Pipeline, 'enqueue'>)
       if (!body || typeof body !== 'object' || Array.isArray(body)) return respond(400, { error: 'Expected source and a non-empty jobs array' });
       const { source, jobs } = body as Record<string, unknown>;
       if (typeof source !== 'string' || !/^[a-z0-9-]+$/.test(source) || !Array.isArray(jobs) || jobs.length === 0) return respond(400, { error: 'Expected source and a non-empty jobs array' });
-      const results = intake({ source, jobs }, store);
+      const changed: string[] = [];
+      const results = intake({ source, jobs }, store, url => changed.push(url));
       const success = results.some(result => ['created', 'updated', 'already known'].includes(result.status));
       const failed = results.some(result => result.status === 'failed-to-write');
       respond(success ? 200 : failed ? 500 : 400, { results });
-      for (const result of results) {
-        if (result.status === 'created') pipeline.enqueue(encodeJobId(result.url));
-      }
+      for (const url of changed) pipeline.enqueue(encodeJobId(url));
     } catch (error) {
       if (!res.headersSent) respond(500, { error: 'Intake failed' });
       else console.error('Could not queue Intake Jobs:', error);

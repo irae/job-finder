@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
-import { jobDescriptionReader } from './description.ts';
+import { intakeDescription, jobDescriptionReader } from './description.ts';
 import type { Flags, Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
@@ -117,24 +117,30 @@ export class JobStore {
     };
   }
 
-  save(source: string, job: JobSubmission, raw: string): IntakeResult {
+  save(source: string, job: JobSubmission, raw: string): IntakeResult & { descriptionChanged?: true } {
     const path = join(this.rawDir, `${createHash('sha256').update(job.url).digest('hex')}-${source}.json`);
     const temp = `${path}.${randomUUID()}.tmp`;
     try {
       const previous = this.db.prepare('SELECT url, title, company, data FROM jobs WHERE url = ?').get(job.url) as (Job & { data: string }) | undefined;
       const data = canonical(job);
       const status = !previous ? 'created' : previous.data === data ? 'already known' : 'updated';
+      const descriptionChanged = status === 'updated' && intakeDescription(JSON.parse(previous!.data)) !== intakeDescription(job);
       const now = new Date().toISOString();
       writeFileSync(temp, raw);
       this.db.exec('BEGIN');
       try {
         if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen) VALUES (?,?,?,?,?,?)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
         else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ? WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
+        if (descriptionChanged) {
+          this.db.prepare(`UPDATE jobs SET intake_check = NULL, intake_check_migrated = 0,
+            page_check = CASE page_check WHEN 'passed' THEN 'passed' END,
+            page_check_migrated = CASE page_check WHEN 'passed' THEN page_check_migrated ELSE 0 END WHERE url = ?`).run(job.url);
+        }
         else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
         renameSync(temp, path);
         this.db.exec('COMMIT');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-      return { url: job.url, status };
+      return descriptionChanged ? { url: job.url, status, descriptionChanged } : { url: job.url, status };
     } catch (error) {
       console.error('Could not write Intake backup:', error);
       try { rmSync(temp, { force: true }); } catch {}

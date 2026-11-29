@@ -41,9 +41,10 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       return prompt ? checkDescription(judgments, jev, { url, prompt, intake: job.intake, text }, signal) : null;
     };
     const intakeText = intakeDescription(job.intake);
+    const stale = () => intakeDescription(read(url)?.intake) !== intakeText;
     if (intakeText && job.intakeCheck === null) {
       const result = await check(intakeText);
-      if (signal.aborted || result === null) return;
+      if (signal.aborted || result === null || stale()) return;
       recordDescriptionCheck(db, url, 'intake', result);
       if (result === 'passed') return;
     }
@@ -61,7 +62,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
     }
     const pageText = usablePageDescription(page);
     const result = pageText ? await check(pageText) : 'failed';
-    if (!signal.aborted && result !== null) recordDescriptionCheck(db, url, 'page', result);
+    if (!signal.aborted && result !== null && !stale()) recordDescriptionCheck(db, url, 'page', result);
   };
 
   const drain = async () => {
