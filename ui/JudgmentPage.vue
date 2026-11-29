@@ -284,7 +284,7 @@ type StoredOutcome = { outcome: Outcome; reused: boolean };
 type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean };
 type PreviewResults = { results: PreviewEntry[] };
 type BatchReport = {
-  jobs: number; prompts: number; answered: number; reused: number; failed: number; notFetched: number; invalid: number;
+  jobs: number; prompts: number; answered: number; reused: number; failed: number; unchecked: number; invalid: number;
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
@@ -399,7 +399,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   const final = groups.find(group => group.judgment.finalScore && group.judgment.answer);
   const ratings = final ? judgmentLines([{ ...final.judgment, finalScore: undefined }]).flatMap(line => line.normalized === null ? [] : [line.normalized])
     : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
-  const state = groups.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
+  const state = groups.map(group => group.judgment.state).find(state => state === 'Unchecked' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
     ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, applied: false, appliedAt: null, lastSeen: '',
     state, incomplete: inUse.some(group => !group.judgment.answer),
@@ -410,13 +410,13 @@ const previewRows = computed(() => targetJobs.value.map(job => {
 }));
 const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)) || runProblems.value.length > 0);
 const previewCounts = computed(() => {
-  const totals = { answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0 };
+  const totals = { answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0 };
   for (const row of previewRows.value) {
     for (const { outcome, reused } of row.groups) {
       if (!outcome) continue;
       if (outcome.status === 'Answered') totals[reused ? 'reused' : 'answered']++;
       else if (outcome.status === 'Failed') totals.failed++;
-      else if (outcome.status === 'Not fetched') totals.notFetched++;
+      else if (outcome.status === 'Unchecked') totals.unchecked++;
       else if (outcome.status === 'Invalid') totals.invalid++;
     }
   }
@@ -646,7 +646,7 @@ const jobNote = computed(() => !jobs.value.length
                   <div><dt>answered</dt><dd class="num">{{ previewCounts.answered }}</dd></div>
                   <div><dt>reused</dt><dd class="num">{{ previewCounts.reused }}</dd></div>
                   <div><dt>failed</dt><dd class="num">{{ previewCounts.failed }}</dd></div>
-                  <div><dt>Not fetched</dt><dd class="num">{{ previewCounts.notFetched }}</dd></div>
+                  <div><dt>Unchecked</dt><dd class="num">{{ previewCounts.unchecked }}</dd></div>
                   <div><dt>Invalid</dt><dd class="num">{{ previewCounts.invalid }}</dd></div>
                 </dl>
                 <JudgmentModeSwitch />

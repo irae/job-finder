@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Extracted } from '../jobpages/html.ts';
+import { recordDescriptionCheck, type DescriptionCheck } from './description.ts';
 
 export interface FetchedPage {
   via: string;
@@ -91,6 +92,10 @@ export class JobPageStore {
 
   setDescription(url: string, extracted: Extracted | null) {
     this.db.prepare('UPDATE job_pages SET description = ?, method = ? WHERE url = ?').run(extracted?.description ?? null, extracted?.method ?? null, url);
+  }
+
+  recordCheck(url: string, result: DescriptionCheck) {
+    recordDescriptionCheck(this.db, url, 'page', result);
   }
 
   defer(url: string, status: number, refreshAfter: string, deferredAt: string) {

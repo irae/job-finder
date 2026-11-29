@@ -62,7 +62,7 @@ for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']
     const missingPage = await ask(jobUrl);
     t.equal(missingPage.statusCode, 200);
     t.same(missingPage.json().results, [endpoint.endsWith('/answer') ? { promptId: 1, outcome: null } : { promptId: 1, reused: false, outcome: {
-      status: 'Not fetched', reason: 'The Job Page has not been fetched yet.',
+      status: 'Unchecked', reason: 'The Job has no checked description yet.',
     } }]);
     await setJobFlags(app, jobUrl, { archived: true });
     t.equal((await ask(jobUrl)).statusCode, 404);

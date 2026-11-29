@@ -75,7 +75,7 @@ t.test('estimates eligible Inbox Jobs and distinguishes Not judged and Stale Jud
   const first = await estimate('all');
   t.equal(first.statusCode, 200);
   if (first.statusCode !== 200) return;
-  t.match(first.json(), { eligibleJobs: 2, matchingJobs: 2, notFetched: 1, invalid: 1, avgInputTokens: 3000,
+  t.match(first.json(), { eligibleJobs: 2, matchingJobs: 2, unchecked: 1, invalid: 1, avgInputTokens: 3000,
     estimatedInputTokens: 6000, issues: [], resumableRun: null });
   t.ok(Math.abs(first.json().estimatedCostUsd - 0.000252) < 1e-12);
   await setJobFlags(app, url('stale'), { starred: true });

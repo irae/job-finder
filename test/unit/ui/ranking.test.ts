@@ -250,10 +250,10 @@ test('Stale Jobs stay ranked in the mix in the order the server sorted them', as
 });
 
 test('the debug Archived list labels Jobs that are not Archived', async () => {
-  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('kept', { archived: true }), job('live'), job('new', { state: 'Not fetched', incomplete: true })] } });
+  stubFetch({ '/api/jobs/counts': {}, '/api/jobs': { jobs: [job('kept', { archived: true }), job('live'), job('new', { state: 'Unchecked', incomplete: true })] } });
   const { wrapper } = await mountApp('/archived');
   expect(wrapper.findAll('.job-row').map(row => row.findAll('.state-chip').map(chip => chip.text())))
-    .toEqual([[], ['Not archived'], ['Not fetched · no Job Page yet', 'Not archived']]);
+    .toEqual([[], ['Not archived'], ['Unchecked · no description yet', 'Not archived']]);
 });
 
 test('detail asks for the view\'s saved toggles and sort, and shows the Final Score in its Judgment', async () => {

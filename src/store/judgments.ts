@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CandidateStore } from './candidate.ts';
 import type { RunCall, RunStore } from './runs.ts';
-import { jobEvidence, jobEvidenceReader } from './description.ts';
+import { descriptionColumns, jobEvidence, jobEvidenceReader } from './description.ts';
 import { evaluate, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
 import { inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
@@ -10,7 +10,7 @@ import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../
 import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
 import { renderOutlet } from '../judgment/outlet.ts';
 
-export type JobState = 'Not fetched' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
+export type JobState = 'Unchecked' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = {
   prompt: Prompt;
   state: JobState;
@@ -106,7 +106,7 @@ export class JudgmentStore {
       kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
       promptId: target.prompt.id, promptTitle: target.prompt.title, model: call?.model ?? undefined,
       answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
-      notFetched: outcome.status === 'Not fetched' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
+      unchecked: outcome.status === 'Unchecked' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
     }, call ? [call] : []);
     return { outcome, reused };
   }
@@ -204,7 +204,7 @@ export class JudgmentStore {
       if (reason) problems.push({ promptId: prompt.id, reason });
       return !reason;
     });
-    const report = { jobs: jobs.length, prompts: prompts.length, answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0,
+    const report = { jobs: jobs.length, prompts: prompts.length, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       const job = readEvidence(url)!;
@@ -232,7 +232,7 @@ export class JudgmentStore {
         const input = prepareInput(prompt, evidence, candidate);
         if ('status' in input) {
           results.push({ url, promptId: prompt.id, outcome: input, reused: false });
-          if (input.status === 'Not fetched') report.notFetched++;
+          if (input.status === 'Unchecked') report.unchecked++;
           else if (input.status === 'Invalid') report.invalid++;
           continue;
         }
@@ -290,7 +290,7 @@ export class JudgmentStore {
     }
     if (attempted) this.runs.record({
       kind: 'single', scope: `Single Job (${mode})`, startedAt, endedAt: new Date().toISOString(),
-      jobs: 1, prompts: attempted, answered: evaluated, reused, failed: failures.length, notFetched: 0, invalid: 0,
+      jobs: 1, prompts: attempted, answered: evaluated, reused, failed: failures.length, unchecked: 0, invalid: 0,
     }, calls);
     return { evaluated, reused, failures, problems, ...(!finalPrompt && mode === 'stale' ? { missingFinalScorePrompt: true } : {}) };
   }
@@ -386,15 +386,15 @@ export class JudgmentStore {
   async triageProjections(includeRatings: boolean, onlyUrl?: string) {
     const { prompts, project } = await this.judgmentProjections(includeRatings, onlyUrl);
     const evidence = new Map<string, JobEvidence>();
-    const rows = this.db.prepare(`SELECT jobs.url, jobs.data, job_pages.description, job_pages.status FROM jobs
+    const rows = this.db.prepare(`SELECT jobs.url, ${descriptionColumns} FROM jobs
       LEFT JOIN job_pages ON job_pages.url = jobs.url ${onlyUrl === undefined ? '' : 'WHERE jobs.url = ?'}`);
-    for (const { url, ...row } of rows.iterate(...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<{ url: string; data: string; description: string | null; status: number | null }>) {
+    for (const { url, ...row } of rows.iterate(...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<{ url: string } & Parameters<typeof jobEvidence>[0]>) {
       evidence.set(url, jobEvidence(row));
     }
     return {
       prompts,
       forJob: (url: string, includeAnswers = false) =>
-        project(url, evidence.get(url) ?? { description: { state: 'Not fetched', text: null }, intake: null }, includeAnswers),
+        project(url, evidence.get(url) ?? { description: { state: 'Unchecked', text: null }, intake: null }, includeAnswers),
     };
   }
 }

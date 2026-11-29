@@ -32,7 +32,7 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
   const before = Date.now();
   t.equal((await run()).statusCode, 200);
   const first = (await get()).runs[0];
-  t.match(first, { kind: 'run', scope: 'Starred', jobs: 4, prompts: 1, answered: 2, reused: 0, failed: 0, notFetched: 1, invalid: 1, inputTokens: 200, outputTokens: 14 });
+  t.match(first, { kind: 'run', scope: 'Starred', jobs: 4, prompts: 1, answered: 2, reused: 0, failed: 0, unchecked: 1, invalid: 1, inputTokens: 200, outputTokens: 14 });
   t.ok(Date.parse(first.startedAt) >= before && first.startedAt.endsWith('Z') && /\.\d{3}Z$/.test(first.startedAt));
   t.ok(first.endedAt >= first.startedAt);
   t.equal(first.calls.length, 2);
@@ -67,7 +67,7 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
   t.equal((await preview(url('ok'))).statusCode, 200);
   t.match((await get()).runs[0], { kind: 'preview', answered: 1, reused: 0 });
   t.equal((await preview(url('missing'))).statusCode, 200);
-  t.match((await get()).runs[0], { kind: 'preview', notFetched: 1, calls: [] });
+  t.match((await get()).runs[0], { kind: 'preview', unchecked: 1, calls: [] });
 
   seedJobPage(app, url('ok'), 'changed again');
   const refreshed = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('ok'))}/judge`, payload: { mode: 'stale' } });

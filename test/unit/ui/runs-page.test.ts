@@ -13,7 +13,7 @@ const prompts = [
 ];
 const estimate = {
   promptId: 2, promptTitle: 'Example Prompt', selection: 'stale', eligibleJobs: 8, matchingJobs: 3,
-  notFetched: 2, invalid: 1, avgInputTokens: 3000, estimatedInputTokens: 9000, estimatedCostUsd: 0.000378,
+  unchecked: 2, invalid: 1, avgInputTokens: 3000, estimatedInputTokens: 9000, estimatedCostUsd: 0.000378,
   issues: [], resumableRun: { id: 7, sessionsCount: 1, processed: 2, stopReason: 'user_stopped' },
 };
 

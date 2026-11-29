@@ -110,10 +110,10 @@ test('JudgmentTags marks a Question missing from a Stale answer as not asked in 
   expect(unasked.classes()).toContain('is-stale');
 });
 
-test('JudgmentTags shows Not fetched and Invalid chips instead of tags', () => {
+test('JudgmentTags shows Unchecked and Invalid chips instead of tags', () => {
   const lines = judgmentLines([unjudged]);
-  const fetched = tags({ lines, state: 'Not fetched' });
-  expect(fetched.find('.state-chip').text()).toBe('Not fetched · no Job Page yet');
+  const fetched = tags({ lines, state: 'Unchecked' });
+  expect(fetched.find('.state-chip').text()).toBe('Unchecked · no description yet');
   expect(fetched.find('.tags').exists()).toBe(false);
   expect(tags({ lines, state: 'Invalid' }).find('.state-chip').text()).toBe('Invalid · its Job Page has no usable description');
   expect(tags({ lines: [] }).html()).toBe('<!--v-if-->');

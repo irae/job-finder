@@ -19,11 +19,11 @@ beforeEach(() => {
 afterEach(() => { db.close(); rmSync(data, { recursive: true, force: true }); });
 
 describe('Intake and Job persistence', () => {
-  it('repeats only advance last seen; changed and mixed batches schedule only changed Jobs', () => {
+  it('repeats only advance last seen; changed and mixed batches update only changed Jobs', () => {
     const text = '{"source":"example","jobs":[ { "url": "  https://example.com/1  ", "title": "One", "extra": 1 }, {"url":"https://example.com/2"} ]}';
     const batch = JSON.parse(text);
     expect(intake(batch, store).map(r => r.status)).toEqual(['created', 'created']);
-    db.exec("UPDATE jobs SET fetch_required = 0, judgment_required = 0, last_seen = '2000-01-01'");
+    db.exec("UPDATE jobs SET last_seen = '2000-01-01'");
     const before = db.prepare('SELECT * FROM jobs ORDER BY url').all();
     expect(intake(batch, store).map(r => r.status)).toEqual(['already known', 'already known']);
     const after = db.prepare('SELECT * FROM jobs ORDER BY url').all();
@@ -41,8 +41,7 @@ describe('Intake and Job persistence', () => {
     expect(intake(mixed, store).map(r => r.status)).toEqual(['updated', 'already known', 'rejected', 'created']);
     const rows = db.prepare('SELECT * FROM jobs ORDER BY url').all();
     expect(rows).toHaveLength(3);
-    expect(rows[0]).toMatchObject({ title: 'Updated', fetch_required: 1, judgment_required: 1 });
-    expect(rows[1].fetch_required).toBe(0);
+    expect(rows[0]).toMatchObject({ title: 'Updated' });
     expect(readdirSync(join(data, 'intake'))).toHaveLength(5);
   });
 

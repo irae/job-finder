@@ -203,7 +203,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
           <span class="final-label">{{ state.job.finalScore === null ? 'No Final Score' : 'Final Score' }}{{ state.job.finalScoreStale ? ' · Stale' : '' }}</span>
           <JudgmentModeSwitch v-if="!state.job.state && state.judgments.length" />
         </div>
-        <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>
+        <p v-if="state.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
         <JudgmentDebugTable v-else-if="judgmentMode === 'detailed'" :judgments="state.judgments" />

@@ -129,7 +129,7 @@ export class JobStore {
       this.db.exec('BEGIN');
       try {
         if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen) VALUES (?,?,?,?,?,?)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
-        else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ?, fetch_required = 1, judgment_required = 1 WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
+        else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ? WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
         else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
         renameSync(temp, path);
         this.db.exec('COMMIT');

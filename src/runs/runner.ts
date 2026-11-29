@@ -83,7 +83,7 @@ export class RunRunner {
     const promptDigest = uniquePromptDigest(prompt, candidate);
     const previous = this.runs.findUnfinished(promptId, promptDigest);
     const processed = new Set(previous ? this.runs.processedUrls(previous.id) : []);
-    const { jobs: eligible, notFetched, invalid } = eligibleForJudgment(this.db);
+    const { jobs: eligible, unchecked, invalid } = eligibleForJudgment(this.db);
     const project = outlet ? this.judgments.outletProjections(upstream, candidate) : null;
     const jobs: RunJob[] = project ? eligible.flatMap(job => {
       const projection = project(job.url, job);
@@ -103,7 +103,7 @@ export class RunRunner {
     });
     const scope: RunSelection = selection;
     return { prompt, selection: scope, promptDigest, candidate, previous, queue, issues,
-      eligibleJobs: jobs.length, notFetched, invalid, skippedMissingInUse };
+      eligibleJobs: jobs.length, unchecked, invalid, skippedMissingInUse };
   }
 
   async estimate(promptId: unknown, selection: unknown) {
@@ -113,16 +113,16 @@ export class RunRunner {
     const avgInputTokens = avg ?? 3000;
     const matchingJobs = plan.queue.length;
     const estimatedInputTokens = avgInputTokens * matchingJobs;
-    const { previous, eligibleJobs, notFetched, invalid, skippedMissingInUse, issues } = plan;
+    const { previous, eligibleJobs, unchecked, invalid, skippedMissingInUse, issues } = plan;
     return { promptId: plan.prompt.id, promptTitle: plan.prompt.title, selection: plan.selection, eligibleJobs, matchingJobs,
-      notFetched, invalid, skippedMissingInUse, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
+      unchecked, invalid, skippedMissingInUse, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
       issues, resumableRun: previous && { id: previous.id, sessionsCount: previous.sessionsCount,
         processed: previous.answered + previous.reused + previous.failed, stopReason: previous.stopReason } };
   }
 
   async start(promptId: unknown, selection: unknown, startKey?: string) {
     this.startable(startKey);
-    const { prompt, queue, previous, issues, promptDigest, candidate, notFetched, invalid, selection: scope } = await this.plan(promptId, selection);
+    const { prompt, queue, previous, issues, promptDigest, candidate, unchecked, invalid, selection: scope } = await this.plan(promptId, selection);
     const waiting = this.startable(startKey);
     if (issues.length) throw new RequestError(400, issues.join(' '));
     if (!queue.length) throw new RequestError(400, 'No matching Jobs for this Run');
@@ -132,7 +132,7 @@ export class RunRunner {
     const startedAt = new Date(started).toISOString();
     const { runId, sessionId, sessionNumber, resumed, event } = this.runs.startSession({
       promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt),
-      model: JEV_MODEL, selection: scope, startedAt, jobs: total, notFetched, invalid,
+      model: JEV_MODEL, selection: scope, startedAt, jobs: total, unchecked, invalid,
     });
     const run: ActiveRunSnapshot = {
       id: runId, promptId: prompt.id, promptTitle: prompt.title, selection: scope, status: 'running',

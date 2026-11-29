@@ -6,7 +6,7 @@ import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft, Question } from '../../src/judgment/prompt.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { checkPages, setJobFlags, testApp } from './helpers.ts';
 
 const levels = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
 const rating = (id: number, count: number): Question =>
@@ -47,7 +47,7 @@ const posted: Record<string, string> = { top: '2026-01-02', mid: '2026-01-05', l
 await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: Object.keys(pages).map(name => ({ url: url(name), title: name, postedAt: posted[name] })) } });
 for (const [name, page] of Object.entries(pages)) {
   if (name === 'invalid') await setJobFlags(app, url(name), { starred: true });
-  if (page) db.prepare(`INSERT INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), page[0], url(name), page[1]);
+  if (page) { db.prepare(`INSERT INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), page[0], url(name), page[1]); checkPages(db); }
 }
 const write = (name: string, flags: object) => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url(name))}/flags`, payload: { ...flags } });
 for (const prompt of [fit, pay]) await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
@@ -83,7 +83,7 @@ t.test('without a Final Score Prompt, fallback averages usable Ratings from ever
   t.match(byTitle.mid, { finalScore: 50, finalScoreStale: true });
   t.match(byTitle.stale, { finalScore: 75, finalScoreStale: true, incomplete: false });
   t.match(byTitle.failing, { finalScore: null, finalScoreStale: false, incomplete: true, state: null });
-  t.match(byTitle.unfetched, { finalScore: null, incomplete: true, state: 'Not fetched' });
+  t.match(byTitle.unfetched, { finalScore: null, incomplete: true, state: 'Unchecked' });
   t.match((await jobs('view=archived'))[0], { title: 'low', finalScore: 0 });
 });
 
@@ -93,7 +93,7 @@ t.test('a Final Score keeps only usable Ratings and is null without one', async 
   await inject(isolated.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: target, title: 'only' }] } });
   const local = new DatabaseSync(join(isolated.dataDir, 'jobs.sqlite'));
   t.teardown(() => local.close());
-  local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector')`).run(target, target);
+  local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector')`).run(target, target); checkPages(local);
   const onlyOneLevel = { ...pay, questions: [rating(22, 1)] };
   await inject(isolated.handler, { method: 'PUT', url: '/api/prompts/2', payload: onlyOneLevel });
   await setJobFlags(isolated, target, { starred: true });
@@ -181,7 +181,7 @@ t.test('SHOW_ALL_JOBS_IN_ARCHIVE=1 lists every Job in Archived with its state, i
   const listed = await jobs('view=archived&hideDealBreakers=true', debug);
   t.same(listed.map(job => job.title), ['top', 'stale', 'mid', 'low', 'failing', 'invalid', 'shelved', 'unfetched']);
   t.match(listed.find(job => job.title === 'shelved'), { state: 'Invalid' });
-  t.match(listed.find(job => job.title === 'unfetched'), { state: 'Not fetched' });
+  t.match(listed.find(job => job.title === 'unfetched'), { state: 'Unchecked' });
   t.equal((await inject(debug.handler, '/api/jobs/counts')).json().archived, 8);
   t.same(await titles('view=archived'), ['low']);
 });
@@ -197,7 +197,7 @@ t.test('Rating sorts by the unrounded score and keeps the original scale when an
   t.teardown(() => db.close());
   for (const { name, value } of jobsToRank) {
     db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
-      .run(url(name), url(name), `pay=${value}`);
+      .run(url(name), url(name), `pay=${value}`); checkPages(db);
     await setJobFlags(isolated, url(name), { starred: true });
   }
   const save = (levels: number) => inject(isolated.handler, {

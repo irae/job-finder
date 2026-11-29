@@ -22,7 +22,7 @@ export interface StoredJob extends Job, Flags {
 export type PreviewJob = Pick<StoredJob, 'url' | 'title' | 'company' | 'locations' | 'remote' | 'hybrid' | 'salary' | 'postedAt'> & { id?: string };
 
 export interface ListedJob extends StoredJob {
-  state: 'Not fetched' | 'Invalid' | null;
+  state: 'Unchecked' | 'Invalid' | null;
   incomplete: boolean;
   finalScore: number | null;
   finalScoreStale: boolean;

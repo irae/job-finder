@@ -234,8 +234,8 @@ test('JobDetailPage judges a Not judged Job from its tag and reports a failure i
   expect(wrapper.find('.judge-loader').exists()).toBe(false);
 });
 
-test('JobDetailPage says in one line when a Job is Not fetched or Invalid and hides the mode switch', async () => {
-  for (const [state, text] of [['Not fetched', 'Not fetched · '], ['Invalid', 'Invalid · ']] as const) {
+test('JobDetailPage says in one line when a Job is Unchecked or Invalid and hides the mode switch', async () => {
+  for (const [state, text] of [['Unchecked', 'Unchecked · '], ['Invalid', 'Invalid · ']] as const) {
     stubFetch({ '/api/jobs/': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
     const { wrapper } = await open(`/starred/${id}`);
     expect(wrapper.find('.judgment-unusable').text()).toContain(text);

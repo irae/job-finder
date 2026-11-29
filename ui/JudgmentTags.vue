@@ -8,7 +8,7 @@ type Line = ReturnType<typeof judgmentLines>[number];
 
 const props = defineProps<{
   lines: Line[];
-  state?: 'Not fetched' | 'Invalid' | null;
+  state?: 'Unchecked' | 'Invalid' | null;
   finalScore: number | null;
   name?: string;
   interactive?: boolean;
@@ -29,7 +29,7 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
 </script>
 
 <template>
-  <span v-if="state === 'Not fetched'" class="state-chip">Not fetched · no Job Page yet</span>
+  <span v-if="state === 'Unchecked'" class="state-chip">Unchecked · no description yet</span>
   <span v-else-if="state === 'Invalid'" class="state-chip">Invalid · its Job Page has no usable description</span>
   <template v-else-if="lines.length">
     <div v-if="blocked.length" class="deal-strip">
