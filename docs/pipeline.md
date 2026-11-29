@@ -20,4 +20,10 @@ Startup and selection of a Prompt after **None** rebuild the queue from Unchecke
 
 ## Job Page backfill
 
-`GET /api/job-pages/backfill` is a manual diagnosis tool. The legacy backfill fetches uncached or due Job Pages and records their result from HTTP status and extraction alone; the single-Job fetch shared by the worker does not write check results.
+`GET /api/job-pages/backfill` is an emergency and diagnosis tool, used mostly on dev. It is also how to process Jobs rejected after a Threshold change, since nothing re-checks them automatically. It streams plain-text progress and refuses a second run while one is going (HTTP 409).
+
+With a Description Check Prompt selected, it selects Jobs whose Job Page has not passed and that either have no Intake description or have a current-digest Intake check Judgment that resolves no at the current Threshold. Accepted intakes, Stale intake checks (no Judgment for the current input digest) and migrated Jobs whose Job Page passed are skipped; it never asks JEV about an Intake description. For each selected Job it fetches the Job Page when none is cached or its deferral is due, runs the Job Page check with hash reuse, and records the result. An Intake result that still says passed but now resolves no is recorded as failed, so the Description follows the current Threshold.
+
+With **None**, it only fetches Job Pages for Unchecked Jobs and writes no results.
+
+The last lines report selected, fetched, checked, passed, Invalid, deferred and failed Jobs. A Job the worker finishes during the run is skipped before its check, but the two can still fetch the same page; run the backfill when the queue is quiet.
