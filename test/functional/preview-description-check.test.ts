@@ -81,11 +81,13 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul }, 20: { type: 'noul', noul } } };
     },
   });
-  await intake([{ url: url('auto-pass'), description: 'Accepted intake' }, { url: url('auto-page'), description: 'Weak intake' }]);
+  await intake([{ url: url('auto-pass'), description: 'Accepted intake' }, { url: url('auto-page'), description: 'Weak intake' }, { url: url('auto-missing') }]);
   await setJobFlags(app, url('auto-pass'), { starred: true });
   await setJobFlags(app, url('auto-page'), { starred: true });
+  await setJobFlags(app, url('auto-missing'), { starred: true });
   checks('auto-pass', 'passed', null);
   checks('auto-page', 'failed', 'failed');
+  checks('auto-missing', null, 'failed');
   await save(check);
   await select();
 
@@ -98,9 +100,16 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
   t.match(fallback.json(), { results: [{ outcome: { status: 'Answered' } }] });
   t.same(fetches, [url('auto-page')]);
   t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak intake', `Posting: ${pageText}`]);
+  t.same(fetches, [url('auto-page')]);
+
+  const missingIntake = await preview({ promptId: 1, jobUrl: url('auto-missing'), group: 'starred', input: 'auto' });
+  t.match(missingIntake.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('auto-page'), url('auto-missing')], 'missing Intake goes directly to the Job Page');
+  t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak intake', `Posting: ${pageText}`, `Posting: ${pageText}`]);
   t.same(stored('auto-pass'), { intake: 'passed', page: null });
   t.same(stored('auto-page'), { intake: 'failed', page: 'failed' });
-  t.equal(jevInputs.length, 3);
+  t.same(stored('auto-missing'), { intake: null, page: 'failed' });
+  t.equal(jevInputs.length, 4);
 });
 
 t.test('Preview reports a JEV rate limit without retrying', async t => {
