@@ -35,7 +35,9 @@ const detail = (job: object, judgments: object[], extra: object = {}) => ({
     locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null,
     finalScore: null, finalScoreStale: false, ...job,
   },
-  previous: null, next: null, hidden: false, position: 1, total: 1, judgments, ...extra,
+  previous: null, next: null, hidden: false, position: 1, total: 1, judgments,
+  debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null },
+  ...extra,
 });
 
 const open = (path = `/inbox/${id}`) => mountApp(path);
@@ -112,7 +114,7 @@ test('JobDetailPage Judgment panel shows the Final Score and Inbox-like tags bes
   expect(head.find('.final .n').text()).toBe('84');
   expect(head.find('.final .of').text()).toBe('/100');
   expect(head.find('.final-label').text()).toBe('Final Score');
-  expect(head.findAll('.seg button').map(button => button.text())).toEqual(['Inbox-like', 'Detailed']);
+  expect(head.findAll('.seg button').map(button => button.text())).toEqual(['Inbox-like', 'Detailed', 'Debug']);
   const summary = wrapper.find('.judgment-summary');
   expect(summary.find('.deal-strip').text()).toContain('deal breaker');
   expect(summary.findAll('.gauge')).toHaveLength(5);
@@ -120,13 +122,24 @@ test('JobDetailPage Judgment panel shows the Final Score and Inbox-like tags bes
   expect(wrapper.find('table.debug').exists()).toBe(false);
 });
 
-test('the Final Score Prompt owns the primary score and starts the highlighted Detailed rows', async () => {
-  const synthesis = {
-    ...answered, finalScore: true,
-    prompt: { ...prompt, id: 8, title: 'Synthesis', enabled: false, context: '<Outlet>', questions: [rating(21, 'Overall fit'), rating(22, 'Overall pay')] },
-    answer: { ...answered.answer, answers: { 21: score(1), 22: score(2) } },
-  };
-  stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered, synthesis]) });
+const synthesis = {
+  ...answered, finalScore: true,
+  prompt: { ...prompt, id: 8, title: 'Synthesis', enabled: false, context: '<Outlet>', questions: [rating(21, 'Overall fit'), rating(22, 'Overall pay')] },
+  answer: { ...answered.answer, answers: { 21: score(1), 22: score(2) } },
+};
+const checkPrompt = { ...prompt, id: 9, title: 'Usable posting', enabled: false, questions: [{ ...question, id: 31, instructions: 'Is this a usable job posting?', displayName: 'Usable' }] };
+const check = (noul: number) => ({ prompt: checkPrompt, state: 'Answered', answer: { status: 'Answered', model: 'jev-test', answers: { 31: { type: 'noul', noul } } }, evaluatedAt: '2026-01-03T00:00:00.000Z' });
+const debug = (extra: object = {}) => ({
+  description: 'page',
+  intake: { result: 'failed', migrated: false, judgment: check(0.2) },
+  page: { result: 'passed', migrated: false, judgment: check(0.8) },
+  jobPage: { status: 200, fetchedAt: '2026-01-04T10:00:00.000Z' },
+  finalScore: synthesis,
+  ...extra,
+});
+
+test('the Final Score Prompt owns the primary score; Detailed shows In use Prompts only', async () => {
+  stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered, synthesis], { debug: debug() }) });
   const { wrapper } = await open();
   expect(wrapper.get('.judgment-head .final .n').text()).toBe('75');
   expect(wrapper.get('.judgment-head .score-bar > span').attributes('style')).toBe('width: 75%;');
@@ -134,9 +147,47 @@ test('the Final Score Prompt owns the primary score and starts the highlighted D
   expect(wrapper.get('.judgment-summary').text()).not.toMatch(/Overall fit|Overall pay|Synthesis/);
   await wrapper.get('.seg [data-mode=detailed]').trigger('click');
   const rows = wrapper.findAll('table.debug tbody tr');
-  expect(rows.slice(0, 3).map(row => row.get('td.n').text())).toEqual(['01', '02', '03']);
-  expect(rows.slice(0, 3).map(row => row.get('.prompt').text())).toEqual(['Synthesis · Rating', 'Synthesis · Rating', 'Fit · Yes / No']);
-  expect(rows.map(row => row.classes('is-final-score'))).toEqual([true, true, ...Array(7).fill(false)]);
+  expect(rows).toHaveLength(7);
+  expect(rows[0]!.get('.prompt').text()).toBe('Fit · Yes / No');
+  expect(wrapper.text()).not.toMatch(/Synthesis/);
+  expect(wrapper.find('.is-final-score').exists()).toBe(false);
+});
+
+test('Debug mode shows the per-source results, the Description source, the Job Page fetch, both checks and the Final Score Judgment', async () => {
+  stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered, synthesis], { debug: debug() }) });
+  const { wrapper } = await open();
+  expect(wrapper.findAll('.seg button').map(button => button.text())).toEqual(['Inbox-like', 'Detailed', 'Debug']);
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  expect(localStorage.getItem('judgment-mode')).toBe('debug');
+  const facts = wrapper.get('.pipeline-debug dl').text();
+  expect(facts).toContain('DescriptionJob Page');
+  expect(facts).toContain('Intake descriptionfailed');
+  expect(facts).toContain('Job Pagepassed');
+  expect(facts).toContain('HTTP 200');
+  const sections = wrapper.findAll('.pipeline-debug section');
+  expect(sections.map(section => section.get('h3').text())).toEqual(['Intake description check', 'Job Page check', 'Final Score Prompt']);
+  expect(sections[0]!.get('.result-line').text()).toBe('Result: no');
+  expect(sections[1]!.get('.result-line').text()).toBe('Result: yes');
+  expect(sections[2]!.findAll('tbody tr').map(row => row.get('.prompt').text())).toEqual(['Synthesis · Rating', 'Synthesis · Rating']);
+  expect(wrapper.find('.judgment-summary').exists()).toBe(false);
+});
+
+test('Debug mode is available on Invalid Jobs and marks migrated results', async () => {
+  stubFetch({ '/api/jobs/': detail({ state: 'Invalid', description: null }, [], { debug: debug({
+    description: null,
+    intake: { result: 'failed', migrated: true, judgment: null },
+    page: { result: 'failed', migrated: true, judgment: null },
+    jobPage: { status: 404, fetchedAt: '2026-01-04T10:00:00.000Z' },
+    finalScore: null,
+  }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const facts = wrapper.get('.pipeline-debug dl').text();
+  expect(facts).toContain('DescriptionInvalid');
+  expect(facts).toContain('Intake descriptionfailed · migrated, not checked');
+  expect(facts).toContain('HTTP 404');
+  expect(wrapper.findAll('.pipeline-debug section h3').map(heading => heading.text())).toEqual([]);
+  expect(wrapper.get('.pipeline-debug').text()).toContain('No Description Check Judgments');
 });
 
 test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {
@@ -234,22 +285,22 @@ test('JobDetailPage judges a Not judged Job from its tag and reports a failure i
   expect(wrapper.find('.judge-loader').exists()).toBe(false);
 });
 
-test('JobDetailPage says in one line when a Job is Unchecked or Invalid and hides the mode switch', async () => {
+test('JobDetailPage says in one line when a Job is Unchecked or Invalid and keeps the mode switch for Debug', async () => {
   for (const [state, text] of [['Unchecked', 'Unchecked · '], ['Invalid', 'Invalid · ']] as const) {
     stubFetch({ '/api/jobs/': detail({ state, description: null }, [{ prompt, state, answer: null, evaluatedAt: null }]) });
     const { wrapper } = await open(`/starred/${id}`);
     expect(wrapper.find('.judgment-unusable').text()).toContain(text);
-    expect(wrapper.find('.judgment-head .seg').exists()).toBe(false);
+    expect(wrapper.find('.judgment-head .seg [data-mode=debug]').exists()).toBe(true);
     expect(wrapper.find('.gauge').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('Is it remote?');
   }
 });
 
-test('JobDetailPage explains when no Prompts are in use and hides the mode switch', async () => {
+test('JobDetailPage explains when no Prompts are in use and keeps the mode switch for Debug', async () => {
   stubFetch({ '/api/jobs/': detail({}, []) });
   const { wrapper } = await open();
   expect(wrapper.find('.judgment-unusable').text()).toContain('No Prompts are in use');
-  expect(wrapper.find('.judgment-head .seg').exists()).toBe(false);
+  expect(wrapper.find('.judgment-head .seg [data-mode=debug]').exists()).toBe(true);
 });
 
 test('JobDetailPage renders the description in the sans face under its panel title', async () => {

@@ -9,6 +9,7 @@ import { JEV_MODEL, type Jev, type JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
 import { renderOutlet } from '../judgment/outlet.ts';
+import { prepareDescriptionCheckInput } from '../judgment/description-check.ts';
 
 export type JobState = 'Unchecked' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = {
@@ -147,6 +148,17 @@ export class JudgmentStore {
     const input = prepareInput(target.prompt, job, candidate);
     if ('status' in input) return null;
     return this.savedAnswer(target, input, inputDigest(target.prompt, input));
+  }
+
+  descriptionCheckJudgment(url: string, intake: JobEvidence['intake'], text: string | null): PromptJudgment | null {
+    const prompt = this.descriptionCheckPrompt();
+    if (!prompt || text === null) return null;
+    const input = prepareDescriptionCheckInput(prompt, intake, text);
+    if ('status' in input) return null;
+    const answer = this.savedAnswer({ url, prompt }, input, inputDigest(prompt, input));
+    if (!answer || answer.status !== 'Answered') return null;
+    const { model, answers, evaluatedAt } = answer;
+    return { prompt, state: 'Answered', answer: { status: 'Answered', model, answers }, evaluatedAt };
   }
 
   private savedAnswer({ url, prompt }: JudgmentTarget, input: JevInput, digest: string): Outcome | null {

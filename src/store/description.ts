@@ -74,3 +74,31 @@ export function jobDescriptionReader(db: DatabaseSync) {
   const read = jobEvidenceReader(db);
   return (url: string): JobDescription | null => read(url)?.description ?? null;
 }
+
+export type DescriptionCounts = { passedFromIntake: number; passedFromJobPage: number; invalid: number; unchecked: number };
+
+export function descriptionCounts(db: DatabaseSync): DescriptionCounts {
+  const counts: DescriptionCounts = { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 0 };
+  const rows = db.prepare(`SELECT CASE WHEN intake_check = 'passed' THEN 'passedFromIntake' WHEN page_check = 'passed' THEN 'passedFromJobPage'
+    WHEN page_check = 'failed' THEN 'invalid' ELSE 'unchecked' END AS bucket, count(*) AS n FROM jobs GROUP BY bucket`).all() as { bucket: keyof DescriptionCounts; n: number }[];
+  for (const { bucket, n } of rows) counts[bucket] = n;
+  return counts;
+}
+
+export function descriptionResultsReader(db: DatabaseSync) {
+  const query = db.prepare(`SELECT ${descriptionColumns}, jobs.intake_check_migrated AS intakeMigrated, jobs.page_check_migrated AS pageMigrated,
+    job_pages.status AS pageStatus, job_pages.fetched_at AS fetchedAt FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
+  return (url: string) => {
+    const row = query.get(url) as (DescriptionRow & { intakeMigrated: number; pageMigrated: number; pageStatus: number | null; fetchedAt: string | null }) | undefined;
+    if (!row) return null;
+    const { intake, description } = jobEvidence(row);
+    const intakeText = intakeDescription(intake);
+    const source: DescriptionSource | null = description.state !== null ? null : row.intakeCheck === 'passed' && intakeText ? 'intake' : 'page';
+    return {
+      intake, source,
+      intakeResult: { result: row.intakeCheck, migrated: !!row.intakeMigrated, text: intakeText },
+      pageResult: { result: row.pageCheck, migrated: !!row.pageMigrated, text: row.pageDescription?.trim() ? row.pageDescription : null },
+      jobPage: row.pageStatus === null ? null : { status: row.pageStatus, fetchedAt: row.fetchedAt! },
+    };
+  };
+}

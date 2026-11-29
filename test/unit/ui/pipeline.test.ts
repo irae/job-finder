@@ -105,3 +105,21 @@ test('the Pipeline explains Description Check eligibility and links to Judgment 
   expect(help.text()).toContain('No Prompts can be the Description Check Prompt yet.');
   expect(help.get('a').attributes('href')).toBe('/judgment');
 });
+
+test('the Pipeline shows the four Description Check counts and refreshes them after each change', async () => {
+  const counts = (passedFromIntake: number, unchecked: number) => ({ passedFromIntake, passedFromJobPage: 2, invalid: 1, unchecked });
+  stubFetch({
+    '/api/prompts': [check],
+    '/api/pipeline': (init?: RequestInit) => init?.body
+      ? { finalScorePromptId: null, descriptionCheckPromptId: 20, descriptionCounts: counts(5, 0) }
+      : { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: counts(0, 5) },
+  });
+  const { wrapper } = await mountApp('/pipeline');
+  const shown = () => wrapper.findAll('.description-counts li').map(item => item.text());
+  expect(shown()).toEqual(['0 passed from Intake', '2 passed from Job Page', '1 Invalid', '5 Unchecked']);
+  const html = wrapper.html();
+  expect(html.indexOf('description-counts')).toBeGreaterThan(html.indexOf('aria-label="Description Check Prompt"'));
+  await wrapper.get('select[aria-label="Description Check Prompt"]').setValue('20');
+  await flushPromises();
+  expect(shown()).toEqual(['5 passed from Intake', '2 passed from Job Page', '1 Invalid', '0 Unchecked']);
+});

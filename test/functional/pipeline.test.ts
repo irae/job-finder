@@ -17,16 +17,16 @@ const savePrompt = (prompt: object) => inject(app.handler, { method: 'PUT', url:
 const select = (finalScorePromptId: unknown) => inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { finalScorePromptId } });
 
 t.test('selects, persists across restart, and clears the Final Score Prompt', async t => {
-  t.same((await inject(app.handler, '/api/pipeline')).json(), { finalScorePromptId: null, descriptionCheckPromptId: null });
+  t.match((await inject(app.handler, '/api/pipeline')).json(), { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: Object });
   t.equal((await savePrompt(final)).statusCode, 200);
   const selected = await select(10);
   t.equal(selected.statusCode, 200);
-  t.same(selected.json(), { finalScorePromptId: 10, descriptionCheckPromptId: null });
+  t.match(selected.json(), { finalScorePromptId: 10, descriptionCheckPromptId: null, descriptionCounts: Object });
   const reopened = createApp(app.dataDir);
   t.teardown(reopened.close);
-  t.same((await inject(reopened.handler, '/api/pipeline')).json(), { finalScorePromptId: 10, descriptionCheckPromptId: null });
-  t.same((await select(null)).json(), { finalScorePromptId: null, descriptionCheckPromptId: null });
-  t.same((await inject(app.handler, '/api/pipeline')).json(), { finalScorePromptId: null, descriptionCheckPromptId: null });
+  t.match((await inject(reopened.handler, '/api/pipeline')).json(), { finalScorePromptId: 10, descriptionCheckPromptId: null, descriptionCounts: Object });
+  t.match((await select(null)).json(), { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: Object });
+  t.match((await inject(app.handler, '/api/pipeline')).json(), { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: Object });
 });
 
 t.test('rejects ineligible Final Score Prompts with a reason', async t => {
@@ -46,7 +46,7 @@ t.test('rejects ineligible Final Score Prompts with a reason', async t => {
   }
   t.equal((await select(999)).statusCode, 400);
   t.equal((await select('10')).statusCode, 400);
-  t.same((await inject(app.handler, '/api/pipeline')).json(), { finalScorePromptId: null, descriptionCheckPromptId: null });
+  t.match((await inject(app.handler, '/api/pipeline')).json(), { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: Object });
 });
 
 t.test('saves and previews Prompts without Job or Outlet, but requires Job for Use in Inbox', async t => {
@@ -115,13 +115,13 @@ t.test('selects, persists across restart, and clears the Description Check Promp
   t.equal((await select(10)).statusCode, 200);
   const selected = await selectCheck(30);
   t.equal(selected.statusCode, 200);
-  t.same(selected.json(), { finalScorePromptId: 10, descriptionCheckPromptId: 30 });
+  t.match(selected.json(), { finalScorePromptId: 10, descriptionCheckPromptId: 30, descriptionCounts: Object });
   const reopened = createApp(app.dataDir);
   t.teardown(reopened.close);
-  t.same((await inject(reopened.handler, '/api/pipeline')).json(), { finalScorePromptId: 10, descriptionCheckPromptId: 30 });
-  t.same((await select(null)).json(), { finalScorePromptId: null, descriptionCheckPromptId: 30 });
-  t.same((await selectCheck(null)).json(), { finalScorePromptId: null, descriptionCheckPromptId: null });
-  t.same(await pipeline(), { finalScorePromptId: null, descriptionCheckPromptId: null });
+  t.match((await inject(reopened.handler, '/api/pipeline')).json(), { finalScorePromptId: 10, descriptionCheckPromptId: 30, descriptionCounts: Object });
+  t.match((await select(null)).json(), { finalScorePromptId: null, descriptionCheckPromptId: 30, descriptionCounts: Object });
+  t.match((await selectCheck(null)).json(), { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: Object });
+  t.match(await pipeline(), { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: Object });
 });
 
 t.test('rejects ineligible Description Check Prompts with a reason', async t => {
@@ -151,7 +151,7 @@ t.test('rejects ineligible Description Check Prompts with a reason', async t => 
   t.same((await selectCheck(999)).json(), { error: 'Prompt not found. Save it on Judgment first.' });
   t.equal((await selectCheck('30')).statusCode, 400);
   t.equal((await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: {} })).statusCode, 400);
-  t.same(await pipeline(), { finalScorePromptId: 10, descriptionCheckPromptId: null });
+  t.match(await pipeline(), { finalScorePromptId: 10, descriptionCheckPromptId: null, descriptionCounts: Object });
 });
 
 t.test('guards the selected Description Check Prompt against breaking edits, Use in Inbox, archiving and Final Score selection', async t => {
@@ -189,7 +189,7 @@ t.test('guards the selected Description Check Prompt against breaking edits, Use
   const refused = await select(30);
   t.equal(refused.statusCode, 400);
   t.match(refused.json().error, /It is the Description Check Prompt\. Deselect it in Pipeline first\./);
-  t.same(await pipeline(), { finalScorePromptId: null, descriptionCheckPromptId: 30 });
+  t.match(await pipeline(), { finalScorePromptId: null, descriptionCheckPromptId: 30, descriptionCounts: Object });
   t.equal((await selectCheck(null)).statusCode, 200);
   t.equal((await savePrompt({ ...check, archived: true })).statusCode, 200);
 });

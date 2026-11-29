@@ -57,6 +57,19 @@ test('JudgmentModeSwitch toggles the shared mode and remembers it in localStorag
   expect(mount(fresh).findAll('button').map(button => button.attributes('aria-pressed'))).toEqual(['false', 'true']);
 });
 
+test('JudgmentModeSwitch offers Debug only where asked, and Debug reads as Detailed elsewhere', async () => {
+  const withDebug = mount(JudgmentModeSwitch, { props: { debug: true } });
+  const plain = mount(JudgmentModeSwitch);
+  await withDebug.find('[data-mode=debug]').trigger('click');
+  expect(localStorage.getItem('judgment-mode')).toBe('debug');
+  expect(withDebug.findAll('button').map(button => button.attributes('aria-pressed'))).toEqual(['false', 'false', 'true']);
+  expect(plain.findAll('button').map(button => button.attributes('aria-pressed'))).toEqual(['false', 'true']);
+
+  vi.resetModules();
+  const fresh = (await import('../../../ui/JudgmentModeSwitch.vue')).default;
+  expect(mount(fresh, { props: { debug: true } }).find('[data-mode=debug]').attributes('aria-pressed')).toBe('true');
+});
+
 const tags = (props: Record<string, unknown>) => mount(JudgmentTags, { props: { finalScore: null, ...props } as never });
 
 test('JudgmentTags groups deal breakers in a crimson strip above the other tags', () => {

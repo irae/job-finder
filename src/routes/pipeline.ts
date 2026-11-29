@@ -1,10 +1,12 @@
 import { descriptionCheckIssues, finalScoreIssues, isObject } from '../judgment/prompt.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { json, readJson, RequestError } from './http.ts';
+import type { DescriptionCounts } from '../store/description.ts';
 import type { Pipeline } from '../pipeline/worker.ts';
 
-export function pipelineRoutes(store: JudgmentStore, pipeline: Pick<Pipeline, 'promptChanged'>) {
-  const current = () => ({ finalScorePromptId: store.finalScorePromptId(), descriptionCheckPromptId: store.descriptionCheckPromptId() });
+export function pipelineRoutes(store: JudgmentStore, pipeline: Pick<Pipeline, 'promptChanged'>, counts: () => DescriptionCounts) {
+  const selection = () => ({ finalScorePromptId: store.finalScorePromptId(), descriptionCheckPromptId: store.descriptionCheckPromptId() });
+  const current = () => ({ ...selection(), descriptionCounts: counts() });
   return {
     get: json(current, 'Could not load the Pipeline'),
     put: json(async req => {
@@ -13,7 +15,7 @@ export function pipelineRoutes(store: JudgmentStore, pipeline: Pick<Pipeline, 'p
       if (!isObject(body) || !keys.some(key => key in body) || Object.keys(body).some(key => !(keys as readonly string[]).includes(key))) {
         throw new RequestError(400, 'Expected finalScorePromptId or descriptionCheckPromptId');
       }
-      const previous = current();
+      const previous = selection();
       const next = { ...previous, ...body } as Record<(typeof keys)[number], unknown>;
       for (const key of keys) {
         const id = next[key];
