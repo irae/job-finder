@@ -387,7 +387,7 @@ async function runPreview() {
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
-      if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
+      if (runScope.value === scope) lastRun.value = { key, outcomes, problems: report.problems };
       const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
       if (report.failed || report.problems.length) {
         showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}${skipped}`);
@@ -660,7 +660,7 @@ const jobNote = computed(() => !jobs.value.length
             <div class="jpx2-picker-row">
               <div class="jpx2-field">
                 <label for="jpx2-group" class="jpx2-label">Job group</label>
-                <select id="jpx2-group" v-model="group" class="jpx2-input" @change="changeGroup">
+                <select id="jpx2-group" v-model="group" class="jpx2-input" :disabled="running" @change="changeGroup">
                   <option v-for="(label, value) in groupLabels" :key="value" :value="value">{{ label }}</option>
                 </select>
               </div>
@@ -679,10 +679,10 @@ const jobNote = computed(() => !jobs.value.length
               <label class="jpx2-check">
                 <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length"> Run on every Job in this group
               </label>
-              <fieldset class="seg" :disabled="!checkPreview || previewAll || running" role="group" aria-label="Description Check input">
-                <label><input v-model="checkInput" type="radio" value="intake"> Intake description</label>
-                <label><input v-model="checkInput" type="radio" value="page"> Job Page</label>
-                <label><input v-model="checkInput" type="radio" value="auto"> Auto</label>
+              <fieldset class="seg" :disabled="!checkPreview || running" aria-label="Description Check input">
+                <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="intake"> Intake description</label>
+                <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="page"> Job Page</label>
+                <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="auto"> Auto</label>
               </fieldset>
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>

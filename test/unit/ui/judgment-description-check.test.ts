@@ -170,3 +170,37 @@ test('the initially selected Description Check loads a group and can batch every
   expect(JSON.parse(pageLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', urls: [starred.url], input: 'page' });
   expect(wrapper.find('#review [role="alert"]').exists()).toBe(false);
 });
+
+test('the input radios form one named group, and a pending batch keeps its results on the group it ran on', async () => {
+  const job = (url: string, title: string) => ({ url, title, company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
+  const starred = job('https://example.com/shared', 'Starred Job');
+  let finish!: (report: unknown) => void;
+  stubFetch({
+    '/api/prompts': [check],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
+    '/api/judgment/preview-jobs?group=examples': { group: 'examples', jobs: [job(starred.url, 'Example Job')], starredUrls: [starred.url] },
+    '/api/judgment/preview-jobs': { group: 'starred', jobs: [starred], starredUrls: [starred.url] },
+    '/api/judgment/starred-batch/answer': { results: [] },
+    '/api/judgment/starred-batch': () => new Promise(resolve => { finish = resolve; }),
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await flushPromises();
+  const names = wrapper.findAll<HTMLInputElement>('fieldset[aria-label="Description Check input"] input[type="radio"]').map(radio => radio.element.name);
+  expect(names).toHaveLength(3);
+  expect(new Set(names).size).toBe(1);
+  expect(names[0]).not.toBe('');
+
+  await wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.setValue(true);
+  await flushPromises();
+  await button(wrapper, 'Run preview').trigger('click');
+  await flushPromises();
+  expect(wrapper.get<HTMLSelectElement>('#jpx2-group').element.disabled).toBe(true);
+  wrapper.get<HTMLSelectElement>('#jpx2-group').element.value = 'examples';
+  await wrapper.get('#jpx2-group').trigger('change');
+  await flushPromises();
+  finish({ jobs: 1, prompts: 1, answered: 0, reused: 0, failed: 0, skipped: 1, unchecked: 0, invalid: 0, failures: [], problems: [],
+    results: [{ url: starred.url, promptId: 20, outcome: { status: 'Not judged', reason: 'Starred batch answer' }, reused: false }] });
+  await flushPromises();
+  expect(wrapper.text()).toContain('Starred batch answer');
+  expect(wrapper.get<HTMLSelectElement>('#jpx2-group').element.disabled).toBe(false);
+});

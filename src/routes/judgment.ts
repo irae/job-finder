@@ -27,10 +27,6 @@ function previewJob({ id, url, title, company, locations = [], remote = null, hy
 
 const json = <T extends unknown[]>(handler: (req: IncomingMessage, ...args: T) => unknown) => route(handler, 'Judgment request failed');
 
-function exampleEvidence(page: string): JobEvidence {
-  return { description: intakeDescription({ description: page }) ? { state: null, text: page.trim() } : { state: 'Invalid', text: null }, intake: { description: page } };
-}
-
 function readGroup(group: unknown): JobGroup {
   if (typeof group !== 'string' || !Object.hasOwn(groupScopes, group)) throw new RequestError(400, 'Choose a valid Job group.');
   return group as JobGroup;
@@ -76,7 +72,11 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   }
   const groupOf = (group: unknown) => group === undefined ? jobs.starred().length ? 'starred' : 'examples' : readGroup(group);
   const evidenceFor = (group: JobGroup) => group === 'examples'
-    ? (url: string) => { const page = examples().find(example => example.url === url)?.page; return page === undefined ? undefined : exampleEvidence(page); }
+    ? (url: string): JobEvidence | undefined => {
+      const page = examples().find(example => example.url === url)?.page;
+      if (page === undefined) return undefined;
+      return { description: intakeDescription({ description: page }) ? { state: null, text: page.trim() } : { state: 'Invalid', text: null }, intake: { description: page } };
+    }
     : (url: string) => store.evidence(url);
   function descriptionInput(promptId: unknown, input: unknown): DescriptionInput | null {
     const descriptionCheck = isDescriptionCheck(promptId);
@@ -105,12 +105,12 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       if (currentRetry) return limited(currentRetry);
       page = pages.get(url);
     }
-    if (!page) return fetch ? { issue: 'This Job has no cached Job Page.' } : null;
+    if (!page) return fetch ? { issue: 'The Job Page could not be loaded.' } : null;
     const text = usablePageDescription(page);
     return text ? { text } : { issue: 'The Job Page has no usable description.' };
   }
   async function checkDescriptionInput<R extends { outcome: Outcome }>(url: string, intake: JobEvidence['intake'], input: DescriptionInput,
-    example: boolean, fetch: boolean, judge: (job: JobEvidence) => Promise<R | null>): Promise<R | { issue: string } | null> {
+    prompt: Prompt, example: boolean, fetch: boolean, judge: (job: JobEvidence) => Promise<R | null>): Promise<R | { issue: string } | null> {
     const evidence = (text: string) => descriptionCheckEvidence(intake, text);
     const intakeText = intakeDescription(intake);
     if (example) return intakeText ? judge(evidence(intakeText)) : { issue: 'This Example Job has no description.' };
@@ -118,7 +118,6 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const checked = await checkedText(url, intake, input, fetch);
       return checked && 'text' in checked ? judge(evidence(checked.text)) : checked;
     }
-    const prompt = store.descriptionCheckPrompt()!;
     let result: R | { issue: string } | null = null;
     await checkInPipelineOrder({ intakeText, intakeCheck: null, pageCheck: null }, {
       intake: async text => {
@@ -132,14 +131,14 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     });
     return result;
   }
-  const describe = (url: string, job: JobEvidence, input: DescriptionInput, group: JobGroup): Describe => async judge => {
-    const result = await checkDescriptionInput(url, job.intake, input, group === 'examples', true, judge);
+  const describe = (url: string, job: JobEvidence, input: DescriptionInput, prompt: Prompt, group: JobGroup): Describe => async judge => {
+    const result = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', true, judge);
     return result && 'outcome' in result ? result : { outcome: { status: 'Not judged', reason: result?.issue ?? 'The Job Page could not be loaded.' }, reused: false };
   };
   async function savedAnswers(url: string, job: JobEvidence, prompts: Prompt[], input: DescriptionInput | null, group: JobGroup, candidate: CandidateDocuments) {
     if (!input) return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, job, candidate) }));
     const prompt = prompts[0]!;
-    const found = await checkDescriptionInput(url, job.intake, input, group === 'examples', false, async evidence => {
+    const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false, async evidence => {
       const outcome = store.previewAnswer({ url, prompt }, evidence, candidate);
       return outcome && { outcome };
     });
@@ -216,7 +215,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const results = [];
       for (const prompt of prompts) {
         if (input) {
-          results.push({ promptId: prompt.id, ...await judge(prompt, describe(url, job, input, group)) });
+          results.push({ promptId: prompt.id, ...await judge(prompt, describe(url, job, input, prompt, group)) });
           continue;
         }
         const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
@@ -248,7 +247,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       try {
         const report = await store.starredBatch(urls, prompts, jev, {
           scope: groupScopes[group], evidence: evidenceFor(group),
-          describe: input ? (url, job) => describe(url, job, input, group) : undefined,
+          describe: input ? (url, job) => describe(url, job, input, prompts[0]!, group) : undefined,
         });
         summarize('Starred batch', report, report.problems.length);
         return report;

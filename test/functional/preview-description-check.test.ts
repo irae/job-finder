@@ -309,3 +309,27 @@ t.test('Preview all Prompts in use excludes the Description Check Prompt', async
   t.equal((await preview({ promptId: 'all', jobUrl: url('starred') })).json().results.length, 1);
   t.same(inputs, ['Good intake']);
 });
+
+t.test('an Auto batch resolves Intake with the Prompt it is judging when the Pipeline selection changes mid-batch', async t => {
+  let deselect = () => Promise.resolve();
+  let deselected = false;
+  const { app, inputs, save, select, intake, preview } = setup(t, {
+    jev: async (input: JevInput) => {
+      inputs.push(input.state);
+      if (!deselected) { deselected = true; await deselect(); }
+      return { model: 'jev-test', answers: { 10: { type: 'noul', noul: input.state.includes('Weak') ? 0.1 : 0.9 } } };
+    },
+    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+  });
+  deselect = async () => { await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: null } }); };
+  await intake([{ url: url('first'), description: 'Weak intake' }, { url: url('second'), description: 'Good intake' }]);
+  await setJobFlags(app, url('first'), { starred: true });
+  await setJobFlags(app, url('second'), { starred: true });
+  await save(check);
+  await select();
+  const response = await preview({ promptId: 1, group: 'starred', input: 'auto' }, '/api/judgment/starred-batch');
+  t.equal(response.statusCode, 200);
+  t.match(response.json(), { answered: 2, results: [{ url: url('first'), outcome: { status: 'Answered' } }, { url: url('second'), outcome: { status: 'Answered' } }] });
+  const run = (await inject(app.handler, '/api/runs')).json().runs[0];
+  t.equal(run.calls.length, 3);
+});
