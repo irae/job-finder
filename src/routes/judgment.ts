@@ -51,17 +51,24 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   }
   const isPromptId = (promptId: unknown) => promptId === 'all' || Number.isInteger(promptId);
   const isDescriptionCheck = (promptId: unknown) => promptId !== 'all' && promptId === store.descriptionCheckPromptId();
-  const pickerJobs = (descriptionCheck: boolean) => descriptionCheck ? [...jobs.starred(), ...jobs.invalid()] : jobs.starred();
+  const pickerJobs = (descriptionCheck: boolean) => descriptionCheck ? jobs.starredOrInvalid() : jobs.starred();
   async function checkedText(url: string, intake: unknown, input: 'intake' | 'page', fetch: boolean): Promise<{ text: string } | { issue: string } | null> {
     if (input === 'intake') {
       const text = intakeDescription(intake);
       return text ? { text } : { issue: 'This Job has no Intake description. Preview its Job Page instead.' };
     }
+    const limited = (until: string) => ({ issue: `The Job Page is rate-limited until ${until}. Try again later.` });
     const retryAt = pages.refreshAfter(url);
-    if (retryAt && Date.parse(retryAt) > Date.now()) return { issue: `The Job Page is rate-limited until ${retryAt}. Try again later.` };
-    const page = (retryAt ? null : pages.get(url)) ?? (fetch ? await fetchAndSaveJobPage(pages, fetchPage, url) : null);
+    if (retryAt && Date.parse(retryAt) > Date.now()) return limited(retryAt);
+    let page = retryAt ? null : pages.get(url);
+    if (!page && fetch) {
+      const fetched = await fetchAndSaveJobPage(pages, fetchPage, url);
+      if (fetched?.kind === 'deferred') return limited(fetched.refreshAfter);
+      const currentRetry = pages.refreshAfter(url);
+      if (currentRetry) return limited(currentRetry);
+      page = pages.get(url);
+    }
     if (!page) return null;
-    if ('kind' in page && page.kind === 'deferred') return { issue: `The Job Page is rate-limited until ${page.refreshAfter}. Try again later.` };
     const text = usablePageDescription(page);
     return text ? { text } : { issue: 'The Job Page has no usable description.' };
   }
@@ -131,9 +138,12 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     }),
     previewJobs: json(req => {
       const promptId = new URL(req.url ?? '', 'http://localhost').searchParams.get('promptId');
-      const listed = pickerJobs(promptId !== null && isDescriptionCheck(Number(promptId)));
-      return listed.length ? { source: 'starred', jobs: listed.map(previewJob) }
-        : { source: 'examples', jobs: examples().map(previewJob) };
+      const descriptionCheck = promptId !== null && isDescriptionCheck(Number(promptId));
+      const listed = pickerJobs(descriptionCheck);
+      if (!listed.length) return { source: 'examples', jobs: examples().map(previewJob) };
+      return { source: 'starred', jobs: listed.map(previewJob),
+        ...(descriptionCheck ? { starredUrls: jobs.starred().map(job => job.url) } : {}),
+      };
     }),
     preview: json(async req => {
       const { url, prompts, job, issue } = await previewInput(req, true);

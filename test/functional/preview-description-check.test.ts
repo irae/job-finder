@@ -95,17 +95,25 @@ t.test('the Description Check picker lists Starred plus Invalid Jobs and falls b
   }
   t.same(inputs, ['Posting: Example text']);
 
-  await intake([{ url: url('starred'), description: 'Good' }, { url: url('old') }, { url: url('new') }, { url: url('archived') }]);
-  checks('starred', 'passed', null);
+  await intake([{ url: url('starred'), description: 'Good' }, { url: url('old') }, { url: url('new') }, { url: url('overlap'), description: 'Good' }, { url: url('archived') }]);
+  await app.pipeline.idle();
+  checks('starred', 'passed', null, '2026-02-01T00:00:00.000Z');
   checks('old', 'failed', 'failed', '2026-01-01T00:00:00.000Z');
-  checks('new', 'failed', 'failed', '2026-03-01T00:00:00.000Z');
+  checks('new', 'failed', 'failed', '2026-04-01T00:00:00.000Z');
+  checks('overlap', 'passed', null, '2026-03-01T00:00:00.000Z');
   checks('archived', 'failed', 'failed');
   await setJobFlags(app, url('starred'), { starred: true });
+  await setJobFlags(app, url('overlap'), { starred: true });
+  checks('overlap', 'failed', 'failed');
   await setJobFlags(app, url('archived'), { archived: true });
   const listed = await picker();
   t.equal(listed.source, 'starred');
-  t.same(listed.jobs.map((job: { url: string }) => job.url), [url('starred'), url('new'), url('old')]);
-  t.same((await picker('')).jobs.map((job: { url: string }) => job.url), [url('starred')], 'other Prompts keep the Starred picker');
+  t.same(listed.jobs.map((job: { url: string }) => job.url), [url('new'), url('overlap'), url('starred'), url('old')]);
+  t.same(listed.starredUrls, [url('starred'), url('overlap')]);
+  t.same((await picker('')).jobs.map((job: { url: string }) => job.url), [url('starred'), url('overlap')], 'other Prompts keep the Starred picker');
+  const batch = await preview({ promptId: 1 }, '/api/judgment/starred-batch');
+  t.equal(batch.statusCode, 200);
+  t.same(batch.json().results.map((job: { url: string }) => job.url), [url('starred'), url('overlap')]);
   t.match((await preview({ promptId: 1, jobUrl: url('new'), input: 'intake' })).json(), { results: [{ outcome: { status: 'Not judged' } }] });
   t.equal((await preview({ promptId: 1, jobUrl: url('example'), input: 'intake' })).statusCode, 404);
 });

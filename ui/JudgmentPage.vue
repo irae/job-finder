@@ -45,6 +45,13 @@ const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
 const jobs = ref<PreviewJob[]>([]);
 const source = ref<'starred' | 'examples'>('examples');
+type Picker = { source: typeof source.value; jobs: PreviewJob[]; starredUrls?: string[] };
+const starredUrls = ref<string[]>();
+const starredJobs = computed(() => {
+  if (!starredUrls.value) return source.value === 'starred' ? jobs.value : [];
+  const byUrl = new Map(jobs.value.map(job => [job.url, job]));
+  return starredUrls.value.flatMap(url => byUrl.get(url) ?? []);
+});
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -138,7 +145,7 @@ onMounted(async () => {
   notice.value = '';
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
-    request<{ source: typeof source.value; jobs: typeof jobs.value }>(pickerUrl()),
+    request<Picker>('/api/judgment/preview-jobs'),
     request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
   if (pipeline.status === 'fulfilled') {
@@ -155,13 +162,12 @@ onMounted(async () => {
       if (restored) previewAll.value = restored.previewAll;
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
-  if (picker.status === 'fulfilled') {
-    jobs.value = picker.value.jobs;
-    source.value = picker.value.source;
-    jobUrl.value = (restored?.jobUrl && picker.value.jobs.some(job => job.url === restored.jobUrl) ? restored.jobUrl : undefined)
-      ?? picker.value.jobs[0]?.url;
-    allStarred.value = Boolean(restored?.allStarred && picker.value.source === 'starred');
-  } else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  jobUrl.value = restored?.jobUrl;
+  allStarred.value = restored?.allStarred ?? false;
+  if (checkPreview.value) {
+    await reloadPicker();
+  } else if (picker.status === 'fulfilled') applyPicker(picker.value);
+  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
   loading.value = false;
 });
 
@@ -301,20 +307,26 @@ type BatchReport = {
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
 
+function applyPicker(picker: Picker) {
+  jobs.value = picker.jobs;
+  source.value = picker.source;
+  starredUrls.value = picker.starredUrls;
+  if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
+  if (!starredJobs.value.length) allStarred.value = false;
+}
+
 async function reloadPicker() {
-  const picker = await request<{ source: typeof source.value; jobs: typeof jobs.value }>(pickerUrl()).catch(() => null);
-  if (picker) {
-    jobs.value = picker.jobs;
-    source.value = picker.source;
-    if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
-    if (picker.source !== 'starred') allStarred.value = false;
-  }
+  const url = pickerUrl();
+  const picker = await request<Picker>(url).catch(() => null);
+  if (url !== pickerUrl()) return;
+  if (picker) applyPicker(picker);
+  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
 }
 watch(checkPreview, () => { if (!loading.value) void reloadPicker(); });
 
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
-  if (allStarred.value) return source.value === 'starred' ? jobs.value : [];
+  if (allStarred.value) return starredJobs.value;
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
 });
@@ -419,7 +431,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
     : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = groups.map(group => group.judgment.state).find(state => state === 'Unchecked' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
-    ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, applied: false, appliedAt: null, lastSeen: '',
+    ...job, id: job.id ?? '', read: true, starred: starredJobs.value.some(starred => starred.url === job.url), archived: false, applied: false, appliedAt: null, lastSeen: '',
     state, incomplete: inUse.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: previewAll.value && !final && inUse.some(group => group.judgment.answer !== null), lastJudged: null,
@@ -443,10 +455,11 @@ const previewCounts = computed(() => {
 const jobNote = computed(() => !jobs.value.length
   ? 'No preview Jobs available.'
   : allStarred.value
-    ? `Judging all ${plural(jobs.value.length, 'Starred Job')}.`
+    ? `Judging all ${plural(starredJobs.value.length, 'Starred Job')}.`
     : source.value === 'starred'
-      ? 'Previewing your starred Jobs.'
-      : 'No starred Jobs yet. Preview uses five checked-in examples.');
+      ? checkPreview.value ? 'Previewing Starred and Invalid Jobs.' : 'Previewing your starred Jobs.'
+      : checkPreview.value ? 'No Starred or Invalid Jobs yet. Preview uses five checked-in examples.'
+        : 'No starred Jobs yet. Preview uses five checked-in examples.');
 
 </script>
 
@@ -538,7 +551,7 @@ const jobNote = computed(() => !jobs.value.length
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
             <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="isPill(part)" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the description from the Job's Job Page. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Inbox. All are saved as literal placeholders.</p>
+            <p class="jpx2-help">Job inserts the Job's Description, or the selected input in a Description Check Preview. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Inbox. All are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">
@@ -652,7 +665,7 @@ const jobNote = computed(() => !jobs.value.length
                 <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
               </label>
               <label class="jpx2-check">
-                <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="source !== 'starred'"> Judge all Starred Jobs
+                <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="!starredJobs.length"> Judge all Starred Jobs
               </label>
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>

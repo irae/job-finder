@@ -7,10 +7,13 @@ export function usablePageDescription(page: Pick<SavedJobPage, 'status' | 'descr
 }
 
 export async function fetchAndSaveJobPage(pages: JobPageStore, fetchPage: PageFetcher, url: string,
-  signal?: AbortSignal, now = () => new Date(),
+  signal?: AbortSignal, now = () => new Date(), canSave?: () => boolean,
 ) {
-  const result = await fetchPage(url, signal, pages.get(url)?.finalUrl);
+  const cached = pages.get(url);
+  const retryAt = pages.refreshAfter(url);
+  const result = await fetchPage(url, signal, cached?.finalUrl);
   signal?.throwIfAborted();
+  if ((canSave && !canSave()) || pages.get(url)?.rawFile !== cached?.rawFile || pages.refreshAfter(url) !== retryAt) return null;
   const at = now();
   if (result.kind === 'rate-limited') {
     const until = refreshAfter(result.retryAfter, at);

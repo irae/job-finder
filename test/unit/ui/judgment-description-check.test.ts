@@ -46,7 +46,7 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   const calls = stubFetch({
     '/api/prompts': [check, { ...other, enabled: true }],
     '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
-    '/api/judgment/preview-jobs?promptId=20': { source: 'starred', jobs: [job] },
+    '/api/judgment/preview-jobs?promptId=20': { source: 'starred', jobs: [job], starredUrls: [] },
     '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ ...job, url: 'https://example.com/starred' }] },
     '/api/judgment/preview/answer': { results: [] },
     '/api/judgment/preview': { results: [{ promptId: 20, outcome: { status: 'Not judged', reason: 'No Intake description' }, reused: false }] },
@@ -64,6 +64,7 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   const options = wrapper.get('.jpx2-preview-options').text();
   expect(options).toContain('Judge all Starred Jobs');
   expect(options).toContain('Preview all Prompts in use');
+  expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(true);
 
   await wrapper.findAll('.jpx2-job-row button').find(item => item.text() === 'Job Page')!.trigger('click');
   await button(wrapper, 'Run preview').trigger('click');
@@ -76,4 +77,24 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   await flushPromises();
   expect(wrapper.find('[aria-label="Description Check input"]').exists()).toBe(false);
   expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
+  expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(false);
+});
+
+test('the initially selected Description Check loads the combined picker but batches only Starred Jobs', async () => {
+  const job = { url: 'https://example.com/invalid', title: 'Broken', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
+  const starred = { ...job, url: 'https://example.com/starred', title: 'Starred fixture' };
+  const calls = stubFetch({
+    '/api/prompts': [check],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
+    '/api/judgment/preview-jobs?promptId=20': { source: 'starred', jobs: [job, starred], starredUrls: [starred.url] },
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [starred] },
+    '/api/judgment/preview/answer': { results: [] },
+    '/api/judgment/starred-batch/answer': { results: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect([...wrapper.get<HTMLSelectElement>('#jpx2-job').element.options].map(option => option.value)).toEqual([job.url, starred.url]);
+  await wrapper.get('.jpx2-preview-options label:last-child input').setValue(true);
+  await flushPromises();
+  expect(wrapper.text()).toContain('Judging all 1 Starred Job.');
+  expect(calls.some(call => call.url === '/api/judgment/starred-batch/answer')).toBe(true);
 });

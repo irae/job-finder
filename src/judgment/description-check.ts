@@ -23,18 +23,21 @@ export function resolveDescriptionCheck(prompt: PromptDraft, { answers }: SavedA
 export async function checkDescription(judgments: JudgmentStore, jev: Jev,
   { url, prompt, intake, text }: { url: string; prompt: PromptDraft; intake: JobEvidence['intake']; text: string },
   signal?: AbortSignal,
-): Promise<DescriptionCheck | null> {
+  canContinue?: () => boolean,
+): Promise<SavedAnswer | null> {
   const input = prepareDescriptionCheckInput(prompt, intake, text);
   const retryDelay = jevRateLimitBackoff();
-  while (!signal?.aborted) {
-    const { outcome, retryAfterMs } = await judgments.record({ url, prompt }, input, jev);
+  while (!signal?.aborted && (!canContinue || canContinue())) {
+    const { outcome, retryAfterMs } = await judgments.record({ url, prompt }, input, jev,
+      { discardOnAbort: signal });
     if (signal?.aborted) return null;
-    if (outcome.status === 'Answered') return resolveDescriptionCheck(prompt, outcome);
+    if (outcome.status === 'Answered') return outcome;
     if (retryAfterMs === undefined) {
       if (outcome.status !== 'Failed') console.error('Description Check could not run:', outcome.reason);
       return null;
     }
-    await waitForRetry(retryDelay(retryAfterMs), signal);
+    try { await waitForRetry(retryDelay(retryAfterMs), signal); }
+    catch (error) { if (!signal?.aborted) throw error; }
   }
   return null;
 }

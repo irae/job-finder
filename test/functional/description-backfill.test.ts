@@ -6,6 +6,7 @@ import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { FetchedJobPage } from '../../src/jobpages/fetch.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { JevError } from '../../src/judgment/jev.ts';
 import { testApp } from './helpers.ts';
 
 const prompt = (threshold = 0.5): PromptDraft => ({
@@ -13,6 +14,11 @@ const prompt = (threshold = 0.5): PromptDraft => ({
   questions: [{ id: 10, kind: 'noul', instructions: 'Is this a usable job posting?', yes: 'Yes', no: 'No', threshold, dealBreaker: false, criteria: [] }],
 });
 const answer = (noul: number) => ({ model: 'jev-test', answers: { 10: { type: 'noul', noul } } });
+function gate<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 const url = (name: string) => `https://example.com/${name}`;
 const text = (name: string) => `The ${name} role builds reliable software with a friendly team. `.repeat(6).trim();
 const page = (name: string, status = 200): FetchedJobPage => ({
@@ -95,6 +101,21 @@ t.test('selects empty and rejected Intake descriptions, skipping accepted, Stale
   t.match(await detail('stale'), { job: { state: 'Invalid' } });
 });
 
+t.test('a configured backfill checks an API-mappable Job from the HTTP cache without refetching', async t => {
+  const target = 'https://boards.greenhouse.io/synthetic/jobs/123';
+  let fetched = 0;
+  const { app, save, select, intake, backfill } = setup(t, {
+    jev: async () => answer(0.1),
+    fetchPage: async () => { fetched++; return page('cached'); },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: target }]);
+  t.match(await backfill(), 'Selected 1, fetched 0, checked 1, passed 0, Invalid 1');
+  t.equal(fetched, 1);
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(target)}`)).json(), { job: { state: 'Invalid' } });
+});
+
 t.test('a pending deferral is counted and skipped; a due one is fetched and checked', async t => {
   let limited = true;
   const fetches: string[] = [];
@@ -115,6 +136,149 @@ t.test('a pending deferral is counted and skipped; a due one is fetched and chec
   sql(`UPDATE job_page_deferrals SET refresh_after = '2000-01-01T00:00:00.000Z'`);
   t.match(await backfill(), 'Selected 1, fetched 1, checked 1, passed 1, Invalid 0, deferred 0, failed 0');
   t.match(await detail('deferred'), { job: { state: null, description: text('deferred') } });
+});
+
+t.test('an Intake that now passes is not replaced while a backfill fetch is in flight', async t => {
+  const started = gate<void>();
+  const fetched = gate<FetchedJobPage>();
+  const requests: string[] = [];
+  const { save, select, intake, backfill, detail } = setup(t, {
+    jev: async input => { requests.push(input.state); return answer(0.6); },
+    fetchPage: async () => { started.resolve(); return fetched.promise; },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('became-eligible'), description: 'Original Intake' }]);
+  await save(prompt(0.7));
+  const running = backfill();
+  await started.promise;
+  try { await save(); } finally { fetched.resolve(page('became-eligible')); }
+  await running;
+  t.same(requests, ['Original Intake']);
+  t.match(await detail('became-eligible'), { job: { description: 'Original Intake' }, debug: { jobPage: null } });
+});
+
+t.test('a backfill resolves an in-flight Page answer at the current Threshold', async t => {
+  const started = gate<void>();
+  const answered = gate<ReturnType<typeof answer>>();
+  const { save, select, intake, backfill, detail } = setup(t, {
+    jev: async input => {
+      if (input.state === 'Original Intake') return answer(0.6);
+      started.resolve();
+      return answered.promise;
+    },
+    fetchPage: async () => page('threshold'),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('threshold'), description: 'Original Intake' }]);
+  await save(prompt(0.7));
+  const running = backfill();
+  await started.promise;
+  try { await save(prompt(0.9)); } finally { answered.resolve(answer(0.8)); }
+  await running;
+  t.match(await detail('threshold'), { job: { state: 'Invalid' }, debug: { page: { result: 'failed' } } });
+});
+
+t.test('an in-flight Page answer for the old Prompt cannot turn a now-Stale Intake into a failure', async t => {
+  const started = gate<void>();
+  const answered = gate<ReturnType<typeof answer>>();
+  const { save, select, intake, backfill, detail } = setup(t, {
+    jev: async input => {
+      if (input.state === 'Original Intake') return answer(0.6);
+      started.resolve();
+      return answered.promise;
+    },
+    fetchPage: async () => page('edited-prompt'),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('edited-prompt'), description: 'Original Intake' }]);
+  await save(prompt(0.7));
+  const running = backfill();
+  await started.promise;
+  try { await save({ ...prompt(0.7), context: 'Revised: <Job>' }); } finally { answered.resolve(answer(0.9)); }
+  await running;
+  t.match(await detail('edited-prompt'), { job: { description: 'Original Intake' }, debug: { page: { result: null, judgment: null } } });
+});
+
+t.test('a backfill cannot overwrite a worker pass that used a new Intake and Job Page', async t => {
+  const started = gate<void>();
+  const fetched = gate<FetchedJobPage>();
+  let fetches = 0;
+  const { save, select, intake, backfill, detail } = setup(t, {
+    jev: async input => answer(input.state === 'Original Intake' ? 0.6 : input.state === text('worker-page') ? 0.95 : 0.1),
+    fetchPage: async () => {
+      if (++fetches === 1) { started.resolve(); return fetched.promise; }
+      return page('worker-page');
+    },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('worker-wins'), description: 'Original Intake' }]);
+  await save(prompt(0.7));
+  const running = backfill();
+  await started.promise;
+  try { await intake([{ url: url('worker-wins'), description: 'Changed Intake' }]); }
+  finally { fetched.resolve(page('old-backfill-page')); }
+  await running;
+  t.equal(fetches, 2);
+  t.match(await detail('worker-wins'), { job: { state: null, description: text('worker-page') }, debug: { page: { result: 'passed' } } });
+});
+
+t.test('selecting None stops a configured backfill during a JEV deferral', async t => {
+  let fail = true;
+  const started = gate<void>();
+  const requests: string[] = [];
+  const { save, select, intake, backfill, detail } = setup(t, {
+    jev: async input => {
+      requests.push(input.state);
+      if (input.state === 'Original Intake') return answer(0.6);
+      if (fail) {
+        started.resolve();
+        throw new JevError('Rate limited', { httpStatus: 429, errorKind: 'http', retryAfterMs: 1_000 });
+      }
+      return answer(0.95);
+    },
+    fetchPage: async () => page('stop'),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('stop'), description: 'Original Intake' }]);
+  await save(prompt(0.7));
+  const running = backfill();
+  await started.promise;
+  await select(null);
+  fail = false;
+  t.match(await running, 'Interrupted');
+  t.same(requests, ['Original Intake', text('stop')]);
+  t.match(await detail('stop'), { job: { description: 'Original Intake' }, debug: { page: { result: null } } });
+});
+
+t.test('an answer arriving after None is not saved by the cancelled backfill', async t => {
+  const started = gate<void>();
+  const answered = gate<ReturnType<typeof answer>>();
+  const { app, save, select, intake, backfill, detail } = setup(t, {
+    jev: async input => {
+      if (input.state === 'Original Intake') return answer(0.6);
+      started.resolve();
+      return answered.promise;
+    },
+    fetchPage: async () => page('cancelled-answer'),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('cancelled-answer'), description: 'Original Intake' }]);
+  await save(prompt(0.7));
+  const running = backfill();
+  await started.promise;
+  try { await select(null); } finally { answered.resolve(answer(0.9)); }
+  t.match(await running, 'Interrupted');
+  await select(1);
+  await app.pipeline.idle();
+  t.match(await detail('cancelled-answer'), {
+    job: { description: 'Original Intake' }, debug: { page: { result: null, judgment: null } },
+  });
 });
 
 t.test('with None it only fetches Job Pages for Unchecked Jobs and writes no results', async t => {

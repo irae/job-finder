@@ -33,7 +33,8 @@ export class JudgmentStore {
   private db: DatabaseSync;
   private candidates: CandidateStore;
   private runs: RunStore;
-  private pending = new Map<string, Promise<{ outcome: Outcome; call: RunCall }>>();
+  private pending = new Map<string, { evaluation: Promise<{ outcome: Outcome; call: RunCall }>; consumers: Set<AbortSignal | undefined> }>();
+  private descriptionCheckSelection = new AbortController();
 
   constructor(db: DatabaseSync, candidates: CandidateStore, runs: RunStore) {
     this.db = db;
@@ -74,7 +75,14 @@ export class JudgmentStore {
 
   descriptionCheckPromptId() { return this.setting('descriptionCheckPromptId'); }
 
-  setDescriptionCheckPromptId(id: number | null) { this.setSetting('descriptionCheckPromptId', id); }
+  setDescriptionCheckPromptId(id: number | null) {
+    if (id === this.descriptionCheckPromptId()) return;
+    this.setSetting('descriptionCheckPromptId', id);
+    this.descriptionCheckSelection.abort();
+    this.descriptionCheckSelection = new AbortController();
+  }
+
+  descriptionCheckSelectionSignal() { return this.descriptionCheckSelection.signal; }
 
   descriptionCheckPrompt() { return this.promptById(this.descriptionCheckPromptId()); }
 
@@ -174,7 +182,9 @@ export class JudgmentStore {
   }
 
   async record(target: JudgmentTarget, input: ReturnType<typeof prepareInput>, jev: Jev,
-    { commitCall, stop, beforeCall }: { commitCall?: CommitCall; stop?: AbortSignal; beforeCall?: () => void } = {},
+    { commitCall, stop, beforeCall, discardOnAbort }: {
+      commitCall?: CommitCall; stop?: AbortSignal; beforeCall?: () => void; discardOnAbort?: AbortSignal;
+    } = {},
   ): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
@@ -184,13 +194,15 @@ export class JudgmentStore {
     const key = JSON.stringify([target.url, target.prompt.id, digest]);
     const pending = this.pending.get(key);
     if (pending) {
-      const { outcome, call } = await pending;
+      pending.consumers.add(discardOnAbort);
+      const { outcome, call } = await pending.evaluation;
       if (outcome.status === 'Answered') return { outcome, reused: true };
-      return commitCall && !stop?.aborted ? this.record(target, input, jev, { commitCall, stop, beforeCall })
+      return commitCall && !stop?.aborted ? this.record(target, input, jev, { commitCall, stop, beforeCall, discardOnAbort })
         : { outcome, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
     }
     beforeCall?.();
     const started = Date.now();
+    const consumers = new Set([discardOnAbort]);
     const evaluation = evaluate(jev, input).then((result): { outcome: Outcome; call: RunCall } => {
       const evaluatedAt = new Date().toISOString();
       const call: RunCall = {
@@ -210,10 +222,10 @@ export class JudgmentStore {
       const { answer, inputTokens, outputTokens } = result;
       const save = () => this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
       if (commitCall) commitCall(call, save);
-      else save();
+      else if ([...consumers].some(signal => !signal?.aborted)) save();
       return { outcome: { ...input, ...answer, evaluatedAt }, call };
     }).finally(() => this.pending.delete(key));
-    this.pending.set(key, evaluation);
+    this.pending.set(key, { evaluation, consumers });
     const { outcome, call } = await evaluation;
     return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
