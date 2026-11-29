@@ -12,6 +12,12 @@ SQLite holds the result of each source separately: passed, failed, or not checke
 
 For a check, `<Job>` is the text under check. The step reuses an Answered Judgment for the same Job, Prompt and input digest, applying the Prompt's current Threshold. A Threshold-only edit does not change the digest or re-run completed checks. See [JEV in Job Finder](jev.md#persistence-and-repeat-calls) for what goes into the digest.
 
+## Resubmitted Jobs
+
+When a Source resends a Job, Intake enqueues it only if its trimmed Intake description differs byte for byte from the stored one, including one that was added or removed. Migrated Jobs follow the same rule. A changed description clears the Intake result and any Job Page result other than passed; the Job is Unchecked until the worker finishes, unless a passed Job Page still supplies its Description.
+
+The worker checks the new Intake description if there is one, even when the Job already has a Description. If it passes, it becomes the Description, and downstream Judgments go Stale through their input digests. If it fails or is absent, a Job Page that already passed is kept without fetching again; otherwise the usual Job Page path runs. A check still running for the previous description records nothing; the worker checks the Job again with the new one.
+
 ## Background worker
 
 One in-process worker consumes Job IDs one at a time. Producers enqueue IDs, not Job data or Pipeline state. The worker loads the current state from SQLite and records each outcome before starting the next step. The small enqueue/consume interface keeps the worker independent of the queue implementation.
