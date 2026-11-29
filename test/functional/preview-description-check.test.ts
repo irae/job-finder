@@ -92,12 +92,18 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
   await select();
 
   const accepted = await preview({ promptId: 1, jobUrl: url('auto-pass'), group: 'starred', input: 'auto' });
-  t.match(accepted.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.match(accepted.json(), { results: [{ outcome: { status: 'Answered' }, reused: false }] });
+  const acceptedRun = (await inject(app.handler, '/api/runs')).json().runs[0];
+  t.match(acceptedRun, { kind: 'preview', answered: 1, reused: 0 });
+  t.equal(acceptedRun.calls.length, 1, 'the Auto Intake call is in Preview telemetry');
   t.same(fetches, [], 'a passing Intake description avoids the Job Page fetch');
   t.same(jevInputs, ['Posting: Accepted intake']);
 
   const fallback = await preview({ promptId: 1, jobUrl: url('auto-page'), group: 'starred', input: 'auto' });
-  t.match(fallback.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.match(fallback.json(), { results: [{ outcome: { status: 'Answered' }, reused: false }] });
+  const fallbackRun = (await inject(app.handler, '/api/runs')).json().runs[0];
+  t.match(fallbackRun, { kind: 'preview', answered: 1, reused: 0 });
+  t.equal(fallbackRun.calls.length, 2, 'both Auto checks are in Preview telemetry');
   t.same(fetches, [url('auto-page')]);
   t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak intake', `Posting: ${pageText}`]);
   t.same(fetches, [url('auto-page')]);
@@ -110,6 +116,23 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
   t.same(stored('auto-page'), { intake: 'failed', page: 'failed' });
   t.same(stored('auto-missing'), { intake: null, page: 'failed' });
   t.equal(jevInputs.length, 4);
+});
+
+t.test('Auto batch records its Description Check call as answered', async t => {
+  const { app, save, select, intake } = setup(t);
+  await intake([{ url: url('auto-batch'), description: 'Accepted intake' }]);
+  await setJobFlags(app, url('auto-batch'), { starred: true });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  db.prepare("UPDATE jobs SET intake_check = 'passed' WHERE url = ?").run(url('auto-batch'));
+  db.close();
+  await save(check);
+  await select();
+
+  const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'starred', input: 'auto' } });
+  t.match(response.json(), { jobs: 1, answered: 1, reused: 0, results: [{ outcome: { status: 'Answered' }, reused: false }] });
+  const run = (await inject(app.handler, '/api/runs')).json().runs[0];
+  t.match(run, { kind: 'run', scope: 'Starred', answered: 1, reused: 0 });
+  t.equal(run.calls.length, 1);
 });
 
 t.test('Preview reports a JEV rate limit without retrying', async t => {

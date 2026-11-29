@@ -649,23 +649,20 @@ const jobNote = computed(() => !jobs.value.length
         <div id="review" class="jpx2-review">
           <section id="jpx2-station" class="jpx2-frame jpx2-panel jpx2-station" aria-labelledby="jpx2-preview-heading" tabindex="-1">
             <h2 id="jpx2-preview-heading" class="jpx2-panel-title">try on jobs</h2>
-            <div class="jpx2-field">
-              <label for="jpx2-group" class="jpx2-label">Job group</label>
-              <select id="jpx2-group" v-model="group" class="jpx2-input">
-                <option v-for="(label, value) in groupLabels" :key="value" :value="value">{{ label }}</option>
-              </select>
-              <label for="jpx2-job" class="jpx2-label">Preview Job</label>
-              <div class="jpx2-job-row">
+            <div class="jpx2-picker-row">
+              <div class="jpx2-field">
+                <label for="jpx2-group" class="jpx2-label">Job group</label>
+                <select id="jpx2-group" v-model="group" class="jpx2-input">
+                  <option v-for="(label, value) in groupLabels" :key="value" :value="value">{{ label }}</option>
+                </select>
+              </div>
+              <div class="jpx2-field">
+                <label for="jpx2-job" class="jpx2-label">Preview Job</label>
                 <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allStarred" aria-describedby="jpx2-job-note">
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.company?.trim() || 'Company not given' }} - {{ job.title?.trim() || job.url }}</option>
                 </select>
-                <fieldset class="seg" :disabled="!checkPreview || previewAll || running" role="group" aria-label="Description Check input">
-                  <label><input v-model="checkInput" type="radio" value="intake"> Intake description</label>
-                  <label><input v-model="checkInput" type="radio" value="page"> Job Page</label>
-                  <label><input v-model="checkInput" type="radio" value="auto"> Auto</label>
-                </fieldset>
+                <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
               </div>
-              <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
             </div>
             <div class="jpx2-preview-options">
               <label class="jpx2-check">
@@ -674,6 +671,11 @@ const jobNote = computed(() => !jobs.value.length
               <label class="jpx2-check">
                 <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length"> Run on every Job in this group
               </label>
+              <fieldset class="seg" :disabled="!checkPreview || previewAll || running" role="group" aria-label="Description Check input">
+                <label><input v-model="checkInput" type="radio" value="intake"> Intake description</label>
+                <label><input v-model="checkInput" type="radio" value="page"> Job Page</label>
+                <label><input v-model="checkInput" type="radio" value="auto"> Auto</label>
+              </fieldset>
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || pickerLoading || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"

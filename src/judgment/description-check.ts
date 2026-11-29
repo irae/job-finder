@@ -29,11 +29,9 @@ export function resolveDescriptionCheck(prompt: PromptDraft, { answers }: SavedA
 
 export async function checkDescriptionOnce(judgments: JudgmentStore, jev: Jev,
   { url, prompt, intake, text }: { url: string; prompt: PromptDraft; intake: JobEvidence['intake']; text: string },
-): Promise<SavedAnswer | { error: string } | null> {
+) {
   const input = prepareDescriptionCheckInput(prompt, intake, text);
-  const { outcome } = await judgments.record({ url, prompt }, input, jev);
-  if (outcome.status === 'Answered') return outcome;
-  return outcome.status === 'Failed' ? { error: outcome.reason } : null;
+  return judgments.record({ url, prompt }, input, jev);
 }
 
 export async function checkDescription(judgments: JudgmentStore, jev: Jev,

@@ -25,8 +25,8 @@ type JudgmentRow = { outcome: string; evaluated_at: string; definition: string }
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
-export type BatchEvidence = JobEvidence | { issue: string };
-type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
+export type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
+export type BatchEvidence = { job: JobEvidence; checks: Recorded[] } | { issue: string; checks: Recorded[] };
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
 
@@ -119,17 +119,34 @@ export class JudgmentStore {
       ORDER BY id DESC LIMIT 1`);
   }
 
-  async runPreview(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments, jev: Jev): Promise<{ outcome: Outcome; reused: boolean }> {
+  async runPreview(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments, jev: Jev, checks: Recorded[] = []): Promise<{ outcome: Outcome; reused: boolean }> {
     const startedAt = new Date().toISOString();
     const input = prepareInput(target.prompt, job, candidate);
-    const { outcome, reused, call } = await this.record(target, input, jev);
+    const checkDigest = 'status' in input ? undefined : inputDigest(target.prompt, input);
+    const checked = checks.find(record => record.call?.inputDigest === checkDigest);
+    const result = checked ? { outcome: checked.outcome, reused: false } : await this.record(target, input, jev);
+    const calls = [...checks.flatMap(record => record.call ? [record.call] : []), ...(!checked && 'call' in result && result.call ? [result.call] : [])];
     this.runs.record({
       kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
-      promptId: target.prompt.id, promptTitle: target.prompt.title, model: call?.model ?? undefined,
-      answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
-      unchecked: outcome.status === 'Unchecked' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
-    }, call ? [call] : []);
-    return { outcome, reused };
+      promptId: target.prompt.id, promptTitle: target.prompt.title,
+      model: calls.at(-1)?.model ?? undefined,
+      answered: result.outcome.status === 'Answered' && !result.reused ? 1 : 0, reused: result.reused ? 1 : 0,
+      failed: result.outcome.status === 'Failed' ? 1 : 0,
+      unchecked: result.outcome.status === 'Unchecked' ? 1 : 0, invalid: result.outcome.status === 'Invalid' ? 1 : 0,
+    }, calls);
+    return result;
+  }
+
+  recordPreviewChecks(checks: Recorded[], prompt: Prompt) {
+    const calls = checks.flatMap(record => record.call ? [record.call] : []);
+    if (!calls.length) return;
+    const startedAt = new Date().toISOString();
+    this.runs.record({
+      kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
+      promptId: prompt.id, promptTitle: prompt.title, model: calls.at(-1)?.model ?? undefined,
+      answered: 0, reused: 0, failed: checks.some(record => record.outcome.status === 'Failed') ? 1 : 0,
+      unchecked: 0, invalid: 0,
+    }, calls);
   }
 
   async freshOutlet(url: string, job: JobEvidence, candidate: CandidateDocuments,
@@ -250,18 +267,28 @@ export class JudgmentStore {
       if (!ready.length) break;
       const stored = readEvidence(url) ?? evidenceFor?.(url);
       if (!stored) throw new Error(`Batch Job not found: ${url}`);
-      const job = prepareJob ? await prepareJob(url, stored) : stored;
-      if ('issue' in job) {
+      const prepared = prepareJob ? await prepareJob(url, stored) : { job: stored, checks: [] };
+      calls.push(...prepared.checks.flatMap(record => record.call ? [record.call] : []));
+      if ('issue' in prepared) {
         report.skipped++;
-        for (const prompt of ready) results.push({ url, promptId: prompt.id, outcome: { status: 'Not judged', reason: job.issue }, reused: false });
+        const failed = prepared.checks.find(record => record.outcome.status === 'Failed');
+        if (failed) {
+          report.failed++;
+          report.failures.push({ url, promptId: ready[0]!.id, reason: failed.outcome.status === 'Failed' ? failed.outcome.reason : prepared.issue });
+        }
+        for (const prompt of ready) results.push({ url, promptId: prompt.id, outcome: { status: 'Not judged', reason: prepared.issue }, reused: false });
         continue;
       }
+      const job = prepared.job;
       const judged = new Map<number, Recorded>();
       const judge = async (prompt: Prompt, evidence = job) => {
         const known = judged.get(prompt.id);
         if (known) return known;
-        const recorded = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev);
-        if (recorded.call) calls.push(recorded.call);
+        const input = prepareInput(prompt, evidence, candidate);
+        const digest = 'status' in input ? undefined : inputDigest(prompt, input);
+        const checked = prepared.checks.find(record => record.call?.inputDigest === digest);
+        const recorded = checked ? { ...checked, reused: false } : await this.record({ url, prompt }, input, jev);
+        if (!checked && recorded.call) calls.push(recorded.call);
         judged.set(prompt.id, recorded);
         return recorded;
       };

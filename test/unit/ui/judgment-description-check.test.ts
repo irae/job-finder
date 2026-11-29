@@ -54,19 +54,20 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   const { wrapper } = await mountApp('/judgment');
   await wrapper.findAll('.jpx2-record').find(record => record.text().includes('Real posting'))!.trigger('click');
   await flushPromises();
-  const row = wrapper.get('.jpx2-job-row');
-  expect(row.element.children[0]!.id).toBe('jpx2-job');
-  const inputSwitch = row.element.children[1]!;
-  expect(inputSwitch.getAttribute('aria-label')).toBe('Description Check input');
-  expect(inputSwitch.textContent).toContain('Intake description');
-  expect(inputSwitch.textContent).toContain('Job Page');
-  expect(inputSwitch.textContent).toContain('Auto');
+  const row = wrapper.get('.jpx2-picker-row');
+  expect(row.find('#jpx2-group').exists()).toBe(true);
+  expect(row.find('#jpx2-job').exists()).toBe(true);
+  const inputSwitch = wrapper.get('.jpx2-preview-options fieldset');
+  expect(inputSwitch.attributes('aria-label')).toBe('Description Check input');
+  expect(inputSwitch.text()).toContain('Intake description');
+  expect(inputSwitch.text()).toContain('Job Page');
+  expect(inputSwitch.text()).toContain('Auto');
   expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
   expect(wrapper.get<HTMLSelectElement>('#jpx2-group').element.value).toBe('starred');
   const options = wrapper.get('.jpx2-preview-options').text();
   expect(options).toContain('Run on every Job in this group');
   expect(options).toContain('Preview all Prompts in use');
-  expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(false);
+  expect(wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.element.disabled).toBe(false);
 
   await wrapper.get('input[type="radio"][value="page"]').setValue();
   await button(wrapper, 'Run preview').trigger('click');
@@ -81,7 +82,7 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   expect(wrapper.get('fieldset[aria-label="Description Check input"]').attributes('disabled')).toBeDefined();
   expect(wrapper.get<HTMLInputElement>('input[type="radio"][value="auto"]').element.checked).toBe(true);
   expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
-  expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(false);
+  expect(wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.element.disabled).toBe(false);
 });
 
 test('the initially selected Description Check loads a group and can batch every Job in it', async () => {
@@ -100,7 +101,7 @@ test('the initially selected Description Check loads a group and can batch every
   });
   const { wrapper } = await mountApp('/judgment');
   expect([...wrapper.get<HTMLSelectElement>('#jpx2-job').element.options].map(option => option.value)).toEqual([starred.url]);
-  await wrapper.get('.jpx2-preview-options label:last-child input').setValue(true);
+  await wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.setValue(true);
   await flushPromises();
   expect(wrapper.text()).toContain('Running on all 1 Job in Starred.');
   const batchLookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;

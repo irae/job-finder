@@ -82,7 +82,8 @@ t.test('Deal breakers include Stale answers and exclude Invalid Jobs', async t =
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
   for (const jobUrl of jobs) await setJobFlags(app, jobUrl, { starred: true });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
-  const preview = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[0], group: 'starred' } });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[0], group: 'starred' } });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[1], group: 'starred' } });
   db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed' WHERE url = ?").run(jobs[1]);
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: {
     ...dealBreakerPrompt, questions: [{ ...dealBreakerPrompt.questions[0]!, instructions: 'Has a remote option?' }],
