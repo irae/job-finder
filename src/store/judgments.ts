@@ -231,7 +231,7 @@ export class JudgmentStore {
     return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>) {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>, evidenceFor?: (url: string) => JobEvidence | undefined) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
@@ -248,7 +248,8 @@ export class JudgmentStore {
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       if (!ready.length) break;
-      const stored = readEvidence(url)!;
+      const stored = readEvidence(url) ?? evidenceFor?.(url);
+      if (!stored) throw new Error(`Batch Job not found: ${url}`);
       const job = prepareJob ? await prepareJob(url, stored) : stored;
       if ('issue' in job) {
         report.skipped++;

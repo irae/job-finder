@@ -60,27 +60,31 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   expect(inputSwitch.getAttribute('aria-label')).toBe('Description Check input');
   expect(inputSwitch.textContent).toContain('Intake description');
   expect(inputSwitch.textContent).toContain('Job Page');
-  expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe(job.url);
+  expect(inputSwitch.textContent).toContain('Auto');
+  expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
+  expect(wrapper.get<HTMLSelectElement>('#jpx2-group').element.value).toBe('starred');
   const options = wrapper.get('.jpx2-preview-options').text();
-  expect(options).toContain('Judge all Starred Jobs');
+  expect(options).toContain('Run on every Job in this group');
   expect(options).toContain('Preview all Prompts in use');
-  expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(true);
+  expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(false);
 
-  await wrapper.findAll('.jpx2-job-row button').find(item => item.text() === 'Job Page')!.trigger('click');
+  await wrapper.get('input[type="radio"][value="page"]').setValue();
   await button(wrapper, 'Run preview').trigger('click');
   await flushPromises();
   const sent = calls.filter(call => call.url === '/api/judgment/preview').map(call => JSON.parse(call.init!.body as string));
-  expect(sent).toEqual([{ promptId: 20, jobUrl: job.url, input: 'page' }]);
+  expect(sent).toEqual([{ promptId: 20, jobUrl: 'https://example.com/starred', group: 'starred', input: 'page' }]);
   expect(wrapper.text()).toContain('No Intake description');
 
   await wrapper.findAll('.jpx2-record').find(record => record.text().includes('Other'))!.trigger('click');
   await flushPromises();
-  expect(wrapper.find('[aria-label="Description Check input"]').exists()).toBe(false);
+  expect(wrapper.find('[aria-label="Description Check input"]').exists()).toBe(true);
+  expect(wrapper.get('fieldset[aria-label="Description Check input"]').attributes('disabled')).toBeDefined();
+  expect(wrapper.get<HTMLInputElement>('input[type="radio"][value="auto"]').element.checked).toBe(true);
   expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
   expect(wrapper.get<HTMLInputElement>('.jpx2-preview-options label:last-child input').element.disabled).toBe(false);
 });
 
-test('the initially selected Description Check loads the combined picker but batches only Starred Jobs', async () => {
+test('the initially selected Description Check loads a group and can batch every Job in it', async () => {
   const job = { url: 'https://example.com/invalid', title: 'Broken', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
   const starred = { ...job, url: 'https://example.com/starred', title: 'Starred fixture' };
   const calls = stubFetch({
@@ -95,23 +99,23 @@ test('the initially selected Description Check loads the combined picker but bat
     },
   });
   const { wrapper } = await mountApp('/judgment');
-  expect([...wrapper.get<HTMLSelectElement>('#jpx2-job').element.options].map(option => option.value)).toEqual([job.url, starred.url]);
+  expect([...wrapper.get<HTMLSelectElement>('#jpx2-job').element.options].map(option => option.value)).toEqual([starred.url]);
   await wrapper.get('.jpx2-preview-options label:last-child input').setValue(true);
   await flushPromises();
-  expect(wrapper.text()).toContain('Judging all 1 Starred Job.');
+  expect(wrapper.text()).toContain('Running on all 1 Job in Starred.');
   const batchLookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
-  expect(JSON.parse(batchLookup.init!.body as string)).toEqual({ promptId: 20, input: 'intake' });
+  expect(JSON.parse(batchLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', input: 'auto' });
   await button(wrapper, 'Run preview').trigger('click');
   await flushPromises();
   const batch = calls.find(call => call.url === '/api/judgment/starred-batch')!;
-  expect(JSON.parse(batch.init!.body as string)).toEqual({ promptId: 20, input: 'intake' });
-  expect(wrapper.get('.toast .msg').text()).toBe('JEV batch skipped all 1 Starred Job');
+  expect(JSON.parse(batch.init!.body as string)).toEqual({ promptId: 20, group: 'starred', input: 'auto' });
+  expect(wrapper.get('.toast .msg').text()).toBe('JEV batch skipped all 1 Job');
   expect(wrapper.get('#review [role="alert"]').text()).toContain('No JEV call was made · This Job has no Intake description.');
   expect(wrapper.get('.jpx2-counters').text()).toContain('skipped1');
 
-  await wrapper.get('[aria-label="Description Check input"] button:last-child').trigger('click');
+  await wrapper.get('input[type="radio"][value="page"]').setValue();
   await flushPromises();
   const pageLookup = calls.filter(call => call.url === '/api/judgment/starred-batch/answer').at(-1)!;
-  expect(JSON.parse(pageLookup.init!.body as string)).toEqual({ promptId: 20, input: 'page' });
+  expect(JSON.parse(pageLookup.init!.body as string)).toEqual({ promptId: 20, group: 'starred', input: 'page' });
   expect(wrapper.find('#review [role="alert"]').exists()).toBe(false);
 });

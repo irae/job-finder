@@ -72,6 +72,37 @@ t.test('the Description Check Prompt previews either input without changing per-
   t.equal((await preview({ promptId: 1, jobUrl: url('page'), input: 'other' })).statusCode, 400);
 });
 
+t.test('Auto checks Intake first, falls through to Job Page on no, and leaves per-source results untouched', async t => {
+  const jevInputs: string[] = [];
+  const { app, inputs, fetches, save, select, intake, checks, stored, preview } = setup(t, {
+    jev: async (input: JevInput) => {
+      jevInputs.push(input.state);
+      const noul = input.state.includes('Weak intake') ? 0.1 : 0.9;
+      return { model: 'jev-test', answers: { 10: { type: 'noul', noul }, 20: { type: 'noul', noul } } };
+    },
+  });
+  await intake([{ url: url('auto-pass'), description: 'Accepted intake' }, { url: url('auto-page'), description: 'Weak intake' }]);
+  await setJobFlags(app, url('auto-pass'), { starred: true });
+  await setJobFlags(app, url('auto-page'), { starred: true });
+  checks('auto-pass', 'passed', null);
+  checks('auto-page', 'failed', 'failed');
+  await save(check);
+  await select();
+
+  const accepted = await preview({ promptId: 1, jobUrl: url('auto-pass'), group: 'starred', input: 'auto' });
+  t.match(accepted.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [], 'a passing Intake description avoids the Job Page fetch');
+  t.same(jevInputs, ['Posting: Accepted intake']);
+
+  const fallback = await preview({ promptId: 1, jobUrl: url('auto-page'), group: 'starred', input: 'auto' });
+  t.match(fallback.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('auto-page')]);
+  t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak intake', `Posting: ${pageText}`]);
+  t.same(stored('auto-pass'), { intake: 'passed', page: null });
+  t.same(stored('auto-page'), { intake: 'failed', page: 'failed' });
+  t.equal(jevInputs.length, 3);
+});
+
 t.test('passive lookups never fetch a missing Job Page', async t => {
   const { fetches, save, select, intake, checks, preview } = setup(t);
   await intake([{ url: url('uncached'), description: 'Intake' }]);

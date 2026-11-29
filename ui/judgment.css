@@ -373,12 +373,26 @@
 }
 .jpx2-job-row > .jpx2-input {
   flex: 1 1 280px;
-  max-width: 52ch;
+  width: min(60%, 52ch);
+  max-width: 60%;
 }
 .jpx2-job-row > .jpx2-check {
   margin-top: 0;
   white-space: nowrap;
 }
+.jpx2-job-row fieldset.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+  font: inherit;
+}
+.jpx2-job-row fieldset.seg label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.jpx2-job-row fieldset.seg input { accent-color: var(--orange-ink); }
+.jpx2-job-row fieldset.seg:disabled { opacity: .65; }
 .jpx2-preview-options {
   display: flex;
   flex-wrap: wrap;
@@ -454,5 +468,6 @@
   .jpx2-markdown { font-size: 16px; }
   .jpx2-btn,
   .jpx2-input { min-height: 36px; }
+  .jpx2-job-row > .jpx2-input { width: 90%; max-width: 90%; }
   .jpx2-notice:empty { display: none; }
 }

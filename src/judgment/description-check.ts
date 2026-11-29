@@ -6,6 +6,13 @@ import type { JudgmentStore } from '../store/judgments.ts';
 import type { Jev } from './jev.ts';
 import { jevRateLimitBackoff, waitForRetry } from './retry.ts';
 
+export function descriptionCheckOrder(intakeText: string | null, intakeCheck: DescriptionCheck | null, pageCheck: DescriptionCheck | null) {
+  return [
+    ...(intakeText && intakeCheck === null ? ['intake' as const] : []),
+    ...(pageCheck === null && intakeCheck !== 'passed' ? ['page' as const] : []),
+  ];
+}
+
 export function descriptionCheckEvidence(intake: JobEvidence['intake'], text: string): JobEvidence {
   return { intake, description: { state: null, text } };
 }

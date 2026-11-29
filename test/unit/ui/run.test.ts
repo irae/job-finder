@@ -28,7 +28,7 @@ const report = {
 };
 type Wrapper = Awaited<ReturnType<typeof mountApp>>['wrapper'];
 const allStarred = (wrapper: Wrapper) =>
-  wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Judge all Starred Jobs'))!;
+  wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Run on every Job in this group'))!;
 const picker = (wrapper: Wrapper) => wrapper.get('#jpx2-job').element as HTMLSelectElement;
 const counters = (wrapper: Wrapper) => wrapper.get('.jpx2-result-header dl').findAll('dt, dd').map(item => item.text());
 const handlers = (extra: Record<string, unknown> = {}) => ({
@@ -44,17 +44,21 @@ test('the Judgment page tries Prompts on Jobs in one panel, with a Judge all Sta
   const { wrapper } = await mountApp('/judgment');
   const headings = wrapper.findAll('#review h2').map(heading => heading.text());
   expect(headings).toEqual(['try on jobs']);
-  expect(wrapper.findAll('button').some(button => button.text() === 'Judge all Starred Jobs')).toBe(false);
+  expect(wrapper.findAll('button').some(button => button.text() === 'Run on every Job in this group')).toBe(false);
+  expect([...wrapper.get<HTMLSelectElement>('#jpx2-group').element.options].map(option => option.text)).toEqual([
+    'Starred', 'Invalid', 'Best score', 'Lower score', 'Deal breakers', 'Example Jobs',
+  ]);
+  expect(picker(wrapper).options[0]!.text).toBe('Co - A');
   expect(picker(wrapper).disabled).toBe(false);
   await allStarred(wrapper).setValue(true);
   expect(picker(wrapper).disabled).toBe(true);
-  expect(wrapper.get('#jpx2-job-note').text()).toBe('Judging all 2 Starred Jobs.');
+  expect(wrapper.get('#jpx2-job-note').text()).toBe('Running on all 2 Jobs in Starred.');
 });
 
-test('Judge all Starred Jobs is unavailable while the preview uses examples', async () => {
+test('Run on every Job in this group is available when the group is Example Jobs', async () => {
   stubFetch(handlers({ '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ ...pickerJob('E'), id: undefined }] } }));
   const { wrapper } = await mountApp('/judgment');
-  expect((allStarred(wrapper).element as HTMLInputElement).disabled).toBe(true);
+  expect((allStarred(wrapper).element as HTMLInputElement).disabled).toBe(false);
 });
 
 test('checking Judge all Starred Jobs shows saved answers for every Starred Job without running JEV', async () => {
@@ -68,7 +72,7 @@ test('checking Judge all Starred Jobs shows saved answers for every Starred Job 
   await allStarred(wrapper).setValue(true);
   await flushPromises();
   const lookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
-  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7 });
+  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7, group: 'starred' });
   expect(calls.some(call => call.url === '/api/judgment/starred-batch')).toBe(false);
   const rows = wrapper.findAll('.jpx2-result article.job-row');
   expect(rows.map(row => row.get('h3').text())).toEqual(['A', 'B']);
@@ -88,7 +92,7 @@ test('Run preview judges all Starred Jobs without a confirm, lists each Job, and
   expect(confirm).not.toHaveBeenCalled();
   const post = calls.find(call => call.url === '/api/judgment/starred-batch')!;
   expect(post.init!.method).toBe('POST');
-  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7 });
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, group: 'starred' });
   expect(wrapper.text()).not.toContain('Preview results');
   expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
@@ -106,7 +110,7 @@ test('Run preview on all Starred Jobs uses every Prompt in use when Preview all 
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all' });
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all', group: 'starred' });
   expect(wrapper.get('.toast .msg').text()).toBe('JEV batch complete · 1 answered · 2 reused');
 });
 

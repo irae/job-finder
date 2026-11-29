@@ -281,7 +281,7 @@ test('JudgmentPage previews a saved Prompt by id and waits for Save when the dra
   await run.trigger('click');
   await flushPromises();
   const post = calls.find(call => call.url === '/api/judgment/preview')!;
-  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, jobUrl: 'https://example.com/a' });
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, jobUrl: 'https://example.com/a', group: 'starred' });
   await wrapper.find('input[placeholder="Name this Prompt"]').setValue('Renamed');
   expect((wrapper.find('button.jpx2-run').element as HTMLButtonElement).disabled).toBe(true);
   expect(wrapper.find('.jpx2-save-note').text()).toBe('Save before previewing');

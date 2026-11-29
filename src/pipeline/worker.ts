@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import { jobPageFetcher, type PageFetcher } from '../jobpages/fetch.ts';
 import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
 import { decodeJobId, encodeJobId } from '../jobs/job-id.ts';
-import { checkDescription, resolveDescriptionCheck } from '../judgment/description-check.ts';
+import { checkDescription, descriptionCheckOrder, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import type { Jev } from '../judgment/jev.ts';
 import { intakeDescription, jobDescriptionChecksReader, pendingIntakeWithPassedPageUrls, recordDescriptionCheck, uncheckedJobUrls } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
@@ -44,11 +44,13 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
     };
     const intakeText = intakeDescription(job.intake);
     const stale = () => intakeDescription(read(url)?.intake) !== intakeText;
-    if (intakeText && job.intakeCheck === null) {
-      const result = await check(intakeText);
-      if (signal.aborted || result === null || stale()) return;
-      recordDescriptionCheck(db, url, 'intake', result);
-      if (result === 'passed') return;
+    for (const source of descriptionCheckOrder(intakeText, job.intakeCheck, job.pageCheck)) {
+      if (source === 'intake') {
+        const result = await check(intakeText!);
+        if (signal.aborted || result === null || stale()) return;
+        recordDescriptionCheck(db, url, 'intake', result);
+        if (result === 'passed') return;
+      }
     }
     if (job.pageCheck !== null) return;
     const retryAt = pages.refreshAfter(url);

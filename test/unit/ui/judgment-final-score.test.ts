@@ -109,7 +109,7 @@ test('Preview all Prompts in use includes the Final Score Prompt: real Final Sco
   await flushPromises();
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview')!.init!.body as string)).toEqual({ promptId: 'all', jobUrl: job.url });
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview')!.init!.body as string)).toEqual({ promptId: 'all', jobUrl: job.url, group: 'starred' });
   const row = wrapper.get('.jpx2-result article.job-row');
   expect(row.get('.score-num').text()).toBe('Final Score 100');
   expect(row.findAll('.gauge').map(gauge => gauge.get('span').text())).toEqual(['Pay?']);
