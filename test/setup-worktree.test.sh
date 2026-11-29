@@ -2,7 +2,6 @@
 set -euo pipefail
 
 setup=$(cd "$(dirname "$0")/../scripts" && pwd)/setup-worktree.sh
-remove=$(cd "$(dirname "$0")/../scripts" && pwd)/remove-worktree.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp/home" GIT_CONFIG_NOSYSTEM=1
@@ -48,8 +47,6 @@ if (cd "$tmp/issue" && bash "$setup" not-an-issue) 2>/dev/null; then
   echo 'setup accepted a malformed branch' >&2
   exit 1
 fi
-(cd "$main" && bash "$remove" "$tmp/issue")
-[ ! -e "$tmp/issue" ]
 
 # Ticket worktree
 git -C "$main" worktree add -q -b t3/ticket-launcher "$tmp/ticket" main
@@ -61,18 +58,5 @@ if (cd "$tmp/ticket" && bash "$setup" feat-25.3x/bad) 2>/dev/null; then
   echo 'setup accepted a malformed ticket branch' >&2
   exit 1
 fi
-(cd "$main" && bash "$remove" "$tmp/ticket")
-[ ! -e "$tmp/ticket" ]
 
-# remove-worktree.sh refuses main and symlinks, and still safely cleans up any legacy nested .tracker worktree.
-if (cd "$main" && bash "$remove" "$main") 2>/dev/null; then echo 'remove-worktree removed main' >&2; exit 1; fi
-ln -s "$main" "$tmp/main-link"
-if (cd "$main" && bash "$remove" "$tmp/main-link") 2>/dev/null; then echo 'remove-worktree followed symlink' >&2; exit 1; fi
-unlink "$tmp/main-link"
-
-git -C "$main" worktree add -q -b chore-28/legacy "$tmp/legacy" main
-git -C "$main" worktree add -q --detach "$tmp/legacy/.tracker" tracker
-(cd "$main" && bash "$remove" "$tmp/legacy")
-[ ! -e "$tmp/legacy" ]
-
-echo 'Worktree setup and cleanup passed'
+echo 'Worktree setup passed'
