@@ -81,7 +81,10 @@ t.test('the migration keeps existing Descriptions and Judgments current', async 
     ALTER TABLE jobs DROP COLUMN page_check; ALTER TABLE jobs DROP COLUMN page_check_migrated;
     ALTER TABLE jobs ADD COLUMN fetch_required INTEGER NOT NULL DEFAULT 1; ALTER TABLE jobs ADD COLUMN judgment_required INTEGER NOT NULL DEFAULT 1;
     DELETE FROM migrations WHERE name = '015_description_checks.ts'`);
-  const migrated = createApp(app.dataDir, { jev: async () => { throw new Error('Unexpected JEV call'); } });
+  const migrated = createApp(app.dataDir, {
+    jev: async () => { throw new Error('Unexpected JEV call'); },
+    fetchPage: async () => { throw new Error('Unexpected Job Page fetch'); },
+  });
   t.teardown(() => migrated.close());
   const get = async (name: string) => (await inject(migrated.handler, `/api/jobs/${encodeJobId(url(name))}`)).json();
   t.match(await get('kept'), { job: { description: 'Kept page', state: null }, judgments: [{ prompt: { id: 1 }, state: 'Answered' }] });
