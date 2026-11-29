@@ -90,11 +90,28 @@ test('the initially selected Description Check loads the combined picker but bat
     '/api/judgment/preview-jobs': { source: 'starred', jobs: [starred] },
     '/api/judgment/preview/answer': { results: [] },
     '/api/judgment/starred-batch/answer': { results: [] },
+    '/api/judgment/starred-batch': { jobs: 1, prompts: 1, answered: 0, reused: 0, failed: 0, skipped: 1, unchecked: 0, invalid: 0,
+      failures: [], problems: [], results: [{ url: starred.url, promptId: 20, outcome: { status: 'Not judged', reason: 'This Job has no Intake description. Preview its Job Page instead.' }, reused: false }],
+    },
   });
   const { wrapper } = await mountApp('/judgment');
   expect([...wrapper.get<HTMLSelectElement>('#jpx2-job').element.options].map(option => option.value)).toEqual([job.url, starred.url]);
   await wrapper.get('.jpx2-preview-options label:last-child input').setValue(true);
   await flushPromises();
   expect(wrapper.text()).toContain('Judging all 1 Starred Job.');
-  expect(calls.some(call => call.url === '/api/judgment/starred-batch/answer')).toBe(true);
+  const batchLookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
+  expect(JSON.parse(batchLookup.init!.body as string)).toEqual({ promptId: 20, input: 'intake' });
+  await button(wrapper, 'Run preview').trigger('click');
+  await flushPromises();
+  const batch = calls.find(call => call.url === '/api/judgment/starred-batch')!;
+  expect(JSON.parse(batch.init!.body as string)).toEqual({ promptId: 20, input: 'intake' });
+  expect(wrapper.get('.toast .msg').text()).toBe('JEV batch skipped all 1 Starred Job');
+  expect(wrapper.get('#review [role="alert"]').text()).toContain('No JEV call was made · This Job has no Intake description.');
+  expect(wrapper.get('.jpx2-counters').text()).toContain('skipped1');
+
+  await wrapper.get('[aria-label="Description Check input"] button:last-child').trigger('click');
+  await flushPromises();
+  const pageLookup = calls.filter(call => call.url === '/api/judgment/starred-batch/answer').at(-1)!;
+  expect(JSON.parse(pageLookup.init!.body as string)).toEqual({ promptId: 20, input: 'page' });
+  expect(wrapper.find('#review [role="alert"]').exists()).toBe(false);
 });

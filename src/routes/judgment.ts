@@ -7,7 +7,7 @@ import type { JobStore } from '../store/jobs.ts';
 import type { JobEvidence } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
 import { intakeDescription } from '../store/description.ts';
-import type { JudgmentStore } from '../store/judgments.ts';
+import type { BatchEvidence, JudgmentStore } from '../store/judgments.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 import { jobPageFetcher, type PageFetcher } from '../jobpages/fetch.ts';
 import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
@@ -17,6 +17,7 @@ import type { Prompt } from '../judgment/prompt.ts';
 import { json as route, readJson, RequestError } from './http.ts';
 
 export type ExampleJob = Job & Partial<Omit<PreviewJob, keyof Job>> & { page: string };
+type DescriptionInput = 'intake' | 'page';
 
 function previewJob({ id, url, title, company, locations = [], remote = null, hybrid = null, salary = null, postedAt = null }: Job & Partial<PreviewJob>): PreviewJob {
   return { ...(id ? { id } : {}), url, title, company, locations, remote, hybrid, salary, postedAt };
@@ -34,9 +35,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
 ) {
   let running = false;
   function summarize(action: 'Preview' | 'Starred batch', counts: {
-    answered: number; reused: number; failed: number; unchecked: number; invalid: number;
+    answered: number; reused: number; failed: number; unchecked: number; invalid: number; skipped?: number;
   }, blocked: number) {
-    logJudgmentAction?.(`[JEV] ${action}: ${counts.answered} answered, ${counts.reused} reused, ${counts.failed} failed, ${blocked} blocked, ${counts.unchecked} unchecked, ${counts.invalid} invalid`);
+    logJudgmentAction?.(`[JEV] ${action}: ${counts.answered} answered, ${counts.reused} reused, ${counts.failed} failed${counts.skipped ? `, ${counts.skipped} skipped` : ''}, ${blocked} blocked, ${counts.unchecked} unchecked, ${counts.invalid} invalid`);
   }
   function savedPrompts(promptId: unknown) {
     const final = store.finalScorePrompt();
@@ -52,7 +53,14 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   const isPromptId = (promptId: unknown) => promptId === 'all' || Number.isInteger(promptId);
   const isDescriptionCheck = (promptId: unknown) => promptId !== 'all' && promptId === store.descriptionCheckPromptId();
   const pickerJobs = (descriptionCheck: boolean) => descriptionCheck ? jobs.starredOrInvalid() : jobs.starred();
-  async function checkedText(url: string, intake: unknown, input: 'intake' | 'page', fetch: boolean): Promise<{ text: string } | { issue: string } | null> {
+  function descriptionInput(promptId: unknown, input: unknown): DescriptionInput | null {
+    const descriptionCheck = isDescriptionCheck(promptId);
+    if (input !== undefined && (!descriptionCheck || (input !== 'intake' && input !== 'page'))) {
+      throw new RequestError(400, 'Only the Description Check Prompt takes an input, either "intake" or "page".');
+    }
+    return descriptionCheck ? input === 'page' ? 'page' : 'intake' : null;
+  }
+  async function checkedText(url: string, intake: unknown, input: DescriptionInput, fetch: boolean): Promise<{ text: string } | { issue: string } | null> {
     if (input === 'intake') {
       const text = intakeDescription(intake);
       return text ? { text } : { issue: 'This Job has no Intake description. Preview its Job Page instead.' };
@@ -80,16 +88,12 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     if (Object.keys(body).some(key => key !== 'promptId' && key !== 'jobUrl' && key !== 'input')) {
       throw new RequestError(400, 'Preview judges saved Prompts only. Save the Prompt, then send its ID.');
     }
-    const descriptionCheck = isDescriptionCheck(body.promptId);
-    if (body.input !== undefined && (!descriptionCheck || (body.input !== 'intake' && body.input !== 'page'))) {
-      throw new RequestError(400, 'Only the Description Check Prompt takes an input, either "intake" or "page".');
-    }
+    const input = descriptionInput(body.promptId, body.input);
     const prompts = savedPrompts(body.promptId);
-    const listed = pickerJobs(descriptionCheck);
+    const listed = pickerJobs(input !== null);
     const example = listed.length ? undefined : examples().find(example => example.url === body.jobUrl)?.page;
     const url = body.jobUrl;
-    if (descriptionCheck) {
-      const input = body.input === 'page' ? 'page' : 'intake';
+    if (input) {
       const found = listed.length ? listed.some(job => job.url === url) ? store.evidence(url) : undefined
         : example === undefined ? undefined : { intake: { description: example } };
       if (!found) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
@@ -107,12 +111,21 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   }
   async function starredBatchInput(req: IncomingMessage) {
     const body = await readJson(req);
-    if (!isObject(body) || Object.keys(body).some(key => key !== 'promptId')) throw new RequestError(400, 'A JEV batch takes no Job list. It judges every Starred Job.');
+    if (!isObject(body) || Object.keys(body).some(key => key !== 'promptId' && key !== 'input')) throw new RequestError(400, 'A JEV batch takes no Job list. It judges every Starred Job.');
     if (!isPromptId(body.promptId)) throw new RequestError(400, 'Expected a saved Prompt ID (or "all")');
+    const input = descriptionInput(body.promptId, body.input);
     const prompts = savedPrompts(body.promptId);
     const starred = jobs.starred();
     if (!starred.length) throw new RequestError(400, 'Nothing is Starred. Star the Jobs to judge, then run again.');
-    return { prompts, urls: starred.map(job => job.url) };
+    return { prompts, urls: starred.map(job => job.url), input };
+  }
+  async function batchEvidence(url: string, job: JobEvidence, input: DescriptionInput, fetch: boolean): Promise<BatchEvidence> {
+    const checked = await checkedText(url, job.intake, input, fetch).catch(error => {
+      console.error('Description Check Preview could not load Job Page:', error);
+      return { issue: 'The Job Page could not be fetched.' };
+    });
+    if (!checked) return { issue: 'This Job has no cached Job Page.' };
+    return 'issue' in checked ? checked : descriptionCheckEvidence(job.intake, checked.text);
   }
   return {
     prompts: json(() => store.prompts()),
@@ -182,22 +195,25 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       return { results: prompts.map(prompt => ({ promptId: prompt.id, outcome: job && store.previewAnswer({ url, prompt }, job, candidate) })) };
     }),
     starredBatch: json(async req => {
-      const { prompts, urls } = await starredBatchInput(req);
+      const { prompts, urls, input } = await starredBatchInput(req);
       if (running) throw new RequestError(409, 'A JEV batch is already in progress');
       running = true;
       try {
-        const report = await store.starredBatch(urls, prompts, jev);
+        const report = await store.starredBatch(urls, prompts, jev,
+          input ? (url, job) => batchEvidence(url, job, input, true) : undefined);
         summarize('Starred batch', report, report.problems.length);
         return report;
       } finally { running = false; }
     }),
     starredBatchAnswer: json(async req => {
-      const { prompts, urls } = await starredBatchInput(req);
+      const { prompts, urls, input } = await starredBatchInput(req);
       const candidate = await store.candidate([...prompts, ...store.inUse()]);
-      return { results: urls.flatMap(url => {
-        const job = store.evidence(url)!;
-        return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, job, candidate) }));
-      }) };
+      const results = await Promise.all(urls.map(async url => {
+        const stored = store.evidence(url)!;
+        const job = input ? await batchEvidence(url, stored, input, false) : stored;
+        return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: 'issue' in job ? null : store.previewAnswer({ url, prompt }, job, candidate) }));
+      }));
+      return { results: results.flat() };
     }),
   };
 }

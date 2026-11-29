@@ -302,7 +302,7 @@ type StoredOutcome = { outcome: Outcome; reused: boolean };
 type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean };
 type PreviewResults = { results: PreviewEntry[] };
 type BatchReport = {
-  jobs: number; prompts: number; answered: number; reused: number; failed: number; unchecked: number; invalid: number;
+  jobs: number; prompts: number; answered: number; reused: number; failed: number; skipped?: number; unchecked: number; invalid: number;
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
@@ -333,12 +333,12 @@ const targetJobs = computed(() => {
 const runScope = computed(() => JSON.stringify([
   allStarred.value,
   previewAll.value,
+  checkPreview.value ? checkInput.value : null,
   previewPrompts.value.map(prompt => [prompt.id, prompt.context, jevQuestions(prompt), promptIssues(prompt)]),
 ]));
 const previewKey = computed(() => JSON.stringify([
   runScope.value,
   allStarred.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
-  checkPreview.value ? checkInput.value : null,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
@@ -354,7 +354,7 @@ watch(previewKey, async (key, _, onCleanup) => {
   const { results } = await request<PreviewResults>(
     batch ? '/api/judgment/starred-batch/answer' : '/api/judgment/preview/answer',
     'POST',
-    batch ? { promptId } : { promptId, jobUrl: url, ...inputChoice() },
+    batch ? { promptId, ...inputChoice() } : { promptId, jobUrl: url, ...inputChoice() },
   ).catch(() => ({ results: [] }));
   if (!current) return;
   const outcomes: Record<string, StoredOutcome> = {};
@@ -378,16 +378,20 @@ async function runPreview() {
   try {
     const outcomes: Record<string, StoredOutcome> = {};
     if (batch) {
-      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId });
+      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, ...inputChoice() });
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
       await reloadPicker();
       if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
+      const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
       if (report.failed || report.problems.length) {
-        showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
+        showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}${skipped}`);
+      } else if (report.skipped && report.skipped === report.jobs) {
+        showToast('runs', `JEV batch skipped all ${plural(report.skipped, 'Starred Job')}`);
       } else {
-        showToast('runs', `JEV batch complete · ${report.answered} answered · ${report.reused} reused`);
+        const status = skipped ? 'finished with skips' : 'complete';
+        showToast('runs', `JEV batch ${status} · ${report.answered} answered · ${report.reused} reused${skipped}`);
       }
     } else {
       const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, ...inputChoice() });
@@ -440,7 +444,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
 }));
 const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)) || runProblems.value.length > 0);
 const previewCounts = computed(() => {
-  const totals = { answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0 };
+  const totals = { answered: 0, reused: 0, failed: 0, skipped: 0, unchecked: 0, invalid: 0 };
   for (const row of previewRows.value) {
     for (const { outcome, reused } of row.groups) {
       if (!outcome) continue;
@@ -448,6 +452,7 @@ const previewCounts = computed(() => {
       else if (outcome.status === 'Failed') totals.failed++;
       else if (outcome.status === 'Unchecked') totals.unchecked++;
       else if (outcome.status === 'Invalid') totals.invalid++;
+      else if (outcome.status === 'Not judged' && allStarred.value && checkPreview.value) totals.skipped++;
     }
   }
   return totals;
@@ -654,8 +659,8 @@ const jobNote = computed(() => !jobs.value.length
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.title?.trim() || job.url }} / {{ job.company?.trim() || 'Company not given' }}</option>
                 </select>
                 <div v-if="checkPreview" class="seg" role="group" aria-label="Description Check input">
-                  <button type="button" :aria-pressed="checkInput === 'intake'" :disabled="allStarred" @click="checkInput = 'intake'">Intake description</button>
-                  <button type="button" :aria-pressed="checkInput === 'page'" :disabled="allStarred" @click="checkInput = 'page'">Job Page</button>
+                  <button type="button" :aria-pressed="checkInput === 'intake'" :disabled="running" @click="checkInput = 'intake'">Intake description</button>
+                  <button type="button" :aria-pressed="checkInput === 'page'" :disabled="running" @click="checkInput = 'page'">Job Page</button>
                 </div>
               </div>
               <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
@@ -687,6 +692,7 @@ const jobNote = computed(() => !jobs.value.length
                   <div><dt>answered</dt><dd class="num">{{ previewCounts.answered }}</dd></div>
                   <div><dt>reused</dt><dd class="num">{{ previewCounts.reused }}</dd></div>
                   <div><dt>failed</dt><dd class="num">{{ previewCounts.failed }}</dd></div>
+                  <div v-if="previewCounts.skipped"><dt>skipped</dt><dd class="num">{{ previewCounts.skipped }}</dd></div>
                   <div><dt>Unchecked</dt><dd class="num">{{ previewCounts.unchecked }}</dd></div>
                   <div><dt>Invalid</dt><dd class="num">{{ previewCounts.invalid }}</dd></div>
                 </dl>
@@ -698,7 +704,7 @@ const jobNote = computed(() => !jobs.value.length
                     <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
-                    <strong>No JEV call was made</strong> · <template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
+                    <strong>No JEV call was made</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
                   </p>
                   <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">
                     <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.status }} · {{ group.outcome.reason }}

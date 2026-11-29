@@ -6,7 +6,7 @@ import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
 
 const check: PromptDraft = {
   id: 1, title: 'Usable posting', summary: '', context: 'Posting: <Job>', archived: false, enabled: false,
@@ -116,6 +116,55 @@ t.test('the Description Check picker lists Starred plus Invalid Jobs and falls b
   t.same(batch.json().results.map((job: { url: string }) => job.url), [url('starred'), url('overlap')]);
   t.match((await preview({ promptId: 1, jobUrl: url('new'), input: 'intake' })).json(), { results: [{ outcome: { status: 'Not judged' } }] });
   t.equal((await preview({ promptId: 1, jobUrl: url('example'), input: 'intake' })).statusCode, 404);
+});
+
+t.test('an Intake batch skips missing Intake and judges the remaining Starred Jobs using Intake text only', async t => {
+  const { app, inputs, fetches, save, select, intake, checks, preview } = setup(t);
+  await intake([{ url: url('missing') }, { url: url('present'), description: 'Intake text' }, { url: url('unstarred'), description: 'Other' }]);
+  for (const name of ['missing', 'present', 'unstarred']) {
+    seedJobPage(app, url(name), `Cached Job Page for ${name}`);
+    checks(name, 'failed', 'passed');
+    if (name !== 'unstarred') await setJobFlags(app, url(name), { starred: true });
+  }
+  await save(check);
+  await select();
+  await app.pipeline.idle();
+  const payload = { promptId: 1, input: 'intake' };
+  const run = await preview(payload, '/api/judgment/starred-batch');
+  t.equal(run.statusCode, 200);
+  t.match(run.json(), { answered: 1, failed: 0, skipped: 1, results: [
+    { url: url('missing'), outcome: { status: 'Not judged', reason: /no Intake description/ } },
+    { url: url('present'), outcome: { status: 'Answered' } },
+  ] });
+  t.same(inputs, ['Posting: Intake text']);
+  t.same(fetches, []);
+  const lookup = await preview(payload, '/api/judgment/starred-batch/answer');
+  t.equal(lookup.statusCode, 200);
+  t.match(lookup.json(), { results: [{ url: url('missing'), outcome: null }, { url: url('present'), outcome: { status: 'Answered' } }] });
+  t.same(inputs, ['Posting: Intake text']);
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(url('present'))}`)).json(), {
+    debug: { intake: { result: 'failed' }, page: { result: 'passed' } },
+  });
+});
+
+t.test('a Job Page batch uses only page text and its passive lookup never fetches', async t => {
+  const { app, inputs, fetches, save, select, intake, checks, preview } = setup(t);
+  await intake([{ url: url('uncached'), description: 'Different Intake text' }]);
+  checks('uncached', 'passed', null);
+  await setJobFlags(app, url('uncached'), { starred: true });
+  await save(check);
+  await select();
+  await app.pipeline.idle();
+  const payload = { promptId: 1, input: 'page' };
+  const lookup = () => preview(payload, '/api/judgment/starred-batch/answer');
+  t.match((await lookup()).json(), { results: [{ url: url('uncached'), outcome: null }] });
+  t.same(fetches, []);
+  const run = await preview(payload, '/api/judgment/starred-batch');
+  t.match(run.json(), { answered: 1, skipped: 0, results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('uncached')]);
+  t.same(inputs, [`Posting: ${pageText}`]);
+  t.match((await lookup()).json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('uncached')]);
 });
 
 t.test('Preview all Prompts in use excludes the Description Check Prompt', async t => {

@@ -25,6 +25,7 @@ type JudgmentRow = { outcome: string; evaluated_at: string; definition: string }
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
+export type BatchEvidence = JobEvidence | { issue: string };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
@@ -230,7 +231,7 @@ export class JudgmentStore {
     return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev) {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
@@ -243,10 +244,17 @@ export class JudgmentStore {
       if (reason) problems.push({ promptId: prompt.id, reason });
       return !reason;
     });
-    const report = { jobs: jobs.length, prompts: prompts.length, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
+    const report = { jobs: jobs.length, prompts: prompts.length, answered: 0, reused: 0, failed: 0, skipped: 0, unchecked: 0, invalid: 0,
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
-      const job = readEvidence(url)!;
+      if (!ready.length) break;
+      const stored = readEvidence(url)!;
+      const job = prepareJob ? await prepareJob(url, stored) : stored;
+      if ('issue' in job) {
+        report.skipped++;
+        for (const prompt of ready) results.push({ url, promptId: prompt.id, outcome: { status: 'Not judged', reason: job.issue }, reused: false });
+        continue;
+      }
       const judged = new Map<number, Recorded>();
       const judge = async (prompt: Prompt, evidence = job) => {
         const known = judged.get(prompt.id);
