@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
+import { jevRateLimitBackoff, waitForRetry } from '../judgment/retry.ts';
 import { inputDigest, prepareInput, readinessIssues, uniquePromptDigest, type CandidateDocuments } from '../judgment/inputs.ts';
 import { JEV_MODEL, type Jev } from '../judgment/jev.ts';
 import type { Prompt } from '../judgment/prompt.ts';
@@ -55,13 +56,7 @@ export class RunRunner {
     this.judgments = judgments;
     this.jev = jev;
     this.now = timing.now ?? Date.now;
-    this.sleep = timing.sleep ?? (async (ms, signal) => {
-      while (ms > 2_147_483_647) {
-        await setTimeout(2_147_483_647, undefined, { signal });
-        ms -= 2_147_483_647;
-      }
-      await setTimeout(ms, undefined, { signal });
-    });
+    this.sleep = timing.sleep ?? waitForRetry;
   }
 
   private async plan(promptId: unknown, selection: unknown) {
@@ -208,7 +203,7 @@ export class RunRunner {
           continue;
         }
         const input = prepareInput(prompt, projection ? { ...job, outlet: projection.renderOutlet() } : job, candidate);
-        let retries = 0;
+        const retryDelay = jevRateLimitBackoff();
         for (;;) {
           let delay: number | undefined;
           const result = await this.judgments.record({ url, prompt }, input, this.jev, {
@@ -222,9 +217,7 @@ export class RunRunner {
               const at = new Date(now).toISOString();
               let event: RunEvent;
               if (call.httpStatus === 429) {
-                const requested = call.retryAfterMs == null ? NaN : Math.max(1000, call.retryAfterMs);
-                delay = Number.isFinite(new Date(now + requested).getTime()) ? requested
-                  : ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000);
+                delay = retryDelay(call.retryAfterMs ?? null, now);
                 const retryAt = new Date(now + delay).toISOString();
                 event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
                   meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };

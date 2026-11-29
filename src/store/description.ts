@@ -30,6 +30,14 @@ export function recordDescriptionCheck(db: DatabaseSync, url: string, source: De
   db.prepare(`UPDATE jobs SET ${column} = ?, ${column}_migrated = 0 WHERE url = ?`).run(result, url);
 }
 
+export function* uncheckedJobUrls(db: DatabaseSync) {
+  const rows = db.prepare(`SELECT jobs.url, ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
+    WHERE jobs.page_check IS NOT 'failed' ORDER BY jobs.first_seen, jobs.url`).iterate() as Iterable<{ url: string } & DescriptionRow>;
+  for (const row of rows) {
+    if (jobEvidence(row).description.state === 'Unchecked') yield row.url;
+  }
+}
+
 export function eligibleForJudgment(db: DatabaseSync) {
   type JobLabel = { url: string; title: string | null; company: string | null };
   const jobs: (JobLabel & JobEvidence & { description: Extract<JobDescription, { state: null }> })[] = [];
@@ -46,11 +54,19 @@ export function eligibleForJudgment(db: DatabaseSync) {
   return { jobs, unchecked, invalid };
 }
 
-export function jobEvidenceReader(db: DatabaseSync) {
+export function jobDescriptionChecksReader(db: DatabaseSync) {
   const query = db.prepare(`SELECT ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
-  return (url: string): JobEvidence | null => {
+  return (url: string) => {
     const row = query.get(url) as DescriptionRow | undefined;
-    return row ? jobEvidence(row) : null;
+    return row ? { ...jobEvidence(row), intakeCheck: row.intakeCheck, pageCheck: row.pageCheck } : null;
+  };
+}
+
+export function jobEvidenceReader(db: DatabaseSync) {
+  const read = jobDescriptionChecksReader(db);
+  return (url: string): JobEvidence | null => {
+    const job = read(url);
+    return job ? { intake: job.intake, description: job.description } : null;
   };
 }
 

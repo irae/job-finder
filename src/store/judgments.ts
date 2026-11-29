@@ -24,7 +24,7 @@ type JudgmentRow = { outcome: string; evaluated_at: string; definition: string }
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
-type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall };
+type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
 
@@ -172,9 +172,10 @@ export class JudgmentStore {
     const key = JSON.stringify([target.url, target.prompt.id, digest]);
     const pending = this.pending.get(key);
     if (pending) {
-      const { outcome } = await pending;
+      const { outcome, call } = await pending;
       if (outcome.status === 'Answered') return { outcome, reused: true };
-      return commitCall && !stop?.aborted ? this.record(target, input, jev, { commitCall, stop, beforeCall }) : { outcome, reused: false };
+      return commitCall && !stop?.aborted ? this.record(target, input, jev, { commitCall, stop, beforeCall })
+        : { outcome, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
     }
     beforeCall?.();
     const started = Date.now();
@@ -188,7 +189,9 @@ export class JudgmentStore {
         outcome: 'answer' in result ? 'Answered' : result.reason,
       };
       if (!('answer' in result)) {
-        console.error(`[JEV] Evaluation failed: ${result.errorKind ?? 'configuration'}${result.httpStatus === null ? '' : ` (HTTP ${result.httpStatus})`}`);
+        if (result.httpStatus !== 429) {
+          console.error(`[JEV] Evaluation failed: ${result.errorKind ?? 'configuration'}${result.httpStatus === null ? '' : ` (HTTP ${result.httpStatus})`}`);
+        }
         commitCall?.(call);
         return { outcome: { status: 'Failed', reason: result.reason }, call };
       }
@@ -199,7 +202,8 @@ export class JudgmentStore {
       return { outcome: { ...input, ...answer, evaluatedAt }, call };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, evaluation);
-    return { ...await evaluation, reused: false };
+    const { outcome, call } = await evaluation;
+    return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
 
   async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev) {

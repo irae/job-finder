@@ -98,6 +98,11 @@ export class JobPageStore {
     recordDescriptionCheck(this.db, url, 'page', result);
   }
 
+  refreshAfter(url: string): string | null {
+    const row = this.db.prepare('SELECT refresh_after AS refreshAfter FROM job_page_deferrals WHERE url = ?').get(url) as { refreshAfter: string } | undefined;
+    return row?.refreshAfter ?? null;
+  }
+
   defer(url: string, status: number, refreshAfter: string, deferredAt: string) {
     this.db.prepare('INSERT OR REPLACE INTO job_page_deferrals (url,status,refresh_after,deferred_at) VALUES (?,?,?,?)')
       .run(url, status, refreshAfter, deferredAt);

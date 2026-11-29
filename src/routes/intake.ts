@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { intake } from '../intake/intake.ts';
 import type { JobStore } from '../store/jobs.ts';
+import { encodeJobId } from '../jobs/job-id.ts';
+import type { Pipeline } from '../pipeline/worker.ts';
 
-export function postIntake(store: JobStore) {
+export function postIntake(store: JobStore, pipeline: Pick<Pipeline, 'enqueue'>) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     const respond = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
@@ -25,6 +27,12 @@ export function postIntake(store: JobStore) {
       const success = results.some(result => ['created', 'updated', 'already known'].includes(result.status));
       const failed = results.some(result => result.status === 'failed-to-write');
       respond(success ? 200 : failed ? 500 : 400, { results });
-    } catch { respond(500, { error: 'Intake failed' }); }
+      for (const result of results) {
+        if (result.status === 'created') pipeline.enqueue(encodeJobId(result.url));
+      }
+    } catch (error) {
+      if (!res.headersSent) respond(500, { error: 'Intake failed' });
+      else console.error('Could not queue Intake Jobs:', error);
+    }
   };
 }

@@ -1,0 +1,243 @@
+import { strictEqual } from 'node:assert';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { createApp } from '../../src/app.ts';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { JevError } from '../../src/judgment/jev.ts';
+import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { testApp } from './helpers.ts';
+
+const prompt: PromptDraft = {
+  id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
+  questions: [{ id: 10, kind: 'noul', instructions: 'Is this a usable job posting?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const answer = (noul: number) => ({ model: 'jev-test', answers: { 10: { type: 'noul', noul } } });
+const url = (name: string) => `https://example.com/${name}`;
+
+function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof testApp>[1] = {}) {
+  const app = testApp(t, options);
+  const select = async (id: number | null) => {
+    const response = await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: id } });
+    strictEqual(response.statusCode, 200, response.body);
+  };
+  const save = async (draft = prompt) => {
+    const response = await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: draft });
+    strictEqual(response.statusCode, 200, response.body);
+  };
+  const intake = (jobs: object[]) => inject(app.handler, {
+    method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs },
+  });
+  const detail = async (name: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}`)).json();
+  return { app, select, save, intake, detail };
+}
+
+const pageText = 'Write reliable software and work with teammates to improve it. '.repeat(5).trim();
+const page = (text = pageText, status = 200) => ({
+  kind: 'page' as const, via: 'http', status, finalUrl: url('posting'), contentType: 'text/html',
+  body: Buffer.from(`<html><body><main>${text}</main></body></html>`),
+});
+
+t.test('Intake responds before the worker finishes; a passing Intake description needs no fetch', async t => {
+  const inputs: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let fetches = 0;
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { inputs.push(input.state); await gate; return answer(0.9); },
+    fetchPage: async () => { fetches++; throw new Error('Unexpected page fetch'); },
+  });
+  await save();
+  await select(1);
+  try {
+    const response = await intake([{ url: url('good'), description: '  A role\nwith details  ' }]);
+    t.equal(response.statusCode, 200);
+    t.same(response.json(), { results: [{ url: url('good'), status: 'created' }] });
+    t.match(await detail('good'), { job: { state: 'Unchecked', description: null } });
+  } finally { release(); }
+  await app.pipeline.idle();
+  t.same(inputs, ['A role\nwith details']);
+  t.equal(fetches, 0);
+  t.match(await detail('good'), { job: { state: null, description: 'A role\nwith details' } });
+});
+
+t.test('failed Intake falls back to the Job Page and checks its extracted text', async t => {
+  const steps: string[] = [];
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { steps.push(input.state); return answer(input.state === pageText ? 0.9 : 0.1); },
+    fetchPage: async url => { steps.push(url); return page(); },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('fallback'), description: 'Weak text' }]);
+  await app.pipeline.idle();
+  t.same(steps, ['Weak text', url('fallback'), pageText]);
+  t.match(await detail('fallback'), { job: { state: null, description: pageText } });
+});
+
+t.test('a Job Page 429 defers that Job, not the queue, and resumes from its failed Intake check', async t => {
+  const steps: string[] = [];
+  let fetched = 0;
+  let firstFetchAt = 0;
+  let secondFetchAt = 0;
+  let retried!: () => void;
+  const retry = new Promise<void>(resolve => { retried = resolve; });
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { steps.push(input.state); return answer(input.state === 'Weak' ? 0.1 : 0.9); },
+    fetchPage: async () => {
+      if (++fetched === 1) {
+        firstFetchAt = Date.now();
+        return { kind: 'rate-limited', status: 429, retryAfter: '1' };
+      }
+      secondFetchAt = Date.now();
+      retried();
+      return page();
+    },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('deferred'), description: 'Weak' }, { url: url('good'), description: 'Strong' }]);
+  await app.pipeline.idle();
+  t.match(await detail('deferred'), { job: { state: 'Unchecked' } });
+  t.match(await detail('good'), { job: { description: 'Strong' } });
+  t.same(steps, ['Weak', 'Strong']);
+  await retry;
+  await app.pipeline.idle();
+  t.ok(secondFetchAt - firstFetchAt >= 1_000, 'Retry-After elapsed before the second fetch');
+  t.same(steps, ['Weak', 'Strong', pageText]);
+  t.match(await detail('deferred'), { job: { state: null, description: pageText } });
+});
+
+t.test('a JEV 429 waits at least one second and retries the same check', async t => {
+  const requests: { text: string; at: number }[] = [];
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => {
+      requests.push({ text: input.state, at: Date.now() });
+      if (requests.length === 1) throw new JevError('Rate limited', { httpStatus: 429, errorKind: 'http', retryAfterMs: 10 });
+      return answer(0.9);
+    },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('limited'), description: 'Posting' }]);
+  await app.pipeline.idle();
+  t.same(requests.map(request => request.text), ['Posting', 'Posting']);
+  t.ok((requests[1]?.at ?? 0) - requests[0]!.at >= 1_000);
+  t.match(await detail('limited'), { job: { state: null, description: 'Posting' } });
+});
+
+t.test('without Intake text the Job Page is the only input', async t => {
+  const requests: string[] = [];
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { requests.push(input.state); return answer(0.9); }, fetchPage: async () => page(),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('page-only') }]);
+  await app.pipeline.idle();
+  t.same(requests, [pageText]);
+  t.match(await detail('page-only'), { job: { state: null, description: pageText } });
+});
+
+t.test('unusable pages skip JEV; two rejected sources make the Job Invalid', async t => {
+  const requests: string[] = [];
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { requests.push(input.state); return answer(0.1); },
+    fetchPage: async url => url.endsWith('404') ? page(pageText, 404) : url.endsWith('empty') ? page('') : page(),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('404'), description: 'First' }, { url: url('empty'), description: 'Second' }, { url: url('both-failed'), description: 'Third' }]);
+  await app.pipeline.idle();
+  t.same(requests, ['First', 'Second', 'Third', pageText]);
+  for (const name of ['404', 'empty', 'both-failed']) {
+    t.match(await detail(name), { job: { state: 'Invalid', description: null } });
+  }
+});
+
+t.test('identical Intake and Job Page inputs reuse the saved Judgment at the current Threshold', async t => {
+  let requests = 0;
+  let fetched = 0;
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async () => { requests++; return answer(0.4); },
+    fetchPage: async () => {
+      fetched++;
+      await save({ ...prompt, questions: [{ ...prompt.questions[0]!, threshold: 0.3 }] });
+      return page();
+    },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('same-text'), description: pageText }]);
+  await app.pipeline.idle();
+  t.equal(fetched, 1);
+  t.equal(requests, 1);
+  t.match(await detail('same-text'), { job: { state: null, description: pageText } });
+});
+
+t.test('None keeps Descriptions and holds new Jobs until a Prompt is selected', async t => {
+  const requests: string[] = [];
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { requests.push(input.state); return answer(0.9); },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('checked'), description: 'Already passed' }]);
+  await app.pipeline.idle();
+  await select(null);
+  await intake([{ url: url('paused'), description: 'Waiting' }]);
+  await app.pipeline.idle();
+  t.match(await detail('paused'), { job: { state: 'Unchecked', description: null } });
+  t.match(await detail('checked'), { job: { state: null, description: 'Already passed' } });
+  t.same(requests, ['Already passed']);
+  await select(1);
+  await app.pipeline.idle();
+  t.match(await detail('paused'), { job: { state: null, description: 'Waiting' } });
+  t.same(requests, ['Already passed', 'Waiting']);
+});
+
+t.test('a non-429 JEV failure saves no Judgment; restarting drains the Unchecked Job from the cached page', async t => {
+  const requests: string[] = [];
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => { requests.push(input.state); throw new Error('Synthetic JEV failure'); }, fetchPage: async () => page(),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('restart') }]);
+  await app.pipeline.idle();
+  t.match(await detail('restart'), { job: { state: 'Unchecked', description: null } });
+  t.same(requests, [pageText], 'JEV failures do not automatically retry');
+  await app.close();
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'), { readOnly: true });
+  try { t.same(db.prepare('SELECT count(*) AS count FROM judgments').get(), { count: 0 }); }
+  finally { db.close(); }
+  const reopened = createApp(app.dataDir, {
+    jev: async input => { requests.push(input.state); return answer(0.9); },
+    fetchPage: async () => { throw new Error('Unexpected fetch of the cached page'); },
+  });
+  t.teardown(() => reopened.close());
+  await reopened.pipeline.idle();
+  t.same(requests, [pageText, pageText]);
+  t.match((await inject(reopened.handler, `/api/jobs/${encodeJobId(url('restart'))}`)).json(), {
+    job: { state: null, description: pageText },
+  });
+});
+
+t.test('shutdown aborts a fetch before closing the database', async t => {
+  let start!: () => void;
+  const fetching = new Promise<void>(resolve => { start = resolve; });
+  let aborted = false;
+  const { app, save, select, intake } = setup(t, {
+    fetchPage: async (_url, signal) => new Promise(resolve => {
+      signal?.addEventListener('abort', () => { aborted = true; resolve(page()); }, { once: true });
+      start();
+    }),
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('shutdown') }]);
+  await fetching;
+  await app.close();
+  t.equal(aborted, true);
+});

@@ -1,5 +1,5 @@
-import { extractDescription } from './extract.ts';
-import { jobPageFetcher, postingApi, refreshAfter, type PageFetcher } from './fetch.ts';
+import { jobPageFetcher, postingApi, type PageFetcher } from './fetch.ts';
+import { fetchAndSaveJobPage, usablePageDescription } from './single.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 
 export interface BackfillOptions {
@@ -27,18 +27,11 @@ export async function backfillJobPages({ pages, log, fetchPage = jobPageFetcher(
     if (signal?.aborted) break;
     attempted++;
     try {
-      const result = await fetchPage(url, signal, pages.get(url)?.finalUrl);
-      const at = now();
-      if (result.kind === 'rate-limited') {
-        const until = refreshAfter(result.retryAfter, at);
-        pages.defer(url, result.status, until, at.toISOString());
-        deferrals.push({ url, refreshAfter: until });
+      const result = await fetchAndSaveJobPage(pages, fetchPage, url, signal, now);
+      if (result.kind === 'deferred') {
+        deferrals.push({ url, refreshAfter: result.refreshAfter });
       } else {
-        // Any HTTP response except 429 is saved, including 404 and other error statuses; only rate limits defer.
-        const page = { via: result.via, status: result.status, finalUrl: result.finalUrl, contentType: result.contentType, body: result.body, fetchedAt: at.toISOString() };
-        const extracted = extractDescription(page);
-        pages.save(url, page, extracted);
-        pages.recordCheck(url, extracted?.description.trim() ? 'passed' : 'failed');
+        pages.recordCheck(url, usablePageDescription(result) ? 'passed' : 'failed');
         if (result.status >= 400) httpErrors.push({ url, status: result.status });
         else saved.push(url);
       }

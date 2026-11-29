@@ -1,8 +1,9 @@
 import { descriptionCheckIssues, finalScoreIssues, isObject } from '../judgment/prompt.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { json, readJson, RequestError } from './http.ts';
+import type { Pipeline } from '../pipeline/worker.ts';
 
-export function pipelineRoutes(store: JudgmentStore) {
+export function pipelineRoutes(store: JudgmentStore, pipeline: Pick<Pipeline, 'promptChanged'>) {
   const current = () => ({ finalScorePromptId: store.finalScorePromptId(), descriptionCheckPromptId: store.descriptionCheckPromptId() });
   return {
     get: json(current, 'Could not load the Pipeline'),
@@ -12,7 +13,8 @@ export function pipelineRoutes(store: JudgmentStore) {
       if (!isObject(body) || !keys.some(key => key in body) || Object.keys(body).some(key => !(keys as readonly string[]).includes(key))) {
         throw new RequestError(400, 'Expected finalScorePromptId or descriptionCheckPromptId');
       }
-      const next = { ...current(), ...body } as Record<(typeof keys)[number], unknown>;
+      const previous = current();
+      const next = { ...previous, ...body } as Record<(typeof keys)[number], unknown>;
       for (const key of keys) {
         const id = next[key];
         if (!(key in body) || id === null) continue;
@@ -27,7 +29,11 @@ export function pipelineRoutes(store: JudgmentStore) {
         }
       }
       if ('finalScorePromptId' in body) store.setFinalScorePromptId(next.finalScorePromptId as number | null);
-      if ('descriptionCheckPromptId' in body) store.setDescriptionCheckPromptId(next.descriptionCheckPromptId as number | null);
+      if ('descriptionCheckPromptId' in body) {
+        const id = next.descriptionCheckPromptId as number | null;
+        store.setDescriptionCheckPromptId(id);
+        pipeline.promptChanged(previous.descriptionCheckPromptId, id);
+      }
       return current();
     }, 'Could not save the Pipeline'),
   };

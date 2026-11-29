@@ -15,6 +15,7 @@ import type { RunRunner } from './runs/runner.ts';
 import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
 import { pipelineRoutes } from './routes/pipeline.ts';
+import type { Pipeline } from './pipeline/worker.ts';
 import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 import type { AgentHub } from './agent/hub.ts';
 import { candidateFileRoutes } from './routes/candidate-files.ts';
@@ -23,7 +24,7 @@ import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidate
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
-  agent: AgentHub, files: CandidateFiles, fetchPage?: PageFetcher,
+  agent: AgentHub, files: CandidateFiles, worker: Pipeline, fetchPage?: PageFetcher,
   examples?: () => ExampleJob[], showAllInArchive = false, logJudgmentAction?: (message: string) => void,
 ) {
   const router = Router({
@@ -33,7 +34,7 @@ export function createRouter(
       res.end(JSON.stringify({ error: 'Not found' }));
     },
   });
-  router.on('POST', '/api/intake', postIntake(store));
+  router.on('POST', '/api/intake', postIntake(store, worker));
   const judgment = judgmentRoutes(judgments, store, jev, examples, logJudgmentAction);
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
@@ -63,7 +64,7 @@ export function createRouter(
   router.on('DELETE', '/api/candidate/files/:name', candidateFiles.delete);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
-  const pipeline = pipelineRoutes(judgments);
+  const pipeline = pipelineRoutes(judgments, worker);
   router.on('GET', '/api/pipeline', pipeline.get);
   router.on('PUT', '/api/pipeline', pipeline.put);
   router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);

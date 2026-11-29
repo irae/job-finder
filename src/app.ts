@@ -14,8 +14,11 @@ import { RunRunner, type RunTiming } from './runs/runner.ts';
 import { listCandidateEntries } from './agent/candidate-list.ts';
 import { CandidateFiles } from './store/candidate-files.ts';
 import { AgentHub, type AgentTiming, type UpgradeServer } from './agent/hub.ts';
+import { startPipeline } from './pipeline/worker.ts';
+import type { PipelineQueue } from './pipeline/queue.ts';
 
 export type AppOptions = {
+  pipelineQueue?: PipelineQueue;
   fetchPage?: PageFetcher;
   jev?: Jev;
   exampleJobs?: () => ExampleJob[];
@@ -35,9 +38,11 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
   const files = new CandidateFiles(dataDir);
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
+  const pages = new JobPageStore(db, dataDir);
+  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
   const router = createRouter(
-    new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
-    jev, agent, files, options.fetchPage, options.exampleJobs,
+    new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,
+    jev, agent, files, pipeline, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
@@ -55,6 +60,11 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
     handler,
     server: createServer(handler),
     attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server),
-    close: () => closing ??= runner.close().finally(() => { agent.close(); db.close(); }),
+    pipeline,
+    close: () => closing ??= Promise.allSettled([runner.close(), pipeline.close()]).then(results => {
+      agent.close();
+      db.close();
+      for (const result of results) if (result.status === 'rejected') throw result.reason;
+    }),
   };
 }

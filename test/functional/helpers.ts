@@ -13,6 +13,7 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }, opti
     const app = createApp(dataDir, {
       ...options,
       jev: options.jev ?? (async () => { throw new Error('Unexpected JEV call in test'); }),
+      fetchPage: options.fetchPage ?? (async () => { throw new Error('Unexpected Job Page fetch in test'); }),
     });
     t.teardown(async () => {
       try { await app.close(); }
