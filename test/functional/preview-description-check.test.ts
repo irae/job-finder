@@ -1,0 +1,181 @@
+import { strictEqual } from 'node:assert';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import type { JevInput } from '../../src/judgment/jev.ts';
+import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+
+const check: PromptDraft = {
+  id: 1, title: 'Usable posting', summary: '', context: 'Posting: <Job>', archived: false, enabled: false,
+  questions: [{ id: 10, kind: 'noul', instructions: 'Usable?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const inUse: PromptDraft = { ...check, id: 2, title: 'Fit', context: '<Job>', enabled: true, questions: [{ ...check.questions[0]!, id: 20 }] };
+const url = (name: string) => `https://example.com/${name}`;
+const pageText = 'Build reliable services with a friendly team. '.repeat(8).trim();
+const fetched = (status = 200) => ({
+  kind: 'page' as const, via: 'http', status, finalUrl: url('page'), contentType: 'text/html',
+  body: Buffer.from(`<html><body><main>${pageText}</main></body></html>`),
+});
+
+function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof testApp>[1] = {}) {
+  const inputs: string[] = [];
+  const fetches: string[] = [];
+  const app = testApp(t, {
+    jev: async (input: JevInput) => { inputs.push(input.state); return { model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.9 }, 20: { type: 'noul', noul: 0.9 } } }; },
+    fetchPage: async target => { fetches.push(target); return fetched(); },
+    ...options,
+  });
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  const save = async (prompt: PromptDraft) => strictEqual((await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt })).statusCode, 200);
+  const select = async () => strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: 1 } })).statusCode, 200);
+  const intake = async (jobs: object[]) => strictEqual((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } })).statusCode, 200);
+  const checks = (name: string, intakeCheck: string | null, pageCheck: string | null, firstSeen?: string) => {
+    db.prepare('UPDATE jobs SET intake_check = ?, page_check = ? WHERE url = ?').run(intakeCheck, pageCheck, url(name));
+    if (firstSeen) db.prepare('UPDATE jobs SET first_seen = ? WHERE url = ?').run(firstSeen, url(name));
+  };
+  const stored = (name: string) => db.prepare('SELECT intake_check AS intake, page_check AS page FROM jobs WHERE url = ?').get(url(name));
+  const preview = (payload: object, endpoint = '/api/judgment/preview') => inject(app.handler, { method: 'POST', url: endpoint, payload });
+  return { app, db, inputs, fetches, save, select, intake, checks, stored, preview };
+}
+
+t.test('the Description Check Prompt previews either input without changing per-source results', async t => {
+  const { inputs, fetches, save, select, intake, checks, stored, preview } = setup(t);
+  await intake([{ url: url('page'), description: '  Weak intake text\n' }, { url: url('blank') }]);
+  checks('page', 'failed', 'failed');
+  checks('blank', null, 'failed');
+  await save(check);
+  await select();
+
+  const intakeAnswer = await preview({ promptId: 1, jobUrl: url('page'), input: 'intake' });
+  t.match(intakeAnswer.json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
+  t.same(inputs, ['Posting: Weak intake text']);
+
+  t.match((await preview({ promptId: 1, jobUrl: url('page'), input: 'page' })).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('page')]);
+  t.same(inputs, ['Posting: Weak intake text', `Posting: ${pageText}`]);
+  t.match((await preview({ promptId: 1, jobUrl: url('page'), input: 'page' })).json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('page')], 'a cached Job Page is not fetched again');
+  t.equal(inputs.length, 2, 'a matching digest reuses the saved Judgment');
+  t.match((await preview({ promptId: 1, jobUrl: url('page'), input: 'page' }, '/api/judgment/preview/answer')).json(),
+    { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
+
+  const missing = await preview({ promptId: 1, jobUrl: url('blank'), input: 'intake' });
+  t.match(missing.json(), { results: [{ promptId: 1, outcome: { status: 'Not judged', reason: /no Intake description/ } }] });
+  t.equal(inputs.length, 2);
+
+  t.same(stored('page'), { intake: 'failed', page: 'failed' });
+  t.same(stored('blank'), { intake: null, page: 'failed' });
+  t.equal((await preview({ promptId: 1, jobUrl: url('page'), input: 'other' })).statusCode, 400);
+});
+
+t.test('passive lookups never fetch a missing Job Page', async t => {
+  const { fetches, save, select, intake, checks, preview } = setup(t);
+  await intake([{ url: url('uncached'), description: 'Intake' }]);
+  checks('uncached', 'failed', 'failed');
+  await save(check);
+  await select();
+  t.same((await preview({ promptId: 1, jobUrl: url('uncached'), input: 'page' }, '/api/judgment/preview/answer')).json(), { results: [{ promptId: 1, outcome: null }] });
+  t.same(fetches, []);
+});
+
+t.test('the Description Check picker lists Starred plus Invalid Jobs and falls back to Example Jobs with both inputs', async t => {
+  const { app, inputs, save, select, intake, checks, preview } = setup(t, {
+    exampleJobs: () => [{ url: url('example'), title: 'Example', company: 'Co', page: '\nExample text  ' }],
+  });
+  await save(check);
+  await select();
+  const picker = async (query = '?promptId=1') => (await inject(app.handler, `/api/judgment/preview-jobs${query}`)).json();
+  t.match(await picker(), { source: 'examples', jobs: [{ url: url('example') }] });
+  for (const input of ['intake', 'page']) {
+    t.match((await preview({ promptId: 1, jobUrl: url('example'), input })).json(), { results: [{ outcome: { status: 'Answered' } }] });
+  }
+  t.same(inputs, ['Posting: Example text']);
+
+  await intake([{ url: url('starred'), description: 'Good' }, { url: url('old') }, { url: url('new') }, { url: url('overlap'), description: 'Good' }, { url: url('archived') }]);
+  await app.pipeline.idle();
+  checks('starred', 'passed', null, '2026-02-01T00:00:00.000Z');
+  checks('old', 'failed', 'failed', '2026-01-01T00:00:00.000Z');
+  checks('new', 'failed', 'failed', '2026-04-01T00:00:00.000Z');
+  checks('overlap', 'passed', null, '2026-03-01T00:00:00.000Z');
+  checks('archived', 'failed', 'failed');
+  await setJobFlags(app, url('starred'), { starred: true });
+  await setJobFlags(app, url('overlap'), { starred: true });
+  checks('overlap', 'failed', 'failed');
+  await setJobFlags(app, url('archived'), { archived: true });
+  const listed = await picker();
+  t.equal(listed.source, 'starred');
+  t.same(listed.jobs.map((job: { url: string }) => job.url), [url('new'), url('overlap'), url('starred'), url('old')]);
+  t.same(listed.starredUrls, [url('starred'), url('overlap')]);
+  t.same((await picker('')).jobs.map((job: { url: string }) => job.url), [url('starred'), url('overlap')], 'other Prompts keep the Starred picker');
+  const batch = await preview({ promptId: 1 }, '/api/judgment/starred-batch');
+  t.equal(batch.statusCode, 200);
+  t.same(batch.json().results.map((job: { url: string }) => job.url), [url('starred'), url('overlap')]);
+  t.match((await preview({ promptId: 1, jobUrl: url('new'), input: 'intake' })).json(), { results: [{ outcome: { status: 'Not judged' } }] });
+  t.equal((await preview({ promptId: 1, jobUrl: url('example'), input: 'intake' })).statusCode, 404);
+});
+
+t.test('an Intake batch skips missing Intake and judges the remaining Starred Jobs using Intake text only', async t => {
+  const { app, inputs, fetches, save, select, intake, checks, preview } = setup(t);
+  await intake([{ url: url('missing') }, { url: url('present'), description: 'Intake text' }, { url: url('unstarred'), description: 'Other' }]);
+  for (const name of ['missing', 'present', 'unstarred']) {
+    seedJobPage(app, url(name), `Cached Job Page for ${name}`);
+    checks(name, 'failed', 'passed');
+    if (name !== 'unstarred') await setJobFlags(app, url(name), { starred: true });
+  }
+  await save(check);
+  await select();
+  await app.pipeline.idle();
+  const payload = { promptId: 1, input: 'intake' };
+  const run = await preview(payload, '/api/judgment/starred-batch');
+  t.equal(run.statusCode, 200);
+  t.match(run.json(), { answered: 1, failed: 0, skipped: 1, results: [
+    { url: url('missing'), outcome: { status: 'Not judged', reason: /no Intake description/ } },
+    { url: url('present'), outcome: { status: 'Answered' } },
+  ] });
+  t.same(inputs, ['Posting: Intake text']);
+  t.same(fetches, []);
+  const lookup = await preview(payload, '/api/judgment/starred-batch/answer');
+  t.equal(lookup.statusCode, 200);
+  t.match(lookup.json(), { results: [{ url: url('missing'), outcome: null }, { url: url('present'), outcome: { status: 'Answered' } }] });
+  t.same(inputs, ['Posting: Intake text']);
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(url('present'))}`)).json(), {
+    debug: { intake: { result: 'failed' }, page: { result: 'passed' } },
+  });
+});
+
+t.test('a Job Page batch uses only page text and its passive lookup never fetches', async t => {
+  const { app, inputs, fetches, save, select, intake, checks, preview } = setup(t);
+  await intake([{ url: url('uncached'), description: 'Different Intake text' }]);
+  checks('uncached', 'passed', null);
+  await setJobFlags(app, url('uncached'), { starred: true });
+  await save(check);
+  await select();
+  await app.pipeline.idle();
+  const payload = { promptId: 1, input: 'page' };
+  const lookup = () => preview(payload, '/api/judgment/starred-batch/answer');
+  t.match((await lookup()).json(), { results: [{ url: url('uncached'), outcome: null }] });
+  t.same(fetches, []);
+  const run = await preview(payload, '/api/judgment/starred-batch');
+  t.match(run.json(), { answered: 1, skipped: 0, results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('uncached')]);
+  t.same(inputs, [`Posting: ${pageText}`]);
+  t.match((await lookup()).json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.same(fetches, [url('uncached')]);
+});
+
+t.test('Preview all Prompts in use excludes the Description Check Prompt', async t => {
+  const { app, inputs, save, select, intake, checks, preview } = setup(t);
+  await intake([{ url: url('starred'), description: 'Good intake' }]);
+  checks('starred', 'passed', null);
+  await setJobFlags(app, url('starred'), { starred: true });
+  await save(check);
+  await save(inUse);
+  await select();
+  t.match((await preview({ promptId: 'all', jobUrl: url('starred') })).json(), { results: [{ promptId: 2 }] });
+  t.equal((await preview({ promptId: 'all', jobUrl: url('starred') })).json().results.length, 1);
+  t.same(inputs, ['Good intake']);
+});

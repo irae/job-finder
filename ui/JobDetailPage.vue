@@ -9,6 +9,7 @@ import { judgmentLines, ratingGauges } from './answers.ts';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
 import { experienceFact, fmtDate, hostOf, jobName, salaryFact, whereText } from './format.ts';
+import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
 import { judgmentMode } from './judgment-mode.ts';
 import JudgmentModeSwitch from './JudgmentModeSwitch.vue';
@@ -17,7 +18,7 @@ import PageHeader from './PageHeader.vue';
 import RatingGauges from './RatingGauges.vue';
 import { archive, refreshCounts, requestJudgment, restore, setFlags, settingsQuery, viewSettings } from './triage.ts';
 
-type Detail = { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; position: number | null; total: number; judgments: PromptJudgment[] };
+type Detail = { job: JobDetail; previous: string | null; next: string | null; hidden: boolean; position: number | null; total: number; judgments: PromptJudgment[]; debug: PipelineDebug };
 type DetailState =
   | { status: 'loading' | 'missing' | 'error' }
   | ({ status: 'ready' } & Detail);
@@ -133,6 +134,7 @@ async function judge(mode: 'missing' | 'stale') {
 
 const hasStale = computed(() => state.value.status === 'ready'
   && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
+const inUseJudgments = computed(() => state.value.status === 'ready' ? state.value.judgments.filter(judgment => !judgment.finalScore) : []);
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
 const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.applied && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
@@ -201,12 +203,13 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
             <span v-if="hasStale && !state.job.finalScoreStale" class="score-label"> Stale</span>
           </component>
           <span class="final-label">{{ state.job.finalScore === null ? 'No Final Score' : 'Final Score' }}{{ state.job.finalScoreStale ? ' · Stale' : '' }}</span>
-          <JudgmentModeSwitch v-if="!state.job.state && state.judgments.length" />
+          <JudgmentModeSwitch debug />
         </div>
-        <p v-if="state.job.state === 'Not fetched'" class="judgment-unusable">Not fetched · This Job has no Job Page yet, so it cannot be judged.</p>
+        <JobPipelineDebug v-if="judgmentMode === 'debug'" :debug="state.debug" :state="state.job.state" />
+        <p v-else-if="state.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use for the Inbox. Turn on Use in Inbox on the Judgment screen.</p>
-        <JudgmentDebugTable v-else-if="judgmentMode === 'detailed'" :judgments="state.judgments" />
+        <JudgmentDebugTable v-else-if="judgmentMode === 'detailed'" :judgments="inUseJudgments" />
         <div v-else class="judgment-summary">
           <div><JudgmentTags :lines="lines" :final-score="state.job.finalScore" :name="jobName(state.job)" interactive :judging="judging" @judge="judge" /></div>
           <RatingGauges :gauges="ratingGauges(lines)" />

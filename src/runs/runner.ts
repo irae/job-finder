@@ -1,6 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
-import { setImmediate, setTimeout } from 'node:timers/promises';
+import { setImmediate } from 'node:timers/promises';
+import { jevRateLimitBackoff, waitForRetry } from '../judgment/retry.ts';
 import { inputDigest, prepareInput, readinessIssues, uniquePromptDigest, type CandidateDocuments } from '../judgment/inputs.ts';
 import { JEV_MODEL, type Jev } from '../judgment/jev.ts';
 import type { Prompt } from '../judgment/prompt.ts';
@@ -55,13 +56,7 @@ export class RunRunner {
     this.judgments = judgments;
     this.jev = jev;
     this.now = timing.now ?? Date.now;
-    this.sleep = timing.sleep ?? (async (ms, signal) => {
-      while (ms > 2_147_483_647) {
-        await setTimeout(2_147_483_647, undefined, { signal });
-        ms -= 2_147_483_647;
-      }
-      await setTimeout(ms, undefined, { signal });
-    });
+    this.sleep = timing.sleep ?? waitForRetry;
   }
 
   private async plan(promptId: unknown, selection: unknown) {
@@ -83,7 +78,7 @@ export class RunRunner {
     const promptDigest = uniquePromptDigest(prompt, candidate);
     const previous = this.runs.findUnfinished(promptId, promptDigest);
     const processed = new Set(previous ? this.runs.processedUrls(previous.id) : []);
-    const { jobs: eligible, notFetched, invalid } = eligibleForJudgment(this.db);
+    const { jobs: eligible, unchecked, invalid } = eligibleForJudgment(this.db);
     const project = outlet ? this.judgments.outletProjections(upstream, candidate) : null;
     const jobs: RunJob[] = project ? eligible.flatMap(job => {
       const projection = project(job.url, job);
@@ -103,7 +98,7 @@ export class RunRunner {
     });
     const scope: RunSelection = selection;
     return { prompt, selection: scope, promptDigest, candidate, previous, queue, issues,
-      eligibleJobs: jobs.length, notFetched, invalid, skippedMissingInUse };
+      eligibleJobs: jobs.length, unchecked, invalid, skippedMissingInUse };
   }
 
   async estimate(promptId: unknown, selection: unknown) {
@@ -113,16 +108,16 @@ export class RunRunner {
     const avgInputTokens = avg ?? 3000;
     const matchingJobs = plan.queue.length;
     const estimatedInputTokens = avgInputTokens * matchingJobs;
-    const { previous, eligibleJobs, notFetched, invalid, skippedMissingInUse, issues } = plan;
+    const { previous, eligibleJobs, unchecked, invalid, skippedMissingInUse, issues } = plan;
     return { promptId: plan.prompt.id, promptTitle: plan.prompt.title, selection: plan.selection, eligibleJobs, matchingJobs,
-      notFetched, invalid, skippedMissingInUse, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
+      unchecked, invalid, skippedMissingInUse, avgInputTokens, estimatedInputTokens, estimatedCostUsd: estimatedInputTokens * 0.042 / 1_000_000,
       issues, resumableRun: previous && { id: previous.id, sessionsCount: previous.sessionsCount,
         processed: previous.answered + previous.reused + previous.failed, stopReason: previous.stopReason } };
   }
 
   async start(promptId: unknown, selection: unknown, startKey?: string) {
     this.startable(startKey);
-    const { prompt, queue, previous, issues, promptDigest, candidate, notFetched, invalid, selection: scope } = await this.plan(promptId, selection);
+    const { prompt, queue, previous, issues, promptDigest, candidate, unchecked, invalid, selection: scope } = await this.plan(promptId, selection);
     const waiting = this.startable(startKey);
     if (issues.length) throw new RequestError(400, issues.join(' '));
     if (!queue.length) throw new RequestError(400, 'No matching Jobs for this Run');
@@ -132,7 +127,7 @@ export class RunRunner {
     const startedAt = new Date(started).toISOString();
     const { runId, sessionId, sessionNumber, resumed, event } = this.runs.startSession({
       promptId: prompt.id, promptTitle: prompt.title, promptDigest, promptSnapshot: JSON.stringify(prompt),
-      model: JEV_MODEL, selection: scope, startedAt, jobs: total, notFetched, invalid,
+      model: JEV_MODEL, selection: scope, startedAt, jobs: total, unchecked, invalid,
     });
     const run: ActiveRunSnapshot = {
       id: runId, promptId: prompt.id, promptTitle: prompt.title, selection: scope, status: 'running',
@@ -208,7 +203,7 @@ export class RunRunner {
           continue;
         }
         const input = prepareInput(prompt, projection ? { ...job, outlet: projection.renderOutlet() } : job, candidate);
-        let retries = 0;
+        const retryDelay = jevRateLimitBackoff();
         for (;;) {
           let delay: number | undefined;
           const result = await this.judgments.record({ url, prompt }, input, this.jev, {
@@ -222,9 +217,7 @@ export class RunRunner {
               const at = new Date(now).toISOString();
               let event: RunEvent;
               if (call.httpStatus === 429) {
-                const requested = call.retryAfterMs == null ? NaN : Math.max(1000, call.retryAfterMs);
-                delay = Number.isFinite(new Date(now + requested).getTime()) ? requested
-                  : ([2000, 4000, 8000, 16_000, 30_000][retries++] ?? 60_000);
+                delay = retryDelay(call.retryAfterMs ?? null, now);
                 const retryAt = new Date(now + delay).toISOString();
                 event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
                   meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };

@@ -18,7 +18,7 @@ const starred = { source: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
 const answered = (noul: number) => ({ status: 'Answered', model: 'jev-test', answers: { 1: { type: 'noul', noul } },
   state: 'Expanded', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' });
 const report = {
-  jobs: 2, prompts: 1, answered: 1, reused: 2, failed: 1, notFetched: 3, invalid: 4,
+  jobs: 2, prompts: 1, answered: 1, reused: 2, failed: 1, unchecked: 3, invalid: 4,
   failures: [{ url: 'https://example.com/b', promptId: 7, reason: 'JEV timed out.' }],
   problems: [{ promptId: 8, reason: 'Missing Profile content.' }],
   results: [
@@ -73,7 +73,7 @@ test('checking Judge all Starred Jobs shows saved answers for every Starred Job 
   const rows = wrapper.findAll('.jpx2-result article.job-row');
   expect(rows.map(row => row.get('h3').text())).toEqual(['A', 'B']);
   expect(rows.map(row => row.get('h3 a').attributes('href'))).toEqual(['/judgment/id-a', '/judgment/id-b']);
-  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '1', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '1', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
 });
 
 test('Run preview judges all Starred Jobs without a confirm, lists each Job, and reports counters, failures and Prompt problems', async () => {
@@ -90,7 +90,7 @@ test('Run preview judges all Starred Jobs without a confirm, lists each Job, and
   expect(post.init!.method).toBe('POST');
   expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7 });
   expect(wrapper.text()).not.toContain('Preview results');
-  expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Not fetched', '0', 'Invalid', '0']);
+  expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
   const alerts = wrapper.findAll('#review [role="alert"]').map(alert => alert.text());
   expect(alerts).toContain('JEV call failed · B · JEV timed out. Nothing was saved; run the preview again to retry.');
@@ -131,7 +131,7 @@ test('a one-Job preview surfaces a blocked Prompt as an alert, not a failed JEV 
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
   expect(wrapper.get('#review [role="alert"]').text()).toBe(`No JEV call was made · ${reason}`);
-  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
 });
 
 test('a one-Job preview shows the same counters in the results bar', async () => {
@@ -139,7 +139,7 @@ test('a one-Job preview shows the same counters in the results bar', async () =>
   const { wrapper } = await mountApp('/judgment');
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.get('.jpx2-result article.job-row h3 a').attributes('href')).toBe('/judgment/id-a');
 });
 
@@ -188,7 +188,7 @@ test('Detailed mode links a single Starred Job, an all-blocked batch still shows
     '/api/judgment/starred-batch': () => {
       starredJobs = [pickerJob('A'), pickerJob('B')];
       return {
-        jobs: 2, prompts: 1, answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0,
+        jobs: 2, prompts: 1, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
         failures: [], problems: [{ promptId: 7, reason: 'Missing Profile content.' }], results: [],
       };
     },
@@ -201,6 +201,6 @@ test('Detailed mode links a single Starred Job, an all-blocked batch still shows
   await wrapper.get('.jpx2-result button[data-mode="inbox"]').trigger('click');
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Not fetched', '0', 'Invalid', '0']);
+  expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
 });

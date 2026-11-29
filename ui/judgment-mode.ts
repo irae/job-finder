@@ -1,9 +1,11 @@
 import { ref } from 'vue';
 import { loadSetting, saveSetting } from './local-settings.ts';
 
-export type JudgmentMode = 'inbox' | 'detailed';
+export type JudgmentMode = 'inbox' | 'detailed' | 'debug';
 
-export const judgmentMode = ref<JudgmentMode>(loadSetting<unknown>('judgment-mode', 'inbox') === 'detailed' ? 'detailed' : 'inbox');
+const modes: readonly unknown[] = ['inbox', 'detailed', 'debug'];
+const saved = loadSetting<unknown>('judgment-mode', 'inbox');
+export const judgmentMode = ref<JudgmentMode>(modes.includes(saved) ? saved as JudgmentMode : 'inbox');
 
 export function setJudgmentMode(mode: JudgmentMode) {
   judgmentMode.value = mode;

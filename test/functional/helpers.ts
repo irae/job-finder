@@ -13,6 +13,7 @@ export function testApp(t: { teardown: (callback: () => void) => unknown }, opti
     const app = createApp(dataDir, {
       ...options,
       jev: options.jev ?? (async () => { throw new Error('Unexpected JEV call in test'); }),
+      fetchPage: options.fetchPage ?? (async () => { throw new Error('Unexpected Job Page fetch in test'); }),
     });
     t.teardown(async () => {
       try { await app.close(); }
@@ -34,7 +35,13 @@ export function seedJobPage(app: Pick<ReturnType<typeof testApp>, 'dataDir'>, ur
   try {
     db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
       .run(url, url, description);
+    checkPages(db);
   } finally { db.close(); }
+}
+
+export function checkPages(db: DatabaseSync) {
+  db.exec(`UPDATE jobs SET page_check = CASE WHEN job_pages.status BETWEEN 200 AND 299 AND trim(coalesce(job_pages.description, '')) <> ''
+    THEN 'passed' ELSE 'failed' END FROM job_pages WHERE job_pages.url = jobs.url`);
 }
 
 export async function setJobFlags(app: Pick<ReturnType<typeof testApp>, 'handler'>, url: string, flags: object) {

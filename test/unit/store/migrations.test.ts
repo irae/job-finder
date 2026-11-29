@@ -195,6 +195,7 @@ it('013 adds applied, applied_at and apply_proof_path to existing and fresh data
     before.exec(migration(name));
     before.prepare('INSERT INTO migrations VALUES (?)').run(name);
   }
+  jobPageFiles(before, dataDir);
   before.prepare("INSERT INTO migrations VALUES ('005_job_page_files.ts')").run();
   before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, starred, read) VALUES ('https://example.com/a', '{}', 'x', 'x', 1, 1)").run();
   before.close();
@@ -228,6 +229,7 @@ it('014 forgets the file-backed Profile and Candidate Preferences selections and
   before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
   for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '014').sort()) {
     if (name.endsWith('.sql')) before.exec(migration(name));
+    else jobPageFiles(before, dataDir);
     before.prepare('INSERT INTO migrations VALUES (?)').run(name);
   }
   const settings = before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)');
@@ -238,5 +240,41 @@ it('014 forgets the file-backed Profile and Candidate Preferences selections and
   try {
     expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'finalScorePromptId', value: '3' }]);
     expect(db.prepare('SELECT count(*) AS count FROM candidate_documents').get()).toEqual({ count: 0 });
+  } finally { db.close(); }
+});
+
+it('015 maps Job Pages to per-source Description Check results, creates no Judgments and drops the Intake flags', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '015').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else jobPageFiles(before, dataDir);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  const job = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen) VALUES (?, '{"description":"Intake"}', 'x', 'x')`);
+  const page = before.prepare(`INSERT INTO job_pages (url, via, status, final_url, raw_file, fetched_at, description) VALUES (?, 'http', ?, ?, 'x', 'x', ?)`);
+  for (const [name, status, description] of [['good', 200, 'Page'], ['blank', 200, '  '], ['error', 404, 'Not found'], ['never', null, null], ['deferred', null, null]] as const) {
+    const url = `https://example.com/${name}`;
+    job.run(url);
+    if (status !== null) page.run(url, status, url, description);
+  }
+  before.prepare(`INSERT INTO job_page_deferrals VALUES ('https://example.com/deferred', 429, '2999-01-01', 'x')`).run();
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('SELECT url, intake_check, intake_check_migrated, page_check, page_check_migrated FROM jobs ORDER BY url').all()).toEqual([
+      { url: 'https://example.com/blank', intake_check: 'failed', intake_check_migrated: 1, page_check: 'failed', page_check_migrated: 1 },
+      { url: 'https://example.com/deferred', intake_check: null, intake_check_migrated: 0, page_check: null, page_check_migrated: 0 },
+      { url: 'https://example.com/error', intake_check: 'failed', intake_check_migrated: 1, page_check: 'failed', page_check_migrated: 1 },
+      { url: 'https://example.com/good', intake_check: 'failed', intake_check_migrated: 1, page_check: 'passed', page_check_migrated: 1 },
+      { url: 'https://example.com/never', intake_check: null, intake_check_migrated: 0, page_check: null, page_check_migrated: 0 },
+    ]);
+    const columns = (db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map(column => column.name);
+    expect(columns).not.toContain('fetch_required');
+    expect(columns).not.toContain('judgment_required');
+    expect(db.prepare('SELECT count(*) AS count FROM judgments').get()).toEqual({ count: 0 });
   } finally { db.close(); }
 });

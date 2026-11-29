@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { testApp } from './helpers.ts';
+import { checkPages, testApp } from './helpers.ts';
 
 const app = testApp(t);
 const urls = ['https://example.com/a', 'https://example.com/b?x=1&y=ü', 'https://example.com/c', 'https://example.com/d'];
@@ -16,8 +16,8 @@ await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { sourc
   { url: a, title: 'A', postedAt: '2026-01-04' }, { url: b, title: 'B', postedAt: '2026-01-03' },
   { url: c, title: 'C', postedAt: '2026-01-02' }, { url: d, title: 'D', postedAt: '2026-01-01' },
 ] } });
-db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 404, ?, 'text/plain', 'job-pages/x', '2026-01-01', NULL, NULL)`).run(d, d);
-for (const url of [a, b, c]) db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'Body', 'selector')`).run(url, url);
+db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 404, ?, 'text/plain', 'job-pages/x', '2026-01-01', NULL, NULL)`).run(d, d); checkPages(db);
+for (const url of [a, b, c]) db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'Body', 'selector')`).run(url, url); checkPages(db);
 
 const write = (url: string, flags: object) => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: { ...flags } });
 const list = async (view: string) => (await inject(app.handler, `/api/jobs?view=${view}`)).json().jobs.map((job: { title: string }) => job.title);
@@ -100,8 +100,9 @@ t.test('starring an Invalid Job is refused; an unknown id is 404; a bad body is 
 
 t.test('an already Starred Job that became Invalid can still be archived and restored', async t => {
   db.prepare('DELETE FROM job_pages WHERE url = ?').run(d);
+  db.prepare('UPDATE jobs SET page_check = NULL WHERE url = ?').run(d);
   t.equal((await write(d, { starred: true })).statusCode, 200);
-  db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 404, ?, 'text/plain', 'job-pages/x', '2026-01-01', NULL, NULL)`).run(d, d);
+  db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 404, ?, 'text/plain', 'job-pages/x', '2026-01-01', NULL, NULL)`).run(d, d); checkPages(db);
   t.equal((await write(d, { archived: true })).statusCode, 200);
   t.equal((await write(d, { archived: false })).statusCode, 200);
   t.equal((await write(d, { starred: false })).statusCode, 200);

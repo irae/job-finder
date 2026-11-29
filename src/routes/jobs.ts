@@ -115,9 +115,20 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
       }
       if (relative > 0 && (!next || order(row, next) < 0)) next = row;
     }
+    const detailJudgments = target.judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index]! }));
+    const results = store.descriptionResults(url)!;
+    const sourceDebug = ({ result, migrated, text }: typeof results.intakeResult) =>
+      ({ result, migrated, judgment: judgments.descriptionCheckJudgment(url, results.intake, text) });
     return {
       job: store.detail(target.job),
-      judgments: target.judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index] })),
+      judgments: detailJudgments,
+      debug: {
+        description: results.source,
+        intake: sourceDebug(results.intakeResult),
+        page: sourceDebug(results.pageResult),
+        jobPage: results.jobPage,
+        finalScore: detailJudgments.find(judgment => judgment.finalScore) ?? null,
+      },
       previous: previous?.job.id ?? null,
       next: next?.job.id ?? null,
       hidden,

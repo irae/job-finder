@@ -1,52 +1,115 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { JobEvidence } from '../judgment/pills.ts';
-import { isSuccess } from './job-pages.ts';
 
-export type JobDescription = { state: null; text: string } | { state: 'Not fetched' | 'Invalid'; text: null };
+export type JobDescription = { state: null; text: string } | { state: 'Unchecked' | 'Invalid'; text: null };
+export type DescriptionSource = 'intake' | 'page';
+export type DescriptionCheck = 'passed' | 'failed';
 
-type DescriptionRow = { description: string | null; status: number | null };
-type EvidenceRow = DescriptionRow & { data: string };
+type DescriptionRow = { data: string; intakeCheck: DescriptionCheck | null; pageCheck: DescriptionCheck | null; pageDescription: string | null };
 
-export function jobDescription({ description, status }: DescriptionRow): JobDescription {
-  if (description?.trim() && status !== null && isSuccess(status)) return { state: null, text: description };
-  // Intake descriptions are never read, by Judgment or Job detail. See docs/description-fetching.md; checking description quality is #31 (JEV Preflight).
-  return { state: status === null ? 'Not fetched' : 'Invalid', text: null };
+export const descriptionColumns = `jobs.data, jobs.intake_check AS intakeCheck, jobs.page_check AS pageCheck, job_pages.description AS pageDescription`;
+
+export function intakeDescription(intake: unknown) {
+  const description = intake && typeof intake === 'object' ? (intake as Record<string, unknown>).description : undefined;
+  return typeof description === 'string' && description.trim() ? description.trim() : null;
 }
 
-export function jobEvidence({ data, ...page }: EvidenceRow): JobEvidence {
-  return { description: jobDescription(page), intake: JSON.parse(data) };
+function describe(intake: string | null, { intakeCheck, pageCheck, pageDescription }: Omit<DescriptionRow, 'data'>): JobDescription {
+  if (intakeCheck === 'passed' && intake) return { state: null, text: intake };
+  if (pageCheck === 'passed' && pageDescription?.trim()) return { state: null, text: pageDescription };
+  return { state: pageCheck === 'failed' ? 'Invalid' : 'Unchecked', text: null };
+}
+
+export function jobEvidence({ data, ...checks }: DescriptionRow): JobEvidence {
+  const intake = JSON.parse(data);
+  return { description: describe(intakeDescription(intake), checks), intake };
+}
+
+export function recordDescriptionCheck(db: DatabaseSync, url: string, source: DescriptionSource, result: DescriptionCheck | null) {
+  const column = source === 'intake' ? 'intake_check' : 'page_check';
+  db.prepare(`UPDATE jobs SET ${column} = ?, ${column}_migrated = 0 WHERE url = ?`).run(result, url);
+}
+
+export function* uncheckedJobUrls(db: DatabaseSync) {
+  const rows = db.prepare(`SELECT jobs.url, ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
+    WHERE jobs.page_check IS NOT 'failed' ORDER BY jobs.first_seen, jobs.url`).iterate() as Iterable<{ url: string } & DescriptionRow>;
+  for (const row of rows) {
+    if (jobEvidence(row).description.state === 'Unchecked') yield row.url;
+  }
+}
+
+export function* pendingIntakeWithPassedPageUrls(db: DatabaseSync) {
+  const rows = db.prepare(`SELECT url, data FROM jobs WHERE page_check = 'passed' AND intake_check IS NULL
+    ORDER BY first_seen, url`).iterate() as Iterable<{ url: string; data: string }>;
+  for (const { url, data } of rows) {
+    if (intakeDescription(JSON.parse(data))) yield url;
+  }
 }
 
 export function eligibleForJudgment(db: DatabaseSync) {
   type JobLabel = { url: string; title: string | null; company: string | null };
   const jobs: (JobLabel & JobEvidence & { description: Extract<JobDescription, { state: null }> })[] = [];
-  let notFetched = 0;
+  let unchecked = 0;
   let invalid = 0;
-  const rows = db.prepare(`SELECT jobs.url, jobs.title, jobs.company, jobs.data, job_pages.description, job_pages.status FROM jobs
-    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 AND jobs.applied = 0 ORDER BY jobs.url`).iterate() as Iterable<JobLabel & EvidenceRow>;
-  for (const { url, title, company, data, ...page } of rows) {
-    const description = jobDescription(page);
-    if (description.state === 'Not fetched') notFetched++;
+  const rows = db.prepare(`SELECT jobs.url, jobs.title, jobs.company, ${descriptionColumns} FROM jobs
+    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 AND jobs.applied = 0 ORDER BY jobs.url`).iterate() as Iterable<JobLabel & DescriptionRow>;
+  for (const { url, title, company, ...row } of rows) {
+    const { description, intake } = jobEvidence(row);
+    if (description.state === 'Unchecked') unchecked++;
     else if (description.state === 'Invalid') invalid++;
-    else if (description.state === null) jobs.push({ url, title, company, description, intake: JSON.parse(data) });
+    else if (description.state === null) jobs.push({ url, title, company, description, intake });
   }
-  return { jobs, notFetched, invalid };
+  return { jobs, unchecked, invalid };
+}
+
+export function jobDescriptionChecksReader(db: DatabaseSync) {
+  const query = db.prepare(`SELECT ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
+  return (url: string) => {
+    const row = query.get(url) as DescriptionRow | undefined;
+    return row ? { ...jobEvidence(row), intakeCheck: row.intakeCheck, pageCheck: row.pageCheck } : null;
+  };
 }
 
 export function jobEvidenceReader(db: DatabaseSync) {
-  const query = db.prepare(`SELECT jobs.data, job_pages.description, job_pages.status FROM jobs
-    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
+  const read = jobDescriptionChecksReader(db);
   return (url: string): JobEvidence | null => {
-    const row = query.get(url) as EvidenceRow | undefined;
-    return row ? jobEvidence(row) : null;
+    const job = read(url);
+    return job ? { intake: job.intake, description: job.description } : null;
   };
 }
 
 export function jobDescriptionReader(db: DatabaseSync) {
-  const query = db.prepare(`SELECT job_pages.description, job_pages.status FROM jobs
-    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
-  return (url: string): JobDescription | null => {
-    const row = query.get(url) as DescriptionRow | undefined;
-    return row ? jobDescription(row) : null;
+  const read = jobEvidenceReader(db);
+  return (url: string): JobDescription | null => read(url)?.description ?? null;
+}
+
+export type DescriptionCounts = { passedFromIntake: number; passedFromJobPage: number; invalid: number; unchecked: number };
+
+export function descriptionCounts(db: DatabaseSync): DescriptionCounts {
+  const counts: DescriptionCounts = { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 0 };
+  const rows = db.prepare(`SELECT CASE WHEN intake_check = 'passed' THEN 'passedFromIntake' WHEN page_check = 'passed' THEN 'passedFromJobPage'
+    WHEN page_check = 'failed' THEN 'invalid' ELSE 'unchecked' END AS bucket, count(*) AS n FROM jobs GROUP BY bucket`).all() as { bucket: keyof DescriptionCounts; n: number }[];
+  for (const { bucket, n } of rows) counts[bucket] = n;
+  return counts;
+}
+
+export function descriptionResultsReader(db: DatabaseSync) {
+  const query = db.prepare(`SELECT ${descriptionColumns}, jobs.intake_check_migrated AS intakeMigrated, jobs.page_check_migrated AS pageMigrated,
+    coalesce(job_page_deferrals.status, job_pages.status) AS pageStatus,
+    coalesce(job_page_deferrals.deferred_at, job_pages.fetched_at) AS fetchedAt
+    FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
+    LEFT JOIN job_page_deferrals ON job_page_deferrals.url = jobs.url WHERE jobs.url = ?`);
+  return (url: string) => {
+    const row = query.get(url) as (DescriptionRow & { intakeMigrated: number; pageMigrated: number; pageStatus: number | null; fetchedAt: string | null }) | undefined;
+    if (!row) return null;
+    const { intake, description } = jobEvidence(row);
+    const intakeText = intakeDescription(intake);
+    const source: DescriptionSource | null = description.state !== null ? null : row.intakeCheck === 'passed' && intakeText ? 'intake' : 'page';
+    return {
+      intake, source,
+      intakeResult: { result: row.intakeCheck, migrated: !!row.intakeMigrated, text: intakeText },
+      pageResult: { result: row.pageCheck, migrated: !!row.pageMigrated, text: row.pageDescription?.trim() ? row.pageDescription : null },
+      jobPage: row.pageStatus === null ? null : { status: row.pageStatus, fetchedAt: row.fetchedAt! },
+    };
   };
 }

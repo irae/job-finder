@@ -4,7 +4,7 @@ import { contextParts, isPill, PILLS, pillsIn, type CandidateDocuments, type Job
 import { jevQuestions, promptIssues, type PromptDraft } from './prompt.ts';
 
 export type { CandidateDocuments, JobEvidence } from './pills.ts';
-export type Unanswered = { status: 'Not fetched' | 'Invalid' | 'Not judged' | 'Failed'; reason: string };
+export type Unanswered = { status: 'Unchecked' | 'Invalid' | 'Not judged' | 'Failed'; reason: string };
 
 const candidatePills = PILLS.filter(pill => pill.scope === 'candidate');
 const digest = (material: unknown[]) => createHash('sha256').update(JSON.stringify(material)).digest('hex');
@@ -27,7 +27,7 @@ export function prepareInput(prompt: PromptDraft, job: JobEvidence, candidate: C
   const { description } = job;
   if (description.state) {
     return { status: description.state, reason: description.state === 'Invalid'
-      ? 'The Job Page has no usable description.' : 'The Job Page has not been fetched yet.' };
+      ? 'The Job has no usable description.' : 'The Job has no checked description yet.' };
   }
   const [issue] = readinessIssues(prompt, candidate);
   if (issue) return { status: 'Not judged', reason: issue };

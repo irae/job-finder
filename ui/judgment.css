@@ -379,6 +379,11 @@
   margin-top: 0;
   white-space: nowrap;
 }
+.jpx2-preview-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 18px;
+}
 .jpx2-run { margin-top: 8px; }
 .jpx2-root .jpx2-run-issues[role="alert"] {
   border-left: 3px solid var(--red);

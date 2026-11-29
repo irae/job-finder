@@ -8,7 +8,7 @@ let returnState: ReturnState | null = null;
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { finalScoreIssues, inboxIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, inboxIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
@@ -45,6 +45,13 @@ const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
 const jobs = ref<PreviewJob[]>([]);
 const source = ref<'starred' | 'examples'>('examples');
+type Picker = { source: typeof source.value; jobs: PreviewJob[]; starredUrls?: string[] };
+const starredUrls = ref<string[]>();
+const starredJobs = computed(() => {
+  if (!starredUrls.value) return source.value === 'starred' ? jobs.value : [];
+  const byUrl = new Map(jobs.value.map(job => [job.url, job]));
+  return starredUrls.value.flatMap(url => byUrl.get(url) ?? []);
+});
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -56,13 +63,22 @@ const library = computed(() => (unsavedPrompt.value ? [...prompts.value, unsaved
   .filter(prompt => !hideArchived.value || !prompt.archived));
 const finalScoreId = ref<number | null>(null);
 const isFinalScore = computed(() => saved.value !== undefined && saved.value.id === finalScoreId.value);
-const finalScoreBlocks = computed(() => isFinalScore.value ? finalScoreIssues(draft.value) : []);
+const descriptionCheckId = ref<number | null>(null);
+const isDescriptionCheck = computed(() => saved.value !== undefined && saved.value.id === descriptionCheckId.value);
+const isGuarded = computed(() => isFinalScore.value || isDescriptionCheck.value);
+const guardBlocks = computed(() => isFinalScore.value ? finalScoreIssues(draft.value)
+  : isDescriptionCheck.value ? descriptionCheckIssues(draft.value) : []);
 const finalScoreHelp = 'This is the Final Score Prompt. Keep the Outlet pill and only Rating questions; deselect it in Pipeline before archiving it or using it in the Inbox.';
+const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly one Yes / No question and only the Job and Job Metadata pills; deselect it in Pipeline before archiving it or using it in the Inbox.';
 const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
 const router = useRouter();
 const previewAll = ref(false);
 const allStarred = ref(false);
 const jobUrl = ref<string>();
+const checkInput = ref<'intake' | 'page'>('intake');
+const checkPreview = computed(() => !previewAll.value && isDescriptionCheck.value);
+const pickerUrl = () => checkPreview.value ? `/api/judgment/preview-jobs?promptId=${descriptionCheckId.value}` : '/api/judgment/preview-jobs';
+const inputChoice = () => checkPreview.value ? { input: checkInput.value } : {};
 const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
@@ -129,10 +145,13 @@ onMounted(async () => {
   notice.value = '';
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
-    request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/preview-jobs'),
-    request<{ finalScorePromptId: number | null }>('/api/pipeline'),
+    request<Picker>('/api/judgment/preview-jobs'),
+    request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
-  if (pipeline.status === 'fulfilled') finalScoreId.value = pipeline.value.finalScorePromptId;
+  if (pipeline.status === 'fulfilled') {
+    finalScoreId.value = pipeline.value.finalScorePromptId;
+    descriptionCheckId.value = pipeline.value.descriptionCheckPromptId ?? null;
+  }
   if (library.status === 'fulfilled') {
     prompts.value = library.value;
     if (library.value.length) {
@@ -143,13 +162,12 @@ onMounted(async () => {
       if (restored) previewAll.value = restored.previewAll;
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
-  if (picker.status === 'fulfilled') {
-    jobs.value = picker.value.jobs;
-    source.value = picker.value.source;
-    jobUrl.value = (restored?.jobUrl && picker.value.jobs.some(job => job.url === restored.jobUrl) ? restored.jobUrl : undefined)
-      ?? picker.value.jobs[0]?.url;
-    allStarred.value = Boolean(restored?.allStarred && picker.value.source === 'starred');
-  } else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  jobUrl.value = restored?.jobUrl;
+  allStarred.value = restored?.allStarred ?? false;
+  if (checkPreview.value) {
+    await reloadPicker();
+  } else if (picker.status === 'fulfilled') applyPicker(picker.value);
+  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
   loading.value = false;
 });
 
@@ -185,7 +203,7 @@ async function persist(prompt: Prompt, message: string, draftBefore?: Prompt) {
 }
 
 async function save() {
-  if (!draft.value.title.trim() || draft.value.archived || finalScoreBlocks.value.length) return;
+  if (!draft.value.title.trim() || draft.value.archived || guardBlocks.value.length) return;
   const before = copy(draft.value);
   await persist({ ...before, title: before.title.trim() }, 'Prompt saved.', before);
 }
@@ -204,7 +222,7 @@ async function discard() {
 }
 
 async function toggleArchive() {
-  if (!saved.value || dirty.value || isFinalScore.value) return;
+  if (!saved.value || dirty.value || isGuarded.value) return;
   const prompt = copy(saved.value);
   prompt.archived = !prompt.archived;
   if (prompt.archived) prompt.enabled = false;
@@ -268,7 +286,7 @@ async function removeQuestion(index: number) {
 
 async function setInboxEnabled(event: Event) {
   const prompt = saved.value;
-  if (!prompt || prompt.archived || isFinalScore.value) return;
+  if (!prompt || prompt.archived || isGuarded.value) return;
   const field = event.target as HTMLInputElement;
   const enabled = field.checked;
   if (enabled && inboxOutletBlocked.value) { field.checked = false; return; }
@@ -284,20 +302,38 @@ type StoredOutcome = { outcome: Outcome; reused: boolean };
 type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean };
 type PreviewResults = { results: PreviewEntry[] };
 type BatchReport = {
-  jobs: number; prompts: number; answered: number; reused: number; failed: number; notFetched: number; invalid: number;
+  jobs: number; prompts: number; answered: number; reused: number; failed: number; skipped?: number; unchecked: number; invalid: number;
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
 
+function applyPicker(picker: Picker) {
+  jobs.value = picker.jobs;
+  source.value = picker.source;
+  starredUrls.value = picker.starredUrls;
+  if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
+  if (!starredJobs.value.length) allStarred.value = false;
+}
+
+async function reloadPicker() {
+  const url = pickerUrl();
+  const picker = await request<Picker>(url).catch(() => null);
+  if (url !== pickerUrl()) return;
+  if (picker) applyPicker(picker);
+  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+}
+watch(checkPreview, () => { if (!loading.value) void reloadPicker(); });
+
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
-  if (allStarred.value) return source.value === 'starred' ? jobs.value : [];
+  if (allStarred.value) return starredJobs.value;
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
 });
 const runScope = computed(() => JSON.stringify([
   allStarred.value,
   previewAll.value,
+  checkPreview.value ? checkInput.value : null,
   previewPrompts.value.map(prompt => [prompt.id, prompt.context, jevQuestions(prompt), promptIssues(prompt)]),
 ]));
 const previewKey = computed(() => JSON.stringify([
@@ -318,7 +354,7 @@ watch(previewKey, async (key, _, onCleanup) => {
   const { results } = await request<PreviewResults>(
     batch ? '/api/judgment/starred-batch/answer' : '/api/judgment/preview/answer',
     'POST',
-    batch ? { promptId } : { promptId, jobUrl: url },
+    batch ? { promptId, ...inputChoice() } : { promptId, jobUrl: url, ...inputChoice() },
   ).catch(() => ({ results: [] }));
   if (!current) return;
   const outcomes: Record<string, StoredOutcome> = {};
@@ -342,25 +378,23 @@ async function runPreview() {
   try {
     const outcomes: Record<string, StoredOutcome> = {};
     if (batch) {
-      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId });
+      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, ...inputChoice() });
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
-      const picker = await request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/preview-jobs').catch(() => null);
-      if (picker) {
-        jobs.value = picker.jobs;
-        source.value = picker.source;
-        if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
-        if (picker.source !== 'starred') allStarred.value = false;
-      }
+      await reloadPicker();
       if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
+      const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
       if (report.failed || report.problems.length) {
-        showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
+        showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}${skipped}`);
+      } else if (report.skipped && report.skipped === report.jobs) {
+        showToast('runs', `JEV batch skipped all ${plural(report.skipped, 'Starred Job')}`);
       } else {
-        showToast('runs', `JEV batch complete · ${report.answered} answered · ${report.reused} reused`);
+        const status = skipped ? 'finished with skips' : 'complete';
+        showToast('runs', `JEV batch ${status} · ${report.answered} answered · ${report.reused} reused${skipped}`);
       }
     } else {
-      const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url });
+      const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, ...inputChoice() });
       for (const { promptId: id, outcome, reused } of results) {
         if (outcome) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused) };
       }
@@ -399,9 +433,9 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   const final = groups.find(group => group.judgment.finalScore && group.judgment.answer);
   const ratings = final ? judgmentLines([{ ...final.judgment, finalScore: undefined }]).flatMap(line => line.normalized === null ? [] : [line.normalized])
     : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
-  const state = groups.map(group => group.judgment.state).find(state => state === 'Not fetched' || state === 'Invalid') ?? null;
+  const state = groups.map(group => group.judgment.state).find(state => state === 'Unchecked' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
-    ...job, id: job.id ?? '', read: true, starred: source.value === 'starred', archived: false, applied: false, appliedAt: null, lastSeen: '',
+    ...job, id: job.id ?? '', read: true, starred: starredJobs.value.some(starred => starred.url === job.url), archived: false, applied: false, appliedAt: null, lastSeen: '',
     state, incomplete: inUse.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: previewAll.value && !final && inUse.some(group => group.judgment.answer !== null), lastJudged: null,
@@ -410,14 +444,15 @@ const previewRows = computed(() => targetJobs.value.map(job => {
 }));
 const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)) || runProblems.value.length > 0);
 const previewCounts = computed(() => {
-  const totals = { answered: 0, reused: 0, failed: 0, notFetched: 0, invalid: 0 };
+  const totals = { answered: 0, reused: 0, failed: 0, skipped: 0, unchecked: 0, invalid: 0 };
   for (const row of previewRows.value) {
     for (const { outcome, reused } of row.groups) {
       if (!outcome) continue;
       if (outcome.status === 'Answered') totals[reused ? 'reused' : 'answered']++;
       else if (outcome.status === 'Failed') totals.failed++;
-      else if (outcome.status === 'Not fetched') totals.notFetched++;
+      else if (outcome.status === 'Unchecked') totals.unchecked++;
       else if (outcome.status === 'Invalid') totals.invalid++;
+      else if (outcome.status === 'Not judged' && allStarred.value && checkPreview.value) totals.skipped++;
     }
   }
   return totals;
@@ -425,10 +460,11 @@ const previewCounts = computed(() => {
 const jobNote = computed(() => !jobs.value.length
   ? 'No preview Jobs available.'
   : allStarred.value
-    ? `Judging all ${plural(jobs.value.length, 'Starred Job')}.`
+    ? `Judging all ${plural(starredJobs.value.length, 'Starred Job')}.`
     : source.value === 'starred'
-      ? 'Previewing your starred Jobs.'
-      : 'No starred Jobs yet. Preview uses five checked-in examples.');
+      ? checkPreview.value ? 'Previewing Starred and Invalid Jobs.' : 'Previewing your starred Jobs.'
+      : checkPreview.value ? 'No Starred or Invalid Jobs yet. Preview uses five checked-in examples.'
+        : 'No starred Jobs yet. Preview uses five checked-in examples.');
 
 </script>
 
@@ -458,6 +494,7 @@ const jobNote = computed(() => !jobs.value.length
             </span>
             <span v-else class="jpx2-meta">Unsaved draft</span>
             <span v-if="prompt.id === finalScoreId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Final Score</span>
+            <span v-if="prompt.id === descriptionCheckId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Description Check</span>
             <span v-if="prompt.archived || prompt.enabled" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
           </button>
         </div>
@@ -486,22 +523,25 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <div class="jpx2-toolbar jpx2-save-bar">
               <template v-if="!draft.archived">
-                <button type="button" class="jpx2-btn jpx2-primary" :disabled="saving || !dirty || !draft.title.trim() || !!finalScoreBlocks.length" @click="save">Save Prompt</button>
+                <button type="button" class="jpx2-btn jpx2-primary" :disabled="saving || !dirty || !draft.title.trim() || !!guardBlocks.length" @click="save">Save Prompt</button>
                 <button v-if="dirty" type="button" class="jpx2-btn jpx2-quiet-btn" :disabled="saving" @click="discard">Discard changes</button>
               </template>
               <div v-if="saved" class="jpx2-toolbar jpx2-edge jpx2-prompt-actions">
                 <label v-if="!draft.archived" class="jpx2-check">
-                  <input :checked="draft.enabled" :disabled="saving || isFinalScore || inboxOutletBlocked" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
+                  <input :checked="draft.enabled" :disabled="saving || isGuarded || inboxOutletBlocked"
+                    :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
                 </label>
                 <button id="jpx2-archive" type="button" class="jpx2-btn jpx2-quiet-btn"
-                  :disabled="saving || dirty || isFinalScore" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
+                  :disabled="saving || dirty || isGuarded"
+                  :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
               </div>
             </div>
-            <p v-if="isFinalScore" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
+            <p v-if="isFinalScore" id="jpx2-guard-help" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
+            <p v-else-if="isDescriptionCheck" id="jpx2-guard-help" class="jpx2-help jpx2-description-check-help">{{ descriptionCheckHelp }}</p>
             <p v-else-if="!draft.archived && inboxOutletBlocked" class="jpx2-help">Remove the Outlet pill to use in Inbox.</p>
-            <div v-if="finalScoreBlocks.length" class="jpx2-run-issues">
+            <div v-if="guardBlocks.length" class="jpx2-run-issues">
               <strong>Before you save</strong>
-              <ul class="jpx2-issues-list"><li v-for="issue in finalScoreBlocks" :key="issue">{{ issue }}</li></ul>
+              <ul class="jpx2-issues-list"><li v-for="issue in guardBlocks" :key="issue">{{ issue }}</li></ul>
             </div>
           </section>
 
@@ -516,7 +556,7 @@ const jobNote = computed(() => !jobs.value.length
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
             <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="isPill(part)" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the description from the Job's Job Page. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Inbox. All are saved as literal placeholders.</p>
+            <p class="jpx2-help">Job inserts the Job's Description, or the selected input in a Description Check Preview. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Inbox. All are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">
@@ -618,15 +658,21 @@ const jobNote = computed(() => !jobs.value.length
                 <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allStarred" aria-describedby="jpx2-job-note">
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.title?.trim() || job.url }} / {{ job.company?.trim() || 'Company not given' }}</option>
                 </select>
-                <label class="jpx2-check">
-                  <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="source !== 'starred'"> Judge all Starred Jobs
-                </label>
+                <div v-if="checkPreview" class="seg" role="group" aria-label="Description Check input">
+                  <button type="button" :aria-pressed="checkInput === 'intake'" :disabled="running" @click="checkInput = 'intake'">Intake description</button>
+                  <button type="button" :aria-pressed="checkInput === 'page'" :disabled="running" @click="checkInput = 'page'">Job Page</button>
+                </div>
               </div>
               <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
             </div>
-            <label class="jpx2-check">
-              <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
-            </label>
+            <div class="jpx2-preview-options">
+              <label class="jpx2-check">
+                <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
+              </label>
+              <label class="jpx2-check">
+                <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="!starredJobs.length"> Judge all Starred Jobs
+              </label>
+            </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? (allStarred ? 'Judging Starred Jobs…' : 'Running preview…') : 'Run preview' }}</button>
@@ -646,7 +692,8 @@ const jobNote = computed(() => !jobs.value.length
                   <div><dt>answered</dt><dd class="num">{{ previewCounts.answered }}</dd></div>
                   <div><dt>reused</dt><dd class="num">{{ previewCounts.reused }}</dd></div>
                   <div><dt>failed</dt><dd class="num">{{ previewCounts.failed }}</dd></div>
-                  <div><dt>Not fetched</dt><dd class="num">{{ previewCounts.notFetched }}</dd></div>
+                  <div v-if="previewCounts.skipped"><dt>skipped</dt><dd class="num">{{ previewCounts.skipped }}</dd></div>
+                  <div><dt>Unchecked</dt><dd class="num">{{ previewCounts.unchecked }}</dd></div>
                   <div><dt>Invalid</dt><dd class="num">{{ previewCounts.invalid }}</dd></div>
                 </dl>
                 <JudgmentModeSwitch />
@@ -657,7 +704,7 @@ const jobNote = computed(() => !jobs.value.length
                     <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
-                    <strong>No JEV call was made</strong> · <template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
+                    <strong>No JEV call was made</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
                   </p>
                   <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">
                     <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.status }} · {{ group.outcome.reason }}

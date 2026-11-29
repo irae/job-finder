@@ -9,7 +9,7 @@ export type RunCall = {
 };
 export type RunSummary = {
   kind: 'run' | 'batch' | 'preview' | 'single'; scope: string; startedAt: string; endedAt: string;
-  jobs: number; prompts: number; answered: number; reused: number; failed: number; notFetched: number; invalid: number;
+  jobs: number; prompts: number; answered: number; reused: number; failed: number; unchecked: number; invalid: number;
   promptId?: number; promptTitle?: string; model?: string;
 };
 type RunStatus = 'running' | 'stopped' | 'completed';
@@ -23,7 +23,7 @@ export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionI
 export type RunSelection = 'not-judged' | 'stale' | 'all';
 export type RunStart = {
   promptId: number; promptTitle: string; promptDigest: string; promptSnapshot: string; model: string;
-  selection: RunSelection; startedAt: string; jobs: number; notFetched: number; invalid: number;
+  selection: RunSelection; startedAt: string; jobs: number; unchecked: number; invalid: number;
 };
 export type RunEvent = {
   at: string; level: 'info' | 'warn' | 'error'; kind: 'start' | 'resume' | 'ok' | 'err' | 'wait' | 'reuse' | 'skip' | 'prog' | 'stop' | 'done';
@@ -49,7 +49,7 @@ type Session = { id: number; run_id: number; started_at: string };
 function readRun(row: RunRow): StoredRun {
   return {
     id: row.id, kind: row.kind, scope: row.scope, startedAt: row.started_at, endedAt: row.ended_at, jobs: row.jobs_count,
-    prompts: row.prompts_count, answered: row.answered, reused: row.reused, failed: row.failed, notFetched: row.not_fetched,
+    prompts: row.prompts_count, answered: row.answered, reused: row.reused, failed: row.failed, unchecked: row.not_fetched,
     invalid: row.invalid, inputTokens: row.input_tokens, outputTokens: row.output_tokens, status: row.status,
     stopReason: row.stop_reason, sessionsCount: row.sessions_count, elapsedMs: row.elapsed_ms, promptId: row.prompt_id,
     promptTitle: row.prompt_title, promptDigest: row.prompt_digest, promptSnapshot: row.prompt_snapshot, profilePath: row.profile_path,
@@ -130,19 +130,19 @@ export class RunStore {
         runId = previous.id;
         this.db.prepare(`UPDATE runs SET scope = ?, jobs_count = ?, status = 'running', ended_at = NULL, stop_reason = NULL,
           sessions_count = ?, not_fetched = not_fetched + ?, invalid = invalid + ? WHERE id = ?`)
-          .run(start.selection, start.jobs, sessionNumber, start.notFetched, start.invalid, runId);
+          .run(start.selection, start.jobs, sessionNumber, start.unchecked, start.invalid, runId);
       } else {
         const { lastInsertRowid } = this.db.prepare(`INSERT INTO runs (kind, scope, status, prompt_id, prompt_title, prompt_digest,
           prompt_snapshot, model, started_at, jobs_count, prompts_count, answered, reused, failed,
           not_fetched, invalid, input_tokens, output_tokens)
           VALUES ('run', ?, 'running', ?, ?, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, ?, 0, 0)`)
           .run(start.selection, start.promptId, start.promptTitle, start.promptDigest, start.promptSnapshot,
-            start.model, start.startedAt, start.jobs, start.notFetched, start.invalid);
+            start.model, start.startedAt, start.jobs, start.unchecked, start.invalid);
         runId = Number(lastInsertRowid);
       }
       const { lastInsertRowid } = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at,
         not_fetched, invalid, prompt_snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-        .run(runId, sessionNumber, start.selection, start.startedAt, start.notFetched, start.invalid, start.promptSnapshot);
+        .run(runId, sessionNumber, start.selection, start.startedAt, start.unchecked, start.invalid, start.promptSnapshot);
       const sessionId = Number(lastInsertRowid);
       const event: RunEvent = { at: start.startedAt, level: 'info', kind: previous ? 'resume' : 'start',
         message: `${previous ? 'Resumed' : 'Started'} ${start.promptTitle}` };
@@ -230,7 +230,7 @@ export class RunStore {
         answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens, stop_reason, elapsed_ms, prompt_id, prompt_title, model)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'completed', ?, ?, ?, ?)`)
         .run(summary.kind, summary.scope, summary.startedAt, summary.endedAt, summary.jobs, summary.prompts, summary.answered,
-          summary.reused, summary.failed, summary.notFetched, summary.invalid, sum('inputTokens'), sum('outputTokens'),
+          summary.reused, summary.failed, summary.unchecked, summary.invalid, sum('inputTokens'), sum('outputTokens'),
           duration(summary.startedAt, summary.endedAt), summary.promptId ?? null, summary.promptTitle ?? null, summary.model ?? null);
       const runId = Number(lastInsertRowid);
       for (const call of calls) this.insertCall(runId, null, call);

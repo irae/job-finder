@@ -10,7 +10,7 @@ import { setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
 
 const app = testApp(t);
 const noMetadata = { locations: [], remote: null, hybrid: null, salary: null };
-const notFetched = { state: 'Not fetched', incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
+const unchecked = { state: 'Unchecked', incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
 t.test('GET /api/jobs returns an empty collection before Intake', async t => {
@@ -55,9 +55,9 @@ t.test('GET /api/jobs sorts by date posted and puts unknown dates last', async t
     t.equal(response.statusCode, 200);
     t.equal(response.headers['cache-control'], 'no-store');
     t.same(response.json(), { total: 6, hasMore: false, nextOffset: null, inbox: { total: 6, unread: 6, stale: 0, notScored: 6 }, result: { stale: 0, notScored: 6 }, jobs: [
-      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, ...notFetched },
-      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, remote: true, ...notFetched },
-      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, ...notFetched })),
+      { id: encodeJobId(newer), url: newer, title: null, company: null, lastSeen: seen, postedAt: '2026-01-03T03:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, ...unchecked },
+      { id: encodeJobId(older), url: older, title: 'Engineer', company: 'Example', lastSeen: seenLater, postedAt: '2026-01-03T00:00:00.000Z', starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, remote: true, ...unchecked },
+      ...unknownDates.map(({ url }) => ({ id: encodeJobId(url), url, title: null, company: null, lastSeen: seen, postedAt: null, starred: false, read: false, archived: false, applied: false, appliedAt: null, ...noMetadata, ...unchecked })),
     ] });
     t.same((await getJobs()).json(), before);
   } finally { db.close(); }
@@ -104,10 +104,10 @@ t.test('GET /api/jobs/:id projects stored fields and follows list order', async 
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');
-  t.same(first.json(), { job: { ...list[0], description: null, state: 'Not fetched', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: encodeJobId(urls[1]!), hidden: false, position: 1, total: 4, judgments: [] });
+  t.same(first.json(), { job: { ...list[0], description: null, state: 'Unchecked', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: encodeJobId(urls[1]!), hidden: false, position: 1, total: 4, judgments: [], debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null } });
   for (let i = 1; i < urls.length; i++) {
     const result = (await lookup(urls[i]!)).json();
-    t.same(result, { job: { ...list[i], description: null, state: 'Not fetched', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: encodeJobId(urls[i - 1]!), next: urls[i + 1] ? encodeJobId(urls[i + 1]!) : null, hidden: false, position: i + 1, total: 4, judgments: [] });
+    t.same(result, { job: { ...list[i], description: null, state: 'Unchecked', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: encodeJobId(urls[i - 1]!), next: urls[i + 1] ? encodeJobId(urls[i + 1]!) : null, hidden: false, position: i + 1, total: 4, judgments: [], debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null } });
   }
   const hidden = await inject(isolated.handler, `/api/jobs/${encodeJobId(urls[0]!)}?view=starred&incomplete=true`);
   t.match(hidden.json(), { hidden: true, position: null, total: 0, previous: null, next: null });

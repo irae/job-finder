@@ -57,6 +57,19 @@ test('JudgmentModeSwitch toggles the shared mode and remembers it in localStorag
   expect(mount(fresh).findAll('button').map(button => button.attributes('aria-pressed'))).toEqual(['false', 'true']);
 });
 
+test('JudgmentModeSwitch offers Debug only where asked, and Debug reads as Detailed elsewhere', async () => {
+  const withDebug = mount(JudgmentModeSwitch, { props: { debug: true } });
+  const plain = mount(JudgmentModeSwitch);
+  await withDebug.find('[data-mode=debug]').trigger('click');
+  expect(localStorage.getItem('judgment-mode')).toBe('debug');
+  expect(withDebug.findAll('button').map(button => button.attributes('aria-pressed'))).toEqual(['false', 'false', 'true']);
+  expect(plain.findAll('button').map(button => button.attributes('aria-pressed'))).toEqual(['false', 'true']);
+
+  vi.resetModules();
+  const fresh = (await import('../../../ui/JudgmentModeSwitch.vue')).default;
+  expect(mount(fresh, { props: { debug: true } }).find('[data-mode=debug]').attributes('aria-pressed')).toBe('true');
+});
+
 const tags = (props: Record<string, unknown>) => mount(JudgmentTags, { props: { finalScore: null, ...props } as never });
 
 test('JudgmentTags groups deal breakers in a crimson strip above the other tags', () => {
@@ -110,10 +123,10 @@ test('JudgmentTags marks a Question missing from a Stale answer as not asked in 
   expect(unasked.classes()).toContain('is-stale');
 });
 
-test('JudgmentTags shows Not fetched and Invalid chips instead of tags', () => {
+test('JudgmentTags shows Unchecked and Invalid chips instead of tags', () => {
   const lines = judgmentLines([unjudged]);
-  const fetched = tags({ lines, state: 'Not fetched' });
-  expect(fetched.find('.state-chip').text()).toBe('Not fetched · no Job Page yet');
+  const fetched = tags({ lines, state: 'Unchecked' });
+  expect(fetched.find('.state-chip').text()).toBe('Unchecked · no description yet');
   expect(fetched.find('.tags').exists()).toBe(false);
   expect(tags({ lines, state: 'Invalid' }).find('.state-chip').text()).toBe('Invalid · its Job Page has no usable description');
   expect(tags({ lines: [] }).html()).toBe('<!--v-if-->');

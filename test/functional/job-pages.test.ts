@@ -50,6 +50,8 @@ t.test('reports totals, saves pages including error pages, and counts failures s
   t.equal(saved[1]!.final_url, 'https://final.example/x');
   t.equal(readFileSync(join(app.dataDir, saved[1]!.raw_file), 'utf8'), 'Not found');
   t.ok(Date.parse(saved[0]!.fetched_at));
+  const state = async (n: number) => (await inject(app.handler, `/api/jobs/${encodeJobId(`https://example.com/jobs/${n}`)}`)).json().job.state;
+  t.same([await state(1), await state(2), await state(3)], ['Unchecked', 'Unchecked', 'Unchecked']);
 
   calls.length = 0;
   const again = await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
@@ -162,17 +164,17 @@ t.test('defers rate-limited Jobs, persists refreshAfter and honors it after rest
 
 const posting = (name: string) => readFileSync(new URL(`../fixtures/job-pages/${name}`, import.meta.url));
 
-t.test('extracts the description when saving and shows only that, never the Intake description', async t => {
+t.test('extracts the description when saving; with None the Job stays Unchecked', async t => {
   const app = testApp(t, { fetchPage: async () => ({ ...page(''), body: posting('json-ld.html') }) });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/jobs/1', description: 'Submitted text' }] } });
-  t.match((await inject(app.handler, { method: 'GET', url: '/api/jobs/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' })).json().job, { description: null, state: 'Not fetched' });
+  t.match((await inject(app.handler, { method: 'GET', url: '/api/jobs/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' })).json().job, { description: null, state: 'Unchecked' });
   await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
   const [saved] = rows<{ method: string; description: string; raw_file: string }>(app.dataDir, 'SELECT * FROM job_pages');
   t.equal(saved!.method, 'json-ld');
   t.match(saved!.description, /^## About the role\n/);
   t.same(readFileSync(join(app.dataDir, saved!.raw_file)), posting('json-ld.html'));
   const detail = await inject(app.handler, { method: 'GET', url: '/api/jobs/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' });
-  t.match(detail.json().job, { description: saved!.description, state: null });
+  t.match(detail.json().job, { description: null, state: 'Unchecked' });
 });
 
 t.test('refetches Jobs cached as plain pages once a posting API maps them, keeping the old raw file', async t => {

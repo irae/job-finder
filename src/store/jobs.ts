@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
-import { jobDescriptionReader } from './description.ts';
+import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader } from './description.ts';
 import type { Flags, Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
@@ -39,15 +39,18 @@ export class JobStore {
   }
 
   list(url?: string): StoredJob[] {
-    return this.readJobs(url);
+    return url === undefined ? this.readJobs('', 'url') : this.readJobs('WHERE url = ?', 'url', url);
   }
 
   starred(): StoredJob[] {
-    return this.readJobs(undefined, true);
+    return this.readJobs('WHERE starred = 1 AND archived = 0', 'first_seen, url');
   }
 
-  private readJobs(url: string | undefined, starred = false): StoredJob[] {
-    const where = starred ? 'WHERE starred = 1 AND archived = 0' : url === undefined ? '' : 'WHERE url = ?';
+  starredOrInvalid(): StoredJob[] {
+    return this.readJobs("WHERE archived = 0 AND (starred = 1 OR (page_check = 'failed' AND intake_check IS NOT 'passed'))", 'first_seen DESC, url');
+  }
+
+  private readJobs(where: string, order: string, ...params: string[]): StoredJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
         SELECT url, title, company, first_seen, last_seen, starred, read, archived, applied, applied_at, data,
@@ -59,8 +62,8 @@ export class JobStore {
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
-      ORDER BY ${starred ? 'first_seen, url' : 'url'}`,
-    ).all(...(url === undefined ? [] : [url])) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'applied' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; applied: number; data: string })[])
+      ORDER BY ${order}`,
+    ).all(...params) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'applied' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; applied: number; data: string })[])
       .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, applied: job.applied === 1, ...metadata(JSON.parse(data)) }));
   }
 
@@ -106,6 +109,10 @@ export class JobStore {
     }
   }
 
+  descriptionResults(url: string) { return descriptionResultsReader(this.db)(url); }
+
+  descriptionCounts() { return descriptionCounts(this.db); }
+
   detail(job: ListedJob): JobDetail {
     const { url } = job;
     const row = this.db.prepare('SELECT data FROM jobs WHERE url = ?').get(url) as { data: string };
@@ -117,24 +124,30 @@ export class JobStore {
     };
   }
 
-  save(source: string, job: JobSubmission, raw: string): IntakeResult {
+  save(source: string, job: JobSubmission, raw: string): IntakeResult & { descriptionChanged?: true } {
     const path = join(this.rawDir, `${createHash('sha256').update(job.url).digest('hex')}-${source}.json`);
     const temp = `${path}.${randomUUID()}.tmp`;
     try {
       const previous = this.db.prepare('SELECT url, title, company, data FROM jobs WHERE url = ?').get(job.url) as (Job & { data: string }) | undefined;
       const data = canonical(job);
       const status = !previous ? 'created' : previous.data === data ? 'already known' : 'updated';
+      const descriptionChanged = status === 'updated' && intakeDescription(JSON.parse(previous!.data)) !== intakeDescription(job);
       const now = new Date().toISOString();
       writeFileSync(temp, raw);
       this.db.exec('BEGIN');
       try {
         if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen) VALUES (?,?,?,?,?,?)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
-        else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ?, fetch_required = 1, judgment_required = 1 WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
+        else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ? WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
+        if (descriptionChanged) {
+          this.db.prepare(`UPDATE jobs SET intake_check = NULL, intake_check_migrated = 0,
+            page_check = CASE page_check WHEN 'passed' THEN 'passed' END,
+            page_check_migrated = CASE page_check WHEN 'passed' THEN page_check_migrated ELSE 0 END WHERE url = ?`).run(job.url);
+        }
         else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
         renameSync(temp, path);
         this.db.exec('COMMIT');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-      return { url: job.url, status };
+      return descriptionChanged ? { url: job.url, status, descriptionChanged } : { url: job.url, status };
     } catch (error) {
       console.error('Could not write Intake backup:', error);
       try { rmSync(temp, { force: true }); } catch {}

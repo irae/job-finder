@@ -14,8 +14,11 @@ import { RunRunner, type RunTiming } from './runs/runner.ts';
 import { listCandidateEntries } from './agent/candidate-list.ts';
 import { CandidateFiles } from './store/candidate-files.ts';
 import { AgentHub, type AgentTiming, type UpgradeServer } from './agent/hub.ts';
+import { startPipeline } from './pipeline/worker.ts';
+import type { PipelineQueue } from './pipeline/queue.ts';
 
 export type AppOptions = {
+  pipelineQueue?: PipelineQueue;
   fetchPage?: PageFetcher;
   jev?: Jev;
   exampleJobs?: () => ExampleJob[];
@@ -35,9 +38,12 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
   const files = new CandidateFiles(dataDir);
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
+  const pages = new JobPageStore(db, dataDir);
+  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
+  const shutdown = new AbortController();
   const router = createRouter(
-    new JobStore(db, dataDir), new JobPageStore(db, dataDir), judgments, candidates, runs, runner,
-    jev, agent, files, options.fetchPage, options.exampleJobs,
+    new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,
+    jev, agent, files, pipeline, shutdown.signal, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
@@ -50,11 +56,19 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
       || path === '/apple-touch-icon.png' || path === '/manifest.webmanifest'
       || path === '/icon-192.png' || path === '/icon-512.png' ? path : '/index.html', { root: options.uiDir }).pipe(res);
   };
+  const server = createServer(handler);
   let closing: Promise<void> | undefined;
-  return {
-    handler,
-    server: createServer(handler),
-    attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server),
-    close: () => closing ??= runner.close().finally(() => { agent.close(); db.close(); }),
+  const close = async () => {
+    const drained = server.listening ? new Promise<void>((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+    }) : undefined;
+    shutdown.abort();
+    agent.close();
+    const results = await Promise.allSettled([drained, runner.close(), pipeline.close()]);
+    db.close();
+    for (const result of results) if (result.status === 'rejected') throw result.reason;
+  };
+  return { handler, server, attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server), pipeline,
+    close: () => closing ??= close(),
   };
 }
