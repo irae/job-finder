@@ -38,6 +38,14 @@ export function* uncheckedJobUrls(db: DatabaseSync) {
   }
 }
 
+export function* pendingIntakeWithPassedPageUrls(db: DatabaseSync) {
+  const rows = db.prepare(`SELECT url, data FROM jobs WHERE page_check = 'passed' AND intake_check IS NULL
+    ORDER BY first_seen, url`).iterate() as Iterable<{ url: string; data: string }>;
+  for (const { url, data } of rows) {
+    if (intakeDescription(JSON.parse(data))) yield url;
+  }
+}
+
 export function eligibleForJudgment(db: DatabaseSync) {
   type JobLabel = { url: string; title: string | null; company: string | null };
   const jobs: (JobLabel & JobEvidence & { description: Extract<JobDescription, { state: null }> })[] = [];
@@ -87,7 +95,10 @@ export function descriptionCounts(db: DatabaseSync): DescriptionCounts {
 
 export function descriptionResultsReader(db: DatabaseSync) {
   const query = db.prepare(`SELECT ${descriptionColumns}, jobs.intake_check_migrated AS intakeMigrated, jobs.page_check_migrated AS pageMigrated,
-    job_pages.status AS pageStatus, job_pages.fetched_at AS fetchedAt FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
+    coalesce(job_page_deferrals.status, job_pages.status) AS pageStatus,
+    coalesce(job_page_deferrals.deferred_at, job_pages.fetched_at) AS fetchedAt
+    FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
+    LEFT JOIN job_page_deferrals ON job_page_deferrals.url = jobs.url WHERE jobs.url = ?`);
   return (url: string) => {
     const row = query.get(url) as (DescriptionRow & { intakeMigrated: number; pageMigrated: number; pageStatus: number | null; fetchedAt: string | null }) | undefined;
     if (!row) return null;

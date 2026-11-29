@@ -24,7 +24,7 @@ import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidate
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
-  agent: AgentHub, files: CandidateFiles, worker: Pipeline, fetchPage?: PageFetcher,
+  agent: AgentHub, files: CandidateFiles, worker: Pipeline, shutdown: AbortSignal, fetchPage?: PageFetcher,
   examples?: () => ExampleJob[], showAllInArchive = false, logJudgmentAction?: (message: string) => void,
 ) {
   const router = Router({
@@ -82,6 +82,6 @@ export function createRouter(
   router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(candidates, files, agent));
   router.on('GET', '/api/agent/candidate-documents/:id', downloadAgentCandidateDocument(candidates, agent));
   router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));
-  router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, judgments, jev, fetchPage));
+  router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, judgments, jev, shutdown, fetchPage));
   return router;
 }

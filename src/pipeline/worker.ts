@@ -5,7 +5,7 @@ import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.t
 import { decodeJobId, encodeJobId } from '../jobs/job-id.ts';
 import { checkDescription } from '../judgment/description-check.ts';
 import type { Jev } from '../judgment/jev.ts';
-import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck, uncheckedJobUrls } from '../store/description.ts';
+import { intakeDescription, jobDescriptionChecksReader, pendingIntakeWithPassedPageUrls, recordDescriptionCheck, uncheckedJobUrls } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { inProcessPipelineQueue, type PipelineQueue } from './queue.ts';
@@ -84,12 +84,13 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
     queue.enqueue(jobId);
     task ??= drain().catch(error => console.error('Pipeline queue failed:', error)).finally(() => { task = undefined; });
   };
-  const enqueueUnchecked = () => {
+  const enqueueUnfinished = () => {
     if (judgments.descriptionCheckPromptId() !== null) {
       for (const url of uncheckedJobUrls(db)) enqueue(encodeJobId(url));
+      for (const url of pendingIntakeWithPassedPageUrls(db)) enqueue(encodeJobId(url));
     }
   };
-  enqueueUnchecked();
+  enqueueUnfinished();
 
   return {
     enqueue,
@@ -97,7 +98,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       if (was === is) return;
       active?.stop.abort();
       if (is === null) clearDeferrals();
-      if (was === null) enqueueUnchecked();
+      if (was === null) enqueueUnfinished();
       else if (active) enqueue(active.jobId);
     },
     async idle() { while (task) await task; },

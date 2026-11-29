@@ -99,14 +99,16 @@ t.test('a Job Page 429 defers that Job, not the queue, and resumes from its fail
   await select(1);
   await intake([{ url: url('deferred'), description: 'Weak' }, { url: url('good'), description: 'Strong' }]);
   await app.pipeline.idle();
-  t.match(await detail('deferred'), { job: { state: 'Unchecked' } });
+  const beforeRetry = await detail('deferred');
+  t.match(beforeRetry, { job: { state: 'Unchecked' }, debug: { jobPage: { status: 429, fetchedAt: String } } });
+  t.ok(Math.abs(Date.parse(beforeRetry.debug.jobPage?.fetchedAt) - firstFetchAt) < 1_000, 'Debug shows the time of the deferred attempt');
   t.match(await detail('good'), { job: { description: 'Strong' } });
   t.same(steps, ['Weak', 'Strong']);
   await retry;
   await app.pipeline.idle();
   t.ok(secondFetchAt - firstFetchAt >= 1_000, 'Retry-After elapsed before the second fetch');
   t.same(steps, ['Weak', 'Strong', pageText]);
-  t.match(await detail('deferred'), { job: { state: null, description: pageText } });
+  t.match(await detail('deferred'), { job: { state: null, description: pageText }, debug: { jobPage: { status: 200 } } });
 });
 
 t.test('a JEV 429 waits at least one second and retries the same check', async t => {

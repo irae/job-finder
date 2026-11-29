@@ -7,6 +7,7 @@ import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { testApp } from './helpers.ts';
+import { createApp } from '../../src/app.ts';
 
 const check: PromptDraft = {
   id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -87,6 +88,37 @@ t.test('a changed passing description becomes the Description and makes In use J
   t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
   t.same((await detail('switch', '?view=inbox')).judgments.map((judgment: { state: string }) => judgment.state), ['Stale']);
 });
+
+for (const restart of [false, true]) {
+  t.test(`pending Intake with a passed Job Page recovers ${restart ? 'on restart' : 'after None'}`, async t => {
+    const { app, put, ready, intake, detail, checks, fetches, reset } = setup(t);
+    await ready();
+    await intake({ url: url('recover') });
+    await app.pipeline.idle();
+    await put('/api/pipeline', { descriptionCheckPromptId: null });
+    await intake({ url: url('recover'), description: 'Strong new' });
+    t.match(await detail('recover'), { job: { description: pageText } });
+    reset();
+
+    let resumed = app;
+    if (restart) {
+      await app.close();
+      const first = createApp(app.dataDir, { pipelineQueue: { enqueue() {}, consume: () => undefined } });
+      await inject(first.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: 1 } });
+      await first.close();
+      resumed = { ...createApp(app.dataDir, {
+        jev: async input => { checks.push(input.state); return { model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.9 } } }; },
+        fetchPage: async target => { fetches.push(target); return page(); },
+      }), dataDir: app.dataDir };
+      t.teardown(() => resumed.close());
+    } else await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+
+    await resumed.pipeline.idle();
+    t.same(checks, ['Strong new']);
+    t.same(fetches, []);
+    t.match((await inject(resumed.handler, `/api/jobs/${encodeJobId(url('recover'))}`)).json(), { job: { description: 'Strong new' } });
+  });
+}
 
 t.test('a changed failing description keeps a passed Job Page without fetching', async t => {
   const { app, checks, fetches, ready, intake, detail, reset } = setup(t);

@@ -30,7 +30,7 @@ const sections = () => [
       <dt>Job Page</dt><dd>{{ resultText(debug.page) }}</dd>
       <dt>Job Page fetch</dt>
       <dd v-if="debug.jobPage">HTTP {{ debug.jobPage.status }} · fetched {{ fmtUtcTimestamp(debug.jobPage.fetchedAt) }}</dd>
-      <dd v-else>Not fetched</dd>
+      <dd v-else>No fetch recorded</dd>
     </dl>
     <section v-for="section in sections()" :key="section.title">
       <h3>{{ section.title }}</h3>
