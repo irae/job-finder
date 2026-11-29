@@ -45,7 +45,7 @@ _Avoid_: Skipped (it sounds like a choice), broken, failed
 ### Reviewing jobs
 
 **Inbox**:
-Every Job that is neither Archived nor Applied, triaged like a mailbox. Judgment answers rank and annotate the Inbox; they do not decide what is in it.
+Every Job that is neither Archived, Started, nor Applied, triaged like a mailbox. Judgment answers rank and annotate the Inbox; they do not decide what is in it.
 _Avoid_: Feed, list, queue
 
 **Unread**:
@@ -59,16 +59,20 @@ A Job whose detail page or posting the person opened, or that they marked Read. 
 A Job the person flagged to come back to. Starred Jobs that are not Archived are the Jobs a Prompt is previewed on and the Jobs a JEV batch judges. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
 _Avoid_: Saved, favorite
 
+**Started**:
+A Job whose application is in progress — either Apply was clicked or a Browser Agent acknowledged responsibility for bringing the person up to submission — and that has not yet been confirmed Applied. Started Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Started view unless Archived, and stay in Starred if Starred.
+_Avoid_: Pending, in-progress, queued
+
 **Applied**:
-A Job the person has applied to, either marked manually or recorded through an Apply Proof. Applied Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Applied view unless Archived, and stay in Starred if Starred.
+A Job whose application is confirmed, either manually by the person (`user-confirmed`) or through an Apply Proof from a Browser Agent (`agent-confirmed`). Applied Jobs leave the Inbox, Unread, Started, and Inbox Runs, appear in the Applied view unless Archived, and stay in Starred if Starred. An Applied Job can only be unmarked from the Applied view.
 _Avoid_: Submitted, sent
 
 **Apply Proof**:
-A JSON record written to disk under `data/apply-proofs/` when an external Browser Agent confirms a submitted application, marking the Job Applied and recording when it was submitted.
+A JSON record written to disk under `data/apply-proofs/` when an external Browser Agent confirms a submitted application, marking the Job Applied (`agent-confirmed`) and recording when it was submitted.
 _Avoid_: Receipt, submission log, Apply Form
 
 **Browser Agent**:
-An external interactive AI agent paired with Job Finder over WebSocket via a 6-digit OTP handshake. With each Job it receives a list of the Candidate documents and Candidate files it can download, uses the in-use Profile and Candidate Preferences to fill application forms in a visible browser for human review before submission, and posts an Apply Proof afterward.
+An external interactive AI agent paired with Job Finder via a short-lived one-time pairing token exchanged for a 12-hour Bearer token. It listens on a one-way WebSocket for real-time Apply requests and uses REST endpoints to recover pending Jobs, acknowledge them, download Candidate documents and Candidate files, read and store captured form answers, and post an Apply Proof after the person reviews and submits in a visible browser.
 _Avoid_: Scraper, autofiller, headless runner
 
 **Incomplete**:
