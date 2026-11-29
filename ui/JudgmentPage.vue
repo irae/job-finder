@@ -68,6 +68,10 @@ const router = useRouter();
 const previewAll = ref(false);
 const allStarred = ref(false);
 const jobUrl = ref<string>();
+const checkInput = ref<'intake' | 'page'>('intake');
+const checkPreview = computed(() => !previewAll.value && isDescriptionCheck.value);
+const pickerUrl = () => checkPreview.value ? `/api/judgment/preview-jobs?promptId=${descriptionCheckId.value}` : '/api/judgment/preview-jobs';
+const inputChoice = () => checkPreview.value ? { input: checkInput.value } : {};
 const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
@@ -134,7 +138,7 @@ onMounted(async () => {
   notice.value = '';
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
-    request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/preview-jobs'),
+    request<{ source: typeof source.value; jobs: typeof jobs.value }>(pickerUrl()),
     request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
   if (pipeline.status === 'fulfilled') {
@@ -297,6 +301,17 @@ type BatchReport = {
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
 
+async function reloadPicker() {
+  const picker = await request<{ source: typeof source.value; jobs: typeof jobs.value }>(pickerUrl()).catch(() => null);
+  if (picker) {
+    jobs.value = picker.jobs;
+    source.value = picker.source;
+    if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
+    if (picker.source !== 'starred') allStarred.value = false;
+  }
+}
+watch(checkPreview, () => { if (!loading.value) void reloadPicker(); });
+
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
   if (allStarred.value) return source.value === 'starred' ? jobs.value : [];
@@ -311,6 +326,7 @@ const runScope = computed(() => JSON.stringify([
 const previewKey = computed(() => JSON.stringify([
   runScope.value,
   allStarred.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
+  checkPreview.value ? checkInput.value : null,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
@@ -326,7 +342,7 @@ watch(previewKey, async (key, _, onCleanup) => {
   const { results } = await request<PreviewResults>(
     batch ? '/api/judgment/starred-batch/answer' : '/api/judgment/preview/answer',
     'POST',
-    batch ? { promptId } : { promptId, jobUrl: url },
+    batch ? { promptId } : { promptId, jobUrl: url, ...inputChoice() },
   ).catch(() => ({ results: [] }));
   if (!current) return;
   const outcomes: Record<string, StoredOutcome> = {};
@@ -354,13 +370,7 @@ async function runPreview() {
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
-      const picker = await request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/preview-jobs').catch(() => null);
-      if (picker) {
-        jobs.value = picker.jobs;
-        source.value = picker.source;
-        if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
-        if (picker.source !== 'starred') allStarred.value = false;
-      }
+      await reloadPicker();
       if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
       if (report.failed || report.problems.length) {
         showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}`);
@@ -368,7 +378,7 @@ async function runPreview() {
         showToast('runs', `JEV batch complete · ${report.answered} answered · ${report.reused} reused`);
       }
     } else {
-      const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url });
+      const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, ...inputChoice() });
       for (const { promptId: id, outcome, reused } of results) {
         if (outcome) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused) };
       }
@@ -630,15 +640,21 @@ const jobNote = computed(() => !jobs.value.length
                 <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allStarred" aria-describedby="jpx2-job-note">
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.title?.trim() || job.url }} / {{ job.company?.trim() || 'Company not given' }}</option>
                 </select>
-                <label class="jpx2-check">
-                  <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="source !== 'starred'"> Judge all Starred Jobs
-                </label>
+                <div v-if="checkPreview" class="seg" role="group" aria-label="Description Check input">
+                  <button type="button" :aria-pressed="checkInput === 'intake'" :disabled="allStarred" @click="checkInput = 'intake'">Intake description</button>
+                  <button type="button" :aria-pressed="checkInput === 'page'" :disabled="allStarred" @click="checkInput = 'page'">Job Page</button>
+                </div>
               </div>
               <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
             </div>
-            <label class="jpx2-check">
-              <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
-            </label>
+            <div class="jpx2-preview-options">
+              <label class="jpx2-check">
+                <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
+              </label>
+              <label class="jpx2-check">
+                <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="source !== 'starred'"> Judge all Starred Jobs
+              </label>
+            </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
               @click="runPreview">{{ running ? (allStarred ? 'Judging Starred Jobs…' : 'Running preview…') : 'Run preview' }}</button>

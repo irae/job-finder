@@ -35,7 +35,7 @@ export function createRouter(
     },
   });
   router.on('POST', '/api/intake', postIntake(store, worker));
-  const judgment = judgmentRoutes(judgments, store, jev, examples, logJudgmentAction);
+  const judgment = judgmentRoutes(judgments, store, pages, jev, examples, logJudgmentAction, fetchPage);
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));

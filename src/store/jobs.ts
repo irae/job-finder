@@ -39,15 +39,18 @@ export class JobStore {
   }
 
   list(url?: string): StoredJob[] {
-    return this.readJobs(url);
+    return url === undefined ? this.readJobs('', 'url') : this.readJobs('WHERE url = ?', 'url', url);
   }
 
   starred(): StoredJob[] {
-    return this.readJobs(undefined, true);
+    return this.readJobs('WHERE starred = 1 AND archived = 0', 'first_seen, url');
   }
 
-  private readJobs(url: string | undefined, starred = false): StoredJob[] {
-    const where = starred ? 'WHERE starred = 1 AND archived = 0' : url === undefined ? '' : 'WHERE url = ?';
+  invalid(): StoredJob[] {
+    return this.readJobs("WHERE archived = 0 AND page_check = 'failed' AND intake_check IS NOT 'passed'", 'first_seen DESC, url');
+  }
+
+  private readJobs(where: string, order: string, ...params: string[]): StoredJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
         SELECT url, title, company, first_seen, last_seen, starred, read, archived, applied, applied_at, data,
@@ -59,8 +62,8 @@ export class JobStore {
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
-      ORDER BY ${starred ? 'first_seen, url' : 'url'}`,
-    ).all(...(url === undefined ? [] : [url])) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'applied' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; applied: number; data: string })[])
+      ORDER BY ${order}`,
+    ).all(...params) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'applied' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; applied: number; data: string })[])
       .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, applied: job.applied === 1, ...metadata(JSON.parse(data)) }));
   }
 

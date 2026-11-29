@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, test, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { mountApp, stubFetch } from './helpers.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -38,4 +39,41 @@ test('JudgmentPage tags the Description Check Prompt and explains its disabled a
   expect(button(wrapper, 'Save Prompt').attributes('disabled')).toBeDefined();
   await wrapper.get('[aria-label="Context template Markdown"]').setValue('Posting: <Job> <JobMetadata>');
   expect(button(wrapper, 'Save Prompt').attributes('disabled')).toBeUndefined();
+});
+
+test('JudgmentPage previews the Description Check Prompt against the chosen input from a switch after the Job picker', async () => {
+  const job = { url: 'https://example.com/invalid', title: 'Broken', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
+  const calls = stubFetch({
+    '/api/prompts': [check, { ...other, enabled: true }],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: 20 },
+    '/api/judgment/preview-jobs?promptId=20': { source: 'starred', jobs: [job] },
+    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ ...job, url: 'https://example.com/starred' }] },
+    '/api/judgment/preview/answer': { results: [] },
+    '/api/judgment/preview': { results: [{ promptId: 20, outcome: { status: 'Not judged', reason: 'No Intake description' }, reused: false }] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.findAll('.jpx2-record').find(record => record.text().includes('Real posting'))!.trigger('click');
+  await flushPromises();
+  const row = wrapper.get('.jpx2-job-row');
+  expect(row.element.children[0]!.id).toBe('jpx2-job');
+  const inputSwitch = row.element.children[1]!;
+  expect(inputSwitch.getAttribute('aria-label')).toBe('Description Check input');
+  expect(inputSwitch.textContent).toContain('Intake description');
+  expect(inputSwitch.textContent).toContain('Job Page');
+  expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe(job.url);
+  const options = wrapper.get('.jpx2-preview-options').text();
+  expect(options).toContain('Judge all Starred Jobs');
+  expect(options).toContain('Preview all Prompts in use');
+
+  await wrapper.findAll('.jpx2-job-row button').find(item => item.text() === 'Job Page')!.trigger('click');
+  await button(wrapper, 'Run preview').trigger('click');
+  await flushPromises();
+  const sent = calls.filter(call => call.url === '/api/judgment/preview').map(call => JSON.parse(call.init!.body as string));
+  expect(sent).toEqual([{ promptId: 20, jobUrl: job.url, input: 'page' }]);
+  expect(wrapper.text()).toContain('No Intake description');
+
+  await wrapper.findAll('.jpx2-record').find(record => record.text().includes('Other'))!.trigger('click');
+  await flushPromises();
+  expect(wrapper.find('[aria-label="Description Check input"]').exists()).toBe(false);
+  expect(wrapper.get<HTMLSelectElement>('#jpx2-job').element.value).toBe('https://example.com/starred');
 });
