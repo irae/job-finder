@@ -74,6 +74,8 @@ t.test('a changed passing description becomes the Description and makes In use J
   await intake({ url: url('switch') });
   await app.pipeline.idle();
   t.match(await detail('switch'), { job: { description: pageText } });
+  const counts = async () => (await inject(app.handler, '/api/pipeline')).json().descriptionCounts;
+  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 0, unchecked: 0 });
   t.equal((await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('switch'))}/judge`, payload: {} })).statusCode, 200);
   t.same((await detail('switch', '?view=inbox')).judgments.map((judgment: { state: string }) => judgment.state), ['Answered']);
   reset();
@@ -82,6 +84,7 @@ t.test('a changed passing description becomes the Description and makes In use J
   t.same(checks, ['Strong new posting']);
   t.same(fetches, []);
   t.match(await detail('switch'), { job: { state: null, description: 'Strong new posting' } });
+  t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
   t.same((await detail('switch', '?view=inbox')).judgments.map((judgment: { state: string }) => judgment.state), ['Stale']);
 });
 

@@ -46,7 +46,7 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
 t.test('a raised Threshold sends a rejected Intake description to the Job Page without asking JEV about the Intake again', async t => {
   const requests: string[] = [];
   const fetches: string[] = [];
-  const { save, select, intake, backfill, detail } = setup(t, {
+  const { app, save, select, intake, backfill, detail } = setup(t, {
     jev: async input => { requests.push(input.state); return answer(input.state === text('raised') ? 0.9 : 0.6); },
     fetchPage: async target => { fetches.push(target); return page(target.slice(url('').length)); },
   });
@@ -56,8 +56,13 @@ t.test('a raised Threshold sends a rejected Intake description to the Job Page w
   t.same(requests, ['Intake text', text('page-passed')]);
   t.same(fetches, [url('page-passed')]);
 
+  const counts = async () => (await inject(app.handler, '/api/pipeline')).json().descriptionCounts;
+  const before = { passedFromIntake: 1, passedFromJobPage: 1, invalid: 0, unchecked: 0 };
+  t.same(await counts(), before);
   await save(prompt(0.7));
+  t.same(await counts(), before, 'editing a Threshold alone does not change counts');
   const log = await backfill();
+  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 2, invalid: 0, unchecked: 0 });
   t.same(requests, ['Intake text', text('page-passed'), text('raised')]);
   t.same(fetches, [url('page-passed'), url('raised')]);
   t.match(log, 'Selected 1, fetched 1, checked 1, passed 1, Invalid 0, deferred 0, failed 0');
