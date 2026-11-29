@@ -41,9 +41,9 @@ External job sources (your scripts, crawlers, search agents, or manual links)
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Job Finder Core (Node 26 + SQLite WAL + Vue 3)                          │
 │                                                                         │
-│  1. Background description check                                      │
-│     Check submitted text first; fetch and extract the page if needed   │
-│     → checked description for scoring                                  │
+│  1. Background description check                                        │
+│     Check submitted text first; fetch and extract the page if needed    │
+│     → checked description for scoring                                   │
 │                                                                         │
 │  2. System 1 Scoring with JEV (jev-1.14.0)                              │
 │     User-authored rubrics + your profile & preferences                  │
