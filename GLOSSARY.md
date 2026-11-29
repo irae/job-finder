@@ -121,7 +121,7 @@ The identity of a saved Prompt together with its Job-independent Inputs: its JEV
 _Avoid_: Prompt hash, prompt version
 
 **Context template**:
-The Markdown part of a Prompt that builds what JEV reads about a Job, using optional placeholders for Job, Job Metadata, Profile, Candidate Preferences, and Outlet. Prompts in use require Job, and the Final Score Prompt requires Outlet; Prompts with neither can still be saved and previewed.
+The Markdown part of a Prompt that builds what JEV reads about a Job, using optional placeholders for Job, Job Metadata, Profile, Candidate Preferences, and Outlet. Prompts in use require Job, the Final Score Prompt requires Outlet, and the Description Check Prompt may use only Job and Job Metadata; Prompts with neither Job nor Outlet can still be saved and previewed.
 _Avoid_: Question text, body
 
 **Outlet**:
@@ -188,6 +188,10 @@ _Avoid_: Bulk run, batch run, dry run, test run
 **Pipeline**:
 The flow a single Job goes through from Intake to the Inbox, starting with the required Description Check and ending with the required Final Score Prompt (currently the Description Check, then the Prompts in use, then the Final Score Prompt).
 _Avoid_: Workflow, chain, flow, automated run
+
+**Description Check Prompt**:
+The saved, non-archived Prompt (not in use on its own) assigned to the Pipeline's Description Check, with exactly one Yes / No Question whose yes means the description under check passes. When none is assigned, the Pipeline does not run: Jobs that already have a Description keep it, and new Jobs stay Unchecked.
+_Avoid_: Preflight Prompt, quality check Prompt
 
 **Final Score Prompt**:
 The saved, non-archived Prompt (not in use on its own) assigned to the Pipeline's required final step, using `<Outlet>` and Rating questions only, to produce a Job's Final Score.
