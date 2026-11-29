@@ -50,9 +50,9 @@ t.test('only Jobs with a usable Job Page can be judged', async t => {
   const { judge, intake, fetchPage } = setup(t);
   t.equal((await judge()).statusCode, 404);
   await intake();
-  const notFetched = await judge();
-  t.equal(notFetched.statusCode, 409);
-  t.match(notFetched.json(), { error: /Not fetched/ });
+  const unchecked = await judge();
+  t.equal(unchecked.statusCode, 409);
+  t.match(unchecked.json(), { error: /Unchecked/ });
   fetchPage(' ');
   const invalid = await judge();
   t.equal(invalid.statusCode, 409);

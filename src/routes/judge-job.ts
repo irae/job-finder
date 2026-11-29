@@ -14,8 +14,8 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, jev: Jev)
     const url = decodeJobId(id);
     const evidence = url ? judgments.evidence(url) : null;
     if (!evidence) throw new RequestError(404, 'Job not found');
-    if (evidence.description.state === 'Not fetched') throw new RequestError(409, 'Not fetched: the Job has no Job Page yet.');
-    if (evidence.description.state === 'Invalid') throw new RequestError(409, 'Invalid: the Job Page has no usable description.');
+    if (evidence.description.state === 'Unchecked') throw new RequestError(409, 'Unchecked: the Job has no checked description yet.');
+    if (evidence.description.state === 'Invalid') throw new RequestError(409, 'Invalid: the Job has no usable description.');
     const report = await judgments.runSingle(url, evidence, mode, jev);
     if (!report.evaluated && !report.reused) {
       if (report.failures.length) {

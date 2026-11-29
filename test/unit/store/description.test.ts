@@ -3,25 +3,41 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { openDatabase } from '../../../src/store/database.ts';
-import { eligibleForJudgment } from '../../../src/store/description.ts';
+import { eligibleForJudgment, jobDescriptionReader } from '../../../src/store/description.ts';
 
-it('selects Inbox Jobs with usable Job Pages and counts only Inbox exclusions', () => {
+type Check = 'passed' | 'failed' | null;
+
+it('reads the Description from per-source results and counts only Inbox exclusions', () => {
   const dir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   const db = openDatabase(dir);
   try {
-    for (const [name, archived, applied, status, description] of [
-      ['eligible', 0, 0, 200, 'Description'], ['unfetched', 0, 0, null, null],
-      ['blank', 0, 0, 200, '  '], ['bad-status', 0, 0, 404, 'Not usable'],
-      ['archived-good', 1, 0, 200, 'Description'], ['archived-unfetched', 1, 0, null, null], ['archived-invalid', 1, 0, 404, null],
-      ['applied-good', 0, 1, 200, 'Description'], ['applied-unfetched', 0, 1, null, null], ['applied-invalid', 0, 1, 404, null],
-    ] as const) {
+    for (const [name, archived, applied, intake, intakeCheck, page, pageCheck] of [
+      ['intake', 0, 0, '  Intake text  ', 'passed', 'Page', 'passed'],
+      ['page', 0, 0, 'Intake text', 'failed', 'Page', 'passed'],
+      ['page-without-intake', 0, 0, null, null, 'Page', 'passed'],
+      ['unchecked', 0, 0, 'Intake text', null, null, null],
+      ['page-good-but-unchecked', 0, 0, null, null, 'Page', null],
+      ['both-failed', 0, 0, 'Intake text', 'failed', 'Page', 'failed'],
+      ['page-failed', 0, 0, null, null, 'Error', 'failed'],
+      ['archived-good', 1, 0, null, null, 'Page', 'passed'], ['archived-unchecked', 1, 0, null, null, null, null],
+      ['applied-invalid', 0, 1, null, null, 'Error', 'failed'],
+    ] as [string, number, number, string | null, Check, string | null, Check][]) {
       const url = `https://example.com/${name}`;
-      db.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, archived, applied) VALUES (?, '{"description":"Intake"}', 'x', 'x', ?, ?)`)
-        .run(url, archived, applied);
-      if (status !== null) db.prepare(`INSERT INTO job_pages (url, via, status, final_url, raw_file, fetched_at, description)
-        VALUES (?, 'http', ?, ?, 'x', 'x', ?)`).run(url, status, url, description);
+      db.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, archived, applied, intake_check, page_check) VALUES (?, ?, 'x', 'x', ?, ?, ?, ?)`)
+        .run(url, JSON.stringify(intake === null ? {} : { description: intake }), archived, applied, intakeCheck, pageCheck);
+      if (page !== null) db.prepare(`INSERT INTO job_pages (url, via, status, final_url, raw_file, fetched_at, description)
+        VALUES (?, 'http', 200, ?, 'x', 'x', ?)`).run(url, url, page);
     }
-    expect(eligibleForJudgment(db)).toEqual({ jobs: [{ url: 'https://example.com/eligible', title: null, company: null,
-      description: { state: null, text: 'Description' }, intake: { description: 'Intake' } }], notFetched: 1, invalid: 2 });
+    const read = jobDescriptionReader(db);
+    expect(read('https://example.com/intake')).toEqual({ state: null, text: 'Intake text' });
+    expect(read('https://example.com/page')).toEqual({ state: null, text: 'Page' });
+    expect(read('https://example.com/unchecked')).toEqual({ state: 'Unchecked', text: null });
+    expect(read('https://example.com/both-failed')).toEqual({ state: 'Invalid', text: null });
+    expect(read('https://example.com/page-failed')).toEqual({ state: 'Invalid', text: null });
+    const { jobs, unchecked, invalid } = eligibleForJudgment(db);
+    expect(jobs.map(job => [job.url, job.description.text])).toEqual([
+      ['https://example.com/intake', 'Intake text'], ['https://example.com/page', 'Page'], ['https://example.com/page-without-intake', 'Page'],
+    ]);
+    expect({ unchecked, invalid }).toEqual({ unchecked: 2, invalid: 2 });
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
 });

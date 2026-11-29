@@ -78,8 +78,8 @@ t.test('with no Candidate Preferences in use, only the Prompts that need them ar
   await post('/api/judgment/preview/answer', { jobUrl: url('preview'), promptId: 'all' });
   await post('/api/judgment/starred-batch/answer', { promptId: 'all' });
   t.same(diagnostics, [
-    '[JEV] Preview: 1 answered, 0 reused, 0 failed, 1 blocked, 0 not fetched, 0 invalid',
-    '[JEV] Starred batch: 1 answered, 2 reused, 0 failed, 1 blocked, 0 not fetched, 0 invalid',
+    '[JEV] Preview: 1 answered, 0 reused, 0 failed, 1 blocked, 0 unchecked, 0 invalid',
+    '[JEV] Starred batch: 1 answered, 2 reused, 0 failed, 1 blocked, 0 unchecked, 0 invalid',
   ]);
 });
 

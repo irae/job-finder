@@ -75,15 +75,15 @@ t.test('a metadata change makes only metadata-using Judgments Stale, and restore
   t.equal(states.length, 3);
 });
 
-t.test('Not fetched and Invalid Jobs stay so for metadata-using Prompts and make no call', async t => {
+t.test('Unchecked and Invalid Jobs stay so for metadata-using Prompts and make no call', async t => {
   const { app, states, intake, save, post, preview, judgmentStates } = setup(t);
   await intake({ ...submission, url: url('unfetched') }, { ...submission, url: url('invalid') });
   seedJobPage(app, url('invalid'), ' ');
   await save(withMetadata);
   await setJobFlags(app, url('unfetched'), { starred: true });
-  t.same(await judgmentStates(url('unfetched')), ['Not fetched']);
+  t.same(await judgmentStates(url('unfetched')), ['Unchecked']);
   t.same(await judgmentStates(url('invalid')), ['Invalid']);
-  t.match(await preview(url('unfetched'), 1), [{ outcome: { status: 'Not fetched' } }]);
-  t.match((await post('/api/judgment/starred-batch', { promptId: 1 })).json(), { notFetched: 1, answered: 0 });
+  t.match(await preview(url('unfetched'), 1), [{ outcome: { status: 'Unchecked' } }]);
+  t.match((await post('/api/judgment/starred-batch', { promptId: 1 })).json(), { unchecked: 1, answered: 0 });
   t.equal(states.length, 0);
 });

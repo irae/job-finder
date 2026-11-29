@@ -42,15 +42,15 @@ test('list rows show answers as tags across Prompts, deal breakers in their own 
   expect(row.text()).not.toContain('Seniority');
 });
 
-test('every view shows the same tags, with Not judged as a quiet judge button and Not fetched or Invalid as a chip', async () => {
-  const states = ['Not judged', 'Not fetched', 'Invalid'];
+test('every view shows the same tags, with Not judged as a quiet judge button and Unchecked or Invalid as a chip', async () => {
+  const states = ['Not judged', 'Unchecked', 'Invalid'];
   const jobs = states.map((state, i) => job(i, [{ promptId: prompt.id, state, answer: null, evaluatedAt: null }], i ? { state } : {}));
   for (const view of ['inbox', 'starred']) {
     stubFetch({ '/api/jobs/counts': {}, [`/api/jobs?view=${view}`]: { prompts: [prompt], jobs } });
     const { wrapper } = await mountApp(`/${view}`);
     const rows = wrapper.findAll('.job-list .job-row');
     expect(rows[0]!.find('button.tag-judge').text()).toBe('Not judged');
-    expect(rows[1]!.find('.state-chip').text()).toBe('Not fetched · no Job Page yet');
+    expect(rows[1]!.find('.state-chip').text()).toBe('Unchecked · no description yet');
     expect(rows[2]!.find('.state-chip').text()).toBe('Invalid · its Job Page has no usable description');
     expect(wrapper.text()).not.toContain('Answered 1');
     wrapper.unmount();

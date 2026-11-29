@@ -71,9 +71,9 @@ it('includes Candidate Preferences in the Unique Prompt only when used', () => {
 it('reports Job Page state first, then Prompt issues, then missing Candidate documents the template uses', () => {
   const blank = { profile: ' \n', preferences: '' };
   expect(prepareInput(prompt('<Profile>'), { description: { state: 'Invalid', text: null }, intake: null }, blank))
-    .toEqual({ status: 'Invalid', reason: 'The Job Page has no usable description.' });
-  expect(prepareInput(prompt('<Profile>'), { description: { state: 'Not fetched', text: null }, intake: null }, blank))
-    .toEqual({ status: 'Not fetched', reason: 'The Job Page has not been fetched yet.' });
+    .toEqual({ status: 'Invalid', reason: 'The Job has no usable description.' });
+  expect(prepareInput(prompt('<Profile>'), { description: { state: 'Unchecked', text: null }, intake: null }, blank))
+    .toEqual({ status: 'Unchecked', reason: 'The Job has no checked description yet.' });
   expect(prepareInput(prompt('<Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Save a Profile on Candidate and put it in use.' });
   expect(prepareInput(prompt('<Job> <Profile>'), job, blank)).toEqual({ status: 'Not judged', reason: 'Missing Profile content. Save a Profile on Candidate and put it in use.' });
   expect(readinessIssues({ ...prompt('<Profile>'), questions: [] }, blank))

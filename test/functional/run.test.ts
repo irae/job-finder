@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { checkPages, setJobFlags, testApp } from './helpers.ts';
 
 const question = { id: 71, kind: 'noul' as const, instructions: 'Can this Job be remote?', yes: 'Yes', no: 'No', threshold: 0.7, dealBreaker: false, criteria: [] };
 const prompt = (id: number, context: string): PromptDraft => ({
@@ -26,7 +26,7 @@ function setup(t: Parameters<typeof testApp>[0], jev: Parameters<typeof testApp>
       const status = pages[label] === undefined ? 200 : pages[label];
       if (status === null) continue;
       db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(url(label), 'http', status, url(label), 'text/plain', 'job-pages/x', '2026-01-01', status === 200 ? label : ' ', 'selector');
+        .run(url(label), 'http', status, url(label), 'text/plain', 'job-pages/x', '2026-01-01', status === 200 ? label : ' ', 'selector'); checkPages(db);
     }
   };
   const flag = (label: string, column: 'starred' | 'archived') => setJobFlags(app, url(label), { [column]: true });
@@ -52,7 +52,7 @@ t.test('a Run judges only Starred, not Archived Jobs and refuses client-chosen s
 
   const report = await run();
   t.equal(report.statusCode, 200);
-  t.match(report.json(), { jobs: 1, prompts: 1, answered: 1, reused: 0, failed: 0, notFetched: 0, invalid: 0, failures: [], problems: [] });
+  t.match(report.json(), { jobs: 1, prompts: 1, answered: 1, reused: 0, failed: 0, unchecked: 0, invalid: 0, failures: [], problems: [] });
   t.same(calls, ['starred']);
 
   await setJobFlags(app, url('starred'), { starred: false });
@@ -62,7 +62,7 @@ t.test('a Run judges only Starred, not Archived Jobs and refuses client-chosen s
   t.equal(calls.length, 1);
 });
 
-t.test('the report counts answered, reused, failed, Not fetched and Invalid, logs failures, and reports Prompt and Profile problems once', async t => {
+t.test('the report counts answered, reused, failed, Unchecked and Invalid, logs failures, and reports Prompt and Profile problems once', async t => {
   const calls: string[] = [];
   const errors = t.capture(console, 'error');
   const { app, run, save, addJobs, flag, db } = setup(t, async ({ state }) => {
@@ -81,7 +81,7 @@ t.test('the report counts answered, reused, failed, Not fetched and Invalid, log
   t.same(calls, ['reused']);
 
   const report = (await run()).json();
-  t.match(report, { jobs: 5, answered: 1, reused: 1, failed: 1, notFetched: 1, invalid: 1 });
+  t.match(report, { jobs: 5, answered: 1, reused: 1, failed: 1, unchecked: 1, invalid: 1 });
   t.same(report.failures, [{ url: url('boom'), promptId: 91, reason: 'Could not complete the JEV request.' }]);
   t.same(report.problems.map((problem: { promptId: number; reason: string }) => [problem.promptId, problem.reason]),
     [[92, 'Missing Profile content. Save a Profile on Candidate and put it in use.'], [93, 'Add a question.']]);
@@ -89,7 +89,7 @@ t.test('the report counts answered, reused, failed, Not fetched and Invalid, log
   t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: network']);
 
   const again = (await run()).json();
-  t.match(again, { answered: 0, reused: 2, failed: 1, notFetched: 1, invalid: 1 });
+  t.match(again, { answered: 0, reused: 2, failed: 1, unchecked: 1, invalid: 1 });
 });
 
 t.test('a second concurrent Run is refused with 409 and the first still finishes', async t => {
@@ -146,16 +146,16 @@ t.test('a JEV batch judges Starred Jobs with one saved Prompt, returns each outc
   t.equal(calls.length, 1);
 
   const report = (await run({ promptId: 94 })).json();
-  t.match(report, { jobs: 3, prompts: 1, answered: 1, reused: 1, failed: 0, notFetched: 1, invalid: 0 });
+  t.match(report, { jobs: 3, prompts: 1, answered: 1, reused: 1, failed: 0, unchecked: 1, invalid: 0 });
   t.match(report.results, [
     { url: url('first'), promptId: 94, reused: true, outcome: { status: 'Answered', answers: { 940: { noul: 0.2 } } } },
     { url: url('second'), promptId: 94, reused: false, outcome: { status: 'Answered' } },
-    { url: url('unfetched'), promptId: 94, reused: false, outcome: { status: 'Not fetched' } },
+    { url: url('unfetched'), promptId: 94, reused: false, outcome: { status: 'Unchecked' } },
   ]);
   t.same(calls.sort(), ['first', 'second']);
 
   const all = (await run()).json();
-  t.match(all, { prompts: 1, answered: 2, reused: 0, notFetched: 1 });
+  t.match(all, { prompts: 1, answered: 2, reused: 0, unchecked: 1 });
   t.same(all.results.map((result: { promptId: number }) => result.promptId), [91, 91, 91]);
   t.same((await answers('all')).results.map((result: { outcome: { status: string } | null }) => result.outcome?.status ?? null), ['Answered', 'Answered', null]);
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch/answer', payload: { promptId: 94, jobs: [] } })).statusCode, 400);

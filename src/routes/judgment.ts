@@ -6,6 +6,7 @@ import type { Job, PreviewJob } from '../jobs/job.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JobEvidence } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
+import { intakeDescription } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import type { Outcome } from '../judgment/evaluate.ts';
 import type { Prompt } from '../judgment/prompt.ts';
@@ -28,9 +29,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
 ) {
   let running = false;
   function summarize(action: 'Preview' | 'Starred batch', counts: {
-    answered: number; reused: number; failed: number; notFetched: number; invalid: number;
+    answered: number; reused: number; failed: number; unchecked: number; invalid: number;
   }, blocked: number) {
-    logJudgmentAction?.(`[JEV] ${action}: ${counts.answered} answered, ${counts.reused} reused, ${counts.failed} failed, ${blocked} blocked, ${counts.notFetched} not fetched, ${counts.invalid} invalid`);
+    logJudgmentAction?.(`[JEV] ${action}: ${counts.answered} answered, ${counts.reused} reused, ${counts.failed} failed, ${blocked} blocked, ${counts.unchecked} unchecked, ${counts.invalid} invalid`);
   }
   function savedPrompts(promptId: unknown) {
     const final = store.finalScorePrompt();
@@ -58,7 +59,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
     const job: JobEvidence | null | undefined = starred.length
       ? starred.some(job => job.url === body.jobUrl) ? store.evidence(body.jobUrl) : undefined
       : example === undefined ? undefined
-      : { description: example.trim() ? { state: null, text: example } : { state: 'Invalid', text: null }, intake: null };
+      : { description: intakeDescription({ description: example }) ? { state: null, text: example.trim() } : { state: 'Invalid', text: null }, intake: { description: example } };
     if (!job) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
     return { url: body.jobUrl, prompts, job };
   }
@@ -108,13 +109,13 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, jev: Jev, e
           ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '' };
         results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet }) : { outcome: fresh, reused: false } });
       }
-      const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, notFetched: 0, invalid: 0 };
+      const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, unchecked: 0, invalid: 0 };
       for (const { outcome, reused } of results) {
         switch (outcome.status) {
           case 'Answered': counts[reused ? 'reused' : 'answered']++; break;
           case 'Failed': counts.failed++; break;
           case 'Not judged': counts.blocked++; break;
-          case 'Not fetched': counts.notFetched++; break;
+          case 'Unchecked': counts.unchecked++; break;
           case 'Invalid': counts.invalid++; break;
         }
       }
