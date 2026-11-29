@@ -24,6 +24,20 @@ One in-process worker consumes Job IDs one at a time. Producers enqueue IDs, not
 
 Startup and selection of a Prompt after **None** rebuild the queue from Unchecked Jobs. A deferred Job Page is re-enqueued when its recorded refresh time is due; the worker can process other Jobs meanwhile. JEV HTTP 429 waits and retries the same check using the Runs Retry-After policy. Other JEV failures log to the server console, save no Judgment, and leave the Job Unchecked without retrying it automatically in the same session. Shutdown stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
 
+## Debug
+
+Debug is a development tool for inspecting how the Pipeline handled a Job. It ships in production but is not a triage surface. In Job detail, the judgment mode switch offers **Debug** next to Inbox-like and Detailed (Detailed shows In use Prompts only). Debug shows:
+
+- the result for each source (passed, failed or not checked), marked "migrated, not checked" when the migration set it without a Judgment
+- which source is the Description
+- the Job Page's HTTP status and fetch time
+- the Description Check Prompt's saved Judgment for each source's current input digest, at the current Threshold
+- the Final Score Prompt's Judgment
+
+`GET /api/jobs/:id` returns the same data under `debug`; reading it makes no JEV calls, fetches or writes.
+
+`/pipeline` shows how many Jobs are passed from Intake, passed from Job Page, Invalid and Unchecked, below the Description Check select. `GET /api/pipeline` returns them as `descriptionCounts`, read from the stored per-source results, so a Threshold change moves them only after the backfill runs. Archived and Applied Jobs count too.
+
 ## Job Page backfill
 
 `GET /api/job-pages/backfill` is an emergency and diagnosis tool, used mostly on dev. It is also how to process Jobs rejected after a Threshold change, since nothing re-checks them automatically. It streams plain-text progress and refuses a second run while one is going (HTTP 409).

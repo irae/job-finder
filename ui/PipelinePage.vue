@@ -10,7 +10,12 @@ document.title = 'Pipeline · Job Finder';
 type Pipeline = { finalScorePromptId: number | null; descriptionCheckPromptId: number | null };
 type Slot = keyof Pipeline;
 
+type Counts = { passedFromIntake: number; passedFromJobPage: number; invalid: number; unchecked: number };
+type PipelineResponse = Partial<Pipeline> & { descriptionCounts?: Counts };
+
 const prompts = ref<Prompt[]>([]);
+const counts = ref<Counts | null>(null);
+const countLabels = [['passedFromIntake', 'passed from Intake'], ['passedFromJobPage', 'passed from Job Page'], ['invalid', 'Invalid'], ['unchecked', 'Unchecked']] as const;
 const selected = ref<Pipeline>({ finalScorePromptId: null, descriptionCheckPromptId: null });
 const loaded = ref(false);
 const saving = ref(false);
@@ -28,9 +33,10 @@ async function request<T>(url: string, init?: RequestInit) {
 
 onMounted(async () => {
   try {
-    const [library, pipeline] = await Promise.all([request<Prompt[]>('/api/prompts'), request<Partial<Pipeline>>('/api/pipeline')]);
+    const [library, pipeline] = await Promise.all([request<Prompt[]>('/api/prompts'), request<PipelineResponse>('/api/pipeline')]);
     prompts.value = library;
     selected.value = { finalScorePromptId: pipeline.finalScorePromptId ?? null, descriptionCheckPromptId: pipeline.descriptionCheckPromptId ?? null };
+    counts.value = pipeline.descriptionCounts ?? null;
   } catch (error) {
     failure.value = error instanceof Error ? error.message : 'Could not load the Pipeline.';
   }
@@ -43,10 +49,11 @@ async function choose(slot: Slot, event: Event) {
   saving.value = true;
   failure.value = '';
   try {
-    const saved = await request<Partial<Pipeline>>('/api/pipeline', {
+    const saved = await request<PipelineResponse>('/api/pipeline', {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [slot]: id }),
     });
     selected.value = { ...selected.value, [slot]: saved[slot] ?? null };
+    counts.value = saved.descriptionCounts ?? counts.value;
     const title = prompts.value.find(prompt => prompt.id === id)?.title;
     showToast('judgment', title ? `${names[slot]} set to ${title}.` : `${names[slot]} cleared.`);
   } catch (error) {
@@ -81,6 +88,9 @@ async function choose(slot: Slot, event: Event) {
             </select>
           </label>
         </div>
+        <ul v-if="counts" class="description-counts" aria-label="Description Check counts">
+          <li v-for="[key, label] in countLabels" :key="key"><span class="num">{{ counts[key] }}</span> {{ label }}</li>
+        </ul>
         <p v-if="!eligible.length" class="summary">
           No Prompts can be the Final Score Prompt yet. In <RouterLink to="/judgment">Judgment</RouterLink>, save a Prompt that
           includes the Outlet pill, has only Rating questions, and is neither archived nor in use in the Inbox.

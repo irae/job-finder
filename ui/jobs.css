@@ -431,3 +431,9 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
   .tag .v { flex: 0 1 auto; }
   .debug { overflow-wrap: anywhere; }
 }
+.description-counts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0 14px 12px; list-style: none; font-size: 13px; color: var(--muted); }
+.description-counts .num { color: var(--ink); font-weight: 700; }
+.pipeline-debug dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 12px; font-size: 13px; }
+.pipeline-debug dt { color: var(--muted); }
+.pipeline-debug dd { margin: 0; }
+.pipeline-debug h3 { margin: 14px 0 6px; font-size: 13px; }

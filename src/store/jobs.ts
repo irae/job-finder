@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
-import { intakeDescription, jobDescriptionReader } from './description.ts';
+import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader } from './description.ts';
 import type { Flags, Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
@@ -108,6 +108,10 @@ export class JobStore {
       throw error;
     }
   }
+
+  descriptionResults(url: string) { return descriptionResultsReader(this.db)(url); }
+
+  descriptionCounts() { return descriptionCounts(this.db); }
 
   detail(job: ListedJob): JobDetail {
     const { url } = job;
