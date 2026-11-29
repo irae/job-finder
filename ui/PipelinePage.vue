@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { finalScoreIssues, type Prompt } from '../src/judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, type Prompt } from '../src/judgment/prompt.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import { showToast } from './triage.ts';
 
 document.title = 'Pipeline · Job Finder';
 
+type Pipeline = { finalScorePromptId: number | null; descriptionCheckPromptId: number | null };
+type Slot = keyof Pipeline;
+
 const prompts = ref<Prompt[]>([]);
-const selected = ref<number | null>(null);
+const selected = ref<Pipeline>({ finalScorePromptId: null, descriptionCheckPromptId: null });
 const loaded = ref(false);
 const saving = ref(false);
 const failure = ref('');
-const eligible = computed(() => prompts.value.filter(prompt => !finalScoreIssues(prompt).length));
+const eligible = computed(() => prompts.value.filter(prompt => !finalScoreIssues(prompt).length && prompt.id !== selected.value.descriptionCheckPromptId));
+const checkEligible = computed(() => prompts.value.filter(prompt => !descriptionCheckIssues(prompt).length && prompt.id !== selected.value.finalScorePromptId));
+const names: Record<Slot, string> = { finalScorePromptId: 'Final Score Prompt', descriptionCheckPromptId: 'Description Check Prompt' };
 
 async function request<T>(url: string, init?: RequestInit) {
   const response = await fetch(url, init);
@@ -23,33 +28,30 @@ async function request<T>(url: string, init?: RequestInit) {
 
 onMounted(async () => {
   try {
-    const [library, pipeline] = await Promise.all([
-      request<Prompt[]>('/api/prompts'),
-      request<{ finalScorePromptId: number | null }>('/api/pipeline'),
-    ]);
+    const [library, pipeline] = await Promise.all([request<Prompt[]>('/api/prompts'), request<Partial<Pipeline>>('/api/pipeline')]);
     prompts.value = library;
-    selected.value = pipeline.finalScorePromptId;
+    selected.value = { finalScorePromptId: pipeline.finalScorePromptId ?? null, descriptionCheckPromptId: pipeline.descriptionCheckPromptId ?? null };
   } catch (error) {
     failure.value = error instanceof Error ? error.message : 'Could not load the Pipeline.';
   }
   loaded.value = true;
 });
 
-async function choose(event: Event) {
+async function choose(slot: Slot, event: Event) {
   const input = event.target as HTMLSelectElement;
   const id = input.value ? Number(input.value) : null;
   saving.value = true;
   failure.value = '';
   try {
-    const saved = await request<{ finalScorePromptId: number | null }>('/api/pipeline', {
-      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ finalScorePromptId: id }),
+    const saved = await request<Partial<Pipeline>>('/api/pipeline', {
+      method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ [slot]: id }),
     });
-    selected.value = saved.finalScorePromptId;
+    selected.value = { ...selected.value, [slot]: saved[slot] ?? null };
     const title = prompts.value.find(prompt => prompt.id === id)?.title;
-    showToast('judgment', title ? `Final Score Prompt set to ${title}.` : 'Final Score Prompt cleared.');
+    showToast('judgment', title ? `${names[slot]} set to ${title}.` : `${names[slot]} cleared.`);
   } catch (error) {
     failure.value = error instanceof Error ? error.message : 'Could not save the Pipeline.';
-    input.value = selected.value === null ? '' : String(selected.value);
+    input.value = selected.value[slot] === null ? '' : String(selected.value[slot]);
   } finally {
     saving.value = false;
   }
@@ -58,23 +60,35 @@ async function choose(event: Event) {
 
 <template>
   <AppLayout>
-    <PageHeader title="Pipeline">Choose the Prompt that turns the Judgments of Prompts in use into the Final Score.</PageHeader>
+    <PageHeader title="Pipeline">Choose the Prompt that checks each Job's description and the Prompt that turns the Judgments of Prompts in use into the Final Score.</PageHeader>
     <p v-if="!loaded" role="status">Loading Pipeline…</p>
     <template v-else>
       <p v-if="failure" role="alert">{{ failure }}</p>
       <section class="panel" aria-labelledby="final-score-title">
-        <h2 id="final-score-title" class="panel-title">final score prompt</h2>
+        <h2 id="final-score-title" class="panel-title">pipeline prompts</h2>
         <div class="profile-bar">
           <label>Final Score Prompt
-            <select class="input-sm" :value="selected ?? ''" :disabled="saving" @change="choose">
+            <select class="input-sm" aria-label="Final Score Prompt" :value="selected.finalScorePromptId ?? ''" :disabled="saving" @change="choose('finalScorePromptId', $event)">
               <option value="">None</option>
               <option v-for="prompt in eligible" :key="prompt.id" :value="prompt.id">{{ prompt.title || 'Untitled Prompt' }}</option>
+            </select>
+          </label>
+          <label>Description Check Prompt
+            <select class="input-sm" aria-label="Description Check Prompt" :value="selected.descriptionCheckPromptId ?? ''" :disabled="saving"
+              @change="choose('descriptionCheckPromptId', $event)">
+              <option value="">None</option>
+              <option v-for="prompt in checkEligible" :key="prompt.id" :value="prompt.id">{{ prompt.title || 'Untitled Prompt' }}</option>
             </select>
           </label>
         </div>
         <p v-if="!eligible.length" class="summary">
           No Prompts can be the Final Score Prompt yet. In <RouterLink to="/judgment">Judgment</RouterLink>, save a Prompt that
           includes the Outlet pill, has only Rating questions, and is neither archived nor in use in the Inbox.
+        </p>
+        <p v-if="!checkEligible.length" id="description-check-empty" class="summary">
+          No Prompts can be the Description Check Prompt yet. In <RouterLink to="/judgment">Judgment</RouterLink>, save a Prompt with
+          exactly one Yes / No question whose Context template uses the Job pill and at most the Job Metadata pill, and is neither
+          archived, in use in the Inbox, nor the Final Score Prompt.
         </p>
       </section>
     </template>

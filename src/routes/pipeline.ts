@@ -1,22 +1,34 @@
-import { finalScoreIssues, isObject } from '../judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, isObject } from '../judgment/prompt.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { json, readJson, RequestError } from './http.ts';
 
 export function pipelineRoutes(store: JudgmentStore) {
+  const current = () => ({ finalScorePromptId: store.finalScorePromptId(), descriptionCheckPromptId: store.descriptionCheckPromptId() });
   return {
-    get: json(() => ({ finalScorePromptId: store.finalScorePromptId() }), 'Could not load the Pipeline'),
+    get: json(current, 'Could not load the Pipeline'),
     put: json(async req => {
       const body = await readJson(req);
-      const id = isObject(body) ? body.finalScorePromptId : undefined;
-      if (id !== null && !Number.isSafeInteger(id)) throw new RequestError(400, 'Expected finalScorePromptId as a saved Prompt ID or null');
-      if (id !== null) {
+      const keys = ['finalScorePromptId', 'descriptionCheckPromptId'] as const;
+      if (!isObject(body) || !keys.some(key => key in body) || Object.keys(body).some(key => !(keys as readonly string[]).includes(key))) {
+        throw new RequestError(400, 'Expected finalScorePromptId or descriptionCheckPromptId');
+      }
+      const next = { ...current(), ...body } as Record<(typeof keys)[number], unknown>;
+      for (const key of keys) {
+        const id = next[key];
+        if (!(key in body) || id === null) continue;
+        if (!Number.isSafeInteger(id)) throw new RequestError(400, `Expected ${key} as a saved Prompt ID or null`);
         const prompt = store.prompts().find(prompt => prompt.id === id);
         if (!prompt) throw new RequestError(400, 'Prompt not found. Save it on Judgment first.');
-        const issues = finalScoreIssues(prompt);
-        if (issues.length) throw new RequestError(400, `This Prompt cannot be the Final Score Prompt: ${issues.join(' ')}`);
+        const issues = key === 'finalScorePromptId'
+          ? [...finalScoreIssues(prompt), ...id === next.descriptionCheckPromptId ? ['It is the Description Check Prompt. Deselect it in Pipeline first.'] : []]
+          : [...descriptionCheckIssues(prompt), ...id === next.finalScorePromptId ? ['It is the Final Score Prompt. Deselect it in Pipeline first.'] : []];
+        if (issues.length) {
+          throw new RequestError(400, `This Prompt cannot be the ${key === 'finalScorePromptId' ? 'Final Score' : 'Description Check'} Prompt: ${issues.join(' ')}`);
+        }
       }
-      store.setFinalScorePromptId(id as number | null);
-      return { finalScorePromptId: id };
+      if ('finalScorePromptId' in body) store.setFinalScorePromptId(next.finalScorePromptId as number | null);
+      if ('descriptionCheckPromptId' in body) store.setDescriptionCheckPromptId(next.descriptionCheckPromptId as number | null);
+      return current();
     }, 'Could not save the Pipeline'),
   };
 }

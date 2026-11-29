@@ -1,4 +1,4 @@
-import { usesPill } from './pills.ts';
+import { pillsIn, usesPill } from './pills.ts';
 
 export type Criterion = { id: number; name: string; description: string };
 export type Question = {
@@ -97,6 +97,17 @@ export function finalScoreIssues(prompt: PromptDraft) {
     !usesPill(prompt.context, '<Outlet>') ? 'Insert the Outlet pill.' : '',
     !prompt.questions.length ? 'Add a Rating question.' : '',
     prompt.questions.some(question => question.kind !== 'score') ? 'Use only Rating questions.' : '',
+  ].filter(Boolean);
+}
+
+export function descriptionCheckIssues(prompt: PromptDraft) {
+  const pills = pillsIn(prompt.context);
+  return [
+    prompt.archived ? 'Restore the Prompt.' : '',
+    prompt.enabled ? 'Turn off Use in Inbox.' : '',
+    prompt.questions.length !== 1 || prompt.questions[0]!.kind !== 'noul' ? 'Use exactly one Yes / No question.' : '',
+    !pills.has('<Job>') ? 'Insert the Job pill.' : '',
+    [...pills].some(pill => pill !== '<Job>' && pill !== '<JobMetadata>') ? 'Use only the Job and Job Metadata pills.' : '',
   ].filter(Boolean);
 }
 

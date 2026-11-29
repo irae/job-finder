@@ -65,19 +65,30 @@ export class JudgmentStore {
     return saved;
   }
 
-  finalScorePromptId(): number | null {
-    const row = this.db.prepare("SELECT value FROM system_settings WHERE key = 'finalScorePromptId'").get() as { value: string } | undefined;
+  finalScorePromptId() { return this.setting('finalScorePromptId'); }
+
+  setFinalScorePromptId(id: number | null) { this.setSetting('finalScorePromptId', id); }
+
+  finalScorePrompt() { return this.promptById(this.finalScorePromptId()); }
+
+  descriptionCheckPromptId() { return this.setting('descriptionCheckPromptId'); }
+
+  setDescriptionCheckPromptId(id: number | null) { this.setSetting('descriptionCheckPromptId', id); }
+
+  descriptionCheckPrompt() { return this.promptById(this.descriptionCheckPromptId()); }
+
+  private setting(key: string): number | null {
+    const row = this.db.prepare('SELECT value FROM system_settings WHERE key = ?').get(key) as { value: string } | undefined;
     return row ? Number(row.value) : null;
   }
 
-  setFinalScorePromptId(id: number | null) {
-    if (id === null) this.db.prepare("DELETE FROM system_settings WHERE key = 'finalScorePromptId'").run();
-    else this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('finalScorePromptId', ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(String(id));
+  private setSetting(key: string, id: number | null) {
+    if (id === null) this.db.prepare('DELETE FROM system_settings WHERE key = ?').run(key);
+    else this.db.prepare(`INSERT INTO system_settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(id));
   }
 
-  finalScorePrompt(): Prompt | null {
-    const id = this.finalScorePromptId();
+  private promptById(id: number | null): Prompt | null {
     return id === null ? null : this.prompts().find(prompt => prompt.id === id) ?? null;
   }
 

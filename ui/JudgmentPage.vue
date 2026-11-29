@@ -8,7 +8,7 @@ let returnState: ReturnState | null = null;
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { finalScoreIssues, inboxIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, inboxIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
@@ -56,8 +56,13 @@ const library = computed(() => (unsavedPrompt.value ? [...prompts.value, unsaved
   .filter(prompt => !hideArchived.value || !prompt.archived));
 const finalScoreId = ref<number | null>(null);
 const isFinalScore = computed(() => saved.value !== undefined && saved.value.id === finalScoreId.value);
-const finalScoreBlocks = computed(() => isFinalScore.value ? finalScoreIssues(draft.value) : []);
+const descriptionCheckId = ref<number | null>(null);
+const isDescriptionCheck = computed(() => saved.value !== undefined && saved.value.id === descriptionCheckId.value);
+const isGuarded = computed(() => isFinalScore.value || isDescriptionCheck.value);
+const guardBlocks = computed(() => isFinalScore.value ? finalScoreIssues(draft.value)
+  : isDescriptionCheck.value ? descriptionCheckIssues(draft.value) : []);
 const finalScoreHelp = 'This is the Final Score Prompt. Keep the Outlet pill and only Rating questions; deselect it in Pipeline before archiving it or using it in the Inbox.';
+const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly one Yes / No question and only the Job and Job Metadata pills; deselect it in Pipeline before archiving it or using it in the Inbox.';
 const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
 const router = useRouter();
 const previewAll = ref(false);
@@ -130,9 +135,12 @@ onMounted(async () => {
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
     request<{ source: typeof source.value; jobs: typeof jobs.value }>('/api/judgment/preview-jobs'),
-    request<{ finalScorePromptId: number | null }>('/api/pipeline'),
+    request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
-  if (pipeline.status === 'fulfilled') finalScoreId.value = pipeline.value.finalScorePromptId;
+  if (pipeline.status === 'fulfilled') {
+    finalScoreId.value = pipeline.value.finalScorePromptId;
+    descriptionCheckId.value = pipeline.value.descriptionCheckPromptId ?? null;
+  }
   if (library.status === 'fulfilled') {
     prompts.value = library.value;
     if (library.value.length) {
@@ -185,7 +193,7 @@ async function persist(prompt: Prompt, message: string, draftBefore?: Prompt) {
 }
 
 async function save() {
-  if (!draft.value.title.trim() || draft.value.archived || finalScoreBlocks.value.length) return;
+  if (!draft.value.title.trim() || draft.value.archived || guardBlocks.value.length) return;
   const before = copy(draft.value);
   await persist({ ...before, title: before.title.trim() }, 'Prompt saved.', before);
 }
@@ -204,7 +212,7 @@ async function discard() {
 }
 
 async function toggleArchive() {
-  if (!saved.value || dirty.value || isFinalScore.value) return;
+  if (!saved.value || dirty.value || isGuarded.value) return;
   const prompt = copy(saved.value);
   prompt.archived = !prompt.archived;
   if (prompt.archived) prompt.enabled = false;
@@ -268,7 +276,7 @@ async function removeQuestion(index: number) {
 
 async function setInboxEnabled(event: Event) {
   const prompt = saved.value;
-  if (!prompt || prompt.archived || isFinalScore.value) return;
+  if (!prompt || prompt.archived || isGuarded.value) return;
   const field = event.target as HTMLInputElement;
   const enabled = field.checked;
   if (enabled && inboxOutletBlocked.value) { field.checked = false; return; }
@@ -458,6 +466,7 @@ const jobNote = computed(() => !jobs.value.length
             </span>
             <span v-else class="jpx2-meta">Unsaved draft</span>
             <span v-if="prompt.id === finalScoreId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Final Score</span>
+            <span v-if="prompt.id === descriptionCheckId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Description Check</span>
             <span v-if="prompt.archived || prompt.enabled" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
           </button>
         </div>
@@ -486,22 +495,25 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <div class="jpx2-toolbar jpx2-save-bar">
               <template v-if="!draft.archived">
-                <button type="button" class="jpx2-btn jpx2-primary" :disabled="saving || !dirty || !draft.title.trim() || !!finalScoreBlocks.length" @click="save">Save Prompt</button>
+                <button type="button" class="jpx2-btn jpx2-primary" :disabled="saving || !dirty || !draft.title.trim() || !!guardBlocks.length" @click="save">Save Prompt</button>
                 <button v-if="dirty" type="button" class="jpx2-btn jpx2-quiet-btn" :disabled="saving" @click="discard">Discard changes</button>
               </template>
               <div v-if="saved" class="jpx2-toolbar jpx2-edge jpx2-prompt-actions">
                 <label v-if="!draft.archived" class="jpx2-check">
-                  <input :checked="draft.enabled" :disabled="saving || isFinalScore || inboxOutletBlocked" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
+                  <input :checked="draft.enabled" :disabled="saving || isGuarded || inboxOutletBlocked"
+                    :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
                 </label>
                 <button id="jpx2-archive" type="button" class="jpx2-btn jpx2-quiet-btn"
-                  :disabled="saving || dirty || isFinalScore" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
+                  :disabled="saving || dirty || isGuarded"
+                  :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
               </div>
             </div>
-            <p v-if="isFinalScore" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
+            <p v-if="isFinalScore" id="jpx2-guard-help" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
+            <p v-else-if="isDescriptionCheck" id="jpx2-guard-help" class="jpx2-help jpx2-description-check-help">{{ descriptionCheckHelp }}</p>
             <p v-else-if="!draft.archived && inboxOutletBlocked" class="jpx2-help">Remove the Outlet pill to use in Inbox.</p>
-            <div v-if="finalScoreBlocks.length" class="jpx2-run-issues">
+            <div v-if="guardBlocks.length" class="jpx2-run-issues">
               <strong>Before you save</strong>
-              <ul class="jpx2-issues-list"><li v-for="issue in finalScoreBlocks" :key="issue">{{ issue }}</li></ul>
+              <ul class="jpx2-issues-list"><li v-for="issue in guardBlocks" :key="issue">{{ issue }}</li></ul>
             </div>
           </section>
 
