@@ -162,9 +162,8 @@ Resolve \`<stateDir>\` as \`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA
 6. Open each Job in a visible browser using \`<stateDir>/browser-profile/\`; track tabs and filled fields in \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`. Stop before Submit for my review.
 
 7. Once I say review is done, capture every non-sensitive field present across all steps and frames, including blank values. Exclude passwords, hidden inputs, and CSRF tokens. After I confirm submission, send that same capture as answers first, then as Apply Proof \`fields\` (each field name mapped to its submitted value):
-   POST ${instanceUrl}/api/agent/jobs/<jobId>/answers
-   POST ${instanceUrl}/api/jobs/<jobId>/apply-proof
-   Include \`submittedAt\` and \`url\` in the proof.`;
+   POST ${instanceUrl}/api/agent/jobs/<jobId>/answers with \`host\` (the form's host) and \`answers\`, a list of \`question\`, \`answer\` and optional \`field\` (input name or id)
+   POST ${instanceUrl}/api/jobs/<jobId>/apply-proof with \`submittedAt\`, \`url\` and \`fields\``;
 });
 
 const activePrompt = computed(() => activeTab.value === 'skill' ? skillPrompt.value : noSkillPrompt.value);
