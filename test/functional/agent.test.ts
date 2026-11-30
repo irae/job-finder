@@ -270,7 +270,7 @@ async function pairAgent(httpUrl: string, wsUrl: string, name = 'Paired Agent') 
 
 t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and expires Bearer token after 12h', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
-  const app = testApp(t, { agentTiming: { now: () => now } });
+  const app = testApp(t, { agentTiming: { now: () => now, pingIntervalMs: 10 } });
   const { httpUrl, wsUrl } = await listen(app, t);
 
   const otherWss = new WebSocketServer({ noServer: true });
@@ -286,9 +286,8 @@ t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and expires 
   t.equal(String(msg), 'hmr-ok');
 
   const { client, token } = await pairAgent(httpUrl, wsUrl);
-  client.ws.close();
-  await client.closed;
   now += 12 * 60 * 60 * 1000 + 1;
+  await client.closed;
   const expired = connectWs(wsUrl);
   await expired.send({ type: 'auth', token });
   const err = await expired.next();
