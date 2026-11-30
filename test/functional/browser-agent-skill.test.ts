@@ -1,12 +1,12 @@
 import t from 'tap';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { openSse, seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 
@@ -88,9 +88,15 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   t.equal(answers.code, 0, answers.stderr);
   t.equal((JSON.parse(answers.stdout) as { answers: { answer: string }[] }).answers[0]?.answer, 'Strong mission');
 
+  await setCandidateDocument(app, 'profile', '# Candidate Profile\nSynthetic candidate.');
+  mkdirSync(join(app.dataDir, 'candidate-files'), { recursive: true });
+  writeFileSync(join(app.dataDir, 'candidate-files', 'resume.pdf'), Buffer.from('%PDF-1.4 synthetic fixture'));
   const sync = await runCli(['sync'], env);
   t.equal(sync.code, 0, sync.stderr);
-  t.same((JSON.parse(sync.stdout) as { files: unknown[] }).files, []);
+  const synced = JSON.parse(sync.stdout) as { files: { type: string; name: string; path: string }[]; inUse: { profile: string | null } };
+  t.equal(synced.files.length, 2);
+  t.ok(synced.files.some(file => file.type === 'pdf' && file.name === 'resume.pdf' && statSync(file.path).size > 0));
+  t.equal(readFileSync(synced.inUse.profile!, 'utf8'), '# Candidate Profile\nSynthetic candidate.');
   const candidateFiles = await fetch(`${url}/api/agent/candidate-files`, { headers: auth });
   t.equal(candidateFiles.status, 200);
   const proofFile = join(stateDir, 'proof.json');
