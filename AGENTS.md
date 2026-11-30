@@ -79,7 +79,7 @@ This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implemen
 
 Once the maintainer approves the tickets, the coordinator launches a spec-manager as a new top-level agent session in its own worktree, pointing at the spec issue and its tickets folder in `.workflow/`. Approving the tickets approves that spec's ticket worktrees and parallel work.
 
-- The spec-manager runs `/implement-spec` from its issue worktree on `<type>-<id>/<mnemonic>`.
+- The spec-manager runs `/implement-spec` from its issue worktree on `<type>-<id>/<mnemonic>`. A session on the main checkout that is asked to become the spec-manager stays the coordinator: it tells the maintainer the spec-manager needs its own top-level session and offers to launch it.
   - **Serial work** (a single unblocked ticket, serial verification, or the post-review fixer) runs as a subagent directly in the integration worktree and commits unsquashed onto `<type>-<id>/<mnemonic>`.
   - **Parallel tickets** each run in their own ticket worktree (`<type>-<id>.<NN>/<mnemonic>`); the integration worktree stays idle while parallel worktrees run so merge order never collides.
 - The spec-manager merges each finished parallel ticket branch unsquashed into `<type>-<id>/<mnemonic>`. Do **not** open a draft PR during `/implement-spec`.
