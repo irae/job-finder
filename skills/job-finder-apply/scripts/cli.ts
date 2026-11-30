@@ -1,4 +1,5 @@
-import { chmodSync, mkdirSync, readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -111,31 +112,41 @@ async function watch() {
 }
 async function idle() {
   let idleSeconds: number | null = null;
+  let locked: boolean | null = null;
   if (process.platform === 'darwin') {
     const result = await run('ioreg', ['-c', 'IOHIDSystem']);
     const match = result.match(/"HIDIdleTime"\s*=\s*(\d+)/);
     if (match) idleSeconds = Number(match[1]) / 1_000_000_000;
   } else if (process.platform === 'linux') {
-    const result = await run('xprintidle', []);
-    if (/^\d+$/.test(result.trim())) idleSeconds = Number(result.trim()) / 1000;
+    const idle = await run('xprintidle', []);
+    if (/^\d+$/.test(idle.trim())) idleSeconds = Number(idle.trim()) / 1000;
+    const lockedHint = await run('loginctl', ['show-session', 'self', '--property=LockedHint', '--value']);
+    if (/^(yes|no)$/i.test(lockedHint.trim())) locked = lockedHint.trim().toLowerCase() === 'yes';
+    if (idleSeconds === null) {
+      const since = await run('loginctl', ['show-session', 'self', '--property=IdleSinceHintMonotonic', '--value']);
+      const uptime = await run('cat', ['/proc/uptime']);
+      const sinceMicros = Number(since.trim());
+      const uptimeSeconds = Number(uptime.trim().split(/\s+/)[0]);
+      if (Number.isFinite(sinceMicros) && sinceMicros > 0 && Number.isFinite(uptimeSeconds)) {
+        idleSeconds = Math.max(0, uptimeSeconds - sinceMicros / 1_000_000);
+      }
+    }
   } else if (process.platform === 'win32') {
     const script = 'Add-Type @" using System; using System.Runtime.InteropServices; public class Idle { [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO p); } "@; $i=New-Object Idle+LASTINPUTINFO; $i.cbSize=8; [Idle]::GetLastInputInfo([ref]$i) | Out-Null; [int](([Environment]::TickCount - $i.dwTime)/1000)';
     const result = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]);
     if (/^\d+$/.test(result.trim())) idleSeconds = Number(result.trim());
   }
-  output({ idleSeconds, locked: null, platform: process.platform });
+  output({ idleSeconds, locked, platform: process.platform });
 }
 function run(program: string, args: string[]): Promise<string> {
   return new Promise(resolve => {
-    const child = (awaitImportSpawn)(program, args);
+    const child = spawn(program, args);
     let text = '';
     child.stdout?.on('data', chunk => { text += String(chunk); });
     child.on('close', () => resolve(text));
     child.on('error', () => resolve(''));
   });
 }
-import { spawn as awaitImportSpawn } from 'node:child_process';
-
 async function main() {
   switch (command) {
     case 'pair': await pair(cli[0] ?? ''); return;

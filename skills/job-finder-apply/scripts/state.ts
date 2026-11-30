@@ -267,23 +267,3 @@ export function writeCandidateManifest(stateDir: string, files: SyncedCandidateE
   writeFileAtomic(candidateManifestPath(stateDir), `${JSON.stringify(manifest, null, 2)}\n`, 0o600);
 }
 
-export function readCandidateManifest(stateDir: string): { syncedAt: string; files: CandidateEntry[] } | null {
-  try {
-    const parsed = JSON.parse(readFileSync(candidateManifestPath(stateDir), 'utf8')) as { syncedAt?: unknown; files?: unknown };
-    const files = parseCandidateList(parsed.files);
-    if (typeof parsed.syncedAt !== 'string' || !files) return null;
-    return { syncedAt: parsed.syncedAt, files };
-  } catch {
-    return null;
-  }
-}
-
-const listKey = (list: CandidateEntry[]) => JSON.stringify(list
-  .map(entry => [entry.url, entry.type, entry.kind ?? null, entry.name, entry.inUse ?? null, entry.date, entry.modifiedAt, entry.size])
-  .sort((a, b) => String(a[0]).localeCompare(String(b[0]))));
-
-export function candidateListChanged(stateDir: string, value: unknown): boolean {
-  const manifest = readCandidateManifest(stateDir);
-  const list = parseCandidateList(value);
-  return !manifest || !list || listKey(list) !== listKey(manifest.files);
-}

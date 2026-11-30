@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { seedJobPage, testApp } from './helpers.ts';
+import { openSse, seedJobPage, testApp } from './helpers.ts';
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 
@@ -103,6 +103,7 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   t.match(idle.stdout, /"idleSeconds"/);
   t.notOk(existsSync(join(stateDir, 'queue')));
   t.notOk(existsSync(join(stateDir, 'bridge.log')));
+  t.notOk(existsSync(join(stateDir, 'bridge.json')));
 });
 
 t.test('watch and wait print Apply events from the direct WebSocket', async t => {
@@ -119,6 +120,9 @@ t.test('watch and wait print Apply events from the direct WebSocket', async t =>
   const { pairingToken } = await tokenResponse.json() as { pairingToken: string };
   const pair = await runCli(['pair', pairingToken, '--url', url], env);
   t.equal(pair.code, 0, pair.stderr);
+  const sse = openSse(`${url}/api/agent/stream`);
+  t.teardown(() => sse.close());
+  t.same(await sse.next(), { status: 'disconnected' });
 
   const jobUrl = 'https://example.com/jobs/watch';
   await fetch(`${url}/api/intake`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'skill-test', jobs: [{ url: jobUrl, title: 'Engineer', company: 'Acme' }] }) });
@@ -126,7 +130,7 @@ t.test('watch and wait print Apply events from the direct WebSocket', async t =>
   const jobId = encodeJobId(jobUrl);
   const waiting = spawnCli(['wait', '--timeout', '5000'], env);
   children.push(waiting.child);
-  await new Promise(r => setTimeout(r, 500));
+  t.equal((await sse.next()).status, 'connected');
   const applied = await fetch(`${url}/api/jobs/${jobId}/apply`, { method: 'POST' });
   t.equal(applied.status, 200);
   const event = await waiting.done;
@@ -135,7 +139,8 @@ t.test('watch and wait print Apply events from the direct WebSocket', async t =>
 
   const watcher = spawnCli(['watch'], env);
   children.push(watcher.child);
-  await new Promise(r => setTimeout(r, 100));
+  t.equal((await sse.next()).status, 'disconnected');
+  t.equal((await sse.next()).status, 'connected');
   const nextUrl = 'https://example.com/jobs/watch-again';
   await fetch(`${url}/api/intake`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'skill-test', jobs: [{ url: nextUrl, title: 'Engineer II', company: 'Acme' }] }) });
   seedJobPage(app, nextUrl, 'Build software.');
