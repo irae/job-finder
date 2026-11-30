@@ -4,8 +4,13 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { up as jobPageFiles } from '../../migrations/005_job_page_files.ts';
 import { up as descriptionChecks } from '../../migrations/015_description_checks.ts';
+import { up as appliedLifecycle } from '../../migrations/016_applied_lifecycle.ts';
 
-const scripted: Record<string, (db: DatabaseSync, dataDir: string) => void> = { '005_job_page_files.ts': jobPageFiles, '015_description_checks.ts': descriptionChecks };
+const scripted: Record<string, (db: DatabaseSync, dataDir: string) => void> = {
+  '005_job_page_files.ts': jobPageFiles,
+  '015_description_checks.ts': descriptionChecks,
+  '016_applied_lifecycle.ts': appliedLifecycle,
+};
 
 export function openDatabase(dataDir: string): DatabaseSync {
   mkdirSync(dataDir, { recursive: true });

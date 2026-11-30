@@ -7,6 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { openDatabase } from '../../../src/store/database.ts';
 import { rawFileName, writeRawFile } from '../../../src/store/job-pages.ts';
 import { up as jobPageFiles } from '../../../migrations/005_job_page_files.ts';
+import { up as descriptionChecks } from '../../../migrations/015_description_checks.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -182,7 +183,7 @@ it('011 preserves legacy telemetry and enables file-backed WAL', () => {
   } finally { db.close(); }
 });
 
-it('013 adds applied, applied_at and apply_proof_path to existing and fresh databases', () => {
+it('013 adds application metadata and 016 migrates its state on existing and fresh databases', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
@@ -203,11 +204,11 @@ it('013 adds applied, applied_at and apply_proof_path to existing and fresh data
   const db = openDatabase(dataDir);
   try {
     expect(db.prepare('SELECT url, starred, read, archived, applied, applied_at, apply_proof_path FROM jobs').all()).toEqual([
-      { url: 'https://example.com/a', starred: 1, read: 1, archived: 0, applied: 0, applied_at: null, apply_proof_path: null },
+      { url: 'https://example.com/a', starred: 1, read: 1, archived: 0, applied: null, applied_at: null, apply_proof_path: null },
     ]);
     db.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/b', '{}', 'x', 'x')").run();
     expect(db.prepare("SELECT applied, applied_at, apply_proof_path FROM jobs WHERE url = 'https://example.com/b'").get()).toEqual({
-      applied: 0, applied_at: null, apply_proof_path: null,
+      applied: null, applied_at: null, apply_proof_path: null,
     });
   } finally { db.close(); }
 
@@ -217,7 +218,7 @@ it('013 adds applied, applied_at and apply_proof_path to existing and fresh data
   try {
     fresh.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/c', '{}', 'x', 'x')").run();
     expect(fresh.prepare("SELECT applied, applied_at, apply_proof_path FROM jobs WHERE url = 'https://example.com/c'").get()).toEqual({
-      applied: 0, applied_at: null, apply_proof_path: null,
+      applied: null, applied_at: null, apply_proof_path: null,
     });
   } finally { fresh.close(); }
 });
@@ -240,6 +241,37 @@ it('014 forgets the file-backed Profile and Candidate Preferences selections and
   try {
     expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'finalScorePromptId', value: '3' }]);
     expect(db.prepare('SELECT count(*) AS count FROM candidate_documents').get()).toEqual({ count: 0 });
+  } finally { db.close(); }
+});
+
+it('016 maps boolean application state to nullable lifecycle values without losing proof metadata', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '016').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else descriptionChecks(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, applied, applied_at, apply_proof_path)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?)`)
+    .run('https://example.com/proof', 1, 'proof-time', 'apply-proofs/proof.json');
+  before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, applied, applied_at)
+    VALUES (?, '{}', 'x', 'x', 1, ?)`)
+    .run('https://example.com/manual', 'manual-time');
+  before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/not-applied', '{}', 'x', 'x')").run();
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('SELECT url, applied, applied_at, apply_proof_path FROM jobs ORDER BY url').all()).toEqual([
+      { url: 'https://example.com/manual', applied: 'user-confirmed', applied_at: 'manual-time', apply_proof_path: null },
+      { url: 'https://example.com/not-applied', applied: null, applied_at: null, apply_proof_path: null },
+      { url: 'https://example.com/proof', applied: 'agent-confirmed', applied_at: 'proof-time', apply_proof_path: 'apply-proofs/proof.json' },
+    ]);
+    expect(() => db.prepare(`UPDATE jobs SET applied = 'other' WHERE url = 'https://example.com/manual'`).run()).toThrow();
   } finally { db.close(); }
 });
 
