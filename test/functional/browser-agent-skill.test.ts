@@ -9,6 +9,17 @@ import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.ts';
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
+const skillPath = resolve('skills/job-finder-apply/SKILL.md');
+
+t.test('skill captures final answers only after the person finishes reviewing', async t => {
+  const skill = readFileSync(skillPath, 'utf8');
+  const handoff = skill.indexOf('ask the person to tell you when they have finished reviewing');
+  const capture = skill.indexOf('capture the final values with browser `eval()`');
+  const save = skill.indexOf('save those final non-sensitive question/answer pairs');
+  t.ok(handoff >= 0 && handoff < capture && capture < save);
+  t.match(skill.slice(handoff, capture), /before or right after clicking Submit/);
+  t.match(skill.slice(capture, save), /walking back through earlier steps or frames with Playwright/);
+});
 
 async function listen(app: ReturnType<typeof testApp>, test: { teardown: (cb: () => void) => unknown }) {
   app.attachWebSocket(app.server);
