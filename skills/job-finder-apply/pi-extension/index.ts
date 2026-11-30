@@ -5,7 +5,7 @@ type ExtensionAPI = {
   sendMessage(message: { customType: string; content: string; display: boolean; details: unknown }, options: { triggerTurn: true; deliverAs: 'followUp' }): unknown;
   exec(command: string, args: string[]): Promise<{ stdout: string; stderr: string; code: number }>;
 };
-import { readConfig, readStoredToken, resolveStateDir, toAgentWsUrl } from '../scripts/state.ts';
+import { readConfig, readStoredToken, resolveAuthFilePath, resolveStateDir, toAgentWsUrl } from '../scripts/state.ts';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -49,7 +49,7 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
     if (socket && socket.readyState !== WebSocket.CLOSED) return;
     const config = readConfig(stateDir);
     if (!config.url) throw new Error('Job Finder URL is missing; run /apply-pair <token> [url].');
-    const token = readStoredToken(resolve(stateDir, 'token.json'), config.url);
+    const token = readStoredToken(resolveAuthFilePath(stateDir), config.url);
     if (!token || Date.parse(token.expiresAt) <= Date.now()) throw new Error('No valid saved Browser Agent token; run /apply-pair <token> [url].');
     const ws = new WebSocket(toAgentWsUrl(config.url));
     socket = ws;

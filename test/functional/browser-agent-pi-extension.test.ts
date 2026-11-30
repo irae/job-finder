@@ -22,7 +22,11 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   if (!address || typeof address === 'string') throw new Error('Expected TCP address');
   const url = `http://127.0.0.1:${address.port}`;
   writeConfig(stateDir, { url });
-  writeStoredToken(join(stateDir, 'token.json'), { token: 'saved-secret', expiresAt: new Date(Date.now() + 60000).toISOString(), url });
+  const authFile = join(stateDir, 'custom-token.json');
+  writeStoredToken(authFile, { token: 'saved-secret', expiresAt: new Date(Date.now() + 60000).toISOString(), url });
+  const previousAuthFile = process.env.JOB_FINDER_AUTH_FILE;
+  process.env.JOB_FINDER_AUTH_FILE = authFile;
+  t.teardown(() => { if (previousAuthFile === undefined) delete process.env.JOB_FINDER_AUTH_FILE; else process.env.JOB_FINDER_AUTH_FILE = previousAuthFile; });
   let authenticated = false;
   let closed = false;
   let connections = 0;
