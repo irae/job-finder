@@ -27,6 +27,23 @@ t.test('skill captures final answers only after the person finishes reviewing', 
   t.match(skill.slice(capture, save), /walking back through earlier steps or frames with Playwright/);
 });
 
+t.test('skill guardrails state the agent operating boundaries', async t => {
+  const skill = readFileSync(skillPath, 'utf8');
+  const guardrailsStart = skill.indexOf('## Guardrails');
+  const guardrailsEnd = skill.indexOf('## Pair, recover, and listen');
+  t.ok(guardrailsStart >= 0 && guardrailsEnd > guardrailsStart);
+  const guardrails = skill.slice(guardrailsStart, guardrailsEnd);
+  t.match(guardrails, /\.\/candidate-notes\.md/);
+  t.match(guardrails, /<stateDir>/);
+  t.match(guardrails, /Job Finder API/);
+  t.match(guardrails, /process/i);
+  t.match(guardrails, /source/i);
+  t.match(guardrails, /data directory/i);
+  t.match(guardrails, /database/i);
+  t.match(guardrails, /local ports/i);
+  t.match(skill, /\$XDG_DATA_HOME\/job-finder-apply/);
+});
+
 async function listen(app: ReturnType<typeof testApp>, test: { teardown: (cb: () => void) => unknown }) {
   app.attachWebSocket(app.server);
   app.server.listen(0, '127.0.0.1');
