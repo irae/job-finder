@@ -133,7 +133,7 @@ async function idle() {
       }
     }
   } else if (process.platform === 'win32') {
-    const script = 'Add-Type @" using System; using System.Runtime.InteropServices; public class Idle { [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO p); } "@; $i=New-Object Idle+LASTINPUTINFO; $i.cbSize=8; [Idle]::GetLastInputInfo([ref]$i) | Out-Null; [int](([Environment]::TickCount - $i.dwTime)/1000)';
+    const script = 'Add-Type @"\nusing System; using System.Runtime.InteropServices; public class Idle { [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO p); }\n"@\n$i=New-Object Idle+LASTINPUTINFO; $i.cbSize=8; [Idle]::GetLastInputInfo([ref]$i) | Out-Null; [int](([Environment]::TickCount - $i.dwTime)/1000)';
     const result = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]);
     if (/^\d+$/.test(result.trim())) idleSeconds = Number(result.trim());
   }

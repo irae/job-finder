@@ -11,6 +11,12 @@ import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.t
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 const skillPath = resolve('skills/job-finder-apply/SKILL.md');
 
+t.test('Windows idle detection uses a parseable PowerShell here-string', async t => {
+  const cli = readFileSync(cliPath, 'utf8');
+  t.match(cli, /Add-Type @"\\nusing System;[\s\S]*?\\n"@\\n\$i=New-Object/);
+  t.match(cli, /GetLastInputInfo/);
+});
+
 t.test('skill captures final answers only after the person finishes reviewing', async t => {
   const skill = readFileSync(skillPath, 'utf8');
   const handoff = skill.indexOf('ask the person to tell you when they have finished reviewing');
