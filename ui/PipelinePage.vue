@@ -18,6 +18,7 @@ const counts = ref<Counts | null>(null);
 const countLabels = [['passedFromIntake', 'passed from Intake'], ['passedFromJobPage', 'passed from Job Page'], ['invalid', 'Invalid'], ['unchecked', 'Unchecked']] as const;
 const selected = ref<Pipeline>({ finalScorePromptId: null, descriptionCheckPromptId: null });
 const loaded = ref(false);
+const loadError = ref(false);
 const saving = ref(false);
 const failure = ref('');
 const eligible = computed(() => prompts.value.filter(prompt => !finalScoreIssues(prompt).length && prompt.id !== selected.value.descriptionCheckPromptId));
@@ -26,22 +27,29 @@ const names: Record<Slot, string> = { finalScorePromptId: 'Final Score Prompt', 
 
 async function request<T>(url: string, init?: RequestInit) {
   const response = await fetch(url, init);
-  const body = await response.json().catch(() => ({}));
+  const body = await response.json().catch(error => {
+    if (response.ok) throw error;
+    return {};
+  });
   if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : `Request failed (${response.status}).`);
   return body as T;
 }
 
-onMounted(async () => {
+async function loadPipeline() {
+  loaded.value = false;
+  loadError.value = false;
+  failure.value = '';
   try {
     const [library, pipeline] = await Promise.all([request<Prompt[]>('/api/prompts'), request<PipelineResponse>('/api/pipeline')]);
     prompts.value = library;
     selected.value = { finalScorePromptId: pipeline.finalScorePromptId ?? null, descriptionCheckPromptId: pipeline.descriptionCheckPromptId ?? null };
     counts.value = pipeline.descriptionCounts ?? null;
-  } catch (error) {
-    failure.value = error instanceof Error ? error.message : 'Could not load the Pipeline.';
+  } catch {
+    loadError.value = true;
   }
   loaded.value = true;
-});
+}
+onMounted(() => { void loadPipeline(); });
 
 async function choose(slot: Slot, event: Event) {
   const input = event.target as HTMLSelectElement;
@@ -69,6 +77,10 @@ async function choose(slot: Slot, event: Event) {
   <AppLayout>
     <PageHeader title="Pipeline">Choose the Prompt that checks each Job's description and the Prompt that turns the Judgments of Prompts in use into the Final Score.</PageHeader>
     <p v-if="!loaded" role="status">Loading Pipeline…</p>
+    <div v-else-if="loadError">
+      <p role="alert">Couldn’t load Pipeline. Make sure the Job Finder server is running, then try again.</p>
+      <button class="retry" type="button" @click="loadPipeline">Try again</button>
+    </div>
     <template v-else>
       <p v-if="failure" role="alert">{{ failure }}</p>
       <section class="panel" aria-labelledby="final-score-title">

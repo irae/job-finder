@@ -76,6 +76,7 @@ const checkPreview = computed(() => !previewAll.value && isDescriptionCheck.valu
 const pickerUrl = () => `/api/judgment/preview-jobs?group=${encodeURIComponent(group.value)}`;
 const inputChoice = () => checkPreview.value ? { input: checkInput.value } : {};
 const loading = ref(true);
+const loadError = ref(false);
 const pickerLoading = ref(false);
 const saving = ref(false);
 const running = ref(false);
@@ -135,10 +136,11 @@ onUnmounted(() => {
   returnState = { router, selectedId: selectedId.value, previewAll: previewAll.value, allInGroup: allInGroup.value, jobUrl: jobUrl.value, group: group.value, stop };
 });
 
-onMounted(async () => {
+async function loadPage() {
   const restored = returnState?.router === router ? returnState : null;
   if (restored) { restored.stop(); returnState = null; }
   loading.value = true;
+  loadError.value = false;
   notice.value = '';
   if (restored) group.value = restored.group;
   const [library, picker, pipeline] = await Promise.allSettled([
@@ -146,26 +148,29 @@ onMounted(async () => {
     request<Picker>(restored ? pickerUrl() : '/api/judgment/preview-jobs'),
     request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
+  if (library.status !== 'fulfilled' || picker.status !== 'fulfilled' || pipeline.status !== 'fulfilled') {
+    loadError.value = true;
+    loading.value = false;
+    return;
+  }
   if (pipeline.status === 'fulfilled') {
     finalScoreId.value = pipeline.value.finalScorePromptId;
     descriptionCheckId.value = pipeline.value.descriptionCheckPromptId ?? null;
   }
-  if (library.status === 'fulfilled') {
-    prompts.value = library.value;
-    if (library.value.length) {
-      drafts.value = {};
-      const prior = restored ? library.value.find(prompt => prompt.id === restored.selectedId) : undefined;
-      openPrompt(prior ?? library.value.find(prompt => prompt.enabled && !prompt.archived)
-        ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
-      if (restored) previewAll.value = restored.previewAll;
-    }
-  } else notice.value = 'Could not load the Prompt library. Reload to try again.';
+  prompts.value = library.value;
+  if (library.value.length) {
+    drafts.value = {};
+    const prior = restored ? library.value.find(prompt => prompt.id === restored.selectedId) : undefined;
+    openPrompt(prior ?? library.value.find(prompt => prompt.enabled && !prompt.archived)
+      ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
+    if (restored) previewAll.value = restored.previewAll;
+  }
   jobUrl.value = restored?.jobUrl;
   allInGroup.value = restored?.allInGroup ?? false;
-  if (picker.status === 'fulfilled') applyPicker(picker.value);
-  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  applyPicker(picker.value);
   loading.value = false;
-});
+}
+onMounted(() => { void loadPage(); });
 
 async function createPrompt() {
   openPrompt(unsavedPrompt.value ?? blankPrompt());
@@ -477,6 +482,10 @@ const jobNote = computed(() => !jobs.value.length
   <AppLayout>
     <PageHeader title="Judgment">Configure Prompts and try them on Jobs.</PageHeader>
     <p v-if="loading" role="status">Loading Judgment…</p>
+    <div v-else-if="loadError" class="jpx2-root">
+      <p role="alert">Couldn’t load Judgment. Make sure the Job Finder server is running, then try again.</p>
+      <button type="button" class="jpx2-btn" @click="loadPage">Try again</button>
+    </div>
     <div v-else class="jpx2-root">
       <section class="jpx2-frame jpx2-library" aria-labelledby="jpx2-library-heading">
         <h2 id="jpx2-library-heading" class="jpx2-panel-title">prompt library</h2>
