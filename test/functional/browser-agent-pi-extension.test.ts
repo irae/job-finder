@@ -62,6 +62,9 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   t.match(executions[0], ['node', /cli\.ts$/, 'pending']);
   t.equal(messages.length, 2);
   t.equal((messages[0] as { message: { customType: string } }).message.customType, 'job-finder-apply');
+  await commands.get('apply-disconnect')?.handler('', { ui: { notify: () => {} } });
+  await new Promise(resolve => setTimeout(resolve, 1_100));
+  t.equal(connections, 2);
   await handlers.get('session_shutdown')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 20));
   t.ok(closed);
