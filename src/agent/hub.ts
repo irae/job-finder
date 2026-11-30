@@ -170,22 +170,24 @@ export class AgentHub {
     return this.verifyToken(match[1]!) !== null;
   }
 
+  isConnected() {
+    return Boolean(this.connected && this.connected.ws.readyState === WebSocket.OPEN);
+  }
+
   assertCanApply(url: string) {
-    if (!this.connected || this.connected.ws.readyState !== WebSocket.OPEN) {
-      throw new RequestError(409, 'No Browser Agent connected');
-    }
+    if (!this.isConnected()) return;
     const last = this.cooldowns.get(url);
     if (last !== undefined && this.now() - last < this.cooldownMs) {
       throw new RequestError(429, 'Wait 15 seconds before sending this Job again');
     }
   }
 
-  sendApply(url: string, payload: { job: Record<string, unknown> }) {
+  sendApply(url: string, payload: { job: Record<string, unknown>; pending: Record<string, unknown>[] }) {
     this.assertCanApply(url);
     const now = this.now();
     const sentAt = new Date(now).toISOString();
     const candidate = this.loadCandidateList();
-    this.connected!.ws.send(JSON.stringify({ type: 'apply', sentAt, job: payload.job, candidate }));
+    this.connected!.ws.send(JSON.stringify({ type: 'apply', sentAt, job: payload.job, pending: payload.pending, candidate }));
     this.cooldowns.set(url, now);
     return { ok: true as const, sentAt };
   }

@@ -28,9 +28,10 @@ t.test('a new Job is in the Inbox and Unread only; Invalid Jobs stay out', async
   t.same(await list('inbox'), ['A', 'B', 'C']);
   t.same(await list('unread'), ['A', 'B', 'C']);
   t.same(await list('starred'), []);
+  t.same(await list('started'), []);
   t.same(await list('applied'), []);
   t.same(await list('archived'), []);
-  t.same(await counts(), { inbox: 3, unread: 3, starred: 0, applied: 0, archived: 0 });
+  t.same(await counts(), { inbox: 3, unread: 3, starred: 0, started: 0, applied: 0, archived: 0 });
   t.equal((await inject(app.handler, '/api/jobs?view=nope')).statusCode, 400);
 });
 
@@ -42,7 +43,7 @@ t.test('one write sets Starred, Read and Archived by jobId, and answers with the
   t.same((await write(a, { read: true })).json(), { id: encodeJobId(a), starred: false, read: true, archived: false, applied: null });
   t.same(await list('unread'), ['B', 'C']);
   t.same(await list('inbox'), ['A', 'B', 'C']);
-  t.same(await counts(), { inbox: 3, unread: 2, starred: 1, applied: 0, archived: 0 });
+  t.same(await counts(), { inbox: 3, unread: 2, starred: 1, started: 0, applied: 0, archived: 0 });
   await write(a, { read: false });
   t.same(await list('unread'), ['A', 'B', 'C']);
 });
@@ -53,7 +54,7 @@ t.test('archiving keeps the star and leaves Inbox, Unread and Starred; restoring
   t.same(await list('unread'), ['A', 'C']);
   t.same(await list('starred'), []);
   t.same(await list('archived'), ['B']);
-  t.same(await counts(), { inbox: 2, unread: 2, starred: 0, applied: 0, archived: 1 });
+  t.same(await counts(), { inbox: 2, unread: 2, starred: 0, started: 0, applied: 0, archived: 1 });
   t.same((await write(b, { archived: false })).json(), { id: encodeJobId(b), starred: true, read: false, archived: false, applied: null });
   t.same(await list('starred'), ['B']);
   t.same(await list('archived'), []);
@@ -153,8 +154,9 @@ t.test('Applied Jobs leave Inbox and Unread, stay in Starred unless Archived, an
   t.same(await list('inbox'), ['C']);
   t.same(await list('unread'), ['C']);
   t.same(await list('starred'), ['A', 'C']);
+  t.same(await list('started'), []);
   t.same(await list('applied'), ['A']);
-  t.same(await counts(), { inbox: 1, unread: 1, starred: 2, applied: 1, archived: 1 });
+  t.same(await counts(), { inbox: 1, unread: 1, starred: 2, started: 0, applied: 1, archived: 1 });
 
   const appliedDetail = await detail(a, 'applied');
   t.equal(appliedDetail.job.applied, 'user-confirmed');
@@ -180,6 +182,12 @@ t.test('started application states leave Inbox but are not Applied', async t => 
   db.prepare("UPDATE jobs SET applied = 'agent-acknowledged' WHERE url = ?").run(a);
   t.same(await list('inbox'), ['C']);
   t.same(await list('unread'), ['C']);
+  t.same(await list('started'), ['A']);
+  t.same(await list('starred'), ['A', 'C']);
   t.same(await list('applied'), []);
-  t.same(await counts(), { inbox: 1, unread: 1, starred: 2, applied: 0, archived: 1 });
+  t.same(await counts(), { inbox: 1, unread: 1, starred: 2, started: 1, applied: 0, archived: 1 });
+  await write(a, { archived: true });
+  t.same(await list('started'), []);
+  await write(a, { archived: false });
+  t.same(await list('started'), ['A']);
 });

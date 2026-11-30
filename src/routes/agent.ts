@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename } from 'node:path';
 import type { AgentHub } from '../agent/hub.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
-import type { JobDetail } from '../jobs/job.ts';
+import { isConfirmedApplied, type JobDetail } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
 import { listCandidateEntries } from '../agent/candidate-list.ts';
 import type { CandidateFiles } from '../store/candidate-files.ts';
@@ -43,22 +43,33 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
       if (!url) throw new RequestError(404, 'Job not found');
       const stored = store.list(url)[0];
       if (!stored) throw new RequestError(404, 'Job not found');
+      if (isConfirmedApplied(stored.applied)) throw new RequestError(409, 'Job is already confirmed Applied');
       agent.assertCanApply(url);
+      store.setFlags(url, { applied: 'apply-clicked', read: true });
+      const updated = store.list(url)[0]!;
       const { forJob } = await judgments.triageProjections(true);
-      const detail = store.detail({ ...stored, ...forJob(url).triage });
-      // Cross-file contract: payload intentionally drifts with JobDetail; revisit only if judgment/scoring field names change.
-      const {
-        judgments: _judgments,
-        finalScore: _finalScore,
-        finalScoreStale: _finalScoreStale,
-        lastJudged: _lastJudged,
-        incomplete: _incomplete,
-        state: _state,
-        ...job
-      } = detail as JobDetail & { judgments?: unknown };
-      const sent = agent.sendApply(url, { job });
-      store.setFlags(url, { read: true });
-      respond(res, 200, sent);
+      const detail = store.detail({ ...updated, ...forJob(url).triage });
+      const strip = (value: JobDetail) => {
+        const {
+          judgments: _judgments,
+          finalScore: _finalScore,
+          finalScoreStale: _finalScoreStale,
+          lastJudged: _lastJudged,
+          incomplete: _incomplete,
+          state: _state,
+          ...stripped
+        } = value as JobDetail & { judgments?: unknown };
+        return stripped;
+      };
+      const job = strip(detail);
+      if (agent.isConnected()) {
+        const pending = store.list().filter(item => !item.archived && item.applied === 'apply-clicked')
+          .map(item => strip(store.detail({ ...item, ...forJob(item.url).triage })));
+        const sent = agent.sendApply(url, { job, pending });
+        respond(res, 200, { ...sent, dispatched: true, applied: 'apply-clicked' });
+      } else {
+        respond(res, 200, { ok: true, dispatched: false, applied: 'apply-clicked' });
+      }
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not dispatch Apply payload' });

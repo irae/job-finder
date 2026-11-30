@@ -155,8 +155,8 @@ t.test('Last judged ignores Prompts no longer in use', async t => {
 
 t.test('counts use each view\'s own toggles', async t => {
   const counts = async (query = '') => (await inject(app.handler, `/api/jobs/counts${query}`)).json();
-  t.same(await counts(), { inbox: 3, unread: 3, starred: 1, applied: 0, archived: 1 });
-  t.same(await counts('?incomplete=inbox,starred&hideDealBreakers=inbox,unread'), { inbox: 4, unread: 2, starred: 3, applied: 0, archived: 1 });
+  t.same(await counts(), { inbox: 3, unread: 3, starred: 1, started: 0, applied: 0, archived: 1 });
+  t.same(await counts('?incomplete=inbox,starred&hideDealBreakers=inbox,unread'), { inbox: 4, unread: 2, starred: 3, started: 0, applied: 0, archived: 1 });
 });
 
 t.test('detail Next and Previous follow the view\'s toggles and sort', async t => {

@@ -328,7 +328,10 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current 
   t.equal(missing.status, 404);
 
   const disconnected = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
-  t.equal(disconnected.status, 409);
+  t.equal(disconnected.status, 200);
+  t.same(await disconnected.json(), { ok: true, dispatched: false, applied: 'apply-clicked' });
+  const disconnectedDetail = await fetch(`${httpUrl}/api/jobs/${id1}`);
+  t.match((await disconnectedDetail.json()).job, { applied: 'apply-clicked', read: true });
 
   const { client, authOk } = await pairAgent(httpUrl, wsUrl);
   t.teardown(() => client.ws.close());
@@ -337,9 +340,8 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current 
 
   const apply1 = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(apply1.status, 200);
-  const apply1Body = await apply1.json() as { ok: boolean; sentAt: string };
-  t.equal(apply1Body.ok, true);
-  t.equal(apply1Body.sentAt, '2026-11-24T20:00:00.000Z');
+  const apply1Body = await apply1.json() as { ok: boolean; dispatched: boolean; sentAt: string; applied: string };
+  t.same(apply1Body, { ok: true, dispatched: true, sentAt: '2026-11-24T20:00:00.000Z', applied: 'apply-clicked' });
 
   const wsMsg = await client.next();
   t.equal(wsMsg.type, 'apply');
@@ -347,6 +349,7 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current 
   t.equal(Object.hasOwn(wsMsg, 'profile'), false);
   t.equal(Object.hasOwn(wsMsg, 'preferences'), false);
   t.same(wsMsg.candidate, authOk.candidate);
+  t.same((wsMsg.pending as Record<string, unknown>[]).map(item => item.id), [id1]);
   const job = wsMsg.job as Record<string, unknown>;
   t.equal(job.id, id1);
   t.equal(job.url, url1);
@@ -379,6 +382,12 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current 
   now += 15_000;
   const afterCooldown = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
   t.equal(afterCooldown.status, 200);
+  await client.next();
+  await fetch(`${httpUrl}/api/jobs/${id1}/flags`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applied: 'user-confirmed' }),
+  });
+  const confirmed = await fetch(`${httpUrl}/api/jobs/${id1}/apply`, { method: 'POST' });
+  t.equal(confirmed.status, 409);
 });
 
 t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object body, writes proof JSON, and marks Job Applied', async t => {
