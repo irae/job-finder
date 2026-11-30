@@ -370,14 +370,11 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   expect(Boolean(actionsEl.compareDocumentPosition(panel.element) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(Boolean(panel.element.compareDocumentPosition(judgmentEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
 
-  const prompts = panel.findAll('[data-prompt] pre');
-  expect(prompts).toHaveLength(2);
-  const [skillPrompt, noSkillPrompt] = prompts.map(el => el.text());
+  const tabs = panel.findAll('.seg[role="tablist"] button[role="tab"]');
+  expect(tabs.map(tab => tab.text())).toEqual(["Don't install skill", 'Install skill']);
+  expect(tabs[0]!.attributes('aria-selected')).toBe('true');
 
-  expect(skillPrompt).toContain(window.location.origin);
-  expect(skillPrompt).toContain(token);
-  expect(skillPrompt).toContain('skills/job-finder-apply');
-
+  const noSkillPrompt = panel.get('[role="tabpanel"][data-prompt="no-skill"] pre').text();
   expect(noSkillPrompt).toContain(window.location.origin);
   expect(noSkillPrompt).toContain(token);
   expect(noSkillPrompt).toContain('/api/agent/pair');
@@ -387,14 +384,21 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   expect(noSkillPrompt).toContain('/api/agent/candidate-files');
   expect(noSkillPrompt).toContain('/apply-proof');
 
-  await panel.get('[data-prompt="skill"] button.copy-prompt').trigger('click');
-  await flushPromises();
-  expect(writeText).toHaveBeenCalledWith(skillPrompt);
-  expect(panel.get('[data-prompt="skill"] button.copy-prompt').text()).toBe('Copied');
-
-  await panel.get('[data-prompt="no-skill"] button.copy-prompt').trigger('click');
+  await panel.get('button.copy-prompt').trigger('click');
   await flushPromises();
   expect(writeText).toHaveBeenCalledWith(noSkillPrompt);
+  expect(panel.get('button.copy-prompt').text()).toBe('Copied');
+
+  await tabs[1]!.trigger('click');
+  const skillPrompt = panel.get('[role="tabpanel"][data-prompt="skill"] pre').text();
+  expect(skillPrompt).toContain(window.location.origin);
+  expect(skillPrompt).toContain(token);
+  expect(skillPrompt).toContain('skills/job-finder-apply');
+
+  await panel.get('button.copy-prompt').trigger('click');
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledWith(skillPrompt);
+  expect(panel.get('button.copy-prompt').text()).toBe('Copied');
 });
 
 test('JobDetailPage inline Apply panel handles token expiry, refreshes token, dismisses, and closes on connect', async () => {
@@ -426,7 +430,7 @@ test('JobDetailPage inline Apply panel handles token expiry, refreshes token, di
 
   await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
   expect(panel.find('.apply-token-expired').exists()).toBe(true);
-  expect(panel.get('[data-prompt="skill"] button.copy-prompt').attributes('disabled')).toBeDefined();
+  expect(panel.get('button.copy-prompt').attributes('disabled')).toBeDefined();
 
   await panel.get('button.refresh-token').trigger('click');
   await flushPromises();
@@ -434,7 +438,7 @@ test('JobDetailPage inline Apply panel handles token expiry, refreshes token, di
   expect(panel.find('.apply-token-expired').exists()).toBe(false);
   expect(panel.text()).toContain(token2);
   expect(panel.text()).not.toContain(token1);
-  expect(panel.get('[data-prompt="skill"] button.copy-prompt').attributes('disabled')).toBeUndefined();
+  expect(panel.get('button.copy-prompt').attributes('disabled')).toBeUndefined();
 
   await panel.get('button.dismiss-panel').trigger('click');
   expect(wrapper.find('section.apply-panel').exists()).toBe(false);

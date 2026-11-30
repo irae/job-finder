@@ -1,19 +1,43 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import AppIcon from './AppIcon.vue';
+import { env } from './env.ts';
 
 const props = defineProps<{ requestId: number }>();
 const emit = defineEmits<{ dismiss: [] }>();
 
 const instanceUrl = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:3000';
 
+type PromptTab = 'no-skill' | 'skill';
+
+const tabOrder: readonly PromptTab[] = ['no-skill', 'skill'];
+
 const loading = ref(false);
 const error = ref('');
 const pairingToken = ref<string | null>(null);
 const expiresAt = ref<string | null>(null);
 const expired = ref(false);
-const copied = ref<'skill' | 'no-skill' | null>(null);
+const activeTab = ref<PromptTab>('no-skill');
+const tabRefs = ref<Partial<Record<PromptTab, HTMLButtonElement | null>>>({});
+const copied = ref<PromptTab | null>(null);
 const copyError = ref('');
+
+function selectTab(tab: PromptTab, moveFocus = false) {
+  activeTab.value = tab;
+  if (moveFocus) tabRefs.value[tab]?.focus();
+}
+
+function onTabKeydown(event: KeyboardEvent) {
+  const current = tabOrder.indexOf(activeTab.value);
+  let next: number | null = null;
+  if (event.key === 'ArrowRight') next = (current + 1) % tabOrder.length;
+  else if (event.key === 'ArrowLeft') next = (current - 1 + tabOrder.length) % tabOrder.length;
+  else if (event.key === 'Home') next = 0;
+  else if (event.key === 'End') next = tabOrder.length - 1;
+  if (next === null) return;
+  event.preventDefault();
+  selectTab(tabOrder[next]!, true);
+}
 
 let mintCounter = 0;
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -74,10 +98,16 @@ async function mintToken() {
 const skillPrompt = computed(() => {
   if (!pairingToken.value) return '';
   const token = pairingToken.value;
+  const devNotice = env.production
+    ? ''
+    : '\n\nYou are testing a development instance—treat it as a remote production service reachable only through the APIs listed, and do not probe anything locally.';
   return `Install or refresh the Job Finder Browser Agent skill from \`skills/job-finder-apply\` in this repository, then pair and connect to Job Finder:
 
 - Job Finder URL: ${instanceUrl}
-- One-time pairing token (valid 5 minutes, single-use): ${token}
+- One-time pairing token (valid 5 minutes, single-use): ${token}${devNotice}
+
+Boundaries:
+Use only your current working directory (where \`./candidate-notes.md\` lives), \`<stateDir>\` (\`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA_HOME/job-finder-apply\` or \`~/.local/share/job-finder-apply\` on Linux, \`~/Library/Application Support/job-finder-apply\` on macOS, or \`%LOCALAPPDATA%\\job-finder-apply\` on Windows), the installed \`job-finder-apply\` skill CLI, the Job Finder API endpoints at ${instanceUrl}, and the job application sites you open in the browser. Do not inspect the Job Finder process, its source code, its data directory or database, or other local ports and services.
 
 Follow \`skills/job-finder-apply/SKILL.md\`:
 1. Pair with \`node scripts/cli.ts pair ${token} --url ${instanceUrl}\` to exchange the one-time token for a 12-hour Bearer token.
@@ -89,12 +119,28 @@ Follow \`skills/job-finder-apply/SKILL.md\`:
 const noSkillPrompt = computed(() => {
   if (!pairingToken.value) return '';
   const token = pairingToken.value;
+  const devNotice = env.production
+    ? ''
+    : '\n\nYou are testing a development instance—treat it as a remote production service reachable only through the APIs listed, and do not probe anything locally.';
   return `Connect to Job Finder as a Browser Agent without installing the skill, using these REST endpoints:
 
 - Job Finder URL: ${instanceUrl}
-- One-time pairing token (valid 5 minutes, single-use): ${token}
+- One-time pairing token (valid 5 minutes, single-use): ${token}${devNotice}
 
-1. Pair once to get a 12-hour Bearer token:
+Boundaries:
+Use only your current working directory (where \`./candidate-notes.md\` lives), \`<stateDir>\`, the Job Finder API endpoints below, and the job application sites you open in the browser. Do not inspect the Job Finder process, its source code, its data directory or database, or other local ports and services.
+
+Shared state directory (\`<stateDir>\`):
+Resolve \`<stateDir>\` as \`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA_HOME/job-finder-apply\` (or \`~/.local/share/job-finder-apply\`) on Linux, \`~/Library/Application Support/job-finder-apply\` on macOS, or \`%LOCALAPPDATA%\\job-finder-apply\` on Windows. Create directories with \`0o700\` and files with \`0o600\` on POSIX so installing the skill later reuses this state:
+- \`<stateDir>/config.json\`: \`{"url":"${instanceUrl}"}\`
+- \`<stateDir>/token.json\`: \`{"token":"<bearerToken>","expiresAt":"<ISO-8601>","url":"${instanceUrl}","name":"Browser Agent"}\`
+- \`<stateDir>/candidate/\`: mirror \`GET /api/agent/candidate-files\` into \`profiles/<name>.md\`, \`preferences/<name>.md\`, \`files/<name>.pdf\`, and \`manifest.json\` (\`{"syncedAt":"<ISO-8601>","files":[{...entry,"path":"<localPath>"}]}\`)
+- \`<stateDir>/browser-profile/\`: fixed persistent browser profile (with restore-last-tabs enabled)
+- \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`: open tabs, status, filled fields, input names/IDs, and cross-frame paths
+- \`<stateDir>/sites/<host>.md\`: per-ATS field mappings and navigation notes
+- \`<stateDir>/user-instructions.md\`: durable user instructions and phrasing preferences (also read \`./candidate-notes.md\` if present)
+
+1. Pair once to get a 12-hour Bearer token and save \`config.json\` and \`token.json\` under \`<stateDir>\`:
    POST ${instanceUrl}/api/agent/pair
    Content-Type: application/json
    {"pairingToken":"${token}","name":"Browser Agent"}
@@ -107,9 +153,9 @@ const noSkillPrompt = computed(() => {
 3. Acknowledge a Job before filling its form:
    POST ${instanceUrl}/api/agent/jobs/<jobId>/ack
 
-4. Fetch Candidate documents and files:
+4. Sync Candidate documents and files into \`<stateDir>/candidate/\`:
    GET ${instanceUrl}/api/agent/candidate-files
-   Download Markdown documents (\`/api/agent/candidate-documents/<docId>\`) for my Profile and Candidate Preferences. Download PDFs (\`/api/agent/candidate-files/download?path=<name>\`) only for file upload inputs—never read or parse PDF contents.
+   Download Markdown documents (\`/api/agent/candidate-documents/<docId>\`) into \`profiles/\` or \`preferences/\`, and read only the in-use Profile and Candidate Preferences. Download PDFs (\`/api/agent/candidate-files/download?path=<name>\`) into \`files/\` only for file upload inputs—never read or parse PDF contents.
 
 5. Reuse and save form answers:
    Read prior answers: GET ${instanceUrl}/api/agent/answers?limit=50&skip=0
@@ -118,7 +164,7 @@ const noSkillPrompt = computed(() => {
    Content-Type: application/json
    {"host":"<form-host>","answers":[{"question":"...","answer":"...","field":"..."}]}
 
-6. Open each Job URL in a visible browser, fill the application form, and stop before the final Submit button for my review.
+6. Open each Job URL in a visible browser using \`<stateDir>/browser-profile/\`, track open tabs and filled fields in \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`, fill the application form, and stop before the final Submit button for my review.
 
 7. After I confirm submission, record the Apply Proof to mark the Job Applied:
    POST ${instanceUrl}/api/jobs/<jobId>/apply-proof
@@ -126,7 +172,9 @@ const noSkillPrompt = computed(() => {
    {"submittedAt":"<ISO-8601>","url":"<jobUrl>","fields":{},"notes":"Submitted after user review"}`;
 });
 
-async function copyPrompt(kind: 'skill' | 'no-skill') {
+const activePrompt = computed(() => activeTab.value === 'skill' ? skillPrompt.value : noSkillPrompt.value);
+
+async function copyPrompt(kind: PromptTab) {
   const text = kind === 'skill' ? skillPrompt.value : noSkillPrompt.value;
   if (!text || expired.value || loading.value) return;
   copyError.value = '';
@@ -175,29 +223,51 @@ onUnmounted(() => {
     <p v-if="error" class="apply-panel-error" role="alert">{{ error }}</p>
     <p v-if="copyError" class="apply-panel-error" role="alert">{{ copyError }}</p>
     <div v-if="pairingToken" class="apply-prompts" :class="{ 'is-expired': expired }">
-      <div class="apply-prompt-card" data-prompt="skill">
-        <div class="apply-prompt-head">
-          <div>
-            <h3>Install or refresh the Browser Agent skill</h3>
-            <p>Full automation with persistent browser logins and real-time Apply events.</p>
-          </div>
-          <button class="btn copy-prompt" type="button" :disabled="loading || expired" @click="copyPrompt('skill')">
-            {{ copied === 'skill' ? 'Copied' : 'Copy prompt' }}
-          </button>
+      <div class="apply-prompt-tabs">
+        <div class="seg" role="tablist" aria-label="Browser Agent prompt">
+          <button
+            id="apply-tab-no-skill"
+            :ref="el => { tabRefs['no-skill'] = el as HTMLButtonElement | null; }"
+            type="button"
+            role="tab"
+            data-prompt-tab="no-skill"
+            aria-controls="apply-prompt-panel"
+            :aria-selected="activeTab === 'no-skill'"
+            :tabindex="activeTab === 'no-skill' ? 0 : -1"
+            @click="selectTab('no-skill')"
+            @keydown="onTabKeydown"
+          >Don't install skill</button>
+          <button
+            id="apply-tab-skill"
+            :ref="el => { tabRefs['skill'] = el as HTMLButtonElement | null; }"
+            type="button"
+            role="tab"
+            data-prompt-tab="skill"
+            aria-controls="apply-prompt-panel"
+            :aria-selected="activeTab === 'skill'"
+            :tabindex="activeTab === 'skill' ? 0 : -1"
+            @click="selectTab('skill')"
+            @keydown="onTabKeydown"
+          >Install skill</button>
         </div>
-        <pre><code>{{ skillPrompt }}</code></pre>
       </div>
-      <div class="apply-prompt-card" data-prompt="no-skill">
+      <div
+        id="apply-prompt-panel"
+        class="apply-prompt-card"
+        role="tabpanel"
+        :aria-labelledby="`apply-tab-${activeTab}`"
+        :data-prompt="activeTab"
+      >
         <div class="apply-prompt-head">
           <div>
-            <h3>Run without installing the skill</h3>
-            <p>One-off agent run directly against Job Finder’s REST endpoints.</p>
+            <h3>{{ activeTab === 'no-skill' ? 'Run without installing the skill' : 'Install or refresh the Browser Agent skill' }}</h3>
+            <p>{{ activeTab === 'no-skill' ? 'One-off agent run directly against Job Finder’s REST endpoints.' : 'Full automation with persistent browser logins and real-time Apply events.' }}</p>
           </div>
-          <button class="btn copy-prompt" type="button" :disabled="loading || expired" @click="copyPrompt('no-skill')">
-            {{ copied === 'no-skill' ? 'Copied' : 'Copy prompt' }}
+          <button class="btn copy-prompt" type="button" :disabled="loading || expired" @click="copyPrompt(activeTab)">
+            {{ copied === activeTab ? 'Copied' : 'Copy prompt' }}
           </button>
         </div>
-        <pre><code>{{ noSkillPrompt }}</code></pre>
+        <pre><code>{{ activePrompt }}</code></pre>
       </div>
     </div>
   </section>

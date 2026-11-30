@@ -142,7 +142,7 @@ input[type=checkbox]:disabled { opacity: .5; cursor: default; }
 .seg { display: inline-flex; border: 1px solid var(--line); background: var(--paper); }
 .seg button { border: 0; background: none; font: inherit; font-size: 12px; padding: 2px 9px; color: var(--muted); cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line); }
-.seg button[aria-pressed='true'] { background: var(--orange-wash); color: var(--orange-ink); font-weight: 700; }
+.seg button[aria-pressed='true'], .seg button[aria-selected='true'] { background: var(--orange-wash); color: var(--orange-ink); font-weight: 700; }
 
 .job-list { list-style: none; margin: 0; padding: 0; }
 .job-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) minmax(245px, 300px); gap: 2px 14px; padding: 11px 12px; border-top: 1px solid var(--row-line); align-items: start; }
@@ -244,10 +244,11 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .apply-token-expired { color: var(--red); font-weight: 700; }
 .apply-panel-controls { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
 .apply-panel-error { margin: 8px 0 0; font-size: 13px; color: var(--red); }
-.apply-prompts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.apply-prompts { display: grid; gap: 10px; margin-top: 12px; }
+.apply-prompt-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .apply-prompts.is-expired .apply-prompt-card { opacity: .62; }
 .apply-prompt-card { display: flex; flex-direction: column; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: var(--sheet); }
-.apply-prompt-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.apply-prompt-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 10px; margin-bottom: 8px; }
 .apply-prompt-head h3 { margin: 0; font-size: 13px; color: var(--ink); }
 .apply-prompt-head p { margin: 2px 0 0; font-size: 12px; color: var(--quiet); }
 .apply-prompt-card pre { margin: 0; padding: 10px; max-height: 280px; overflow: auto; border: 1px solid var(--row-line); background: var(--paper); font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -400,7 +401,6 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
   .main { border-left: 0; padding: 14px 12px 96px; }
   .job-actions { margin-top: 6px; }
   .detail-grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: "facts" "description"; gap: 0; }
-  .apply-prompts { grid-template-columns: minmax(0, 1fr); }
   .detail-actions .spacer { display: none; }
 }
 
