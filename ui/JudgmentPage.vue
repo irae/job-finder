@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { Router } from 'vue-router';
 
-type ReturnState = { router: Router; selectedId: number; previewAll: boolean; allStarred: boolean; jobUrl: string | undefined; stop: () => void };
+type ReturnState = { router: Router; selectedId: number; previewAll: boolean; allInGroup: boolean; jobUrl: string | undefined; group: string; stop: () => void };
 let returnState: ReturnState | null = null;
 </script>
 
@@ -44,14 +44,10 @@ function blankPrompt(): Prompt {
 const initial = blankPrompt();
 const prompts = ref<Prompt[]>([]);
 const jobs = ref<PreviewJob[]>([]);
-const source = ref<'starred' | 'examples'>('examples');
-type Picker = { source: typeof source.value; jobs: PreviewJob[]; starredUrls?: string[] };
-const starredUrls = ref<string[]>();
-const starredJobs = computed(() => {
-  if (!starredUrls.value) return source.value === 'starred' ? jobs.value : [];
-  const byUrl = new Map(jobs.value.map(job => [job.url, job]));
-  return starredUrls.value.flatMap(url => byUrl.get(url) ?? []);
-});
+const group = ref('starred');
+type Picker = { group: string; jobs: PreviewJob[]; starredUrls: string[] };
+const starredUrls = ref<string[]>([]);
+const groupLabels: Record<string, string> = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', examples: 'Example Jobs' };
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -73,13 +69,14 @@ const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly
 const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
 const router = useRouter();
 const previewAll = ref(false);
-const allStarred = ref(false);
+const allInGroup = ref(false);
 const jobUrl = ref<string>();
-const checkInput = ref<'intake' | 'page'>('intake');
+const checkInput = ref<'auto' | 'intake' | 'page'>('auto');
 const checkPreview = computed(() => !previewAll.value && isDescriptionCheck.value);
-const pickerUrl = () => checkPreview.value ? `/api/judgment/preview-jobs?promptId=${descriptionCheckId.value}` : '/api/judgment/preview-jobs';
+const pickerUrl = () => `/api/judgment/preview-jobs?group=${encodeURIComponent(group.value)}`;
 const inputChoice = () => checkPreview.value ? { input: checkInput.value } : {};
 const loading = ref(true);
+const pickerLoading = ref(false);
 const saving = ref(false);
 const running = ref(false);
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -135,7 +132,7 @@ onUnmounted(() => {
   const stop = router.beforeEach(next => {
     if (next.meta.view !== 'judgment') { returnState = null; stop(); }
   });
-  returnState = { router, selectedId: selectedId.value, previewAll: previewAll.value, allStarred: allStarred.value, jobUrl: jobUrl.value, stop };
+  returnState = { router, selectedId: selectedId.value, previewAll: previewAll.value, allInGroup: allInGroup.value, jobUrl: jobUrl.value, group: group.value, stop };
 });
 
 onMounted(async () => {
@@ -143,9 +140,10 @@ onMounted(async () => {
   if (restored) { restored.stop(); returnState = null; }
   loading.value = true;
   notice.value = '';
+  if (restored) group.value = restored.group;
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
-    request<Picker>('/api/judgment/preview-jobs'),
+    request<Picker>(restored ? pickerUrl() : '/api/judgment/preview-jobs'),
     request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
   if (pipeline.status === 'fulfilled') {
@@ -163,10 +161,8 @@ onMounted(async () => {
     }
   } else notice.value = 'Could not load the Prompt library. Reload to try again.';
   jobUrl.value = restored?.jobUrl;
-  allStarred.value = restored?.allStarred ?? false;
-  if (checkPreview.value) {
-    await reloadPicker();
-  } else if (picker.status === 'fulfilled') applyPicker(picker.value);
+  allInGroup.value = restored?.allInGroup ?? false;
+  if (picker.status === 'fulfilled') applyPicker(picker.value);
   else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
   loading.value = false;
 });
@@ -308,37 +304,45 @@ type BatchReport = {
 };
 
 function applyPicker(picker: Picker) {
+  group.value = picker.group;
   jobs.value = picker.jobs;
-  source.value = picker.source;
   starredUrls.value = picker.starredUrls;
   if (!picker.jobs.some(job => job.url === jobUrl.value)) jobUrl.value = picker.jobs[0]?.url;
-  if (!starredJobs.value.length) allStarred.value = false;
+  if (!jobs.value.length) allInGroup.value = false;
 }
+function changeGroup() {
+  allInGroup.value = false;
+  void reloadPicker();
+}
+watch([previewAll, isDescriptionCheck], () => { if (previewAll.value || !isDescriptionCheck.value) checkInput.value = 'auto'; });
 
 async function reloadPicker() {
   const url = pickerUrl();
-  const picker = await request<Picker>(url).catch(() => null);
-  if (url !== pickerUrl()) return;
-  if (picker) applyPicker(picker);
-  else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  pickerLoading.value = true;
+  try {
+    const picker = await request<Picker>(url).catch(() => null);
+    if (url !== pickerUrl()) return;
+    if (picker) applyPicker(picker);
+    else notice.value ||= 'Could not load preview Jobs. Reload to try again.';
+  } finally { if (url === pickerUrl()) pickerLoading.value = false; }
 }
-watch(checkPreview, () => { if (!loading.value) void reloadPicker(); });
 
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
-  if (allStarred.value) return starredJobs.value;
+  if (allInGroup.value) return jobs.value;
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
 });
 const runScope = computed(() => JSON.stringify([
-  allStarred.value,
+  allInGroup.value,
   previewAll.value,
   checkPreview.value ? checkInput.value : null,
   previewPrompts.value.map(prompt => [prompt.id, prompt.context, jevQuestions(prompt), promptIssues(prompt)]),
 ]));
 const previewKey = computed(() => JSON.stringify([
   runScope.value,
-  allStarred.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
+  group.value,
+  allInGroup.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
@@ -347,14 +351,14 @@ const previewError = ref('');
 watch(previewKey, async (key, _, onCleanup) => {
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
   if (promptId === undefined || !previewPrompts.value.length || !targetJobs.value.length) return;
-  const batch = allStarred.value;
+  const batch = allInGroup.value;
   const url = jobUrl.value;
   let current = true;
   onCleanup(() => { current = false; });
   const { results } = await request<PreviewResults>(
     batch ? '/api/judgment/starred-batch/answer' : '/api/judgment/preview/answer',
     'POST',
-    batch ? { promptId, ...inputChoice() } : { promptId, jobUrl: url, ...inputChoice() },
+    batch ? { promptId, group: group.value, urls: targetJobs.value.map(job => job.url), ...inputChoice() } : { promptId, jobUrl: url, group: group.value, ...inputChoice() },
   ).catch(() => ({ results: [] }));
   if (!current) return;
   const outcomes: Record<string, StoredOutcome> = {};
@@ -366,10 +370,11 @@ watch(previewKey, async (key, _, onCleanup) => {
 });
 
 async function runPreview() {
-  const batch = allStarred.value;
+  const batch = allInGroup.value;
   const url = jobUrl.value;
+  const batchUrls = targetJobs.value.map(job => job.url);
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
-  if (running.value || promptId === undefined || !targetJobs.value.length) return;
+  if (running.value || pickerLoading.value || promptId === undefined || !targetJobs.value.length) return;
   running.value = true;
   previewError.value = '';
   const scope = runScope.value;
@@ -378,23 +383,22 @@ async function runPreview() {
   try {
     const outcomes: Record<string, StoredOutcome> = {};
     if (batch) {
-      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, ...inputChoice() });
+      const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, urls: batchUrls, ...inputChoice() });
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
         outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
       }
-      await reloadPicker();
-      if (runScope.value === scope) lastRun.value = { key: previewKey.value, outcomes, problems: report.problems };
+      if (runScope.value === scope) lastRun.value = { key, outcomes, problems: report.problems };
       const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
       if (report.failed || report.problems.length) {
         showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}${skipped}`);
       } else if (report.skipped && report.skipped === report.jobs) {
-        showToast('runs', `JEV batch skipped all ${plural(report.skipped, 'Starred Job')}`);
+        showToast('runs', `JEV batch skipped all ${plural(report.skipped, 'Job')}`);
       } else {
         const status = skipped ? 'finished with skips' : 'complete';
         showToast('runs', `JEV batch ${status} · ${report.answered} answered · ${report.reused} reused${skipped}`);
       }
     } else {
-      const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, ...inputChoice() });
+      const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, group: group.value, ...inputChoice() });
       for (const { promptId: id, outcome, reused } of results) {
         if (outcome) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused) };
       }
@@ -404,6 +408,10 @@ async function runPreview() {
     void refreshStatus();
   } catch (error) {
     previewError.value = error instanceof Error ? error.message : 'Could not run preview.';
+    if (batch && previewError.value.includes('group changed')) {
+      await reloadPicker();
+      previewError.value = 'The Preview Job group changed. Review the refreshed list and run the batch again.';
+    }
     if (batch) showToast('x', `JEV batch could not complete · ${previewError.value}`);
   } finally {
     running.value = false;
@@ -435,7 +443,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
     : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = groups.map(group => group.judgment.state).find(state => state === 'Unchecked' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
-    ...job, id: job.id ?? '', read: true, starred: starredJobs.value.some(starred => starred.url === job.url), archived: false, applied: false, appliedAt: null, lastSeen: '',
+    ...job, id: job.id ?? '', read: true, starred: starredUrls.value.includes(job.url), archived: false, applied: false, appliedAt: null, lastSeen: '',
     state, incomplete: inUse.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: previewAll.value && !final && inUse.some(group => group.judgment.answer !== null), lastJudged: null,
@@ -452,19 +460,16 @@ const previewCounts = computed(() => {
       else if (outcome.status === 'Failed') totals.failed++;
       else if (outcome.status === 'Unchecked') totals.unchecked++;
       else if (outcome.status === 'Invalid') totals.invalid++;
-      else if (outcome.status === 'Not judged' && allStarred.value && checkPreview.value) totals.skipped++;
+      else if (outcome.status === 'Not judged' && allInGroup.value && checkPreview.value) totals.skipped++;
     }
   }
   return totals;
 });
 const jobNote = computed(() => !jobs.value.length
   ? 'No preview Jobs available.'
-  : allStarred.value
-    ? `Judging all ${plural(starredJobs.value.length, 'Starred Job')}.`
-    : source.value === 'starred'
-      ? checkPreview.value ? 'Previewing Starred and Invalid Jobs.' : 'Previewing your starred Jobs.'
-      : checkPreview.value ? 'No Starred or Invalid Jobs yet. Preview uses five checked-in examples.'
-        : 'No starred Jobs yet. Preview uses five checked-in examples.');
+  : allInGroup.value
+    ? `Running on all ${plural(jobs.value.length, 'Job')} in ${groupLabels[group.value]}.`
+    : `Previewing ${groupLabels[group.value] ?? 'Jobs'}.`);
 
 </script>
 
@@ -652,30 +657,37 @@ const jobNote = computed(() => !jobs.value.length
         <div id="review" class="jpx2-review">
           <section id="jpx2-station" class="jpx2-frame jpx2-panel jpx2-station" aria-labelledby="jpx2-preview-heading" tabindex="-1">
             <h2 id="jpx2-preview-heading" class="jpx2-panel-title">try on jobs</h2>
-            <div class="jpx2-field">
-              <label for="jpx2-job" class="jpx2-label">Preview Job</label>
-              <div class="jpx2-job-row">
-                <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allStarred" aria-describedby="jpx2-job-note">
-                  <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.title?.trim() || job.url }} / {{ job.company?.trim() || 'Company not given' }}</option>
+            <div class="jpx2-picker-row">
+              <div class="jpx2-field">
+                <label for="jpx2-group" class="jpx2-label">Job group</label>
+                <select id="jpx2-group" v-model="group" class="jpx2-input" :disabled="running" @change="changeGroup">
+                  <option v-for="(label, value) in groupLabels" :key="value" :value="value">{{ label }}</option>
                 </select>
-                <div v-if="checkPreview" class="seg" role="group" aria-label="Description Check input">
-                  <button type="button" :aria-pressed="checkInput === 'intake'" :disabled="running" @click="checkInput = 'intake'">Intake description</button>
-                  <button type="button" :aria-pressed="checkInput === 'page'" :disabled="running" @click="checkInput = 'page'">Job Page</button>
-                </div>
               </div>
-              <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
+              <div class="jpx2-field">
+                <label for="jpx2-job" class="jpx2-label">Preview Job</label>
+                <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allInGroup" aria-describedby="jpx2-job-note">
+                  <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.company?.trim() || 'Company not given' }} - {{ job.title?.trim() || job.url }}</option>
+                </select>
+                <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
+              </div>
             </div>
             <div class="jpx2-preview-options">
               <label class="jpx2-check">
                 <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
               </label>
               <label class="jpx2-check">
-                <input v-model="allStarred" class="jpx2-check-input" type="checkbox" :disabled="!starredJobs.length"> Judge all Starred Jobs
+                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length"> Run on every Job in this group
               </label>
+              <fieldset class="seg" :disabled="!checkPreview || running" aria-label="Description Check input">
+                <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="intake"> Intake description</label>
+                <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="page"> Job Page</label>
+                <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="auto"> Auto</label>
+              </fieldset>
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
-            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
-              @click="runPreview">{{ running ? (allStarred ? 'Judging Starred Jobs…' : 'Running preview…') : 'Run preview' }}</button>
+            <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || pickerLoading || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
+              @click="runPreview">{{ running ? (allInGroup ? 'Running on every Job…' : 'Running preview…') : 'Run preview' }}</button>
             <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
@@ -704,7 +716,7 @@ const jobNote = computed(() => !jobs.value.length
                     <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
-                    <strong>No JEV call was made</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
+                    <strong>{{ checkPreview && checkInput === 'auto' ? 'Auto Description Check stopped' : 'No JEV call was made' }}</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}
                   </p>
                   <p v-else-if="group.outcome && group.outcome.status !== 'Answered'" class="jpx2-help">
                     <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.status }} · {{ group.outcome.reason }}

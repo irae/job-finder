@@ -365,25 +365,35 @@
 .jpx2-notice { padding-inline: 0; }
 
 #review { scroll-margin-top: 80px; }
-.jpx2-job-row {
+.jpx2-picker-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px 14px;
 }
-.jpx2-job-row > .jpx2-input {
-  flex: 1 1 280px;
-  max-width: 52ch;
-}
-.jpx2-job-row > .jpx2-check {
-  margin-top: 0;
-  white-space: nowrap;
+.jpx2-picker-row > .jpx2-field:last-child {
+  flex: 1 1 60%;
+  max-width: 60%;
 }
 .jpx2-preview-options {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0 18px;
 }
+.jpx2-preview-options fieldset.seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+  font: inherit;
+}
+.jpx2-preview-options fieldset.seg label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.jpx2-preview-options fieldset.seg input { accent-color: var(--orange-ink); }
+.jpx2-preview-options fieldset.seg:disabled { opacity: .65; }
 .jpx2-run { margin-top: 8px; }
 .jpx2-root .jpx2-run-issues[role="alert"] {
   border-left: 3px solid var(--red);
@@ -454,5 +464,6 @@
   .jpx2-markdown { font-size: 16px; }
   .jpx2-btn,
   .jpx2-input { min-height: 36px; }
+  .jpx2-picker-row > .jpx2-field:last-child { flex-basis: 90%; max-width: 90%; }
   .jpx2-notice:empty { display: none; }
 }

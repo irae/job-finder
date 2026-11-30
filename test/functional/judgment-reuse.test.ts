@@ -118,6 +118,7 @@ t.test('overlapping preview and run share an outbound request; a failure saves n
   const secondRead = new Promise<void>(resolve => { examplesRead = resolve; });
   const alsoFailing = preview();
   await secondRead;
+  await new Promise(resolve => setImmediate(resolve));
   t.equal(calls, 1);
   finish({ usage: { input_tokens: 100, output_tokens: 1 } });
   const failed = (await failing).json();

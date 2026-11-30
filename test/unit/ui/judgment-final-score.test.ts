@@ -19,7 +19,7 @@ function stub(finalScorePromptId: number | null) {
     '/api/prompts/': (init?: RequestInit) => JSON.parse(init!.body as string),
     '/api/prompts': [final, scratch],
     '/api/pipeline': { finalScorePromptId },
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
 }
 
@@ -65,7 +65,7 @@ test('JudgmentPage blocks Use in Inbox on a saved Prompt with Job and Outlet', a
     '/api/prompts/': (init?: RequestInit) => JSON.parse(init!.body as string),
     '/api/prompts': [{ ...scratch, context: '<Job> <Outlet>' }],
     '/api/pipeline': { finalScorePromptId: null },
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(true);
@@ -82,7 +82,7 @@ test.each([10, null])('Preview all uses a Stale fallback without marking the Job
   stubFetch({
     '/api/prompts': [final, source],
     '/api/pipeline': { finalScorePromptId },
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [previewJob] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [previewJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: source.id, outcome: score(2, 1) }, { promptId: 10, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -100,7 +100,7 @@ test('Preview all Prompts in use includes the Final Score Prompt: real Final Sco
   const calls = stubFetch({
     '/api/prompts': [final, scratch, upstream],
     '/api/pipeline': { finalScorePromptId: 10 },
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [job] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [job] },
     '/api/judgment/preview/answer': { results: [{ promptId: 12, outcome: null }, { promptId: 10, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 12, reused: false, outcome: score(3, 0) }, { promptId: 10, reused: false, outcome: score(1, 1) }] },
   });
@@ -109,7 +109,7 @@ test('Preview all Prompts in use includes the Final Score Prompt: real Final Sco
   await flushPromises();
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview')!.init!.body as string)).toEqual({ promptId: 'all', jobUrl: job.url });
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview')!.init!.body as string)).toEqual({ promptId: 'all', jobUrl: job.url, group: 'examples' });
   const row = wrapper.get('.jpx2-result article.job-row');
   expect(row.get('.score-num').text()).toBe('Final Score 100');
   expect(row.findAll('.gauge').map(gauge => gauge.get('span').text())).toEqual(['Pay?']);

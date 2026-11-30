@@ -25,8 +25,8 @@ type JudgmentRow = { outcome: string; evaluated_at: string; definition: string }
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
-export type BatchEvidence = JobEvidence | { issue: string };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
+export type Describe = (judge: (job: JobEvidence) => Promise<Recorded>) => Promise<Pick<Recorded, 'outcome' | 'reused'>>;
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
 
@@ -119,16 +119,21 @@ export class JudgmentStore {
       ORDER BY id DESC LIMIT 1`);
   }
 
-  async runPreview(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments, jev: Jev): Promise<{ outcome: Outcome; reused: boolean }> {
+  async runPreview(target: JudgmentTarget, job: JobEvidence | Describe, candidate: CandidateDocuments, jev: Jev): Promise<{ outcome: Outcome; reused: boolean }> {
     const startedAt = new Date().toISOString();
-    const input = prepareInput(target.prompt, job, candidate);
-    const { outcome, reused, call } = await this.record(target, input, jev);
+    const calls: RunCall[] = [];
+    const describe: Describe = typeof job === 'function' ? job : judge => judge(job);
+    const { outcome, reused } = await describe(async evidence => {
+      const recorded = await this.record(target, prepareInput(target.prompt, evidence, candidate), jev);
+      if (recorded.call) calls.push(recorded.call);
+      return recorded;
+    });
     this.runs.record({
       kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
-      promptId: target.prompt.id, promptTitle: target.prompt.title, model: call?.model ?? undefined,
+      promptId: target.prompt.id, promptTitle: target.prompt.title, model: calls.at(-1)?.model ?? undefined,
       answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
       unchecked: outcome.status === 'Unchecked' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
-    }, call ? [call] : []);
+    }, calls);
     return { outcome, reused };
   }
 
@@ -231,11 +236,13 @@ export class JudgmentStore {
     return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, prepareJob?: (url: string, job: JobEvidence) => Promise<BatchEvidence>) {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, { scope = 'Starred', evidence: readEvidence = jobEvidenceReader(this.db), describe }: {
+    scope?: string; evidence?: (url: string) => JobEvidence | null | undefined;
+    describe?: (url: string, job: JobEvidence) => Describe;
+  } = {}) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
-    const readEvidence = jobEvidenceReader(this.db);
     const upstream = this.inUse();
     const candidate = await this.candidate([...prompts, ...upstream]);
     const problems: { promptId: number; reason: string }[] = [];
@@ -248,11 +255,22 @@ export class JudgmentStore {
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
     for (const url of jobs) {
       if (!ready.length) break;
-      const stored = readEvidence(url)!;
-      const job = prepareJob ? await prepareJob(url, stored) : stored;
-      if ('issue' in job) {
-        report.skipped++;
-        for (const prompt of ready) results.push({ url, promptId: prompt.id, outcome: { status: 'Not judged', reason: job.issue }, reused: false });
+      const job = readEvidence(url);
+      if (!job) throw new Error(`Batch Job not found: ${url}`);
+      if (describe) {
+        const prompt = ready[0]!;
+        const { outcome, reused } = await describe(url, job)(async evidence => {
+          const recorded = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev);
+          if (recorded.call) calls.push(recorded.call);
+          return recorded;
+        });
+        results.push({ url, promptId: prompt.id, outcome, reused });
+        if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
+        else if (outcome.status === 'Not judged') report.skipped++;
+        else {
+          report.failed++;
+          report.failures.push({ url, promptId: prompt.id, reason: 'reason' in outcome ? outcome.reason : 'Unknown failure.' });
+        }
         continue;
       }
       const judged = new Map<number, Recorded>();
@@ -293,7 +311,7 @@ export class JudgmentStore {
       }
     }
     const singlePrompt = prompts.length === 1 ? { promptId: prompts[0]!.id, promptTitle: prompts[0]!.title } : {};
-    this.runs.record({ kind: 'batch', scope: 'Starred', startedAt, endedAt: new Date().toISOString(), ...singlePrompt, ...report }, calls);
+    this.runs.record({ kind: 'batch', scope, startedAt, endedAt: new Date().toISOString(), ...singlePrompt, ...report }, calls);
     return { ...report, results };
   }
 

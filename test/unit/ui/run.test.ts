@@ -14,7 +14,7 @@ const prompt = (id: number, title: string, enabled = true) => ({
 });
 const pickerJob = (name: string) => ({ id: `id-${name.toLowerCase()}`, url: `https://example.com/${name.toLowerCase()}`, title: name, company: 'Co',
   locations: [], remote: null, hybrid: null, salary: null, postedAt: null });
-const starred = { source: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
+const starred = { starredUrls: [], group: 'starred', jobs: [pickerJob('A'), pickerJob('B')] };
 const answered = (noul: number) => ({ status: 'Answered', model: 'jev-test', answers: { 1: { type: 'noul', noul } },
   state: 'Expanded', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' });
 const report = {
@@ -28,7 +28,7 @@ const report = {
 };
 type Wrapper = Awaited<ReturnType<typeof mountApp>>['wrapper'];
 const allStarred = (wrapper: Wrapper) =>
-  wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Judge all Starred Jobs'))!;
+  wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Run on every Job in this group'))!;
 const picker = (wrapper: Wrapper) => wrapper.get('#jpx2-job').element as HTMLSelectElement;
 const counters = (wrapper: Wrapper) => wrapper.get('.jpx2-result-header dl').findAll('dt, dd').map(item => item.text());
 const handlers = (extra: Record<string, unknown> = {}) => ({
@@ -44,17 +44,21 @@ test('the Judgment page tries Prompts on Jobs in one panel, with a Judge all Sta
   const { wrapper } = await mountApp('/judgment');
   const headings = wrapper.findAll('#review h2').map(heading => heading.text());
   expect(headings).toEqual(['try on jobs']);
-  expect(wrapper.findAll('button').some(button => button.text() === 'Judge all Starred Jobs')).toBe(false);
+  expect(wrapper.findAll('button').some(button => button.text() === 'Run on every Job in this group')).toBe(false);
+  expect([...wrapper.get<HTMLSelectElement>('#jpx2-group').element.options].map(option => option.text)).toEqual([
+    'Starred', 'Invalid', 'Best score', 'Lower score', 'Deal breakers', 'Example Jobs',
+  ]);
+  expect(picker(wrapper).options[0]!.text).toBe('Co - A');
   expect(picker(wrapper).disabled).toBe(false);
   await allStarred(wrapper).setValue(true);
   expect(picker(wrapper).disabled).toBe(true);
-  expect(wrapper.get('#jpx2-job-note').text()).toBe('Judging all 2 Starred Jobs.');
+  expect(wrapper.get('#jpx2-job-note').text()).toBe('Running on all 2 Jobs in Starred.');
 });
 
-test('Judge all Starred Jobs is unavailable while the preview uses examples', async () => {
-  stubFetch(handlers({ '/api/judgment/preview-jobs': { source: 'examples', jobs: [{ ...pickerJob('E'), id: undefined }] } }));
+test('Run on every Job in this group is available when the group is Example Jobs', async () => {
+  stubFetch(handlers({ '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [{ ...pickerJob('E'), id: undefined }] } }));
   const { wrapper } = await mountApp('/judgment');
-  expect((allStarred(wrapper).element as HTMLInputElement).disabled).toBe(true);
+  expect((allStarred(wrapper).element as HTMLInputElement).disabled).toBe(false);
 });
 
 test('checking Judge all Starred Jobs shows saved answers for every Starred Job without running JEV', async () => {
@@ -68,7 +72,7 @@ test('checking Judge all Starred Jobs shows saved answers for every Starred Job 
   await allStarred(wrapper).setValue(true);
   await flushPromises();
   const lookup = calls.find(call => call.url === '/api/judgment/starred-batch/answer')!;
-  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7 });
+  expect(JSON.parse(lookup.init!.body as string)).toEqual({ promptId: 7, group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
   expect(calls.some(call => call.url === '/api/judgment/starred-batch')).toBe(false);
   const rows = wrapper.findAll('.jpx2-result article.job-row');
   expect(rows.map(row => row.get('h3').text())).toEqual(['A', 'B']);
@@ -88,7 +92,7 @@ test('Run preview judges all Starred Jobs without a confirm, lists each Job, and
   expect(confirm).not.toHaveBeenCalled();
   const post = calls.find(call => call.url === '/api/judgment/starred-batch')!;
   expect(post.init!.method).toBe('POST');
-  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7 });
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
   expect(wrapper.text()).not.toContain('Preview results');
   expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
@@ -106,7 +110,7 @@ test('Run preview on all Starred Jobs uses every Prompt in use when Preview all 
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all' });
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all', group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
   expect(wrapper.get('.toast .msg').text()).toBe('JEV batch complete · 1 answered · 2 reused');
 });
 
@@ -180,15 +184,15 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs regard
   expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(false);
 });
 
-test('Detailed mode links a single Starred Job, an all-blocked batch still shows counters and rows, and a batch refreshes the Starred list', async () => {
+test('a batch keeps the exact Starred picker list while showing its results', async () => {
   let starredJobs = [pickerJob('A')];
   stubFetch(handlers({
-    '/api/judgment/preview-jobs': () => ({ source: 'starred', jobs: starredJobs }),
+    '/api/judgment/preview-jobs': () => ({ group: 'starred', jobs: starredJobs, starredUrls: starredJobs.map(job => job.url) }),
     '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) }] },
     '/api/judgment/starred-batch': () => {
-      starredJobs = [pickerJob('A'), pickerJob('B')];
+      starredJobs = [];
       return {
-        jobs: 2, prompts: 1, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
+        jobs: 1, prompts: 1, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
         failures: [], problems: [{ promptId: 7, reason: 'Missing Profile content.' }], results: [],
       };
     },
@@ -202,5 +206,5 @@ test('Detailed mode links a single Starred Job, an all-blocked batch still shows
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
   expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '0', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
-  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
+  expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A']);
 });

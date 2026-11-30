@@ -38,7 +38,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -59,7 +59,7 @@ test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', a
 test('JudgmentPage inserts each pill and shows pills in the context template', async () => {
   stubFetch({
     '/api/prompts': [{ ...prompt, context: 'Role <Job> fit <Unknown> <JobMetadataX>' }],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -81,7 +81,7 @@ test('JudgmentPage saves a Question Display name and keeps the full Question in 
   const calls = stubFetch({
     '/api/prompts/7': (init?: RequestInit) => JSON.parse(init!.body as string),
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   await wrapper.find('.jpx2-question-open').trigger('click');
@@ -103,7 +103,7 @@ test('JudgmentPage summarizes unnamed Rating and Single choice Questions', async
       { ...question, kind: 'score', instructions: 'How closely does it fit?', criteria: [{ id: 1, name: 'Low' }, { id: 2, name: 'High' }] },
       { ...question, id: 2, kind: 'choice', instructions: 'What is the main language?', criteria: [{ id: 1, name: 'JS', description: '' }, { id: 2, name: 'TS', description: '' }] },
     ] }],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   const [rating, choice] = wrapper.findAll('.jpx2-question-open');
@@ -118,7 +118,7 @@ test('JudgmentPage enables Save Prompt for a Question edit alone, also after an 
   const calls = stubFetch({
     '/api/prompts/7': (init?: RequestInit) => JSON.parse(init!.body as string),
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   const saveButton = () => wrapper.findAll('button').find(button => button.text() === 'Save Prompt')!;
@@ -145,7 +145,7 @@ test('JudgmentPage enables Save Prompt for a Question edit alone, also after an 
 test('JudgmentPage Prompt library shows archived Prompts until Hide archived is checked', async () => {
   stubFetch({
     '/api/prompts': [prompt, { ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   const titles = () => wrapper.findAll('.jpx2-record-title').map(title => title.text());
@@ -160,7 +160,7 @@ test('JudgmentPage Prompt library shows archived Prompts until Hide archived is 
 test('JudgmentPage opens the first Prompt in use rather than an archived one', async () => {
   stubFetch({
     '/api/prompts': [{ ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }, { ...prompt, id: 9, title: 'Draft', enabled: false }, prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Remote check');
@@ -197,7 +197,7 @@ test('JudgmentPage shows why the server refused Use in Inbox and leaves the swit
   stubFetch({
     '/api/prompts/7': new Response(JSON.stringify({ error: 'Fix these issues before using this Prompt in the Inbox: Insert the Job pill.' }), { status: 400 }),
     '/api/prompts': [unused],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
   const toggle = wrapper.find('input[role="switch"]');
@@ -214,7 +214,7 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
     state: 'Expanded Job description', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' };
   stubFetch({
     '/api/prompts': [prompt, other],
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'starred', jobs: [{
       url: 'https://example.com/a', title: 'Example Job', company: 'Example', locations: ['Toronto', 'Montreal'],
       remote: false, hybrid: true, salary: { min: 90000, max: 110000, currency: 'CAD', period: 'year', estimated: false },
       postedAt: '2026-01-03T00:00:00.000Z',
@@ -257,7 +257,7 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
 test('JudgmentPage shows a failed JEV call loudly', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -270,7 +270,7 @@ test('JudgmentPage shows a failed JEV call loudly', async () => {
 test('JudgmentPage previews a saved Prompt by id and waits for Save when the draft has changes', async () => {
   const calls = stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'examples', jobs: [exampleJob] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 7, outcome: { status: 'Failed', reason: 'JEV timed out.' } }] },
   });
@@ -281,7 +281,7 @@ test('JudgmentPage previews a saved Prompt by id and waits for Save when the dra
   await run.trigger('click');
   await flushPromises();
   const post = calls.find(call => call.url === '/api/judgment/preview')!;
-  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, jobUrl: 'https://example.com/a' });
+  expect(JSON.parse(post.init!.body as string)).toEqual({ promptId: 7, jobUrl: 'https://example.com/a', group: 'examples' });
   await wrapper.find('input[placeholder="Name this Prompt"]').setValue('Renamed');
   expect((wrapper.find('button.jpx2-run').element as HTMLButtonElement).disabled).toBe(true);
   expect(wrapper.find('.jpx2-save-note').text()).toBe('Save before previewing');
@@ -293,7 +293,7 @@ test('JudgmentPage previews a saved Prompt by id and waits for Save when the dra
 test('Preview shows a stale picker error without claiming that JEV ran', async () => {
   stubFetch({
     '/api/prompts': [prompt],
-    '/api/judgment/preview-jobs': { source: 'starred', jobs: [{ ...exampleJob, title: 'Job' }] },
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'starred', jobs: [{ ...exampleJob, title: 'Job' }] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
     '/api/judgment/preview': new Response(JSON.stringify({ error: 'Preview Job not found. Reload to see the current choices.' }), { status: 404 }),
   });

@@ -3,7 +3,7 @@ import { setImmediate } from 'node:timers/promises';
 import { jobPageFetcher, type PageFetcher } from '../jobpages/fetch.ts';
 import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
 import { decodeJobId, encodeJobId } from '../jobs/job-id.ts';
-import { checkDescription, resolveDescriptionCheck } from '../judgment/description-check.ts';
+import { checkDescription, checkInPipelineOrder, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import type { Jev } from '../judgment/jev.ts';
 import { intakeDescription, jobDescriptionChecksReader, pendingIntakeWithPassedPageUrls, recordDescriptionCheck, uncheckedJobUrls } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
@@ -44,33 +44,36 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
     };
     const intakeText = intakeDescription(job.intake);
     const stale = () => intakeDescription(read(url)?.intake) !== intakeText;
-    if (intakeText && job.intakeCheck === null) {
-      const result = await check(intakeText);
-      if (signal.aborted || result === null || stale()) return;
-      recordDescriptionCheck(db, url, 'intake', result);
-      if (result === 'passed') return;
-    }
-    if (job.pageCheck !== null) return;
-    const retryAt = pages.refreshAfter(url);
-    if (retryAt && Date.parse(retryAt) > Date.now()) {
-      schedule(jobId, retryAt);
-      return;
-    }
-    const page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
-      () => !stale() && read(url)?.pageCheck === null);
-    if (signal.aborted) return;
-    if (!page) { enqueue(jobId); return; }
-    if ('kind' in page && page.kind === 'deferred') {
-      schedule(jobId, page.refreshAfter);
-      return;
-    }
-    const cached = pages.get(url);
-    if (!cached) return;
-    const pageText = usablePageDescription(cached);
-    const result = pageText ? await check(pageText) : 'failed';
-    if (signal.aborted || result === null || stale() || read(url)?.pageCheck !== null) return;
-    if (pages.get(url)?.rawFile !== cached?.rawFile || pages.refreshAfter(url)) { enqueue(jobId); return; }
-    recordDescriptionCheck(db, url, 'page', result);
+    await checkInPipelineOrder({ intakeText, intakeCheck: job.intakeCheck, pageCheck: job.pageCheck }, {
+      intake: async text => {
+        const result = await check(text);
+        if (signal.aborted || result === null || stale()) return null;
+        recordDescriptionCheck(db, url, 'intake', result);
+        return result;
+      },
+      page: async () => {
+        const retryAt = pages.refreshAfter(url);
+        if (retryAt && Date.parse(retryAt) > Date.now()) {
+          schedule(jobId, retryAt);
+          return;
+        }
+        const page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
+          () => !stale() && read(url)?.pageCheck === null);
+        if (signal.aborted) return;
+        if (!page) { enqueue(jobId); return; }
+        if ('kind' in page && page.kind === 'deferred') {
+          schedule(jobId, page.refreshAfter);
+          return;
+        }
+        const cached = pages.get(url);
+        if (!cached) return;
+        const pageText = usablePageDescription(cached);
+        const result = pageText ? await check(pageText) : 'failed';
+        if (signal.aborted || result === null || stale() || read(url)?.pageCheck !== null) return;
+        if (pages.get(url)?.rawFile !== cached?.rawFile || pages.refreshAfter(url)) { enqueue(jobId); return; }
+        recordDescriptionCheck(db, url, 'page', result);
+      },
+    });
   };
 
   const drain = async () => {
