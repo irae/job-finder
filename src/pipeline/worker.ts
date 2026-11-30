@@ -10,6 +10,13 @@ import type { JobPageStore } from '../store/job-pages.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { inProcessPipelineQueue, type PipelineQueue } from './queue.ts';
 
+function expectedPageFetchFailure(error: unknown) {
+  if (!(error instanceof Error)) return false;
+  if (error.message === 'Too many redirects' || error.message === 'Request timed out') return true;
+  const code = (error as NodeJS.ErrnoException).code;
+  return ['EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EPIPE', 'ETIMEDOUT'].includes(code ?? '');
+}
+
 export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: JudgmentStore, jev: Jev,
   queue: PipelineQueue = inProcessPipelineQueue(), fetchPage: PageFetcher = jobPageFetcher(),
 ) {
@@ -56,8 +63,14 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       schedule(jobId, retryAt);
       return;
     }
-    const page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
-      () => !stale() && read(url)?.pageCheck === null);
+    let page;
+    try {
+      page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
+        () => !stale() && read(url)?.pageCheck === null);
+    } catch (error) {
+      if (signal.aborted || expectedPageFetchFailure(error)) return;
+      throw error;
+    }
     if (signal.aborted) return;
     if (!page) { enqueue(jobId); return; }
     if ('kind' in page && page.kind === 'deferred') {

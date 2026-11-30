@@ -62,6 +62,46 @@ t.test('Intake responds before the worker finishes; a passing Intake description
   t.match(await detail('good'), { job: { state: null, description: 'A role\nwith details' } });
 });
 
+t.test('expected Job Page fetch failures do not log Pipeline failed', async t => {
+  const errors: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args) => { errors.push(args); };
+  const { app, save, select, intake } = setup(t, {
+    jev: async () => answer(0.1),
+    fetchPage: async () => { throw new Error('Too many redirects'); },
+  });
+  try {
+    await save();
+    await select(1);
+    await intake([{ url: url('redirect-loop'), description: 'Weak' }]);
+    await app.pipeline.idle();
+    t.same(errors, []);
+  } finally {
+    console.error = original;
+    await app.close();
+  }
+});
+
+t.test('unexpected Job Page fetch errors still log Pipeline failed', async t => {
+  const errors: unknown[][] = [];
+  const original = console.error;
+  console.error = (...args) => { errors.push(args); };
+  const { app, save, select, intake } = setup(t, {
+    jev: async () => answer(0.1),
+    fetchPage: async () => { throw new Error('Unexpected failure'); },
+  });
+  try {
+    await save();
+    await select(1);
+    await intake([{ url: url('unexpected'), description: 'Weak' }]);
+    await app.pipeline.idle();
+    t.match(errors, [['Pipeline failed:', /Unexpected failure/]]);
+  } finally {
+    console.error = original;
+    await app.close();
+  }
+});
+
 t.test('failed Intake falls back to the Job Page and checks its extracted text', async t => {
   const steps: string[] = [];
   const { app, save, select, intake, detail } = setup(t, {
