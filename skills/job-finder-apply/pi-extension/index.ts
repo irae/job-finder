@@ -9,7 +9,7 @@ import { readConfig, readStoredToken, resolveAuthFilePath, resolveStateDir, toAg
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-type ApplyMessage = { type: 'apply'; [key: string]: unknown };
+type ApplyMessage = { type: 'apply' | 'auth:ok' | 'auth:error'; [key: string]: unknown };
 
 export default function register(pi: ExtensionAPI, stateDir = resolveStateDir()) {
   let socket: WebSocket | undefined;
