@@ -270,8 +270,11 @@ async function pairAgent(httpUrl: string, wsUrl: string, name = 'Paired Agent') 
 
 t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and expires Bearer token after 12h', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
-  const app = testApp(t, { agentTiming: { now: () => now } });
+  const app = testApp(t, { agentTiming: { now: () => now, pingIntervalMs: 10 } });
   const { httpUrl, wsUrl } = await listen(app, t);
+  const sse = openSse(`${httpUrl}/api/agent/stream`);
+  t.teardown(() => sse.close());
+  t.same(await sse.next(), { status: 'disconnected' });
 
   const otherWss = new WebSocketServer({ noServer: true });
   t.teardown(() => otherWss.close());
@@ -285,10 +288,16 @@ t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and expires 
   const [msg] = await once(hmr, 'message');
   t.equal(String(msg), 'hmr-ok');
 
+  const jobUrl = 'https://example.com/jobs/expired-agent';
+  await fetch(`${httpUrl}/api/intake`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'test', jobs: [{ url: jobUrl, title: 'Engineer', company: 'Example' }] }) });
+  seedJobPage(app, jobUrl, 'Build software.');
   const { client, token } = await pairAgent(httpUrl, wsUrl);
-  client.ws.close();
-  await client.closed;
+  t.same(await sse.next(), { status: 'connected', name: 'Paired Agent', connectedAt: new Date(now).toISOString() });
   now += 12 * 60 * 60 * 1000 + 1;
+  await client.closed;
+  t.same(await sse.next(), { status: 'disconnected' });
+  const expiredApply = await fetch(`${httpUrl}/api/jobs/${encodeJobId(jobUrl)}/apply`, { method: 'POST' });
+  t.same(await expiredApply.json(), { ok: true, dispatched: false, applied: 'apply-clicked' });
   const expired = connectWs(wsUrl);
   await expired.send({ type: 'auth', token });
   const err = await expired.next();

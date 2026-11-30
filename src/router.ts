@@ -25,8 +25,8 @@ import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidate
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
-  agent: AgentHub, files: CandidateFiles, worker: Pipeline, shutdown: AbortSignal, fetchPage?: PageFetcher,
-  examples?: () => ExampleJob[], showAllInArchive = false, logJudgmentAction?: (message: string) => void, answers?: ApplyAnswersStore,
+  agent: AgentHub, files: CandidateFiles, worker: Pipeline, shutdown: AbortSignal, fetchPage: PageFetcher | undefined,
+  examples: (() => ExampleJob[]) | undefined, showAllInArchive: boolean, logJudgmentAction: ((message: string) => void) | undefined, answers: ApplyAnswersStore,
 ) {
   const router = Router({
     maxParamLength: Infinity,
@@ -84,8 +84,8 @@ export function createRouter(
   router.on('POST', '/api/agent/disconnect', disconnectAgent(agent));
   router.on('GET', '/api/agent/pending', getAgentPending(store, judgments, agent));
   router.on('POST', '/api/agent/jobs/:id/ack', postAgentAck(store, agent));
-  router.on('GET', '/api/agent/answers', getAgentAnswers(answers!, agent));
-  router.on('POST', '/api/agent/jobs/:id/answers', postAgentAnswers(store, answers!, agent));
+  router.on('GET', '/api/agent/answers', getAgentAnswers(answers, agent));
+  router.on('POST', '/api/agent/jobs/:id/answers', postAgentAnswers(store, answers, agent));
   router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(candidates, files, agent));
   router.on('GET', '/api/agent/candidate-documents/:id', downloadAgentCandidateDocument(candidates, agent));
   router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));

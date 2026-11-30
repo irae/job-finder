@@ -175,6 +175,7 @@ export class AgentHub {
   }
 
   isConnected() {
+    this.expireConnectedToken();
     return Boolean(this.connected && this.connected.ws.readyState === WebSocket.OPEN);
   }
 
@@ -218,6 +219,7 @@ export class AgentHub {
   }
 
   private ping() {
+    this.expireConnectedToken();
     if (!this.connected) return;
     if (!this.connected.isAlive) {
       this.connected.ws.terminate();
@@ -225,6 +227,16 @@ export class AgentHub {
     }
     this.connected.isAlive = false;
     this.connected.ws.ping();
+  }
+
+  private expireConnectedToken() {
+    if (!this.connected) return;
+    const stored = this.readStoredAuth();
+    if (stored && Date.parse(stored.expiresAt) > this.now()) return;
+    const ws = this.connected.ws;
+    this.connected = null;
+    ws.close();
+    this.broadcast();
   }
 
   private readStoredAuth(): StoredAuth | null {

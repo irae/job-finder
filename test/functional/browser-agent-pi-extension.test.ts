@@ -1,8 +1,9 @@
 import t from 'tap';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { writeConfig, writeStoredToken } from '../../skills/job-finder-apply/scripts/state.ts';
 import extension from '../../skills/job-finder-apply/pi-extension/index.ts';
@@ -10,6 +11,10 @@ import extension from '../../skills/job-finder-apply/pi-extension/index.ts';
 t.test('Pi extension authenticates, forwards Apply messages, and disconnects on shutdown', async t => {
   const stateDir = mkdtempSync(join(tmpdir(), 'jf-pi-extension-'));
   t.teardown(() => rmSync(stateDir, { recursive: true, force: true }));
+  const copiedSkill = join(stateDir, 'skill');
+  cpSync(join(import.meta.dirname, '../../skills/job-finder-apply'), copiedSkill, { recursive: true });
+  const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(new URL(`file://${join(copiedSkill, 'pi-extension/index.ts')}`).href)})`], { encoding: 'utf8' });
+  t.equal(loaded.status, 0, loaded.stderr);
   writeConfig(stateDir, { url: 'http://127.0.0.1:0' });
   const server = new WebSocketServer({ port: 0 });
   await once(server, 'listening');
@@ -18,10 +23,18 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   if (!address || typeof address === 'string') throw new Error('Expected TCP address');
   const url = `http://127.0.0.1:${address.port}`;
   writeConfig(stateDir, { url });
-  writeStoredToken(join(stateDir, 'token.json'), { token: 'saved-secret', expiresAt: new Date(Date.now() + 60000).toISOString(), url });
+  const authFile = join(stateDir, 'custom-token.json');
+  writeStoredToken(authFile, { token: 'saved-secret', expiresAt: new Date(Date.now() + 60000).toISOString(), url });
+  const previousAuthFile = process.env.JOB_FINDER_AUTH_FILE;
+  process.env.JOB_FINDER_AUTH_FILE = authFile;
+  t.teardown(() => { if (previousAuthFile === undefined) delete process.env.JOB_FINDER_AUTH_FILE; else process.env.JOB_FINDER_AUTH_FILE = previousAuthFile; });
   let authenticated = false;
   let closed = false;
+  let connections = 0;
+  let latestSocket: import('ws').WebSocket | undefined;
   server.on('connection', socket => {
+    connections += 1;
+    latestSocket = socket;
     socket.on('message', raw => {
       const message = JSON.parse(String(raw)) as { type: string; token: string };
       authenticated = message.type === 'auth' && message.token === 'saved-secret';
@@ -32,16 +45,27 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   const handlers = new Map<string, (...args: any[]) => unknown>();
   const commands = new Map<string, { handler: (...args: any[]) => unknown }>();
   const messages: unknown[] = [];
+  const executions: unknown[][] = [];
   const fake = {
     on: (event: string, handler: (...args: any[]) => unknown) => { handlers.set(event, handler); return () => {}; },
     registerCommand: (name: string, command: { handler: (...args: any[]) => unknown }) => commands.set(name, command),
     sendMessage: (message: unknown, options: unknown) => messages.push({ message, options }),
+    exec: async (command: string, args: string[]) => { executions.push([command, ...args]); return { stdout: '', stderr: '', code: 0 }; },
   };
   extension(fake as never, stateDir);
   await handlers.get('session_start')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 50));
   t.ok(authenticated);
-  t.same(messages, [{ message: { customType: 'job-finder-apply', content: 'Apply request received: job-1', display: true, details: { type: 'apply', job: { id: 'job-1' }, pending: [], candidate: {} } }, options: { triggerTurn: true, deliverAs: 'followUp' } }]);
+  latestSocket?.close();
+  await new Promise(resolve => setTimeout(resolve, 1_200));
+  t.equal(connections, 2);
+  await commands.get('apply-pending')?.handler('', { ui: { notify: () => {} } });
+  t.match(executions[0], ['node', /cli\.ts$/, 'pending']);
+  t.equal(messages.length, 2);
+  t.equal((messages[0] as { message: { customType: string } }).message.customType, 'job-finder-apply');
+  await commands.get('apply-disconnect')?.handler('', { ui: { notify: () => {} } });
+  await new Promise(resolve => setTimeout(resolve, 1_100));
+  t.equal(connections, 2);
   await handlers.get('session_shutdown')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 20));
   t.ok(closed);

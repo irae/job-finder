@@ -29,16 +29,23 @@ export function stripAgentJob(value: JobDetail) {
   return stripped;
 }
 
+async function pendingJobs(store: JobStore, judgments: JudgmentStore, includeAcknowledged: boolean) {
+  const { forJob } = await judgments.triageProjections(true);
+  return store.list()
+    .filter(item => !item.archived && (item.applied === 'apply-clicked' || (includeAcknowledged && item.applied === 'agent-acknowledged')))
+    .map(item => stripAgentJob(store.detail({ ...item, ...forJob(item.url).triage })));
+}
+
+function requireBearer(agent: AgentHub, req: IncomingMessage) {
+  if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+}
+
 export function getAgentPending(store: JobStore, judgments: JudgmentStore, agent: AgentHub) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       const includeAcknowledged = new URL(req.url ?? '/', 'http://localhost').searchParams.get('includeAcknowledged') === '1';
-      const { forJob } = await judgments.triageProjections(true);
-      const jobs = store.list()
-        .filter(item => !item.archived && (item.applied === 'apply-clicked' || (includeAcknowledged && item.applied === 'agent-acknowledged')))
-        .map(item => stripAgentJob(store.detail({ ...item, ...forJob(item.url).triage })));
-      respond(res, 200, { jobs, candidate: agent.candidateList() });
+      respond(res, 200, { jobs: await pendingJobs(store, judgments, includeAcknowledged), candidate: agent.candidateList() });
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not list pending Jobs' });
@@ -47,9 +54,9 @@ export function getAgentPending(store: JobStore, judgments: JudgmentStore, agent
 }
 
 export function postAgentAck(store: JobStore, agent: AgentHub) {
-  return (_req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
+  return (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
     try {
-      if (!agent.verifyBearer(_req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       const url = decodeJobId(id);
       if (!url || store.setFlags(url, { applied: 'agent-acknowledged' }) === 'not-found') {
         throw new RequestError(404, 'Job not found');
@@ -98,8 +105,7 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
       const detail = store.detail({ ...updated, ...forJob(url).triage });
       const job = stripAgentJob(detail);
       if (agent.isConnected()) {
-        const pending = store.list().filter(item => !item.archived && item.applied === 'apply-clicked')
-          .map(item => stripAgentJob(store.detail({ ...item, ...forJob(item.url).triage })));
+        const pending = await pendingJobs(store, judgments, false);
         const sent = agent.sendApply(url, { job, pending });
         respond(res, 200, { ...sent, dispatched: true, applied: 'apply-clicked' });
       } else {
@@ -115,7 +121,7 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
 export function postAgentAnswers(store: JobStore, answers: ApplyAnswersStore, agent: AgentHub) {
   return async (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       const url = decodeJobId(id);
       if (!url || !store.list(url)[0]) throw new RequestError(404, 'Job not found');
       if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
@@ -151,7 +157,7 @@ export function postAgentAnswers(store: JobStore, answers: ApplyAnswersStore, ag
 export function getAgentAnswers(answers: ApplyAnswersStore, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
       const rawLimit = query.get('limit');
       const rawSkip = query.get('skip');
@@ -174,7 +180,7 @@ export function getAgentAnswers(answers: ApplyAnswersStore, agent: AgentHub) {
 export function postApplyProof(store: JobStore, agent: AgentHub) {
   return async (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
         throw new RequestError(415, 'Expected application/json');
       }
@@ -195,7 +201,7 @@ export function postApplyProof(store: JobStore, agent: AgentHub) {
 export function getAgentCandidateFiles(documents: CandidateStore, files: CandidateFiles, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       const archived = new URL(req.url ?? '/', 'http://localhost').searchParams.get('archived') === '1';
       respond(res, 200, { files: listCandidateEntries(documents, files, { archived }) });
     } catch (error) {
@@ -208,7 +214,7 @@ export function getAgentCandidateFiles(documents: CandidateStore, files: Candida
 export function downloadAgentCandidateDocument(documents: CandidateStore, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       if (!/^\d+$/.test(id)) throw new RequestError(404, 'Candidate document not found');
       const body = Buffer.from(documents.get(Number(id)).markdown);
       res.writeHead(200, {
@@ -228,7 +234,7 @@ export function downloadAgentCandidateDocument(documents: CandidateStore, agent:
 export function downloadAgentCandidateFile(files: CandidateFiles, agent: AgentHub) {
   return async (req: IncomingMessage, res: ServerResponse) => {
     try {
-      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      requireBearer(agent, req);
       const name = new URL(req.url ?? '/', 'http://localhost').searchParams.get('path');
       const path = files.path(name);
       await sendFile(res, path, {
