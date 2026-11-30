@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Duplex } from 'node:stream';
@@ -9,12 +9,11 @@ import type { CandidateEntry } from './candidate-list.ts';
 
 export type AgentStatus =
   | { status: 'disconnected' }
-  | { status: 'handshake'; otp: string; name: string | null; expiresAt: string }
   | { status: 'connected'; name: string | null; connectedAt: string };
 
 export type AgentTiming = {
   now?: () => number;
-  otpTtlMs?: number;
+  pairingTokenTtlMs?: number;
   tokenTtlMs?: number;
   cooldownMs?: number;
   pingIntervalMs?: number;
@@ -28,14 +27,9 @@ export type UpgradeServer = {
 
 type StoredAuth = { tokenHash: string; expiresAt: string; name: string | null };
 
-type Handshake = {
-  ws: WebSocket;
-  otp: string;
-  name: string | null;
-  expiresAt: string;
+type PendingPairingToken = {
+  tokenHash: string;
   expiresAtMs: number;
-  attemptsRemaining: number;
-  timer: NodeJS.Timeout;
 };
 
 type Connected = {
@@ -65,14 +59,14 @@ export class AgentHub {
   private db: DatabaseSync;
   private wss = new WebSocketServer({ noServer: true });
   private streams = new Set<ServerResponse>();
-  private handshake: Handshake | null = null;
+  private pairingToken: PendingPairingToken | null = null;
   private connected: Connected | null = null;
   private cooldowns = new Map<string, number>();
   private attached: Array<{ server: UpgradeServer; listener: UpgradeListener }> = [];
   private heartbeat: NodeJS.Timeout;
   private closed = false;
   private now: () => number;
-  private otpTtlMs: number;
+  private pairingTokenTtlMs: number;
   private tokenTtlMs: number;
   private cooldownMs: number;
   private loadCandidateList: () => CandidateEntry[];
@@ -84,7 +78,7 @@ export class AgentHub {
   ) {
     this.db = db;
     this.now = timing.now ?? Date.now;
-    this.otpTtlMs = timing.otpTtlMs ?? 3 * 60 * 1000;
+    this.pairingTokenTtlMs = timing.pairingTokenTtlMs ?? 5 * 60 * 1000;
     this.tokenTtlMs = timing.tokenTtlMs ?? 12 * 60 * 60 * 1000;
     this.cooldownMs = timing.cooldownMs ?? 15 * 1000;
     this.loadCandidateList = loadCandidateList;
@@ -107,15 +101,38 @@ export class AgentHub {
     if (this.connected) {
       return { status: 'connected', name: this.connected.name, connectedAt: this.connected.connectedAt };
     }
-    if (this.handshake && this.handshake.expiresAtMs > this.now()) {
-      return {
-        status: 'handshake',
-        otp: this.handshake.otp,
-        name: this.handshake.name,
-        expiresAt: this.handshake.expiresAt,
-      };
-    }
     return { status: 'disconnected' };
+  }
+
+  mintPairingToken() {
+    const pairingToken = randomBytes(32).toString('hex');
+    const expiresAtMs = this.now() + this.pairingTokenTtlMs;
+    const expiresAt = new Date(expiresAtMs).toISOString();
+    this.pairingToken = { tokenHash: sha256(pairingToken), expiresAtMs };
+    return { pairingToken, expiresAt };
+  }
+
+  pair(pairingToken: string, name?: unknown) {
+    const pending = this.pairingToken;
+    if (!pending || !pairingToken) throw new RequestError(401, 'Invalid or expired pairing token');
+    const matches = safeEqual(sha256(pairingToken), pending.tokenHash);
+    const expired = pending.expiresAtMs <= this.now();
+    if (expired) this.pairingToken = null;
+    if (!matches || expired) throw new RequestError(401, 'Invalid or expired pairing token');
+
+    this.pairingToken = null;
+    const token = randomBytes(32).toString('hex');
+    const expiresAt = new Date(this.now() + this.tokenTtlMs).toISOString();
+    const stored: StoredAuth = { tokenHash: sha256(token), expiresAt, name: normalizeName(name) };
+    this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('agentAuth', ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(stored));
+    if (this.connected) {
+      const ws = this.connected.ws;
+      this.connected = null;
+      ws.close();
+      this.broadcast();
+    }
+    return { token, expiresAt };
   }
 
   subscribe(res: ServerResponse) {
@@ -136,19 +153,13 @@ export class AgentHub {
 
   disconnect() {
     this.db.prepare("DELETE FROM system_settings WHERE key = 'agentAuth'").run();
-    const hadState = this.handshake !== null || this.connected !== null;
-    if (this.handshake) {
-      const ws = this.handshake.ws;
-      clearTimeout(this.handshake.timer);
-      this.handshake = null;
-      ws.close();
-    }
+    this.pairingToken = null;
     if (this.connected) {
       const ws = this.connected.ws;
       this.connected = null;
       ws.close();
+      this.broadcast();
     }
-    if (hadState) this.broadcast();
   }
 
   verifyBearer(req: IncomingMessage): boolean {
@@ -186,12 +197,7 @@ export class AgentHub {
     this.attached = [];
     for (const res of this.streams) res.end();
     this.streams.clear();
-    if (this.handshake) {
-      clearTimeout(this.handshake.timer);
-      const ws = this.handshake.ws;
-      this.handshake = null;
-      ws.terminate();
-    }
+    this.pairingToken = null;
     if (this.connected) {
       const ws = this.connected.ws;
       this.connected = null;
@@ -237,18 +243,9 @@ export class AgentHub {
     return stored;
   }
 
-  private clearHandshake(ws?: WebSocket) {
-    if (!this.handshake || (ws && this.handshake.ws !== ws)) return;
-    clearTimeout(this.handshake.timer);
-    this.handshake = null;
-  }
-
   private onConnection(ws: WebSocket) {
     ws.on('error', () => {
-      if (this.handshake?.ws === ws) {
-        this.clearHandshake(ws);
-        this.broadcast();
-      } else if (this.connected?.ws === ws) {
+      if (this.connected?.ws === ws) {
         this.connected = null;
         this.broadcast();
       }
@@ -260,16 +257,15 @@ export class AgentHub {
     });
 
     ws.on('close', () => {
-      if (this.handshake?.ws === ws) {
-        this.clearHandshake(ws);
-        this.broadcast();
-      } else if (this.connected?.ws === ws) {
+      if (this.connected?.ws === ws) {
         this.connected = null;
         this.broadcast();
       }
     });
 
     ws.on('message', raw => {
+      if (this.connected?.ws === ws) return;
+
       let msg: unknown;
       try { msg = JSON.parse(String(raw)); }
       catch {
@@ -282,18 +278,14 @@ export class AgentHub {
         ws.close();
         return;
       }
-      if (this.connected?.ws === ws) return;
 
-      if (msg.type === 'auth' || msg.type === 'auth:verify') {
+      if (msg.type === 'auth') {
         try {
-          if (msg.type === 'auth') this.handleTokenAuth(ws, msg);
-          else this.handleAuthVerify(ws, msg);
+          this.handleTokenAuth(ws, msg);
         } catch {
           sendWs(ws, { type: 'auth:error', reason: 'Could not list Candidate files' });
           ws.close();
         }
-      } else if (msg.type === 'auth:request') {
-        this.handleAuthRequest(ws, msg);
       } else {
         sendWs(ws, { type: 'auth:error', reason: 'Authentication required' });
         ws.close();
@@ -310,11 +302,6 @@ export class AgentHub {
       return;
     }
     const candidate = this.loadCandidateList();
-    if (this.handshake) {
-      const oldHandshake = this.handshake.ws;
-      this.clearHandshake();
-      oldHandshake.close();
-    }
     if (this.connected && this.connected.ws !== ws) {
       const oldConnected = this.connected.ws;
       this.connected = null;
@@ -323,80 +310,6 @@ export class AgentHub {
     const name = normalizeName(msg.name) ?? stored.name;
     this.connected = { ws, name, connectedAt: new Date(this.now()).toISOString(), isAlive: true };
     sendWs(ws, { type: 'auth:ok', expiresAt: stored.expiresAt, candidate });
-    this.broadcast();
-  }
-
-  private handleAuthRequest(ws: WebSocket, msg: Record<string, unknown>) {
-    if (this.connected && this.connected.ws.readyState === WebSocket.OPEN) {
-      sendWs(ws, { type: 'auth:error', reason: 'An agent is already connected' });
-      ws.close();
-      return;
-    }
-    if (this.handshake) {
-      const stale = this.handshake.ws.readyState !== WebSocket.OPEN || this.handshake.expiresAtMs <= this.now();
-      if (!stale && this.handshake.ws !== ws) {
-        sendWs(ws, { type: 'auth:error', reason: 'Handshake already in progress' });
-        ws.close();
-        return;
-      }
-      const oldWs = this.handshake.ws;
-      this.clearHandshake();
-      if (oldWs !== ws) oldWs.close();
-    }
-    const otp = String(randomInt(0, 1_000_000)).padStart(6, '0');
-    const expiresAtMs = this.now() + this.otpTtlMs;
-    const expiresAt = new Date(expiresAtMs).toISOString();
-    const name = normalizeName(msg.name);
-    const timer = setTimeout(() => {
-      if (this.handshake?.ws !== ws) return;
-      this.clearHandshake(ws);
-      sendWs(ws, { type: 'auth:error', reason: 'OTP expired', attemptsRemaining: 0 });
-      ws.close();
-      this.broadcast();
-    }, this.otpTtlMs);
-    timer.unref();
-    this.handshake = { ws, otp, name, expiresAt, expiresAtMs, attemptsRemaining: 5, timer };
-    sendWs(ws, { type: 'auth:otp_required', expiresAt });
-    this.broadcast();
-  }
-
-  private handleAuthVerify(ws: WebSocket, msg: Record<string, unknown>) {
-    if (!this.handshake || this.handshake.ws !== ws) {
-      sendWs(ws, { type: 'auth:error', reason: 'No active handshake on this connection' });
-      ws.close();
-      return;
-    }
-    if (this.now() >= this.handshake.expiresAtMs) {
-      this.clearHandshake(ws);
-      sendWs(ws, { type: 'auth:error', reason: 'OTP expired', attemptsRemaining: 0 });
-      ws.close();
-      this.broadcast();
-      return;
-    }
-    const otp = typeof msg.otp === 'string' ? msg.otp.trim() : '';
-    if (!safeEqual(otp, this.handshake.otp)) {
-      this.handshake.attemptsRemaining -= 1;
-      const attemptsRemaining = this.handshake.attemptsRemaining;
-      if (attemptsRemaining <= 0) {
-        this.clearHandshake(ws);
-        sendWs(ws, { type: 'auth:error', reason: 'Too many failed attempts', attemptsRemaining: 0 });
-        ws.close();
-        this.broadcast();
-      } else {
-        sendWs(ws, { type: 'auth:error', reason: 'Invalid OTP', attemptsRemaining });
-      }
-      return;
-    }
-    const name = this.handshake.name;
-    this.clearHandshake(ws);
-    const candidate = this.loadCandidateList();
-    const token = randomBytes(32).toString('hex');
-    const expiresAt = new Date(this.now() + this.tokenTtlMs).toISOString();
-    const stored: StoredAuth = { tokenHash: sha256(token), expiresAt, name };
-    this.db.prepare(`INSERT INTO system_settings (key, value) VALUES ('agentAuth', ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(JSON.stringify(stored));
-    this.connected = { ws, name, connectedAt: new Date(this.now()).toISOString(), isAlive: true };
-    sendWs(ws, { type: 'auth:ok', token, expiresAt, candidate });
     this.broadcast();
   }
 }

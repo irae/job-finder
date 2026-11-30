@@ -20,7 +20,7 @@ import { judgmentRoutes, type ExampleJob } from './routes/judgment.ts';
 import type { AgentHub } from './agent/hub.ts';
 import { candidateFileRoutes } from './routes/candidate-files.ts';
 import type { CandidateFiles } from './store/candidate-files.ts';
-import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidateFile, getAgentCandidateFiles, postApply, postApplyProof, streamAgent } from './routes/agent.ts';
+import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidateFile, getAgentCandidateFiles, postApply, postApplyProof, postPair, postPairingToken, streamAgent } from './routes/agent.ts';
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
@@ -78,6 +78,8 @@ export function createRouter(
   router.on('POST', '/api/runs/stop', stopRun(runner));
   router.on('GET', '/api/runs/stream', streamRuns(runner));
   router.on('GET', '/api/agent/stream', streamAgent(agent));
+  router.on('POST', '/api/agent/pairing-token', postPairingToken(agent));
+  router.on('POST', '/api/agent/pair', postPair(agent));
   router.on('POST', '/api/agent/disconnect', disconnectAgent(agent));
   router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(candidates, files, agent));
   router.on('GET', '/api/agent/candidate-documents/:id', downloadAgentCandidateDocument(candidates, agent));

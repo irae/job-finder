@@ -44,7 +44,7 @@ function connectWs(url: string) {
   };
 }
 
-t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, single-slot guard, and disconnect revocation', async t => {
+t.test('pairing token lifecycle, SSE broadcasts without secrets, 12h token persistence across restart, and disconnect revocation', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
   const options: AppOptions = { agentTiming: { now: () => now } };
   const app = testApp(t, options);
@@ -57,27 +57,46 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   t.teardown(() => sse.close());
   t.same(await sse.next(), { status: 'disconnected' });
 
+  const firstMintRes = await fetch(`${httpUrl}/api/agent/pairing-token`, { method: 'POST' });
+  t.equal(firstMintRes.status, 200);
+  const firstMint = await firstMintRes.json() as { pairingToken: string; expiresAt: string };
+  t.match(firstMint.pairingToken, /^[0-9a-f]{64}$/);
+  t.equal(firstMint.expiresAt, '2026-11-24T20:05:00.000Z');
+
+  const secondMintRes = await fetch(`${httpUrl}/api/agent/pairing-token`, { method: 'POST' });
+  t.equal(secondMintRes.status, 200);
+  const secondMint = await secondMintRes.json() as { pairingToken: string; expiresAt: string };
+  t.match(secondMint.pairingToken, /^[0-9a-f]{64}$/);
+  t.not(secondMint.pairingToken, firstMint.pairingToken);
+
+  const replacedRes = await fetch(`${httpUrl}/api/agent/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingToken: firstMint.pairingToken, name: 'Test Agent' }),
+  });
+  t.equal(replacedRes.status, 401);
+
+  const pairRes = await fetch(`${httpUrl}/api/agent/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingToken: secondMint.pairingToken, name: 'Test Agent' }),
+  });
+  t.equal(pairRes.status, 200);
+  const paired = await pairRes.json() as { token: string; expiresAt: string };
+  t.match(paired.token, /^[0-9a-f]{64}$/);
+  t.equal(paired.expiresAt, '2026-11-25T08:00:00.000Z');
+
+  const reuseRes = await fetch(`${httpUrl}/api/agent/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingToken: secondMint.pairingToken, name: 'Test Agent' }),
+  });
+  t.equal(reuseRes.status, 401);
+
   const client = connectWs(wsUrl);
-  await client.send({ type: 'auth:request', name: 'Test Agent' });
-  const otpReq = await client.next();
-  t.equal(otpReq.type, 'auth:otp_required');
-  t.equal(typeof otpReq.expiresAt, 'string');
-
-  const handshake = await sse.next();
-  t.equal(handshake.status, 'handshake');
-  t.equal(handshake.name, 'Test Agent');
-  t.match(String(handshake.otp), /^\d{6}$/);
-
-  const wrongOtp = handshake.otp === '000000' ? '000001' : '000000';
-  await client.send({ type: 'auth:verify', otp: wrongOtp });
-  const bad = await client.next();
-  t.equal(bad.type, 'auth:error');
-  t.equal(bad.attemptsRemaining, 4);
-
-  await client.send({ type: 'auth:verify', otp: handshake.otp });
+  await client.send({ type: 'auth', token: paired.token });
   const ok = await client.next();
   t.equal(ok.type, 'auth:ok');
-  t.match(String(ok.token), /^[0-9a-f]{64}$/);
   t.equal(ok.expiresAt, '2026-11-25T08:00:00.000Z');
   t.equal(Object.hasOwn(ok, 'profile'), false);
   t.equal(Object.hasOwn(ok, 'preferences'), false);
@@ -87,15 +106,19 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   ]);
 
   const connected = await sse.next();
-  t.equal(connected.status, 'connected');
+  t.same(Object.keys(connected).sort(), ['connectedAt', 'name', 'status']);
+  t.equal(connected.status, 'connected', 'next SSE frame after mint and pair is connected with no intermediate secret event');
   t.equal(connected.name, 'Test Agent');
   t.equal(typeof connected.connectedAt, 'string');
+  t.notMatch(JSON.stringify(connected), new RegExp(`${paired.token}|${secondMint.pairingToken}`));
 
-  const intruder = connectWs(wsUrl);
-  await intruder.send({ type: 'auth:request', name: 'Intruder' });
-  const rejected = await intruder.next();
-  t.equal(rejected.type, 'auth:error');
-  await intruder.closed;
+  for (const legacy of [{ type: 'auth:request', name: 'Intruder' }, { type: 'auth:verify', otp: '123456' }]) {
+    const intruder = connectWs(wsUrl);
+    await intruder.send(legacy);
+    const rejected = await intruder.next();
+    t.equal(rejected.type, 'auth:error');
+    await intruder.closed;
+  }
 
   client.ws.close();
   await client.closed;
@@ -112,7 +135,7 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   t.same(await sse2.next(), { status: 'disconnected' });
 
   const reconnected = connectWs(wsUrl2);
-  await reconnected.send({ type: 'auth', token: ok.token });
+  await reconnected.send({ type: 'auth', token: paired.token });
   const reconnOk = await reconnected.next();
   t.equal(reconnOk.type, 'auth:ok');
   t.equal(reconnOk.expiresAt, '2026-11-25T08:00:00.000Z');
@@ -128,45 +151,101 @@ t.test('OTP handshake, SSE broadcasts, 12h token persistence across restart, sin
   t.same(await sse2.next(), { status: 'disconnected' });
 
   const afterRevoke = connectWs(wsUrl2);
-  await afterRevoke.send({ type: 'auth', token: ok.token });
+  await afterRevoke.send({ type: 'auth', token: paired.token });
   const revokeErr = await afterRevoke.next();
   t.equal(revokeErr.type, 'auth:error');
   await afterRevoke.closed;
+
+  const restAfterRevoke = await fetch(`${httpUrl2}/api/agent/candidate-files`, {
+    headers: { authorization: `Bearer ${paired.token}` },
+  });
+  t.equal(restAfterRevoke.status, 401);
 });
 
-t.test('OTP attempt limit and TTL expiry close the handshake socket', async t => {
+t.test('POST /api/agent/pair rejects missing, invalid, expired, and disconnect-cleared pairing tokens', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
-  const app = testApp(t, { agentTiming: { now: () => now, otpTtlMs: 180_000 } });
+  const app = testApp(t, { agentTiming: { now: () => now, pairingTokenTtlMs: 300_000 } });
+  const { httpUrl } = await listen(app, t);
+
+  const pair = (body: unknown) => fetch(`${httpUrl}/api/agent/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+
+  t.equal((await pair({})).status, 401, 'missing pairingToken with none minted');
+  t.equal((await pair({ pairingToken: '0'.repeat(64) })).status, 401, 'unknown token with none minted');
+
+  const mint1 = await (await fetch(`${httpUrl}/api/agent/pairing-token`, { method: 'POST' })).json() as { pairingToken: string };
+  t.equal((await pair({})).status, 401, 'missing pairingToken');
+  t.equal((await pair({ pairingToken: '' })).status, 401, 'empty pairingToken');
+  t.equal((await pair({ pairingToken: 'not-the-token' })).status, 401, 'invalid pairingToken');
+
+  now += 300_001;
+  t.equal((await pair({ pairingToken: mint1.pairingToken })).status, 401, 'expired pairingToken');
+
+  const mint2 = await (await fetch(`${httpUrl}/api/agent/pairing-token`, { method: 'POST' })).json() as { pairingToken: string };
+  const disconnectRes = await fetch(`${httpUrl}/api/agent/disconnect`, { method: 'POST' });
+  t.equal(disconnectRes.status, 200);
+  t.equal((await pair({ pairingToken: mint2.pairingToken })).status, 401, 'disconnect clears unused pairing token');
+});
+
+t.test('re-pairing replaces the previous Bearer token on REST and WebSocket and closes the old WebSocket', async t => {
+  const app = testApp(t);
   const { httpUrl, wsUrl } = await listen(app, t);
 
   const sse = openSse(`${httpUrl}/api/agent/stream`);
   t.teardown(() => sse.close());
-  await sse.next();
-
-  const c1 = connectWs(wsUrl);
-  await c1.send({ type: 'auth:request' });
-  await c1.next();
-  const hs1 = await sse.next();
-  const wrong1 = hs1.otp === '111111' ? '222222' : '111111';
-  for (let remaining = 4; remaining >= 0; remaining--) {
-    await c1.send({ type: 'auth:verify', otp: wrong1 });
-    const err = await c1.next();
-    t.equal(err.type, 'auth:error');
-    t.equal(err.attemptsRemaining, remaining);
-  }
-  await c1.closed;
   t.same(await sse.next(), { status: 'disconnected' });
 
-  const c2 = connectWs(wsUrl);
-  await c2.send({ type: 'auth:request' });
-  await c2.next();
-  const hs2 = await sse.next();
-  now += 180_001;
-  await c2.send({ type: 'auth:verify', otp: hs2.otp });
-  const expired = await c2.next();
-  t.equal(expired.type, 'auth:error');
-  await c2.closed;
+  const { client: firstClient, token: firstToken } = await pairAgent(httpUrl, wsUrl, 'First Agent');
+  const firstConnected = await sse.next();
+  t.equal(firstConnected.status, 'connected');
+  t.equal(firstConnected.name, 'First Agent');
+
+  const firstRest = await fetch(`${httpUrl}/api/agent/candidate-files`, {
+    headers: { authorization: `Bearer ${firstToken}` },
+  });
+  t.equal(firstRest.status, 200);
+
+  const mintRes = await fetch(`${httpUrl}/api/agent/pairing-token`, { method: 'POST' });
+  const { pairingToken } = await mintRes.json() as { pairingToken: string };
+  const pairRes = await fetch(`${httpUrl}/api/agent/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingToken, name: 'Second Agent' }),
+  });
+  t.equal(pairRes.status, 200);
+  const { token: secondToken } = await pairRes.json() as { token: string };
+  t.not(secondToken, firstToken);
+
+  await firstClient.closed;
   t.same(await sse.next(), { status: 'disconnected' });
+
+  const oldRest = await fetch(`${httpUrl}/api/agent/candidate-files`, {
+    headers: { authorization: `Bearer ${firstToken}` },
+  });
+  t.equal(oldRest.status, 401);
+
+  const oldWs = connectWs(wsUrl);
+  await oldWs.send({ type: 'auth', token: firstToken });
+  const oldWsErr = await oldWs.next();
+  t.equal(oldWsErr.type, 'auth:error');
+  await oldWs.closed;
+
+  const newRest = await fetch(`${httpUrl}/api/agent/candidate-files`, {
+    headers: { authorization: `Bearer ${secondToken}` },
+  });
+  t.equal(newRest.status, 200);
+
+  const secondClient = connectWs(wsUrl);
+  t.teardown(() => secondClient.ws.close());
+  await secondClient.send({ type: 'auth', token: secondToken });
+  const secondOk = await secondClient.next();
+  t.equal(secondOk.type, 'auth:ok');
+  const secondConnected = await sse.next();
+  t.equal(secondConnected.status, 'connected');
+  t.equal(secondConnected.name, 'Second Agent');
 });
 
 async function createDocument(app: { handler: Parameters<typeof inject>[0] }, kind: 'profile' | 'preferences', title: string, markdown: string) {
@@ -175,20 +254,21 @@ async function createDocument(app: { handler: Parameters<typeof inject>[0] }, ki
 }
 
 async function pairAgent(httpUrl: string, wsUrl: string, name = 'Paired Agent') {
-  const sse = openSse(`${httpUrl}/api/agent/stream`);
-  await sse.next();
+  const mintRes = await fetch(`${httpUrl}/api/agent/pairing-token`, { method: 'POST' });
+  const { pairingToken } = await mintRes.json() as { pairingToken: string };
+  const pairRes = await fetch(`${httpUrl}/api/agent/pair`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ pairingToken, name }),
+  });
+  const { token } = await pairRes.json() as { token: string };
   const client = connectWs(wsUrl);
-  await client.send({ type: 'auth:request', name });
-  await client.next();
-  const hs = await sse.next();
-  await client.send({ type: 'auth:verify', otp: hs.otp });
+  await client.send({ type: 'auth', token });
   const ok = await client.next();
-  await sse.next();
-  sse.close();
-  return { client, token: String(ok.token), authOk: ok };
+  return { client, token, authOk: ok };
 }
 
-t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and cancels handshake on disconnect', async t => {
+t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and expires Bearer token after 12h', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
   const app = testApp(t, { agentTiming: { now: () => now } });
   const { httpUrl, wsUrl } = await listen(app, t);
@@ -204,20 +284,6 @@ t.test('attachWebSocket leaves non-agent WS upgrade paths untouched and cancels 
   t.teardown(() => hmr.terminate());
   const [msg] = await once(hmr, 'message');
   t.equal(String(msg), 'hmr-ok');
-
-  const sse = openSse(`${httpUrl}/api/agent/stream`);
-  t.teardown(() => sse.close());
-  await sse.next();
-  const c = connectWs(wsUrl);
-  await c.send({ type: 'auth:request' });
-  await c.next();
-  const hs = await sse.next();
-  t.equal(hs.status, 'handshake');
-
-  const res = await fetch(`${httpUrl}/api/agent/disconnect`, { method: 'POST' });
-  t.equal(res.status, 200);
-  await c.closed;
-  t.same(await sse.next(), { status: 'disconnected' });
 
   const { client, token } = await pairAgent(httpUrl, wsUrl);
   client.ws.close();

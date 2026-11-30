@@ -9,11 +9,27 @@ import type { CandidateFiles } from '../store/candidate-files.ts';
 import type { CandidateStore } from '../store/candidate.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
-import { contentDisposition, readJson, RequestError, respond, sendFile } from './http.ts';
+import { contentDisposition, json, readJson, RequestError, respond, sendFile } from './http.ts';
 
 export const streamAgent = (agent: AgentHub) => (_req: IncomingMessage, res: ServerResponse) => {
   agent.subscribe(res);
 };
+
+export const postPairingToken = (agent: AgentHub) => (_req: IncomingMessage, res: ServerResponse) => {
+  try {
+    respond(res, 200, agent.mintPairingToken());
+  } catch (error) {
+    if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+    else respond(res, 500, { error: 'Could not create pairing token' });
+  }
+};
+
+export const postPair = (agent: AgentHub) => json(async req => {
+  const body = await readJson(req);
+  if (!isObject(body)) throw new RequestError(400, 'Expected a JSON object');
+  const pairingToken = typeof body.pairingToken === 'string' ? body.pairingToken : '';
+  return agent.pair(pairingToken, body.name);
+}, 'Could not pair Browser Agent');
 
 export const disconnectAgent = (agent: AgentHub) => (_req: IncomingMessage, res: ServerResponse) => {
   agent.disconnect();

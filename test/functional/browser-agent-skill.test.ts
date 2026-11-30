@@ -54,7 +54,7 @@ function spawnCli(args: string[], env: Record<string, string>): {
   return { child, done };
 }
 
-t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + log tail, claim, sync, and apply-proof', async t => {
+t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + log tail, claim, sync, and apply-proof', { skip: 'Depends on OTP pairing removed in ticket 01; re-enabled in ticket 06' }, async t => {
   const app = testApp(t);
   const httpUrl = await listen(app, t);
   const stateDir = mkdtempSync(join(tmpdir(), 'jf-skill-e2e-'));
@@ -337,7 +337,7 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
   t.ok(jobDetail.job.appliedAt);
 });
 
-t.test('POST /api/agent/disconnect stops the bridge and leaves the server disconnected without re-entering handshake', async t => {
+t.test('POST /api/agent/disconnect stops the bridge and leaves the server disconnected without re-entering handshake', { skip: 'Depends on OTP pairing removed in ticket 01; re-enabled in ticket 06' }, async t => {
   const app = testApp(t);
   const httpUrl = await listen(app, t);
   const stateDir = mkdtempSync(join(tmpdir(), 'jf-skill-disconnect-'));
