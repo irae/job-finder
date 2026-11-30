@@ -530,3 +530,25 @@ test('JobDetailPage toggles Applied manually and shows Applied in the Triage fac
   expect(button.attributes('aria-pressed')).toBe('true');
   expect(wrapper.find('.detail-facts').text()).toContain('Read · Applied');
 });
+
+test('confirmed Applied Jobs can only be unmarked in the Applied view and cannot be submitted again', async () => {
+  stubFetch({ '/api/jobs/': detail({ applied: 'agent-confirmed' }, []), '/api/jobs/counts': {} });
+  const inbox = await open();
+  expect(inbox.wrapper.get('button.act.applied').text()).toBe('Applied');
+  expect(inbox.wrapper.get('button.act.applied').attributes('disabled')).toBeDefined();
+  expect(inbox.wrapper.get('button.btn-apply').attributes('disabled')).toBeDefined();
+
+  inbox.wrapper.unmount();
+  const calls = stubFetch({
+    '/api/jobs/': detail({ applied: 'user-confirmed' }, []),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: null },
+    '/api/jobs/counts': {},
+  });
+  const applied = await open(`/applied/${id}`);
+  const button = applied.wrapper.get('button.act.applied');
+  expect(button.text()).toBe('Applied');
+  expect(button.attributes('disabled')).toBeUndefined();
+  await button.trigger('click');
+  await flushPromises();
+  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: null }))).toBe(true);
+});

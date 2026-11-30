@@ -114,7 +114,7 @@ t.test('descriptionCounts follow the flow and include Archived and Applied Jobs'
     { url: url('invalid') },
   ]);
   await setJobFlags(app, url('waiting'), { archived: true });
-  await setJobFlags(app, url('applied'), { applied: true });
+  await setJobFlags(app, url('applied'), { applied: 'user-confirmed' });
   t.same(await counts(), { passedFromIntake: 2, passedFromJobPage: 1, invalid: 1, unchecked: 0 });
 });
 

@@ -17,6 +17,7 @@ it('reads the Description from per-source results and counts only Inbox exclusio
       ['page-without-intake', 0, null, null, null, 'Page', 'passed'],
       ['unchecked', 0, null, 'Intake text', null, null, null],
       ['page-good-but-unchecked', 0, null, null, null, 'Page', null],
+      ['started', 0, 'agent-acknowledged', null, null, 'Page', 'passed'],
       ['both-failed', 0, null, 'Intake text', 'failed', 'Page', 'failed'],
       ['page-failed', 0, null, null, null, 'Error', 'failed'],
       ['archived-good', 1, null, null, null, 'Page', 'passed'], ['archived-unchecked', 1, null, null, null, null, null],

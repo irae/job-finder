@@ -22,7 +22,7 @@ t.test('group picker caps results, keeps Example Jobs available, and batch runs 
   const jobs = Array.from({ length: 25 }, (_, i) => ({ url: url(i), title: `Title ${i}`, company: `Company ${i}`, description: `Description ${i}` }));
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs } });
   for (let i = 0; i < 25; i++) await setJobFlags(app, url(i), { starred: true });
-  db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed', applied = CASE WHEN url IN (?, ?, ?, ?, ?) THEN 1 ELSE 0 END").run(...Array.from({ length: 5 }, (_, i) => url(20 + i)));
+  db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed', applied = CASE WHEN url IN (?, ?, ?, ?, ?) THEN 'user-confirmed' ELSE NULL END").run(...Array.from({ length: 5 }, (_, i) => url(20 + i)));
 
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
 

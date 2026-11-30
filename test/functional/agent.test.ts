@@ -431,9 +431,9 @@ t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object bo
     body: JSON.stringify(proof),
   });
   t.equal(okRes.status, 200);
-  const okBody = await okRes.json() as { id: string; applied: boolean; appliedAt: string; proofPath: string };
+  const okBody = await okRes.json() as { id: string; applied: 'agent-confirmed'; appliedAt: string; proofPath: string };
   t.equal(okBody.id, id);
-  t.equal(okBody.applied, true);
+  t.equal(okBody.applied, 'agent-confirmed');
   t.equal(typeof okBody.appliedAt, 'string');
   t.match(okBody.proofPath, /^apply-proofs\/[0-9a-f]{64}-.*\.json$/);
   const proofFullPath = join(app.dataDir, okBody.proofPath);
@@ -444,8 +444,8 @@ t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object bo
   }
 
   const detailRes = await fetch(`${httpUrl}/api/jobs/${id}`);
-  const detailBody = await detailRes.json() as { job: { applied: boolean; appliedAt: string | null } };
-  t.equal(detailBody.job.applied, true);
+  const detailBody = await detailRes.json() as { job: { applied: string | null; appliedAt: string | null } };
+  t.equal(detailBody.job.applied, 'agent-confirmed');
   t.equal(detailBody.job.appliedAt, okBody.appliedAt);
 
   now += 12 * 60 * 60 * 1000 + 1;

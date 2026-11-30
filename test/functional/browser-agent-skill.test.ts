@@ -324,16 +324,16 @@ t.test('bridge.ts + cli.ts end-to-end: OTP pairing, token reuse, Apply queue + l
 
   const proofRes = await runCli(['proof', jobId, proofFile], envWithoutUrl);
   t.equal(proofRes.code, 0, proofRes.stderr);
-  const proofOut = JSON.parse(proofRes.stdout) as { id: string; applied: boolean; appliedAt: string; proofPath: string };
+  const proofOut = JSON.parse(proofRes.stdout) as { id: string; applied: 'agent-confirmed'; appliedAt: string; proofPath: string };
   t.equal(proofOut.id, jobId);
-  t.equal(proofOut.applied, true);
+  t.equal(proofOut.applied, 'agent-confirmed');
   t.match(proofOut.proofPath, /^apply-proofs\/.+\.json$/);
   t.ok(existsSync(join(app.dataDir, proofOut.proofPath)));
 
   const jobDetailRes = await fetch(`${httpUrl}/api/jobs/${jobId}`);
   t.equal(jobDetailRes.status, 200);
-  const jobDetail = await jobDetailRes.json() as { job: { applied: boolean; appliedAt: string | null } };
-  t.equal(jobDetail.job.applied, true);
+  const jobDetail = await jobDetailRes.json() as { job: { applied: string | null; appliedAt: string | null } };
+  t.equal(jobDetail.job.applied, 'agent-confirmed');
   t.ok(jobDetail.job.appliedAt);
 });
 
