@@ -46,8 +46,8 @@ export class JobStore {
     return this.readJobs('WHERE starred = 1 AND archived = 0', 'first_seen, url');
   }
 
-  starredOrInvalid(): StoredJob[] {
-    return this.readJobs("WHERE archived = 0 AND (starred = 1 OR (page_check = 'failed' AND intake_check IS NOT 'passed'))", 'first_seen DESC, url');
+  invalid(): StoredJob[] {
+    return this.readJobs("WHERE archived = 0 AND page_check = 'failed' AND intake_check IS NOT 'passed'", 'first_seen DESC, url');
   }
 
   private readJobs(where: string, order: string, ...params: string[]): StoredJob[] {

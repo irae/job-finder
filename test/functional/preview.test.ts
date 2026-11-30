@@ -18,7 +18,7 @@ t.test('the Preview picker returns Job details for Starred and Example Jobs with
   const picker = () => inject(app.handler, '/api/judgment/preview-jobs');
   const fallback = await picker();
   t.equal(fallback.statusCode, 200);
-  t.same(fallback.json(), { source: 'examples', jobs: [exampleJob] });
+  t.same(fallback.json(), { group: 'examples', jobs: [exampleJob], starredUrls: [] });
 
   const starredJob = { url: jobUrl, title: 'Engineer', company: 'Synthetic Co', locations: ['Toronto'],
     remote: false, hybrid: true, postedAt: '2026-01-03T00:00:00.000Z', salary };
@@ -29,7 +29,7 @@ t.test('the Preview picker returns Job details for Starred and Example Jobs with
   await setJobFlags(app, jobUrl, { starred: true });
   const starred = await picker();
   t.equal(starred.statusCode, 200);
-  t.same(starred.json(), { source: 'starred', jobs: [{ id: encodeJobId(jobUrl), ...starredJob }] });
+  t.same(starred.json(), { group: 'starred', jobs: [{ id: encodeJobId(jobUrl), ...starredJob }], starredUrls: [jobUrl] });
 });
 
 for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']) {
