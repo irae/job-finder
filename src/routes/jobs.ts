@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
-import { isConfirmedApplied, views, type AppliedState, type Flags, type ListedJob, type View } from '../jobs/job.ts';
+import { isConfirmedApplied, isStarted, views, type AppliedState, type Flags, type ListedJob, type View } from '../jobs/job.ts';
 import { isObject, resolveAnswer, type Prompt } from '../judgment/prompt.ts';
 import { json, readJson, RequestError } from './http.ts';
 
@@ -57,6 +57,7 @@ function inView({ job }: TriageRow, view: View) {
     case 'inbox': return !job.archived && job.applied === null && job.state !== 'Invalid';
     case 'unread': return !job.archived && job.applied === null && !job.read && job.state !== 'Invalid';
     case 'starred': return !job.archived && job.starred;
+    case 'started': return !job.archived && isStarted(job.applied);
     case 'applied': return !job.archived && isConfirmedApplied(job.applied);
     case 'archived': return job.archived && job.state !== 'Invalid';
   }

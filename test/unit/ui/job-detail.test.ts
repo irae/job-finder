@@ -348,6 +348,7 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   const calls = stubFetch({
     '/api/jobs/': detail({}, []),
     '/api/jobs/counts': {},
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: false, applied: 'apply-clicked' },
     '/api/agent/pairing-token': { pairingToken: token, expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() },
   });
   const { wrapper, router } = await open();
@@ -357,7 +358,10 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   await flushPromises();
 
   expect(router.currentRoute.value.path).toBe(initialPath);
+  expect(calls.some(call => call.url === `/api/jobs/${id}/apply` && call.init?.method === 'POST')).toBe(true);
   expect(calls.some(call => call.url === '/api/agent/pairing-token' && call.init?.method === 'POST')).toBe(true);
+  expect(wrapper.get('button.btn-apply').classes()).toContain('is-sent');
+  expect(wrapper.find('.detail-facts').text()).toContain('Started');
 
   const panel = wrapper.get('section.apply-panel');
   const actionsEl = wrapper.get('.detail-actions').element;
@@ -401,6 +405,7 @@ test('JobDetailPage inline Apply panel handles token expiry, refreshes token, di
   stubFetch({
     '/api/jobs/': detail({}, []),
     '/api/jobs/counts': {},
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: false, applied: 'apply-clicked' },
     '/api/agent/pairing-token': () => {
       mintCount += 1;
       const now = Date.now();
@@ -448,6 +453,7 @@ test('JobDetailPage inline Apply panel shows an error when minting fails and all
   stubFetch({
     '/api/jobs/': detail({}, []),
     '/api/jobs/counts': {},
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: false, applied: 'apply-clicked' },
     '/api/agent/pairing-token': () => fail
       ? new Response(JSON.stringify({ error: 'Server busy' }), { status: 500 })
       : { pairingToken: token, expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() },
@@ -474,7 +480,7 @@ test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Se
     '/api/jobs/': detail({ read: false }, [], { next: 'next1' }),
     '/api/jobs/next1': detail({ id: 'next1', url: 'https://www.example.com/jobs/2', title: 'Next Engineer' }, []),
     [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: null },
-    [`/api/jobs/${id}/apply`]: { ok: true, sentAt: '2026-11-24T20:00:00.000Z' },
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: true, sentAt: '2026-11-24T20:00:00.000Z', applied: 'apply-clicked' },
     '/api/jobs/counts': {},
   });
   const { wrapper } = await open();
@@ -493,6 +499,29 @@ test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Se
   expect(wrapper.get('button.btn-apply').attributes('disabled')).toBeUndefined();
 
   await vi.advanceTimersByTimeAsync(15_000);
+});
+
+test('Apply can be clicked again after 15 seconds while the Job stays Started', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-24T20:00:00.000Z'));
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T19:55:00.000Z' };
+  const calls = stubFetch({
+    '/api/jobs/': detail({}, []),
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: true, applied: 'apply-clicked' },
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const button = wrapper.get('button.btn-apply');
+  await button.trigger('click');
+  await flushPromises();
+  expect(button.classes()).toContain('is-sent');
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(button.text()).toBe('Apply');
+  expect(button.attributes('disabled')).toBeUndefined();
+  expect(button.classes()).toContain('is-sent');
+  await button.trigger('click');
+  await flushPromises();
+  expect(calls.filter(call => call.url === `/api/jobs/${id}/apply`)).toHaveLength(2);
 });
 
 test('JobDetailPage Apply shows Error when the dispatch fails and stays clickable', async () => {

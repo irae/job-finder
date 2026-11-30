@@ -87,6 +87,10 @@ t.test('estimates eligible Inbox Jobs and distinguishes Not judged and Stale Jud
   t.match((await estimate('all')).json(), { eligibleJobs: 1, matchingJobs: 1 });
   t.match((await estimate('not-judged')).json(), { eligibleJobs: 1, matchingJobs: 0 });
   await setJobFlags(app, url('fresh'), { applied: null });
+  const started = await request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('fresh'))}/apply` });
+  t.equal(started.statusCode, 200);
+  t.match((await estimate('all')).json(), { eligibleJobs: 1, matchingJobs: 1 });
+  await setJobFlags(app, url('fresh'), { applied: null });
   t.equal((await estimate('wrong')).statusCode, 400);
   await request({ method: 'PUT', url: '/api/prompts/1', payload: { ...prompt, context: '<Job>\n<Profile>' } });
   t.match((await estimate('all')).json(), { issues: ['Missing Profile content. Save a Profile on Candidate and put it in use.'] });

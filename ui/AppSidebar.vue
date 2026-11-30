@@ -10,7 +10,7 @@ import { connectIfRunning, sidebarRun } from './run-stream.ts';
 import { appStatus, counts, refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 const route = useRoute();
-const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', applied: 'applied', archived: 'archive' };
+const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', started: 'started', applied: 'applied', archived: 'archive' };
 
 const sidebar = ref<HTMLElement>();
 const disconnecting = ref(false);

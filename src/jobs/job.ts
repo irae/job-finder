@@ -1,4 +1,4 @@
-export const views = ['inbox', 'unread', 'starred', 'applied', 'archived'] as const;
+export const views = ['inbox', 'unread', 'starred', 'started', 'applied', 'archived'] as const;
 export type View = typeof views[number];
 export type AppliedState = 'apply-clicked' | 'agent-acknowledged' | 'user-confirmed' | 'agent-confirmed' | null;
 export type Flags = { starred: boolean; read: boolean; archived: boolean; applied: AppliedState };

@@ -141,7 +141,7 @@ t.test('GET /api/status reports the in-use Profile, Prompts in use and all store
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }] } })).statusCode, 200);
   await setJobFlags(app, url, { archived: true });
   t.same((await status()).json(), { environment: 'local', promptsInUse: 1, profileInUse: 'Profile', totalJobs: 1 });
-  t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, applied: 0, archived: 1 });
+  t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, started: 0, applied: 0, archived: 1 });
 });
 
 t.test('GET /api/jobs reports a storage error without exposing database details', async t => {
