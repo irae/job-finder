@@ -10,17 +10,6 @@ export type StoredToken = {
   name?: string | null;
 };
 
-export type ControlEndpoint =
-  | { kind: 'unix'; path: string }
-  | { kind: 'tcp'; host: string; port: number };
-
-export type BridgeMeta = {
-  pid: number;
-  control: ControlEndpoint;
-  url: string;
-  startedAt: string;
-};
-
 export type SkillConfig = {
   url?: string;
 };
@@ -172,32 +161,9 @@ export function deleteStoredToken(authPath: string) {
 
 export function ensureStateDirs(stateDir: string) {
   ensurePrivateDir(stateDir);
-  ensurePrivateDir(join(stateDir, 'queue'));
   ensurePrivateDir(join(stateDir, 'tabs'));
   ensurePrivateDir(join(stateDir, 'candidate'));
   ensurePrivateDir(browserProfileDir(stateDir));
-}
-
-export function listQueueFiles(stateDir: string): string[] {
-  const queueDir = join(stateDir, 'queue');
-  if (!existsSync(queueDir)) return [];
-  return readdirSync(queueDir, { withFileTypes: true })
-    .filter(entry => entry.isFile() && entry.name.endsWith('.json'))
-    .map(entry => entry.name)
-    .sort();
-}
-
-export function slugifyJob(job: Record<string, unknown>): string {
-  const raw = [job.company, job.title]
-    .filter((part): part is string => typeof part === 'string' && part.trim().length > 0)
-    .join(' ') || (typeof job.id === 'string' ? job.id : '');
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48)
-    .replace(/-+$/, '');
-  return slug || 'job';
 }
 
 const MAX_NAME_BYTES = 200;
@@ -220,28 +186,6 @@ export function normalizeCandidateName(name: string, extension: '.pdf' | '.md'):
   const stem = trimStem(bare.replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, '-'))
     .replace(/^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])( *)(?=\.|$)/i, '$1-$2') || 'candidate-file';
   return `${trimStem(capStem(stem, MAX_NAME_BYTES - Buffer.byteLength(extension))) || 'candidate-file'}${extension}`;
-}
-
-export function bridgeMetaPath(stateDir: string): string {
-  return join(stateDir, 'bridge.json');
-}
-
-export function bridgeLogPath(stateDir: string): string {
-  return join(stateDir, 'bridge.log');
-}
-
-export function readBridgeMeta(stateDir: string): BridgeMeta | null {
-  try {
-    const parsed = JSON.parse(readFileSync(bridgeMetaPath(stateDir), 'utf8')) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    const rec = parsed as Record<string, unknown>;
-    if (typeof rec.pid !== 'number' || typeof rec.url !== 'string' || !rec.control || typeof rec.control !== 'object') {
-      return null;
-    }
-    return rec as BridgeMeta;
-  } catch {
-    return null;
-  }
 }
 
 export type CandidateEntry = {

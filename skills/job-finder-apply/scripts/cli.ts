@@ -1,421 +1,159 @@
-import { spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import {
-  appendFileSync,
-  chmodSync,
-  closeSync,
-  existsSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  statSync,
-  watch,
-} from 'node:fs';
-import { request as httpRequest } from 'node:http';
-import { basename, dirname, join, resolve } from 'node:path';
+import { chmodSync, mkdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
-  bridgeLogPath,
-  bridgeMetaPath,
-  browserProfileDir,
-  candidateDir,
-  candidateListChanged,
-  ensurePrivateDir,
-  ensureStateDirs,
-  listQueueFiles,
-  normalizeBaseUrl,
-  parseCandidateList,
-  planCandidateFiles,
-  pruneCandidateDir,
-  readBridgeMeta,
-  readStoredToken,
-  resolveAuthFilePath,
-  resolveBaseUrl,
-  resolveStateDir,
-  writeCandidateManifest,
-  writeFileAtomic,
-  type BridgeMeta,
+  candidateDir, ensurePrivateDir, ensureStateDirs, normalizeBaseUrl, parseCandidateList,
+  planCandidateFiles, pruneCandidateDir, readStoredToken, resolveAuthFilePath,
+  resolveBaseUrl, resolveStateDir, toAgentWsUrl, writeCandidateManifest,
+  writeConfig, writeFileAtomic, writeStoredToken,
 } from './state.ts';
 
+const cli = process.argv.slice(2);
+const command = cli.shift();
+const valueAfter = (flag: string) => { const i = cli.indexOf(flag); return i >= 0 ? cli[i + 1] : undefined; };
+const stateDir = resolveStateDir(process.env);
+const baseUrl = resolveBaseUrl(valueAfter('--url'), process.env, stateDir);
+const authPath = resolveAuthFilePath(stateDir);
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
-const bridgeScriptPath = join(scriptsDir, 'bridge.ts');
 
-function parseCli(argv: string[]) {
-  const positionals: string[] = [];
-  let url: string | undefined;
-  let name: string | undefined;
-  let stateDir: string | undefined;
-  let timeoutMs: number | undefined;
-  let offset: number | undefined;
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]!;
-    if (arg === '--url' && argv[i + 1]) url = argv[++i];
-    else if (arg === '--name' && argv[i + 1]) name = argv[++i];
-    else if (arg === '--state-dir' && argv[i + 1]) stateDir = argv[++i];
-    else if (arg === '--timeout' && argv[i + 1]) timeoutMs = Number(argv[++i]);
-    else if (arg === '--offset' && argv[i + 1]) offset = Number(argv[++i]);
-    else positionals.push(arg);
-  }
-  return { command: positionals[0], args: positionals.slice(1), url, name, stateDir, timeoutMs, offset };
-}
-
-function controlRequest(
-  meta: BridgeMeta,
-  method: 'GET' | 'POST',
-  path: string,
-  payload?: unknown,
-): Promise<{ statusCode: number; body: Record<string, unknown> }> {
-  return new Promise((resolveReq, rejectReq) => {
-    const data = payload !== undefined ? JSON.stringify(payload) : undefined;
-    const req = httpRequest(
-      meta.control.kind === 'unix'
-        ? {
-            socketPath: meta.control.path,
-            path,
-            method,
-            agent: false,
-            headers: data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : undefined,
-          }
-        : {
-            hostname: meta.control.host,
-            port: meta.control.port,
-            path,
-            method,
-            agent: false,
-            headers: data ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) } : undefined,
-          },
-      res => {
-        const chunks: Buffer[] = [];
-        res.on('data', chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-        res.on('end', () => {
-          const text = Buffer.concat(chunks).toString('utf8').trim();
-          try {
-            const body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-            resolveReq({ statusCode: res.statusCode ?? 500, body });
-          } catch {
-            resolveReq({ statusCode: res.statusCode ?? 500, body: { raw: text } });
-          }
-        });
-      },
-    );
-    req.setTimeout(15_000, () => req.destroy(new Error('Bridge control request timed out')));
-    req.on('error', rejectReq);
-    if (data) req.write(data);
-    req.end();
-  });
-}
-
-async function queryRunningBridge(stateDir: string): Promise<{ meta: BridgeMeta; status: Record<string, unknown> } | null> {
-  const meta = readBridgeMeta(stateDir);
-  if (!meta) return null;
-  try {
-    const res = await controlRequest(meta, 'GET', '/status');
-    if (res.statusCode === 200) return { meta, status: res.body };
-  } catch {}
-  return null;
-}
-
-function printJson(value: unknown) {
-  process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
-}
-
-function requireValidToken(authPath: string, baseUrl: string): string {
+function output(value: unknown) { process.stdout.write(`${JSON.stringify(value, null, 2)}\n`); }
+function token() {
   const stored = readStoredToken(authPath);
-  if (!stored) {
-    throw new Error(`No saved auth token at ${authPath}. Run "start" and complete OTP pairing first.`);
-  }
-  const targetUrl = normalizeBaseUrl(baseUrl);
-  let storedUrl: string | null = null;
-  if (stored.url) {
-    try { storedUrl = normalizeBaseUrl(stored.url); } catch { storedUrl = null; }
-  }
-  if (!storedUrl || storedUrl !== targetUrl) {
-    throw new Error(`Saved auth token is paired with ${stored.url ?? 'an unknown URL'}, not ${targetUrl}. Pair with ${targetUrl} first.`);
-  }
-  const expiresAtMs = Date.parse(stored.expiresAt);
-  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
-    throw new Error('Saved auth token is expired. Restart the bridge and complete OTP pairing.');
-  }
-  return stored.token;
+  if (!stored || Date.parse(stored.expiresAt) <= Date.now()) throw new Error(`No valid saved Bearer token at ${authPath}. Pair first.`);
+  if (!stored.url || normalizeBaseUrl(stored.url) !== normalizeBaseUrl(baseUrl)) throw new Error(`Saved token is paired with ${stored.url ?? 'an unknown URL'}, not ${baseUrl}.`);
+  return stored;
 }
-
-async function cmdStart(stateDir: string, baseUrl: string, name?: string) {
+async function request(path: string, options: RequestInit = {}) {
+  const saved = token();
+  const response = await fetch(`${baseUrl}${path}`, { ...options, headers: { authorization: `Bearer ${saved.token}`, ...(options.headers ?? {}) } });
+  const text = await response.text();
+  if (!response.ok) throw new Error(`Job Finder request failed (${response.status}): ${text}`);
+  return text;
+}
+function jsonFile(path: string) {
+  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Expected a JSON object');
+  return value;
+}
+async function pair(pairingToken: string) {
+  if (!pairingToken) throw new Error('Usage: pair <pairingToken> [--url <url>] [--name <name>]');
   ensureStateDirs(stateDir);
-  const existing = await queryRunningBridge(stateDir);
-  if (existing) {
-    printJson(existing.status);
-    return;
-  }
-  rmSync(bridgeMetaPath(stateDir), { force: true });
-
-  const childArgs = [bridgeScriptPath, '--url', baseUrl, '--state-dir', stateDir];
-  if (name) childArgs.push('--name', name);
-  const child = spawn(process.execPath, childArgs, {
-    detached: true,
-    stdio: 'ignore',
-    env: { ...process.env, JOB_FINDER_APPLY_DIR: stateDir, JOB_FINDER_URL: baseUrl },
-  });
-  let childExited = false;
-  child.once('exit', () => { childExited = true; });
-  child.unref();
-
-  const deadline = Date.now() + 10_000;
-  let lastStatus: Record<string, unknown> | null = null;
-  while (Date.now() < deadline) {
-    const running = await queryRunningBridge(stateDir);
-    if (running) {
-      lastStatus = running.status;
-      if (running.status.status !== 'connecting') {
-        printJson(running.status);
-        if (running.status.status === 'disconnected') process.exitCode = 1;
-        return;
-      }
-    } else if (childExited) {
-      break;
-    }
-    await new Promise(r => setTimeout(r, 50));
-  }
-  if (lastStatus) {
-    printJson(lastStatus);
-    process.exitCode = 1;
-    return;
-  }
-  throw new Error(childExited ? 'Bridge exited before becoming ready' : 'Bridge did not become ready within 10 seconds');
+  const url = normalizeBaseUrl(baseUrl);
+  const response = await fetch(`${url}/api/agent/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pairingToken, ...(valueAfter('--name') ? { name: valueAfter('--name') } : {}) }) });
+  const body = await response.json() as { token?: string; expiresAt?: string; error?: string };
+  if (!response.ok || !body.token || !body.expiresAt) throw new Error(body.error ?? `Pairing failed (${response.status})`);
+  writeConfig(stateDir, { url });
+  writeStoredToken(join(stateDir, 'token.json'), { token: body.token, expiresAt: body.expiresAt, url, name: valueAfter('--name') ?? null });
+  output({ ok: true, expiresAt: body.expiresAt, url });
 }
+const restReference = `# Browser Agent REST API
 
-async function cmdStatus(stateDir: string, baseUrl: string) {
-  const running = await queryRunningBridge(stateDir);
-  if (running) {
-    printJson(running.status);
-    return;
-  }
-  printJson({
-    status: 'stopped',
-    url: baseUrl,
-    stateDir,
-    browserProfileDir: browserProfileDir(stateDir),
-    queue: listQueueFiles(stateDir),
-  });
-}
+Use Authorization: Bearer <token> on every protected endpoint. JSON request bodies require Content-Type: application/json. Pair once with the five-minute token; the returned Bearer token lasts 12 hours.
 
-async function cmdStop(stateDir: string) {
-  const running = await queryRunningBridge(stateDir);
-  if (running) {
-    try { await controlRequest(running.meta, 'POST', '/stop'); } catch {}
-    const deadline = Date.now() + 3_000;
-    while (Date.now() < deadline && existsSync(bridgeMetaPath(stateDir))) {
-      await new Promise(r => setTimeout(r, 40));
-    }
-  } else {
-    rmSync(bridgeMetaPath(stateDir), { force: true });
-  }
-  printJson({ ok: true });
-}
-
-async function cmdOtp(stateDir: string, code?: string) {
-  if (!code || !code.trim()) throw new Error('Usage: cli.ts otp <6-digit-code>');
-  const running = await queryRunningBridge(stateDir);
-  if (!running) throw new Error('Bridge is not running. Run "start" first.');
-  const res = await controlRequest(running.meta, 'POST', '/otp', { otp: code.trim() });
-  printJson(res.body);
-  if (res.statusCode < 200 || res.statusCode >= 300 || res.body.ok !== true) {
-    process.exitCode = 1;
-  }
-}
-
-async function cmdWait(stateDir: string, timeoutMs?: number, initialOffset?: number) {
+- POST /api/agent/pair — { pairingToken, name? } → { token, expiresAt } (pairing is public).
+- GET /api/agent/pending[?includeAcknowledged=1] → { jobs: JobDetail[], candidate: CandidateEntry[] }; default includes apply-clicked, option also includes agent-acknowledged.
+- POST /api/agent/jobs/:id/ack → { id, applied: agent-acknowledged }.
+- GET /api/agent/answers?limit=50&skip=0 → { answers, total, hasMore } (limit 1–200, skip ≥0).
+- POST /api/agent/jobs/:id/answers body { host?, answers: [{ question, answer, field? }] } → { id, saved, capturedAt }.
+- GET /api/agent/candidate-files[?archived=1] → { files: CandidateEntry[] }.
+- GET /api/agent/candidate-documents/:id → Markdown document.
+- GET /api/agent/candidate-files/download?path=<name> → PDF download; never inspect its contents.
+- POST /api/jobs/:id/apply-proof body is the proof JSON object → { id, applied: agent-confirmed, appliedAt, proofPath }.
+`;
+async function sync() {
   ensureStateDirs(stateDir);
-  const logPath = bridgeLogPath(stateDir);
-  appendFileSync(logPath, '', { encoding: 'utf8', mode: 0o600 });
-  if (process.platform !== 'win32') chmodSync(logPath, 0o600);
-  const currentSize = statSync(logPath).size;
-  let offset = initialOffset !== undefined && Number.isFinite(initialOffset) && initialOffset >= 0
-    ? Math.min(initialOffset, currentSize)
-    : currentSize;
-  let remainder = '';
-
-  await new Promise<void>((resolveWait, rejectWait) => {
-    let settled = false;
-    let timer: NodeJS.Timeout | null = null;
-    const watcher = watch(logPath, () => {
-      drain();
-    });
-    const poll = setInterval(() => {
-      drain();
-    }, 100);
-
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      clearInterval(poll);
-      watcher.close();
-      if (err) rejectWait(err);
-      else resolveWait();
-    };
-
-    const drain = () => {
-      if (settled) return;
-      let size: number;
-      try { size = statSync(logPath).size; } catch { return; }
-      if (size < offset) offset = 0;
-      if (size === offset) return;
-      const length = size - offset;
-      const buf = Buffer.alloc(length);
-      const fd = openSync(logPath, 'r');
-      try { readSync(fd, buf, 0, length, offset); } finally { closeSync(fd); }
-      offset = size;
-
-      const text = remainder + buf.toString('utf8');
-      const lines = text.split('\n');
-      remainder = lines.pop() ?? '';
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const parsed = JSON.parse(trimmed) as { event?: unknown };
-          if (parsed.event === 'apply') {
-            process.stdout.write(`${trimmed}\n`);
-            finish();
-            return;
-          }
-        } catch {}
-      }
-    };
-
-    watcher.on('error', err => finish(err instanceof Error ? err : new Error(String(err))));
-    if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
-      timer = setTimeout(() => finish(new Error('Timed out waiting for Apply payload')), timeoutMs);
-    }
-    drain();
-  });
-}
-
-function cmdClaim(stateDir: string, fileArg?: string) {
-  if (!fileArg || !fileArg.trim()) throw new Error('Usage: cli.ts claim <filename>');
-  ensureStateDirs(stateDir);
-  const queueDir = resolve(stateDir, 'queue');
-  const candidate = fileArg.includes('/') || fileArg.includes('\\')
-    ? resolve(fileArg)
-    : resolve(queueDir, fileArg);
-  if (dirname(candidate) !== queueDir || !basename(candidate).endsWith('.json')) {
-    throw new Error(`File must be a .json file inside ${queueDir}`);
-  }
-  if (!existsSync(candidate)) {
-    throw new Error(`Queued file not found: ${basename(candidate)}`);
-  }
-  const filename = basename(candidate);
-  const tabId = randomBytes(6).toString('hex');
-  const tabDir = join(stateDir, 'tabs', tabId);
-  ensurePrivateDir(tabDir);
-  const destPath = join(tabDir, filename);
-  renameSync(candidate, destPath);
-  let list: unknown;
-  try { list = (JSON.parse(readFileSync(destPath, 'utf8')) as { candidate?: unknown }).candidate; } catch {}
-  printJson({ tabId, file: filename, path: destPath, candidateChanged: candidateListChanged(stateDir, list) });
-}
-
-async function cmdSync(stateDir: string, baseUrl: string, authPath: string) {
-  ensureStateDirs(stateDir);
-  const token = requireValidToken(authPath, baseUrl);
-  const headers = { authorization: `Bearer ${token}` };
-  const listRes = await fetch(`${baseUrl}/api/agent/candidate-files`, { headers });
-  if (!listRes.ok) {
-    const body = await listRes.text();
-    throw new Error(`Failed to list Candidate files (${listRes.status}): ${body}`);
-  }
-  const list = parseCandidateList(((await listRes.json()) as { files?: unknown }).files);
-  if (!list) throw new Error('Job Finder returned an invalid Candidate list');
-  const planned = planCandidateFiles(stateDir, list);
-  const downloads: Array<{ path: string; bytes: Uint8Array }> = [];
+  const headers = { authorization: `Bearer ${token().token}` };
+  const response = await fetch(`${baseUrl}/api/agent/candidate-files`, { headers });
+  if (!response.ok) throw new Error(`Failed to list Candidate files (${response.status}): ${await response.text()}`);
+  const entries = parseCandidateList(((await response.json()) as { files?: unknown }).files);
+  if (!entries) throw new Error('Job Finder returned an invalid Candidate list');
+  const planned = planCandidateFiles(stateDir, entries);
   for (const entry of planned) {
-    const dlRes = await fetch(`${baseUrl}${entry.url}`, { headers });
-    if (!dlRes.ok) {
-      const body = await dlRes.text();
-      throw new Error(`Failed to download ${entry.name} (${dlRes.status}): ${body}`);
-    }
-    downloads.push({ path: entry.path, bytes: new Uint8Array(await dlRes.arrayBuffer()) });
-  }
-  for (const { path, bytes } of downloads) {
-    ensurePrivateDir(dirname(path));
-    writeFileAtomic(path, bytes, 0o600);
+    const download = await fetch(`${baseUrl}${entry.url}`, { headers });
+    if (!download.ok) throw new Error(`Failed to download ${entry.name} (${download.status}): ${await download.text()}`);
+    ensurePrivateDir(dirname(entry.path));
+    writeFileAtomic(entry.path, new Uint8Array(await download.arrayBuffer()), 0o600);
   }
   pruneCandidateDir(stateDir, planned.map(entry => entry.path));
   writeCandidateManifest(stateDir, planned);
-  const inUse = (kind: 'profile' | 'preferences') => planned.find(entry => entry.kind === kind && entry.inUse)?.path ?? null;
-  printJson({
-    dir: candidateDir(stateDir),
-    inUse: { profile: inUse('profile'), preferences: inUse('preferences') },
-    files: planned.map(({ type, kind, name, inUse: used, path }) => ({ type, kind, name, inUse: used, path })),
+  output({ dir: candidateDir(stateDir), inUse: { profile: planned.find(e => e.kind === 'profile' && e.inUse)?.path ?? null, preferences: planned.find(e => e.kind === 'preferences' && e.inUse)?.path ?? null }, files: planned.map(({ type, kind, name, inUse, path }) => ({ type, kind, name, inUse, path })) });
+}
+async function connectOnce(timeoutMs?: number): Promise<void> {
+  const saved = token();
+  const ws = new WebSocket(toAgentWsUrl(baseUrl));
+  let done = false;
+  await new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (error?: Error) => { if (done) return; done = true; if (timer) clearTimeout(timer); ws.close(); error ? reject(error) : resolve(); };
+    if (timeoutMs && timeoutMs > 0) timer = setTimeout(() => finish(), timeoutMs);
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: saved.token, name: valueAfter('--name') ?? saved.name ?? undefined })));
+    ws.addEventListener('message', event => {
+      let message: { type?: string };
+      try { message = JSON.parse(String(event.data)) as { type?: string }; } catch { return; }
+      if (message.type === 'auth:error') { finish(new Error('WebSocket authentication failed')); return; }
+      if (message.type === 'apply') {
+        process.stdout.write(`${JSON.stringify(message)}\n`);
+        if (command === 'wait') finish();
+      }
+    });
+    ws.addEventListener('error', () => finish(new Error('WebSocket connection failed')));
+    ws.addEventListener('close', () => { if (!done && command === 'watch') finish(new Error('WebSocket disconnected')); else if (!done && !timeoutMs) finish(new Error('WebSocket disconnected')); });
   });
 }
-
-async function cmdProof(baseUrl: string, authPath: string, jobId?: string, proofFile?: string) {
-  if (!jobId || !proofFile) throw new Error('Usage: cli.ts proof <jobId> <proof.json>');
-  const token = requireValidToken(authPath, baseUrl);
-  const raw = readFileSync(proofFile, 'utf8');
-  const parsed = JSON.parse(raw) as unknown;
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Proof file must contain a JSON object');
+async function watch() {
+  while (Date.parse(token().expiresAt) > Date.now()) {
+    try { await connectOnce(); } catch (error) {
+      if (Date.parse(token().expiresAt) <= Date.now()) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
   }
-  const res = await fetch(`${baseUrl}/api/jobs/${encodeURIComponent(jobId)}/apply-proof`, {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(parsed),
-  });
-  const text = await res.text();
-  if (!res.ok) {
-    throw new Error(`Apply Proof failed (${res.status}): ${text}`);
-  }
-  process.stdout.write(`${text.trim()}\n`);
+  throw new Error('Saved Bearer token expired; pair again');
 }
+async function idle() {
+  let idleSeconds: number | null = null;
+  if (process.platform === 'darwin') {
+    const result = await run('ioreg', ['-c', 'IOHIDSystem']);
+    const match = result.match(/"HIDIdleTime"\s*=\s*(\d+)/);
+    if (match) idleSeconds = Number(match[1]) / 1_000_000_000;
+  } else if (process.platform === 'linux') {
+    const result = await run('xprintidle', []);
+    if (/^\d+$/.test(result.trim())) idleSeconds = Number(result.trim()) / 1000;
+  } else if (process.platform === 'win32') {
+    const script = 'Add-Type @" using System; using System.Runtime.InteropServices; public class Idle { [StructLayout(LayoutKind.Sequential)] public struct LASTINPUTINFO { public uint cbSize; public uint dwTime; } [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO p); } "@; $i=New-Object Idle+LASTINPUTINFO; $i.cbSize=8; [Idle]::GetLastInputInfo([ref]$i) | Out-Null; [int](([Environment]::TickCount - $i.dwTime)/1000)';
+    const result = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script]);
+    if (/^\d+$/.test(result.trim())) idleSeconds = Number(result.trim());
+  }
+  output({ idleSeconds, locked: null, platform: process.platform });
+}
+function run(program: string, args: string[]): Promise<string> {
+  return new Promise(resolve => {
+    const child = (awaitImportSpawn)(program, args);
+    let text = '';
+    child.stdout?.on('data', chunk => { text += String(chunk); });
+    child.on('close', () => resolve(text));
+    child.on('error', () => resolve(''));
+  });
+}
+import { spawn as awaitImportSpawn } from 'node:child_process';
 
 async function main() {
-  const cli = parseCli(process.argv.slice(2));
-  const env = cli.stateDir ? { ...process.env, JOB_FINDER_APPLY_DIR: cli.stateDir } : process.env;
-  const stateDir = resolveStateDir(env);
-  const baseUrl = resolveBaseUrl(cli.url, env, stateDir);
-  const authPath = resolveAuthFilePath(stateDir, env);
-
-  switch (cli.command) {
-    case 'start':
-      await cmdStart(stateDir, baseUrl, cli.name);
+  switch (command) {
+    case 'pair': await pair(cli[0] ?? ''); return;
+    case 'rest': process.stdout.write(restReference); return;
+    case 'pending': process.stdout.write(`${await request(`/api/agent/pending${cli.includes('--include-acknowledged') ? '?includeAcknowledged=1' : ''}`)}\n`); return;
+    case 'ack': if (!cli[0]) throw new Error('Usage: ack <jobId>'); process.stdout.write(`${await request(`/api/agent/jobs/${encodeURIComponent(cli[0])}/ack`, { method: 'POST' })}\n`); return;
+    case 'answers': {
+      if (cli[0] === 'get') process.stdout.write(`${await request(`/api/agent/answers?limit=${encodeURIComponent(valueAfter('--limit') ?? '50')}&skip=${encodeURIComponent(valueAfter('--skip') ?? '0')}`)}\n`);
+      else if (cli[0] === 'save' && cli[1] && cli[2]) process.stdout.write(`${await request(`/api/agent/jobs/${encodeURIComponent(cli[1])}/answers`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(jsonFile(cli[2])) })}\n`);
+      else throw new Error('Usage: answers get [--limit N] [--skip M] | answers save <jobId> <jsonFile>');
       return;
-    case 'status':
-      await cmdStatus(stateDir, baseUrl);
-      return;
-    case 'stop':
-      await cmdStop(stateDir);
-      return;
-    case 'otp':
-      await cmdOtp(stateDir, cli.args[0]);
-      return;
-    case 'wait':
-      await cmdWait(stateDir, cli.timeoutMs, cli.offset);
-      return;
-    case 'claim':
-      cmdClaim(stateDir, cli.args[0]);
-      return;
-    case 'sync':
-      await cmdSync(stateDir, baseUrl, authPath);
-      return;
-    case 'proof':
-      await cmdProof(baseUrl, authPath, cli.args[0], cli.args[1]);
-      return;
-    default:
-      process.stderr.write(
-        'Usage: node cli.ts <start|status|stop|otp <code>|wait|claim <file>|sync|proof <jobId> <json>> [--url <url>] [--name <name>] [--state-dir <dir>]\n',
-      );
-      process.exit(1);
+    }
+    case 'sync': await sync(); return;
+    case 'proof': if (!cli[0] || !cli[1]) throw new Error('Usage: proof <jobId> <proof.json>'); process.stdout.write(`${await request(`/api/jobs/${encodeURIComponent(cli[0])}/apply-proof`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(jsonFile(cli[1])) })}\n`); return;
+    case 'watch': await watch(); return;
+    case 'wait': await connectOnce(Number(valueAfter('--timeout')) || undefined); return;
+    case 'idle': await idle(); return;
+    default: throw new Error('Usage: node scripts/cli.ts <pair|rest|pending|ack|answers|sync|proof|watch|wait|idle>');
   }
 }
-
-main().catch(error => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exit(1);
-});
+main().catch(error => { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exit(1); });

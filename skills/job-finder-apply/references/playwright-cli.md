@@ -4,11 +4,11 @@ Load this reference only when your harness has no built-in browser tool and you 
 
 ## Open a Visible Browser or Attach via CDP
 
-Use a dedicated named session (`-s=job-apply`) with a visible window and the shared persistent profile directory (`<browserProfileDir>`, returned by `cli.ts start` / `cli.ts status` at `<stateDir>/browser-profile`), or attach to an already-open Chrome/Edge over CDP:
+Use a dedicated named session (`-s=job-apply`) with a visible window and the shared persistent profile directory (`<stateDir>/browser-profile`), or attach to an already-open Chrome/Edge over CDP:
 
 ```bash
 # Launch a visible browser with the shared persistent profile
-playwright-cli -s=job-apply open --browser=chrome --persistent --profile="<browserProfileDir>" --headed "https://example.com/jobs/123"
+playwright-cli -s=job-apply open --browser=chrome --persistent --profile="<stateDir>/browser-profile" --headed "https://example.com/jobs/123"
 
 # Open additional jobs in new tabs in the same session
 playwright-cli -s=job-apply tab-new "https://example.com/jobs/456"

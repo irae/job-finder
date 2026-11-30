@@ -8,7 +8,6 @@ import {
   deleteStoredToken,
   ensurePrivateDir,
   ensureStateDirs,
-  listQueueFiles,
   normalizeCandidateName,
   normalizeBaseUrl,
   planCandidateFiles,
@@ -17,7 +16,6 @@ import {
   resolveAuthFilePath,
   resolveBaseUrl,
   resolveStateDir,
-  slugifyJob,
   toAgentWsUrl,
   writeConfig,
   writeFileAtomic,
@@ -118,15 +116,13 @@ describe('auth token and queue helpers', () => {
     expect(readStoredToken(authPath)).toBeNull();
   });
 
-  it('creates state directories, lists sorted queue JSON files, and slugifies jobs', () => {
+  it('creates the private persistent profile and tracking directories, never a local queue', () => {
     const stateDir = makeTempDir();
     ensureStateDirs(stateDir);
-    writeFileSync(join(stateDir, 'queue', 'b.json'), '{}');
-    writeFileSync(join(stateDir, 'queue', 'a.json'), '{}');
-    writeFileSync(join(stateDir, 'queue', 'ignore.txt'), 'nope');
-    expect(listQueueFiles(stateDir)).toEqual(['a.json', 'b.json']);
-    expect(slugifyJob({ company: 'Acme Corp', title: 'Senior Backend Engineer (Go/TS)' })).toBe('acme-corp-senior-backend-engineer-go-ts');
-    expect(slugifyJob({})).toBe('job');
+    expect(() => statSync(join(stateDir, 'queue'))).toThrow();
+    for (const dir of [join(stateDir, 'tabs'), join(stateDir, 'candidate'), browserProfileDir(stateDir)]) {
+      expect(statSync(dir).isDirectory()).toBe(true);
+    }
   });
 
   it('binds stored tokens to the normalized Job Finder instance URL', () => {
@@ -156,7 +152,7 @@ describe('auth token and queue helpers', () => {
   it.skipIf(process.platform === 'win32')('enforces 0o700 on private directories and 0o600 on private files on POSIX', () => {
     const stateDir = makeTempDir();
     ensureStateDirs(stateDir);
-    for (const dir of [stateDir, join(stateDir, 'queue'), join(stateDir, 'tabs'), join(stateDir, 'candidate'), browserProfileDir(stateDir)]) {
+    for (const dir of [stateDir, join(stateDir, 'tabs'), join(stateDir, 'candidate'), browserProfileDir(stateDir)]) {
       expect(statSync(dir).mode & 0o777).toBe(0o700);
     }
 
@@ -175,9 +171,9 @@ describe('auth token and queue helpers', () => {
     });
     expect(statSync(authPath).mode & 0o777).toBe(0o600);
 
-    const payloadPath = join(stateDir, 'queue', 'job.json');
-    writeFileAtomic(payloadPath, '{"type":"apply"}\n');
-    expect(statSync(payloadPath).mode & 0o777).toBe(0o600);
+    const trackingPath = join(stateDir, 'tabs', 'job.md');
+    writeFileAtomic(trackingPath, 'tracked fields\n');
+    expect(statSync(trackingPath).mode & 0o777).toBe(0o600);
   });
 });
 
