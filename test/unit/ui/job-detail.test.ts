@@ -383,6 +383,9 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   expect(noSkillPrompt).toContain('/answers');
   expect(noSkillPrompt).toContain('/api/agent/candidate-files');
   expect(noSkillPrompt).toContain('/apply-proof');
+  expect(noSkillPrompt).toContain('every non-sensitive field present across all steps and frames');
+  expect(noSkillPrompt).toContain('same capture as answers first');
+  expect(noSkillPrompt).not.toContain('"fields":{}');
 
   await panel.get('button.copy-prompt').trigger('click');
   await flushPromises();
@@ -394,6 +397,8 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   expect(skillPrompt).toContain(window.location.origin);
   expect(skillPrompt).toContain(token);
   expect(skillPrompt).toContain('skills/job-finder-apply');
+  expect(skillPrompt).toContain('every non-sensitive field across all steps and frames');
+  expect(skillPrompt).toContain('single capture for `answers save` before posting the proof fields');
 
   await panel.get('button.copy-prompt').trigger('click');
   await flushPromises();

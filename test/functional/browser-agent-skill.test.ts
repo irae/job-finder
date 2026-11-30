@@ -20,11 +20,11 @@ t.test('Windows idle detection uses a parseable PowerShell here-string', async t
 t.test('skill captures final answers only after the person finishes reviewing', async t => {
   const skill = readFileSync(skillPath, 'utf8');
   const handoff = skill.indexOf('ask the person to tell you when they have finished reviewing');
-  const capture = skill.indexOf('capture the final values with browser `eval()`');
-  const save = skill.indexOf('save those final non-sensitive question/answer pairs');
+  const capture = skill.indexOf('capture every field on the form across all steps and frames');
+  const save = skill.indexOf('use this one capture for both `answers save`');
   t.ok(handoff >= 0 && handoff < capture && capture < save);
-  t.match(skill.slice(handoff, capture), /before or right after clicking Submit/);
-  t.match(skill.slice(capture, save), /walking back through earlier steps or frames with Playwright/);
+  t.match(skill.slice(capture), /passwords, hidden inputs, and CSRF tokens/);
+  t.match(skill.slice(save), /run before proof/);
 });
 
 t.test('skill guardrails state the agent operating boundaries', async t => {
@@ -134,7 +134,7 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   const candidateFiles = await fetch(`${url}/api/agent/candidate-files`, { headers: auth });
   t.equal(candidateFiles.status, 200);
   const proofFile = join(stateDir, 'proof.json');
-  writeFileSync(proofFile, JSON.stringify({ submittedAt: new Date().toISOString(), url: jobUrl, fields: {} }));
+  writeFileSync(proofFile, JSON.stringify({ submittedAt: new Date().toISOString(), url: jobUrl, fields: { name: 'Synthetic Candidate', 'Middle name': '' } }));
   const proof = await runCli(['proof', jobId, proofFile], env);
   t.equal(proof.code, 0, proof.stderr);
   t.equal((JSON.parse(proof.stdout) as { applied: string }).applied, 'agent-confirmed');

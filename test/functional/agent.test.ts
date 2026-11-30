@@ -442,7 +442,7 @@ t.test('pending recovery and acknowledgement are Bearer-authenticated and preser
   }
 
   const proofResponse = await fetch(`${httpUrl}/api/jobs/${ids.confirmed}/apply-proof`, {
-    method: 'POST', headers, body: JSON.stringify({ submittedAt: '2026-11-24T20:05:00.000Z' }),
+    method: 'POST', headers, body: JSON.stringify({ submittedAt: '2026-11-24T20:05:00.000Z', url: 'https://example.com/jobs/confirmed', fields: { name: 'Jane Doe' } }),
   });
   t.equal(proofResponse.status, 200);
   const beforeAck = (await (await fetch(`${httpUrl}/api/jobs/${ids.confirmed}`)).json() as { job: Record<string, unknown> }).job;
@@ -514,17 +514,35 @@ t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object bo
   const missingJob = await fetch(`${httpUrl}/api/jobs/${encodeJobId('https://example.com/missing')}/apply-proof`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
-    body: JSON.stringify({ notes: 'ok' }),
+    body: JSON.stringify({ submittedAt: '2026-11-24T20:05:00.000Z', url: 'https://example.com/missing', fields: { name: 'Jane Doe' } }),
   });
   t.equal(missingJob.status, 404);
 
   const proof = {
     submittedAt: '2026-11-24T20:05:00.000Z',
     url,
-    fields: { name: 'Jane Doe' },
+    fields: { name: 'Jane Doe', 'Middle name': '' },
     notes: 'Submitted after review',
     extraData: { confirmationId: 'ABC-123' },
   };
+  for (const invalid of [
+    { ...proof, fields: {} },
+    { ...proof, fields: { name: '...' } },
+    { ...proof, fields: { '<jobUrl>': 'https://example.com' } },
+    { ...proof, submittedAt: undefined },
+    { ...proof, submittedAt: '<timestamp>' },
+    { ...proof, url: undefined },
+    { ...proof, url: '<jobUrl>' },
+  ]) {
+    const invalidRes = await fetch(`${httpUrl}/api/jobs/${id}/apply-proof`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify(invalid),
+    });
+    t.equal(invalidRes.status, 400);
+    const invalidBody = await invalidRes.json() as { error: string };
+    t.match(invalidBody.error, /fields|submittedAt|url/i);
+  }
   const okRes = await fetch(`${httpUrl}/api/jobs/${id}/apply-proof`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },

@@ -46,13 +46,7 @@ For every event or recovered Job:
 3. Read `./candidate-notes.md` if present and `<stateDir>/user-instructions.md` if present. Follow durable user instructions and record confirmed corrections or preferences in `user-instructions.md`; never store tokens, passwords, or PDF contents. Keep per-ATS navigation and field notes in `<stateDir>/sites/<host>.md`.
 4. Before filling questions, delegate answer lookup to a sub-agent when available. Give it the Job description and form questions; have it page through `node scripts/cli.ts answers get --limit N --skip M` and return only relevant prior answer excerpts. It should stop paging once older entries are no longer useful. Use the in-use Candidate documents and user notes to ground new answers.
 5. Fill the form through all relevant steps, stopping before Submit. Attach a suitable file by its filename from `<stateDir>/candidate/files/`, without opening or parsing it. Keep the application tab visible and ready for the person; report how many tabs await review and summarize filled, unanswered, and uncertain fields. At handoff, ask the person to tell you when they have finished reviewing the application, either before or right after clicking Submit.
-6. Once the person says their review is finished, capture the final values with browser `eval()`, walking back through earlier steps or frames with Playwright if necessary. Exclude passwords, hidden inputs, CSRF tokens, and other secrets. After the person confirms successful submission, save those final non-sensitive question/answer pairs and the actual form host in a JSON file, then run:
-
-   ```bash
-   node scripts/cli.ts answers save <jobId> <answers.json>
-   ```
-
-   Write an Apply Proof JSON file and post it with `node scripts/cli.ts proof <jobId> <proof.json>`. Close the submitted confirmation tab, keep tabs awaiting review open, and immediately re-arm the listener.
+6. After the person says review is finished, capture every field on the form across all steps and frames with browser `eval()` (walk back as needed). Exclude passwords, hidden inputs, and CSRF tokens. After they confirm submission, use this one capture for both `answers save` (questions, answers, and actual form host; run before proof) and the proof's `fields` map. Include blank values for fields they left empty. Post the proof, close the confirmation tab, keep tabs awaiting review open, and re-arm the listener.
 
 ## Local state and commands
 

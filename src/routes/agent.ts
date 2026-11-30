@@ -186,6 +186,17 @@ export function postApplyProof(store: JobStore, agent: AgentHub) {
       }
       const body = await readJson(req);
       if (!isObject(body)) throw new RequestError(400, 'Expected a JSON object');
+      const isPlaceholder = (value: string) => /^\s*(?:\.\.\.|<[^>]+>)\s*$/.test(value);
+      if (typeof body.submittedAt !== 'string' || !body.submittedAt.trim() || isPlaceholder(body.submittedAt)) {
+        throw new RequestError(400, 'Apply Proof requires a real submittedAt value');
+      }
+      if (typeof body.url !== 'string' || !body.url.trim() || isPlaceholder(body.url)) {
+        throw new RequestError(400, 'Apply Proof requires a real url');
+      }
+      if (!isObject(body.fields) || Object.keys(body.fields).length === 0
+        || Object.entries(body.fields).some(([key, value]) => isPlaceholder(key) || (typeof value === 'string' && isPlaceholder(value)))) {
+        throw new RequestError(400, 'Apply Proof fields must be a non-empty map of real field names to submitted values');
+      }
       const url = decodeJobId(id);
       if (!url) throw new RequestError(404, 'Job not found');
       const result = store.saveApplyProof(url, body);

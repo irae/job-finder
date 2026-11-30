@@ -113,7 +113,7 @@ Follow \`skills/job-finder-apply/SKILL.md\`:
 1. Pair with \`node scripts/cli.ts pair ${token} --url ${instanceUrl}\` to exchange the one-time token for a 12-hour Bearer token.
 2. Sync Candidate documents and files with \`node scripts/cli.ts sync\`.
 3. Check pending Jobs with \`node scripts/cli.ts pending\` and connect (\`watch\`, \`wait\`, or the Pi extension) to handle pending and incoming Apply requests.
-4. Fill each application form in a visible browser and always stop before the final Submit button for my review.`;
+4. Fill forms in a visible browser and stop before Submit for my review. After I say review is done, capture every non-sensitive field across all steps and frames; after submission, use that single capture for \`answers save\` before posting the proof fields.`;
 });
 
 const noSkillPrompt = computed(() => {
@@ -157,19 +157,14 @@ Resolve \`<stateDir>\` as \`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA
    GET ${instanceUrl}/api/agent/candidate-files
    Download Markdown documents (\`/api/agent/candidate-documents/<docId>\`) into \`profiles/\` or \`preferences/\`, and read only the in-use Profile and Candidate Preferences. Download PDFs (\`/api/agent/candidate-files/download?path=<name>\`) into \`files/\` only for file upload inputs—never read or parse PDF contents.
 
-5. Reuse and save form answers:
-   Read prior answers: GET ${instanceUrl}/api/agent/answers?limit=50&skip=0
-   Save captured answers after review (excluding passwords, hidden inputs, and CSRF tokens):
+5. Reuse prior answers: GET ${instanceUrl}/api/agent/answers?limit=50&skip=0.
+
+6. Open each Job in a visible browser using \`<stateDir>/browser-profile/\`; track tabs and filled fields in \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`. Stop before Submit for my review.
+
+7. Once I say review is done, capture every non-sensitive field present across all steps and frames, including blank values. Exclude passwords, hidden inputs, and CSRF tokens. After I confirm submission, send that same capture as answers first, then as Apply Proof \`fields\` (each field name mapped to its submitted value):
    POST ${instanceUrl}/api/agent/jobs/<jobId>/answers
-   Content-Type: application/json
-   {"host":"<form-host>","answers":[{"question":"...","answer":"...","field":"..."}]}
-
-6. Open each Job URL in a visible browser using \`<stateDir>/browser-profile/\`, track open tabs and filled fields in \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`, fill the application form, and stop before the final Submit button for my review.
-
-7. After I confirm submission, record the Apply Proof to mark the Job Applied:
    POST ${instanceUrl}/api/jobs/<jobId>/apply-proof
-   Content-Type: application/json
-   {"submittedAt":"<ISO-8601>","url":"<jobUrl>","fields":{},"notes":"Submitted after user review"}`;
+   Include \`submittedAt\` and \`url\` in the proof.`;
 });
 
 const activePrompt = computed(() => activeTab.value === 'skill' ? skillPrompt.value : noSkillPrompt.value);

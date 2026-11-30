@@ -60,7 +60,7 @@ Use Authorization: Bearer <token> on every protected endpoint. JSON request bodi
 - GET /api/agent/candidate-files[?archived=1] → { files: CandidateEntry[] }.
 - GET /api/agent/candidate-documents/:id → Markdown document.
 - GET /api/agent/candidate-files/download?path=<name> → PDF download; never inspect its contents.
-- POST /api/jobs/:id/apply-proof body is the proof JSON object → { id, applied: agent-confirmed, appliedAt, proofPath }.
+- POST /api/jobs/:id/apply-proof body { submittedAt, url, fields: { [fieldName]: submittedValue }, ... } → { id, applied: agent-confirmed, appliedAt, proofPath }. Include every non-sensitive form field in fields; blank strings are valid.
 `;
 async function sync() {
   ensureStateDirs(stateDir);
