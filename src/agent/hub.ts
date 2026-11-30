@@ -97,6 +97,10 @@ export class AgentHub {
     this.attached.push({ server, listener });
   }
 
+  candidateList() {
+    return this.loadCandidateList();
+  }
+
   status(): AgentStatus {
     if (this.connected) {
       return { status: 'connected', name: this.connected.name, connectedAt: this.connected.connectedAt };

@@ -390,6 +390,87 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current 
   t.equal(confirmed.status, 409);
 });
 
+t.test('pending recovery and acknowledgement are Bearer-authenticated and preserve application history', async t => {
+  const app = testApp(t);
+  const { httpUrl, wsUrl } = await listen(app, t);
+  const urls = ['clicked', 'acknowledged', 'confirmed', 'archived', 'other'];
+  await fetch(`${httpUrl}/api/intake`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: 'test', jobs: urls.map(name => ({ url: `https://example.com/jobs/${name}`, title: name, company: 'Acme' })) }),
+  });
+  for (const name of urls) seedJobPage(app, `https://example.com/jobs/${name}`, `Description for ${name}`);
+
+  const ids = Object.fromEntries(urls.map(name => [name, encodeJobId(`https://example.com/jobs/${name}`)]));
+  await fetch(`${httpUrl}/api/jobs/${ids.clicked}/apply`, { method: 'POST' });
+  const bearer = await pairAgent(httpUrl, wsUrl);
+  t.teardown(() => bearer.client.ws.close());
+  const headers = { authorization: `Bearer ${bearer.token}`, 'content-type': 'application/json' };
+  const setApplied = (name: string, applied: string | null) => fetch(`${httpUrl}/api/jobs/${ids[name]}/flags`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ applied }),
+  });
+  await fetch(`${httpUrl}/api/agent/jobs/${ids.acknowledged}/ack`, { method: 'POST', headers });
+  await setApplied('confirmed', 'user-confirmed');
+  await setApplied('archived', 'apply-clicked');
+  await fetch(`${httpUrl}/api/jobs/${ids.archived}/flags`, {
+    method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ archived: true }),
+  });
+
+  t.equal((await fetch(`${httpUrl}/api/agent/pending`)).status, 401);
+  const pending = await fetch(`${httpUrl}/api/agent/pending`, { headers });
+  t.equal(pending.status, 200);
+  const pendingBody = await pending.json() as { jobs: Record<string, unknown>[]; candidate: unknown[] };
+  t.same(pendingBody.jobs.map(job => [job.id, job.applied]), [[ids.clicked, 'apply-clicked']]);
+  t.ok(Array.isArray(pendingBody.candidate));
+
+  const allPending = await fetch(`${httpUrl}/api/agent/pending?includeAcknowledged=1`, { headers });
+  const allBody = await allPending.json() as { jobs: Record<string, unknown>[] };
+  t.same(allBody.jobs.map(job => [job.id, job.applied]), [
+    [ids.acknowledged, 'agent-acknowledged'], [ids.clicked, 'apply-clicked'],
+  ]);
+  for (const job of allBody.jobs) for (const key of ['judgments', 'finalScore', 'finalScoreStale', 'lastJudged', 'incomplete', 'state']) {
+    t.equal(Object.hasOwn(job, key), false, `pending strips ${key}`);
+  }
+
+  const proofResponse = await fetch(`${httpUrl}/api/jobs/${ids.confirmed}/apply-proof`, {
+    method: 'POST', headers, body: JSON.stringify({ submittedAt: '2026-11-24T20:05:00.000Z' }),
+  });
+  t.equal(proofResponse.status, 200);
+  const beforeAck = (await (await fetch(`${httpUrl}/api/jobs/${ids.confirmed}`)).json() as { job: Record<string, unknown> }).job;
+  for (const name of ['clicked', 'acknowledged', 'confirmed', 'other']) {
+    const response = await fetch(`${httpUrl}/api/agent/jobs/${ids[name]}/ack`, { method: 'POST', headers });
+    t.equal(response.status, 200, `acknowledges ${name}`);
+    t.same(await response.json(), { id: ids[name], applied: 'agent-acknowledged' });
+    const detail = (await (await fetch(`${httpUrl}/api/jobs/${ids[name]}`)).json() as { job: Record<string, unknown> }).job;
+    t.equal(detail.applied, 'agent-acknowledged');
+    if (name === 'confirmed') {
+      t.equal(detail.appliedAt, beforeAck.appliedAt);
+      t.equal(detail.applyProofPath, beforeAck.applyProofPath);
+    }
+  }
+  t.equal((await fetch(`${httpUrl}/api/agent/jobs/${encodeJobId('https://example.com/jobs/missing')}/ack`, { method: 'POST', headers })).status, 404);
+  const missingAck = await fetch(`${httpUrl}/api/agent/jobs/${ids.other}/ack`, { method: 'POST', headers: { 'content-type': 'application/json' } });
+  t.equal(missingAck.status, 401);
+});
+
+t.test('authenticated WebSocket ignores client application frames while continuing to push Apply events', async t => {
+  const app = testApp(t);
+  const { httpUrl, wsUrl } = await listen(app, t);
+  const url = 'https://example.com/jobs/one-way';
+  await fetch(`${httpUrl}/api/intake`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: 'test', jobs: [{ url, title: 'Engineer', company: 'Acme' }] }),
+  });
+  seedJobPage(app, url, 'Role details');
+  const { client, token } = await pairAgent(httpUrl, wsUrl);
+  t.teardown(() => client.ws.close());
+  await client.send({ type: 'ack', id: encodeJobId(url) });
+  const applying = await fetch(`${httpUrl}/api/jobs/${encodeJobId(url)}/apply`, { method: 'POST' });
+  t.equal(applying.status, 200);
+  t.equal((await client.next()).type, 'apply');
+  t.equal(client.ws.readyState, WebSocket.OPEN);
+  t.equal((await fetch(`${httpUrl}/api/agent/pending`, { headers: { authorization: `Bearer ${token}` } })).status, 200);
+});
+
 t.test('POST /api/jobs/:id/apply-proof enforces Bearer auth, validates object body, writes proof JSON, and marks Job Applied', async t => {
   let now = Date.parse('2026-11-24T20:00:00.000Z');
   const app = testApp(t, { agentTiming: { now: () => now } });

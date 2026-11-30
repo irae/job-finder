@@ -16,6 +16,52 @@ export const streamAgent = (agent: AgentHub) => (_req: IncomingMessage, res: Ser
   agent.subscribe(res);
 };
 
+export function stripAgentJob(value: JobDetail) {
+  const {
+    judgments: _judgments,
+    finalScore: _finalScore,
+    finalScoreStale: _finalScoreStale,
+    lastJudged: _lastJudged,
+    incomplete: _incomplete,
+    state: _state,
+    ...stripped
+  } = value as JobDetail & { judgments?: unknown };
+  return stripped;
+}
+
+export function getAgentPending(store: JobStore, judgments: JudgmentStore, agent: AgentHub) {
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      const includeAcknowledged = new URL(req.url ?? '/', 'http://localhost').searchParams.get('includeAcknowledged') === '1';
+      const { forJob } = await judgments.triageProjections(true);
+      const jobs = store.list()
+        .filter(item => !item.archived && (item.applied === 'apply-clicked' || (includeAcknowledged && item.applied === 'agent-acknowledged')))
+        .map(item => stripAgentJob(store.detail({ ...item, ...forJob(item.url).triage })));
+      respond(res, 200, { jobs, candidate: agent.candidateList() });
+    } catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+      else respond(res, 500, { error: 'Could not list pending Jobs' });
+    }
+  };
+}
+
+export function postAgentAck(store: JobStore, agent: AgentHub) {
+  return (_req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
+    try {
+      if (!agent.verifyBearer(_req)) throw new RequestError(401, 'Unauthorized');
+      const url = decodeJobId(id);
+      if (!url || store.setFlags(url, { applied: 'agent-acknowledged' }) === 'not-found') {
+        throw new RequestError(404, 'Job not found');
+      }
+      respond(res, 200, { id, applied: 'agent-acknowledged' });
+    } catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+      else respond(res, 500, { error: 'Could not acknowledge Job' });
+    }
+  };
+}
+
 export const postPairingToken = (agent: AgentHub) => (_req: IncomingMessage, res: ServerResponse) => {
   try {
     respond(res, 200, agent.mintPairingToken());
@@ -50,22 +96,10 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
       const updated = store.list(url)[0]!;
       const { forJob } = await judgments.triageProjections(true);
       const detail = store.detail({ ...updated, ...forJob(url).triage });
-      const strip = (value: JobDetail) => {
-        const {
-          judgments: _judgments,
-          finalScore: _finalScore,
-          finalScoreStale: _finalScoreStale,
-          lastJudged: _lastJudged,
-          incomplete: _incomplete,
-          state: _state,
-          ...stripped
-        } = value as JobDetail & { judgments?: unknown };
-        return stripped;
-      };
-      const job = strip(detail);
+      const job = stripAgentJob(detail);
       if (agent.isConnected()) {
         const pending = store.list().filter(item => !item.archived && item.applied === 'apply-clicked')
-          .map(item => strip(store.detail({ ...item, ...forJob(item.url).triage })));
+          .map(item => stripAgentJob(store.detail({ ...item, ...forJob(item.url).triage })));
         const sent = agent.sendApply(url, { job, pending });
         respond(res, 200, { ...sent, dispatched: true, applied: 'apply-clicked' });
       } else {
