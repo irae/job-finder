@@ -341,12 +341,129 @@ test('JobDetailPage facts show Unread for an unread Job and skip empty facts', a
   expect(labels).toEqual(['Last seen', 'Triage', 'Posting']);
 });
 
-test('JobDetailPage Apply routes to /help/browser-agent when disconnected', async () => {
-  stubFetch({ '/api/jobs/': detail({}, []), '/api/jobs/counts': {} });
+test('JobDetailPage Apply while disconnected mints a pairing token and opens the inline panel with both copyable prompts without navigating', async () => {
+  const token = 'a'.repeat(64);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const calls = stubFetch({
+    '/api/jobs/': detail({}, []),
+    '/api/jobs/counts': {},
+    '/api/agent/pairing-token': { pairingToken: token, expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() },
+  });
   const { wrapper, router } = await open();
+  const initialPath = router.currentRoute.value.path;
+
   await wrapper.get('button.btn-apply').trigger('click');
   await flushPromises();
-  expect(router.currentRoute.value.path).toBe('/help/browser-agent');
+
+  expect(router.currentRoute.value.path).toBe(initialPath);
+  expect(calls.some(call => call.url === '/api/agent/pairing-token' && call.init?.method === 'POST')).toBe(true);
+
+  const panel = wrapper.get('section.apply-panel');
+  const actionsEl = wrapper.get('.detail-actions').element;
+  const judgmentEl = wrapper.get('section.judgment-panel').element;
+  expect(Boolean(actionsEl.compareDocumentPosition(panel.element) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(Boolean(panel.element.compareDocumentPosition(judgmentEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+  const prompts = panel.findAll('[data-prompt] pre');
+  expect(prompts).toHaveLength(2);
+  const [skillPrompt, noSkillPrompt] = prompts.map(el => el.text());
+
+  expect(skillPrompt).toContain(window.location.origin);
+  expect(skillPrompt).toContain(token);
+  expect(skillPrompt).toContain('skills/job-finder-apply');
+
+  expect(noSkillPrompt).toContain(window.location.origin);
+  expect(noSkillPrompt).toContain(token);
+  expect(noSkillPrompt).toContain('/api/agent/pair');
+  expect(noSkillPrompt).toContain('/api/agent/pending');
+  expect(noSkillPrompt).toContain('/ack');
+  expect(noSkillPrompt).toContain('/answers');
+  expect(noSkillPrompt).toContain('/api/agent/candidate-files');
+  expect(noSkillPrompt).toContain('/apply-proof');
+
+  await panel.get('[data-prompt="skill"] button.copy-prompt').trigger('click');
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledWith(skillPrompt);
+  expect(panel.get('[data-prompt="skill"] button.copy-prompt').text()).toBe('Copied');
+
+  await panel.get('[data-prompt="no-skill"] button.copy-prompt').trigger('click');
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledWith(noSkillPrompt);
+});
+
+test('JobDetailPage inline Apply panel handles token expiry, refreshes token, dismisses, and closes on connect', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-24T20:00:00.000Z'));
+  const token1 = '1'.repeat(64);
+  const token2 = '2'.repeat(64);
+  let mintCount = 0;
+  stubFetch({
+    '/api/jobs/': detail({}, []),
+    '/api/jobs/counts': {},
+    '/api/agent/pairing-token': () => {
+      mintCount += 1;
+      const now = Date.now();
+      return {
+        pairingToken: mintCount === 1 ? token1 : token2,
+        expiresAt: new Date(now + 5 * 60 * 1000).toISOString(),
+      };
+    },
+  });
+  const { wrapper } = await open();
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+
+  const panel = wrapper.get('section.apply-panel');
+  expect(panel.text()).toContain(token1);
+  expect(panel.find('.apply-token-expired').exists()).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(panel.find('.apply-token-expired').exists()).toBe(true);
+  expect(panel.get('[data-prompt="skill"] button.copy-prompt').attributes('disabled')).toBeDefined();
+
+  await panel.get('button.refresh-token').trigger('click');
+  await flushPromises();
+  expect(mintCount).toBe(2);
+  expect(panel.find('.apply-token-expired').exists()).toBe(false);
+  expect(panel.text()).toContain(token2);
+  expect(panel.text()).not.toContain(token1);
+  expect(panel.get('[data-prompt="skill"] button.copy-prompt').attributes('disabled')).toBeUndefined();
+
+  await panel.get('button.dismiss-panel').trigger('click');
+  expect(wrapper.find('section.apply-panel').exists()).toBe(false);
+
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('section.apply-panel').exists()).toBe(true);
+
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T20:06:00.000Z' };
+  await flushPromises();
+  expect(wrapper.find('section.apply-panel').exists()).toBe(false);
+});
+
+test('JobDetailPage inline Apply panel shows an error when minting fails and allows retry or dismiss', async () => {
+  let fail = true;
+  const token = '3'.repeat(64);
+  stubFetch({
+    '/api/jobs/': detail({}, []),
+    '/api/jobs/counts': {},
+    '/api/agent/pairing-token': () => fail
+      ? new Response(JSON.stringify({ error: 'Server busy' }), { status: 500 })
+      : { pairingToken: token, expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() },
+  });
+  const { wrapper } = await open();
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+
+  const panel = wrapper.get('section.apply-panel');
+  expect(panel.get('[role="alert"]').text()).toContain('Server busy');
+
+  fail = false;
+  await panel.get('button.refresh-token').trigger('click');
+  await flushPromises();
+  expect(panel.find('[role="alert"]').exists()).toBe(false);
+  expect(panel.text()).toContain(token);
 });
 
 test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Sent, and enforces 15s cooldown per Job', async () => {

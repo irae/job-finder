@@ -1,5 +1,4 @@
 import { createRouter, createWebHistory, type RouterHistory } from 'vue-router';
-import BrowserAgentHelpPage from './BrowserAgentHelpPage.vue';
 import CandidatePage from './CandidatePage.vue';
 import JobDetailPage from './JobDetailPage.vue';
 import JobsPage from './JobsPage.vue';
@@ -35,7 +34,6 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       },
       { path: '/pipeline', component: PipelinePage, meta: { view: 'pipeline' } },
       { path: '/runs', component: RunsPage, meta: { view: 'runs' } },
-      { path: '/help/browser-agent', component: BrowserAgentHelpPage, meta: { view: 'help' } },
       { path: '/:pathMatch(.*)*', component: NotFoundPage },
     ],
   });

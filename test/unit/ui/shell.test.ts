@@ -126,7 +126,7 @@ test('a toast dismisses itself after six seconds', async () => {
   expect(toast.value).toBeNull();
 });
 
-test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-digit OTP with Cancel in handshake, and shows green connected status with Disconnect', async () => {
+test('the sidebar hides the Browser Agent widget when disconnected and shows green connected status with Disconnect when connected', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs': { jobs: [] },
@@ -135,14 +135,12 @@ test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-
   const { wrapper } = await mountApp('/inbox');
   expect(wrapper.find('.sidebar-agent').exists()).toBe(false);
 
-  agentStatus.value = { status: 'handshake', otp: '042918', name: 'Codex', expiresAt: '2026-11-24T20:03:00.000Z' };
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T20:01:00.000Z' };
   await flushPromises();
-  const handshake = wrapper.get('.sidebar-agent.is-handshake');
-  expect(handshake.get('.sidebar-agent-otp').text()).toBe('042918');
-  expect(handshake.text()).toContain('Codex');
-  await handshake.get('button').trigger('click');
-  await flushPromises();
-  expect(calls.some(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toBe(true);
+  const named = wrapper.get('.sidebar-agent.is-connected');
+  expect(named.find('.sidebar-agent-dot').exists()).toBe(true);
+  expect(named.text()).toContain('Codex');
+  expect(named.get('button').text()).toBe('Disconnect');
 
   agentStatus.value = { status: 'connected', name: null, connectedAt: '2026-11-24T20:01:00.000Z' };
   await flushPromises();
@@ -152,5 +150,5 @@ test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-
   expect(connected.get('button').text()).toBe('Disconnect');
   await connected.get('button').trigger('click');
   await flushPromises();
-  expect(calls.filter(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toHaveLength(2);
+  expect(calls.filter(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toHaveLength(1);
 });

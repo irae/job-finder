@@ -37,21 +37,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test('shares one SSE connection and tracks disconnected, handshake, and connected states', () => {
+test('shares one SSE connection and tracks disconnected and connected states', () => {
   connectAgentStream();
   connectAgentStream();
   expect(FakeEventSource.sources).toHaveLength(1);
   const source = FakeEventSource.sources[0]!;
   expect(source.url).toBe('/api/agent/stream');
   expect(agentStatus.value).toEqual({ status: 'disconnected' });
-
-  source.send({ status: 'handshake', otp: '042918', name: 'Codex', expiresAt: '2026-11-24T20:03:00.000Z' });
-  expect(agentStatus.value).toEqual({
-    status: 'handshake',
-    otp: '042918',
-    name: 'Codex',
-    expiresAt: '2026-11-24T20:03:00.000Z',
-  });
 
   source.send({ status: 'connected', name: 'Codex', connectedAt: '2026-11-24T20:01:00.000Z' });
   expect(agentStatus.value).toEqual({

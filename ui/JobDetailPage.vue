@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { useRoute } from 'vue-router';
 import type { Flags, JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { agentStatus, applyCooldownRemainingMs, markApplyCooldown } from './agent-stream.ts';
 import { judgmentLines, ratingGauges } from './answers.ts';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
+import ApplyPairingPanel from './ApplyPairingPanel.vue';
 import { experienceFact, fmtDate, hostOf, jobName, salaryFact, whereText } from './format.ts';
 import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
@@ -25,7 +26,6 @@ type DetailState =
 
 const state = ref<DetailState>({ status: 'loading' });
 const route = useRoute();
-const router = useRouter();
 const view = computed(() => route.meta.view as string);
 const listView = computed(() => (route.meta.listView as string | undefined) ?? view.value);
 const jobId = computed(() => route.params.jobId as string);
@@ -71,6 +71,8 @@ async function loadJob(silent = false) {
 
 const judging = ref<'missing' | 'stale' | null>(null);
 const applyState = ref<'idle' | 'sending' | 'sent' | 'error'>('idle');
+const showPairingPanel = ref(false);
+const pairingRequestId = ref(0);
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearCooldownTimer() {
@@ -97,7 +99,8 @@ async function applyJob() {
   const job = readyJob();
   if (!job) return;
   if (agentStatus.value.status !== 'connected') {
-    await router.push('/help/browser-agent');
+    showPairingPanel.value = true;
+    pairingRequestId.value += 1;
     return;
   }
   if (applyState.value === 'sending' || applyCooldownRemainingMs(job.url) > 0) return;
@@ -142,8 +145,12 @@ onMounted(() => loadJob());
 watch([jobId, view], () => {
   clearCooldownTimer();
   applyState.value = 'idle';
+  showPairingPanel.value = false;
   void refreshCounts();
   void loadJob();
+});
+watch(() => agentStatus.value.status, status => {
+  if (status === 'connected') showPairingPanel.value = false;
 });
 watch(() => state.value.status === 'ready' ? state.value.job.url : null, () => syncApplyCooldown());
 onUnmounted(() => { request++; clearCooldownTimer(); });
@@ -186,6 +193,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
         <span v-else class="act" aria-disabled="true">Next<AppIcon name="right" /></span>
       </div>
       <p v-if="actionError" role="alert">{{ actionError }}</p>
+      <ApplyPairingPanel v-if="showPairingPanel" :request-id="pairingRequestId" @dismiss="showPairingPanel = false" />
       <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
