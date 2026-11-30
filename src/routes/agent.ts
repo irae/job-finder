@@ -8,6 +8,7 @@ import { listCandidateEntries } from '../agent/candidate-list.ts';
 import type { CandidateFiles } from '../store/candidate-files.ts';
 import type { CandidateStore } from '../store/candidate.ts';
 import type { JobStore } from '../store/jobs.ts';
+import type { ApplyAnswersStore } from '../store/apply-answers.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { contentDisposition, json, readJson, RequestError, respond, sendFile } from './http.ts';
 
@@ -62,6 +63,65 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not dispatch Apply payload' });
+    }
+  };
+}
+
+export function postAgentAnswers(store: JobStore, answers: ApplyAnswersStore, agent: AgentHub) {
+  return async (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
+    try {
+      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      const url = decodeJobId(id);
+      if (!url || !store.list(url)[0]) throw new RequestError(404, 'Job not found');
+      if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+        throw new RequestError(400, 'Expected application/json');
+      }
+      const body = await readJson(req);
+      if (!isObject(body) || !Array.isArray(body.answers) || body.answers.length === 0) {
+        throw new RequestError(400, 'Expected a non-empty answers array');
+      }
+      if (body.host !== undefined && typeof body.host !== 'string') throw new RequestError(400, 'Expected host to be a string');
+      const normalized = body.answers.map((entry: unknown) => {
+        if (!isObject(entry) || typeof entry.question !== 'string' || !entry.question.trim()
+            || typeof entry.answer !== 'string' || !entry.answer.trim()
+            || (entry.field !== undefined && typeof entry.field !== 'string')) {
+          throw new RequestError(400, 'Each answer requires non-empty question and answer strings');
+        }
+        return { question: entry.question.trim(), answer: entry.answer.trim(), field: typeof entry.field === 'string' && entry.field.trim() ? entry.field.trim() : null };
+      });
+      const job = store.list(url)[0]!;
+      const explicitHost = typeof body.host === 'string' ? body.host.trim() : '';
+      let host = explicitHost || null;
+      if (!host) {
+        try { host = new URL(url).hostname || null; } catch { host = null; }
+      }
+      respond(res, 200, answers.save(url, host, job.company, job.title, normalized));
+    } catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+      else respond(res, 500, { error: 'Could not save captured answers' });
+    }
+  };
+}
+
+export function getAgentAnswers(answers: ApplyAnswersStore, agent: AgentHub) {
+  return (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      if (!agent.verifyBearer(req)) throw new RequestError(401, 'Unauthorized');
+      const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+      const rawLimit = query.get('limit');
+      const rawSkip = query.get('skip');
+      if ((rawLimit !== null && !/^[0-9]+$/.test(rawLimit)) || (rawSkip !== null && !/^[0-9]+$/.test(rawSkip))) {
+        throw new RequestError(400, 'Invalid pagination');
+      }
+      const limit = rawLimit === null ? 50 : Number(rawLimit);
+      const skip = rawSkip === null ? 0 : Number(rawSkip);
+      if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(skip) || skip < 0) {
+        throw new RequestError(400, 'Invalid pagination');
+      }
+      respond(res, 200, answers.list(Math.min(limit, 200), skip));
+    } catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+      else respond(res, 500, { error: 'Could not list captured answers' });
     }
   };
 }
