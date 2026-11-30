@@ -31,7 +31,7 @@ const jobUrl = 'https://www.example.com/jobs/1';
 const detail = (job: object, judgments: object[], extra: object = {}) => ({
   job: {
     id, url: jobUrl, title: 'Engineer', company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z',
-    postedAt: null, starred: false, read: true, archived: false, applied: false, appliedAt: null, description: '## About\n\nBuild things', state: null,
+    postedAt: null, starred: false, read: true, archived: false, applied: null, appliedAt: null, description: '## About\n\nBuild things', state: null,
     locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null,
     finalScore: null, finalScoreStale: false, ...job,
   },
@@ -335,7 +335,7 @@ test('JobDetailPage facts panel lists the compact facts with Triage and a Postin
 });
 
 test('JobDetailPage facts show Unread for an unread Job and skip empty facts', async () => {
-  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: false } });
+  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: null } });
   const { wrapper } = await open();
   const labels = wrapper.findAll('.detail-facts dt').map(dt => dt.text());
   expect(labels).toEqual(['Last seen', 'Triage', 'Posting']);
@@ -473,7 +473,7 @@ test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Se
   const calls = stubFetch({
     '/api/jobs/': detail({ read: false }, [], { next: 'next1' }),
     '/api/jobs/next1': detail({ id: 'next1', url: 'https://www.example.com/jobs/2', title: 'Next Engineer' }, []),
-    [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: false },
+    [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: null },
     [`/api/jobs/${id}/apply`]: { ok: true, sentAt: '2026-11-24T20:00:00.000Z' },
     '/api/jobs/counts': {},
   });
@@ -513,8 +513,8 @@ test('JobDetailPage Apply shows Error when the dispatch fails and stays clickabl
 
 test('JobDetailPage toggles Applied manually and shows Applied in the Triage fact row', async () => {
   const calls = stubFetch({
-    '/api/jobs/': detail({ applied: false }, []),
-    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: true },
+    '/api/jobs/': detail({ applied: null }, []),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: 'user-confirmed' },
     '/api/jobs/counts': {},
   });
   const { wrapper } = await open();
@@ -525,7 +525,7 @@ test('JobDetailPage toggles Applied manually and shows Applied in the Triage fac
   await button.trigger('click');
   await flushPromises();
 
-  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: true }))).toBe(true);
+  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: 'user-confirmed' }))).toBe(true);
   expect(button.text()).toBe('Applied');
   expect(button.attributes('aria-pressed')).toBe('true');
   expect(wrapper.find('.detail-facts').text()).toContain('Read · Applied');

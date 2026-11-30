@@ -2,7 +2,7 @@
 import MarkdownIt from 'markdown-it';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import type { Flags, JobDetail } from '../src/jobs/job.ts';
+import { isConfirmedApplied, type Flags, type JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { agentStatus, applyCooldownRemainingMs, markApplyCooldown } from './agent-stream.ts';
 import { judgmentLines, ratingGauges } from './answers.ts';
@@ -139,7 +139,7 @@ const hasStale = computed(() => state.value.status === 'ready'
   && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
 const inUseJudgments = computed(() => state.value.status === 'ready' ? state.value.judgments.filter(judgment => !judgment.finalScore) : []);
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
-const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.applied && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
+const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', isConfirmedApplied(job.applied) && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
 onMounted(() => loadJob());
 watch([jobId, view], () => {
@@ -172,7 +172,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
       <div class="detail-actions">
         <a class="btn-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })"><AppIcon name="ext" /> Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
         <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' }" type="button"
-          :disabled="applyState === 'sending' || applyState === 'sent'"
+          :disabled="applyState === 'sending' || applyState === 'sent' || isConfirmedApplied(state.job.applied)"
           @click="applyJob">{{ applyState === 'sent' ? 'Sent' : 'Apply' }}</button>
         <span v-if="applyState === 'error'" class="apply-feedback is-error" role="alert">Error</span>
         <button class="act star" type="button" :aria-pressed="state.job.starred" :disabled="state.job.state === 'Invalid'"
@@ -182,9 +182,10 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
         <button class="act read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })"><AppIcon :name="state.job.read ? 'unread' : 'read'" /><span>{{ state.job.read ? 'Mark unread' : 'Mark read' }}</span></button>
         <button v-if="state.job.archived" class="act" type="button" :aria-label="`Restore ${jobName(state.job)}`" @click="act(() => restore(readyJob()!))"><AppIcon name="restore" /><span>Restore</span></button>
         <button v-else class="act" type="button" :aria-label="`Archive ${jobName(state.job)}`" @click="act(() => archive(readyJob()!))"><AppIcon name="archive" /><span>Archive</span></button>
-        <button class="act applied" type="button" :aria-pressed="state.job.applied"
-          :aria-label="`${state.job.applied ? 'Unmark applied' : 'Mark applied'} ${jobName(state.job)}`"
-          @click="setJobFlags({ applied: !readyJob()!.applied })"><AppIcon name="applied" /><span>{{ state.job.applied ? 'Applied' : 'Mark applied' }}</span></button>
+        <button class="act applied" type="button" :aria-pressed="isConfirmedApplied(state.job.applied)"
+          :disabled="isConfirmedApplied(state.job.applied) && view !== 'applied'"
+          :aria-label="`${isConfirmedApplied(state.job.applied) ? 'Unmark applied' : 'Mark applied'} ${jobName(state.job)}`"
+          @click="setJobFlags({ applied: isConfirmedApplied(state.job.applied) ? null : 'user-confirmed' })"><AppIcon name="applied" /><span>{{ isConfirmedApplied(state.job.applied) ? 'Applied' : 'Mark applied' }}</span></button>
         <span class="spacer"></span>
         <span v-if="state.position !== null" class="pos num">{{ state.position }} of {{ state.total }}</span>
         <RouterLink v-if="state.previous" class="act" :to="detailLink(state.previous)"><AppIcon name="left" />Previous</RouterLink>

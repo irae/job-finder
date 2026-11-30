@@ -12,16 +12,16 @@ it('reads the Description from per-source results and counts only Inbox exclusio
   const db = openDatabase(dir);
   try {
     for (const [name, archived, applied, intake, intakeCheck, page, pageCheck] of [
-      ['intake', 0, 0, '  Intake text  ', 'passed', 'Page', 'passed'],
-      ['page', 0, 0, 'Intake text', 'failed', 'Page', 'passed'],
-      ['page-without-intake', 0, 0, null, null, 'Page', 'passed'],
-      ['unchecked', 0, 0, 'Intake text', null, null, null],
-      ['page-good-but-unchecked', 0, 0, null, null, 'Page', null],
-      ['both-failed', 0, 0, 'Intake text', 'failed', 'Page', 'failed'],
-      ['page-failed', 0, 0, null, null, 'Error', 'failed'],
-      ['archived-good', 1, 0, null, null, 'Page', 'passed'], ['archived-unchecked', 1, 0, null, null, null, null],
-      ['applied-invalid', 0, 1, null, null, 'Error', 'failed'],
-    ] as [string, number, number, string | null, Check, string | null, Check][]) {
+      ['intake', 0, null, '  Intake text  ', 'passed', 'Page', 'passed'],
+      ['page', 0, null, 'Intake text', 'failed', 'Page', 'passed'],
+      ['page-without-intake', 0, null, null, null, 'Page', 'passed'],
+      ['unchecked', 0, null, 'Intake text', null, null, null],
+      ['page-good-but-unchecked', 0, null, null, null, 'Page', null],
+      ['both-failed', 0, null, 'Intake text', 'failed', 'Page', 'failed'],
+      ['page-failed', 0, null, null, null, 'Error', 'failed'],
+      ['archived-good', 1, null, null, null, 'Page', 'passed'], ['archived-unchecked', 1, null, null, null, null, null],
+      ['applied-invalid', 0, 'user-confirmed', null, null, 'Error', 'failed'],
+    ] as [string, number, string | null, string | null, Check, string | null, Check][]) {
       const url = `https://example.com/${name}`;
       db.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, archived, applied, intake_check, page_check) VALUES (?, ?, 'x', 'x', ?, ?, ?, ?)`)
         .run(url, JSON.stringify(intake === null ? {} : { description: intake }), archived, applied, intakeCheck, pageCheck);

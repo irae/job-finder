@@ -1,6 +1,10 @@
 export const views = ['inbox', 'unread', 'starred', 'applied', 'archived'] as const;
 export type View = typeof views[number];
-export type Flags = { starred: boolean; read: boolean; archived: boolean; applied: boolean };
+export type AppliedState = 'apply-clicked' | 'agent-acknowledged' | 'user-confirmed' | 'agent-confirmed' | null;
+export type Flags = { starred: boolean; read: boolean; archived: boolean; applied: AppliedState };
+
+export const isStarted = (applied: AppliedState) => applied === 'apply-clicked' || applied === 'agent-acknowledged';
+export const isConfirmedApplied = (applied: AppliedState) => applied === 'user-confirmed' || applied === 'agent-confirmed';
 
 export interface Job {
   url: string;

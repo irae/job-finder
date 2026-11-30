@@ -52,7 +52,7 @@ export function eligibleForJudgment(db: DatabaseSync) {
   let unchecked = 0;
   let invalid = 0;
   const rows = db.prepare(`SELECT jobs.url, jobs.title, jobs.company, ${descriptionColumns} FROM jobs
-    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 AND jobs.applied = 0 ORDER BY jobs.url`).iterate() as Iterable<JobLabel & DescriptionRow>;
+    LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 AND jobs.applied IS NULL ORDER BY jobs.url`).iterate() as Iterable<JobLabel & DescriptionRow>;
   for (const { url, title, company, ...row } of rows) {
     const { description, intake } = jobEvidence(row);
     if (description.state === 'Unchecked') unchecked++;
