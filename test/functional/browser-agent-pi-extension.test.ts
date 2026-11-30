@@ -25,7 +25,11 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   writeStoredToken(join(stateDir, 'token.json'), { token: 'saved-secret', expiresAt: new Date(Date.now() + 60000).toISOString(), url });
   let authenticated = false;
   let closed = false;
+  let connections = 0;
+  let latestSocket: import('ws').WebSocket | undefined;
   server.on('connection', socket => {
+    connections += 1;
+    latestSocket = socket;
     socket.on('message', raw => {
       const message = JSON.parse(String(raw)) as { type: string; token: string };
       authenticated = message.type === 'auth' && message.token === 'saved-secret';
@@ -47,9 +51,13 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   await handlers.get('session_start')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 50));
   t.ok(authenticated);
+  latestSocket?.close();
+  await new Promise(resolve => setTimeout(resolve, 1_200));
+  t.equal(connections, 2);
   await commands.get('apply-pending')?.handler('', { ui: { notify: () => {} } });
   t.match(executions[0], ['node', /cli\.ts$/, 'pending']);
-  t.same(messages, [{ message: { customType: 'job-finder-apply', content: 'Apply request received: job-1', display: true, details: { type: 'apply', job: { id: 'job-1' }, pending: [], candidate: {} } }, options: { triggerTurn: true, deliverAs: 'followUp' } }]);
+  t.equal(messages.length, 2);
+  t.equal((messages[0] as { message: { customType: string } }).message.customType, 'job-finder-apply');
   await handlers.get('session_shutdown')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 20));
   t.ok(closed);

@@ -13,15 +13,39 @@ type ApplyMessage = { type: 'apply'; [key: string]: unknown };
 
 export default function register(pi: ExtensionAPI, stateDir = resolveStateDir()) {
   let socket: WebSocket | undefined;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let reconnectAttempt = 0;
+  let stopped = false;
   const cliPath = fileURLToPath(new URL('../scripts/cli.ts', import.meta.url));
 
   const disconnect = () => {
+    stopped = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
     const current = socket;
     socket = undefined;
     if (current && current.readyState !== WebSocket.CLOSED) current.close();
   };
 
+  const reconnect = () => {
+    if (stopped || reconnectTimer) return;
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      try { connect(); } catch (error) { notifyAuthProblem(String(error)); }
+    }, Math.min(30_000, 1_000 * 2 ** Math.min(reconnectAttempt - 1, 5)));
+  };
+
+  const notifyAuthProblem = (message: string) => {
+    stopped = true;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = undefined;
+    socket = undefined;
+    pi.sendMessage({ customType: 'job-finder-apply-status', content: message, display: true, details: {} }, { triggerTurn: true, deliverAs: 'followUp' });
+  };
+
   const connect = () => {
+    stopped = false;
     if (socket && socket.readyState !== WebSocket.CLOSED) return;
     const config = readConfig(stateDir);
     if (!config.url) throw new Error('Job Finder URL is missing; run /apply-pair <token> [url].');
@@ -33,6 +57,8 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
     ws.addEventListener('message', event => {
       let payload: ApplyMessage;
       try { payload = JSON.parse(String(event.data)) as ApplyMessage; } catch { return; }
+      if (payload.type === 'auth:ok') { reconnectAttempt = 0; return; }
+      if (payload.type === 'auth:error') { notifyAuthProblem('Browser Agent authentication failed or expired; run /apply-pair to reconnect.'); ws.close(); return; }
       if (payload.type !== 'apply') return;
       const job = payload.job as { id?: string; title?: string } | undefined;
       pi.sendMessage({
@@ -42,8 +68,8 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
         details: payload,
       }, { triggerTurn: true, deliverAs: 'followUp' });
     });
-    ws.addEventListener('close', () => { if (socket === ws) socket = undefined; });
-    ws.addEventListener('error', () => { if (socket === ws) socket = undefined; });
+    ws.addEventListener('close', () => { if (socket === ws) { socket = undefined; reconnect(); } });
+    ws.addEventListener('error', () => { if (socket === ws) { socket = undefined; reconnect(); } });
   };
 
   const cli = async (args: string[], ctx: CommandContext) => {
@@ -53,7 +79,7 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
   };
 
   pi.on('session_start', () => {
-    try { connect(); } catch { }
+    try { connect(); } catch (error) { notifyAuthProblem(String(error)); }
   });
   pi.on('session_shutdown', disconnect);
 
