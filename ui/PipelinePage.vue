@@ -27,7 +27,10 @@ const names: Record<Slot, string> = { finalScorePromptId: 'Final Score Prompt', 
 
 async function request<T>(url: string, init?: RequestInit) {
   const response = await fetch(url, init);
-  const body = await response.json().catch(() => ({}));
+  const body = await response.json().catch(error => {
+    if (response.ok) throw error;
+    return {};
+  });
   if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : `Request failed (${response.status}).`);
   return body as T;
 }

@@ -148,7 +148,7 @@ async function loadPage() {
     request<Picker>(restored ? pickerUrl() : '/api/judgment/preview-jobs'),
     request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
   ]);
-  if (library.status !== 'fulfilled' || picker.status !== 'fulfilled') {
+  if (library.status !== 'fulfilled' || picker.status !== 'fulfilled' || pipeline.status !== 'fulfilled') {
     loadError.value = true;
     loading.value = false;
     return;

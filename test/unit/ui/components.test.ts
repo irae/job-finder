@@ -178,10 +178,27 @@ test('Judgment shows a connection error instead of an empty draft and retries lo
   expect(wrapper.find('.jpx2-record').exists()).toBe(false);
   expect(wrapper.find('input[placeholder="Name this Prompt"]').exists()).toBe(false);
   available = true;
-  await wrapper.get('button').trigger('click');
+  await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
   await flushPromises();
   expect(wrapper.get('.jpx2-record-title').text()).toBe('Remote check');
   expect(calls.filter(call => call.url === '/api/prompts')).toHaveLength(2);
+});
+
+test('Judgment shows a connection error when Pipeline settings cannot load', async () => {
+  let available = false;
+  const calls = stubFetch({
+    '/api/prompts': [prompt],
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
+    '/api/pipeline': () => available ? { finalScorePromptId: null } : Promise.reject(new TypeError('Failed to fetch')),
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect(wrapper.get('[role="alert"]').text()).toContain('Couldn’t load Judgment. Make sure the Job Finder server is running, then try again.');
+  expect(wrapper.find('.jpx2-record').exists()).toBe(false);
+  available = true;
+  await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
+  await flushPromises();
+  expect(wrapper.get('.jpx2-record-title').text()).toBe('Remote check');
+  expect(calls.filter(call => call.url === '/api/pipeline')).toHaveLength(2);
 });
 
 const jobUrl = 'https://example.com/jobs/1';

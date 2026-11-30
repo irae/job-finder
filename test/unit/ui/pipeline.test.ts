@@ -68,9 +68,25 @@ test('the Pipeline shows a connection error instead of empty selects and retries
   expect(wrapper.find('select').exists()).toBe(false);
   expect(wrapper.text()).not.toContain('No Prompts can be the Final Score Prompt yet.');
   available = true;
-  await wrapper.get('button').trigger('click');
+  await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
   await flushPromises();
   expect(wrapper.find('select').exists()).toBe(true);
+  expect(wrapper.find('select').element.value).toBe('10');
+  expect(calls.filter(call => call.url === '/api/pipeline')).toHaveLength(2);
+});
+
+test('the Pipeline shows a connection error when a successful response has an unreadable body', async () => {
+  let readable = false;
+  const calls = stubFetch({
+    '/api/prompts': [final],
+    '/api/pipeline': () => readable ? { finalScorePromptId: 10 } : new Response('{', { status: 200 }),
+  });
+  const { wrapper } = await mountApp('/pipeline');
+  expect(wrapper.get('[role="alert"]').text()).toContain('Couldn’t load Pipeline. Make sure the Job Finder server is running, then try again.');
+  expect(wrapper.find('select').exists()).toBe(false);
+  readable = true;
+  await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
+  await flushPromises();
   expect(wrapper.find('select').element.value).toBe('10');
   expect(calls.filter(call => call.url === '/api/pipeline')).toHaveLength(2);
 });
