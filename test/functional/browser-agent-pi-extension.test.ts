@@ -1,0 +1,48 @@
+import t from 'tap';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { once } from 'node:events';
+import { WebSocketServer } from 'ws';
+import { writeConfig, writeStoredToken } from '../../skills/job-finder-apply/scripts/state.ts';
+import extension from '../../skills/job-finder-apply/pi-extension/index.ts';
+
+t.test('Pi extension authenticates, forwards Apply messages, and disconnects on shutdown', async t => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'jf-pi-extension-'));
+  t.teardown(() => rmSync(stateDir, { recursive: true, force: true }));
+  writeConfig(stateDir, { url: 'http://127.0.0.1:0' });
+  const server = new WebSocketServer({ port: 0 });
+  await once(server, 'listening');
+  t.teardown(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+  const url = `http://127.0.0.1:${address.port}`;
+  writeConfig(stateDir, { url });
+  writeStoredToken(join(stateDir, 'token.json'), { token: 'saved-secret', expiresAt: new Date(Date.now() + 60000).toISOString(), url });
+  let authenticated = false;
+  let closed = false;
+  server.on('connection', socket => {
+    socket.on('message', raw => {
+      const message = JSON.parse(String(raw)) as { type: string; token: string };
+      authenticated = message.type === 'auth' && message.token === 'saved-secret';
+      socket.send(JSON.stringify({ type: 'apply', job: { id: 'job-1' }, pending: [], candidate: {} }));
+    });
+    socket.on('close', () => { closed = true; });
+  });
+  const handlers = new Map<string, (...args: any[]) => unknown>();
+  const commands = new Map<string, { handler: (...args: any[]) => unknown }>();
+  const messages: unknown[] = [];
+  const fake = {
+    on: (event: string, handler: (...args: any[]) => unknown) => { handlers.set(event, handler); return () => {}; },
+    registerCommand: (name: string, command: { handler: (...args: any[]) => unknown }) => commands.set(name, command),
+    sendMessage: (message: unknown, options: unknown) => messages.push({ message, options }),
+  };
+  extension(fake as never, stateDir);
+  await handlers.get('session_start')?.({}, {});
+  await new Promise(resolve => setTimeout(resolve, 50));
+  t.ok(authenticated);
+  t.same(messages, [{ message: { customType: 'job-finder-apply', content: 'Apply request received: job-1', display: true, details: { type: 'apply', job: { id: 'job-1' }, pending: [], candidate: {} } }, options: { triggerTurn: true, deliverAs: 'followUp' } }]);
+  await handlers.get('session_shutdown')?.({}, {});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  t.ok(closed);
+});
