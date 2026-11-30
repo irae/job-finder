@@ -5,6 +5,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { JobPageFetchError } from '../../src/jobpages/fetch.ts';
 import { JevError } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { testApp } from './helpers.ts';
@@ -68,12 +69,14 @@ t.test('expected Job Page fetch failures do not log Pipeline failed', async t =>
   console.error = (...args) => { errors.push(args); };
   const { app, save, select, intake } = setup(t, {
     jev: async () => answer(0.1),
-    fetchPage: async () => { throw new Error('Too many redirects'); },
+    fetchPage: async pageUrl => {
+      throw new JobPageFetchError(pageUrl.includes('redirect-loop') ? 'Too many redirects' : 'Certificate expired');
+    },
   });
   try {
     await save();
     await select(1);
-    await intake([{ url: url('redirect-loop'), description: 'Weak' }]);
+    await intake([{ url: url('redirect-loop'), description: 'Weak' }, { url: url('certificate-error'), description: 'Weak' }]);
     await app.pipeline.idle();
     t.same(errors, []);
   } finally {
