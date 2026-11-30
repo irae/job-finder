@@ -374,6 +374,7 @@ t.test('POST /api/jobs/:id/apply dispatches stripped JobDetail with the current 
   t.equal(otherUrl.status, 200);
   const wsMsg2 = await client.next();
   t.equal((wsMsg2.job as Record<string, unknown>).url, url2);
+  t.same((wsMsg2.pending as Record<string, unknown>[]).map(item => item.id), [id1, id2]);
   const sentList = wsMsg2.candidate as Record<string, unknown>[];
   t.same(sentList.map(entry => [entry.type, entry.name, entry.size]), [
     ['pdf', 'resume.pdf', 9], ['markdown', 'Profile', 29], ['markdown', 'Candidate Preferences', 19],
