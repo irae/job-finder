@@ -4,6 +4,7 @@ import { createRouter } from './router.ts';
 import { openDatabase } from './store/database.ts';
 import { JobPageStore } from './store/job-pages.ts';
 import { JobStore } from './store/jobs.ts';
+import { ApplyAnswersStore } from './store/apply-answers.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import { callJev, type Jev } from './judgment/jev.ts';
 import type { ExampleJob } from './routes/judgment.ts';
@@ -32,6 +33,7 @@ export type AppOptions = {
 export function createApp(dataDir: string, options: AppOptions = {}) {
   const db = openDatabase(dataDir);
   const candidates = new CandidateStore(db);
+  const answers = new ApplyAnswersStore(db);
   const runs = new RunStore(db);
   const judgments = new JudgmentStore(db, candidates, runs);
   const jev = options.jev ?? callJev;
@@ -44,7 +46,7 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const router = createRouter(
     new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,
     jev, agent, files, pipeline, shutdown.signal, options.fetchPage, options.exampleJobs,
-    options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction,
+    options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction, answers,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const path = req.url?.split('?', 1)[0] ?? '/';
