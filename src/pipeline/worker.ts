@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
-import { jobPageFetcher, type PageFetcher } from '../jobpages/fetch.ts';
+import { JobPageFetchError, jobPageFetcher, type PageFetcher } from '../jobpages/fetch.ts';
 import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
 import { decodeJobId, encodeJobId } from '../jobs/job-id.ts';
 import { checkDescription, checkInPipelineOrder, resolveDescriptionCheck } from '../judgment/description-check.ts';
@@ -57,8 +57,14 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
           schedule(jobId, retryAt);
           return;
         }
-        const page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
-          () => !stale() && read(url)?.pageCheck === null);
+        let page;
+        try {
+          page = (retryAt ? null : pages.get(url)) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined,
+            () => !stale() && read(url)?.pageCheck === null);
+        } catch (error) {
+          if (signal.aborted || error instanceof JobPageFetchError) return;
+          throw error;
+        }
         if (signal.aborted) return;
         if (!page) { enqueue(jobId); return; }
         if ('kind' in page && page.kind === 'deferred') {

@@ -25,6 +25,13 @@ export type FetchedJobPage =
 
 export type PageFetcher = (url: string, signal?: AbortSignal, finalUrl?: string) => Promise<FetchedJobPage>;
 
+export class JobPageFetchError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'JobPageFetchError';
+  }
+}
+
 const blocked = new BlockList();
 for (const [address, prefix] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
@@ -92,12 +99,12 @@ export async function safeGet(url: string, options: GetOptions = {}): Promise<Ra
     let response;
     try { response = await once(current, signal, { allowPrivate: options.allowPrivate ?? false, maxBytes: options.maxBytes ?? 5_000_000 }); }
     catch (error) {
-      if (timeout.aborted) throw new Error('Request timed out');
-      throw error;
+      if (timeout.aborted) throw new JobPageFetchError('Request timed out', { cause: error });
+      throw new JobPageFetchError(error instanceof Error ? error.message : String(error), { cause: error });
     }
     const location = response.headers.location;
     if (response.status >= 300 && response.status < 400 && location) {
-      if (hops >= maxRedirects) throw new Error('Too many redirects');
+      if (hops >= maxRedirects) throw new JobPageFetchError('Too many redirects');
       current = new URL(location, current);
       continue;
     }
