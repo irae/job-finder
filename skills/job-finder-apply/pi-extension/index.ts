@@ -8,7 +8,6 @@ type ExtensionAPI = {
 import { readConfig, readStoredToken, resolveStateDir, toAgentWsUrl } from '../scripts/state.ts';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import WebSocket from 'ws';
 
 type ApplyMessage = { type: 'apply'; [key: string]: unknown };
 
@@ -30,10 +29,10 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
     if (!token || Date.parse(token.expiresAt) <= Date.now()) throw new Error('No valid saved Browser Agent token; run /apply-pair <token> [url].');
     const ws = new WebSocket(toAgentWsUrl(config.url));
     socket = ws;
-    ws.once('open', () => ws.send(JSON.stringify({ type: 'auth', token: token.token, ...(token.name ? { name: token.name } : {}) })));
-    ws.on('message', raw => {
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: token.token, ...(token.name ? { name: token.name } : {}) })), { once: true });
+    ws.addEventListener('message', event => {
       let payload: ApplyMessage;
-      try { payload = JSON.parse(String(raw)) as ApplyMessage; } catch { return; }
+      try { payload = JSON.parse(String(event.data)) as ApplyMessage; } catch { return; }
       if (payload.type !== 'apply') return;
       const job = payload.job as { id?: string; title?: string } | undefined;
       pi.sendMessage({
@@ -43,8 +42,8 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
         details: payload,
       }, { triggerTurn: true, deliverAs: 'followUp' });
     });
-    ws.on('close', () => { if (socket === ws) socket = undefined; });
-    ws.on('error', () => { if (socket === ws) socket = undefined; });
+    ws.addEventListener('close', () => { if (socket === ws) socket = undefined; });
+    ws.addEventListener('error', () => { if (socket === ws) socket = undefined; });
   };
 
   const cli = async (args: string[], ctx: CommandContext) => {

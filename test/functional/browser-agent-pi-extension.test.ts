@@ -1,5 +1,5 @@
 import t from 'tap';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -10,6 +10,10 @@ import extension from '../../skills/job-finder-apply/pi-extension/index.ts';
 t.test('Pi extension authenticates, forwards Apply messages, and disconnects on shutdown', async t => {
   const stateDir = mkdtempSync(join(tmpdir(), 'jf-pi-extension-'));
   t.teardown(() => rmSync(stateDir, { recursive: true, force: true }));
+  const copiedSkill = join(stateDir, 'skill');
+  cpSync(join(import.meta.dirname, '../../skills/job-finder-apply'), copiedSkill, { recursive: true });
+  const copiedExtension = await import(new URL(`file://${join(copiedSkill, 'pi-extension/index.ts')}`).href);
+  t.type(copiedExtension.default, 'function');
   writeConfig(stateDir, { url: 'http://127.0.0.1:0' });
   const server = new WebSocketServer({ port: 0 });
   await once(server, 'listening');
