@@ -2,7 +2,7 @@
 import MarkdownIt from 'markdown-it';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { isConfirmedApplied, type Flags, type JobDetail } from '../src/jobs/job.ts';
+import { isConfirmedApplied, isStarted, type Flags, type JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { agentStatus, applyCooldownRemainingMs, markApplyCooldown } from './agent-stream.ts';
 import { judgmentLines, ratingGauges } from './answers.ts';
@@ -98,11 +98,6 @@ function syncApplyCooldown() {
 async function applyJob() {
   const job = readyJob();
   if (!job) return;
-  if (agentStatus.value.status !== 'connected') {
-    showPairingPanel.value = true;
-    pairingRequestId.value += 1;
-    return;
-  }
   if (applyState.value === 'sending' || applyCooldownRemainingMs(job.url) > 0) return;
   applyState.value = 'sending';
   try {
@@ -112,8 +107,14 @@ async function applyJob() {
       applyState.value = 'error';
       return;
     }
+    const result = await response.json() as { dispatched: boolean; applied: 'apply-clicked' };
     job.read = true;
+    job.applied = result.applied;
     void refreshCounts();
+    if (!result.dispatched) {
+      showPairingPanel.value = true;
+      pairingRequestId.value += 1;
+    }
     markApplyCooldown(job.url);
     syncApplyCooldown();
   } catch {
@@ -139,7 +140,7 @@ const hasStale = computed(() => state.value.status === 'ready'
   && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
 const inUseJudgments = computed(() => state.value.status === 'ready' ? state.value.judgments.filter(judgment => !judgment.finalScore) : []);
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
-const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', isConfirmedApplied(job.applied) && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
+const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', isStarted(job.applied) && 'Started', isConfirmedApplied(job.applied) && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
 onMounted(() => loadJob());
 watch([jobId, view], () => {
@@ -171,7 +172,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
         <a class="btn-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })"><AppIcon name="ext" /> Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
-        <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' }" type="button"
+        <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' || isStarted(state.job.applied) }" type="button"
           :disabled="applyState === 'sending' || applyState === 'sent' || isConfirmedApplied(state.job.applied)"
           @click="applyJob">{{ applyState === 'sent' ? 'Sent' : 'Apply' }}</button>
         <span v-if="applyState === 'error'" class="apply-feedback is-error" role="alert">Error</span>

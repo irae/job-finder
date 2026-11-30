@@ -10,7 +10,7 @@ import { createAppRouter } from '../../../ui/router.ts';
 import { createMemoryHistory } from 'vue-router';
 import { mountApp, stubFetch } from './helpers.ts';
 
-const counts = { inbox: 7, unread: 5, starred: 2, applied: 3, archived: 1 };
+const counts = { inbox: 7, unread: 5, starred: 2, started: 0, applied: 3, archived: 1 };
 
 beforeEach(() => { appStatus.value = null; resetAgentStream(); });
 afterEach(() => { resetAgentStream(); vi.unstubAllGlobals(); dismissToast(); vi.useRealTimers(); });
@@ -39,9 +39,9 @@ test('every sidebar item has an icon, Triage items a tabular count, and Runs lin
   stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const items = wrapper.findAll('nav .nav-item');
-  expect(items).toHaveLength(9);
+  expect(items).toHaveLength(10);
   for (const item of items) expect(item.find('svg.ico').exists()).toBe(true);
-  expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '3', '1']);
+  expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '0', '3', '1']);
   const runs = items.at(-1)!;
   expect(runs.text()).toBe('Runs');
   expect(runs.attributes('href')).toBe('/runs');

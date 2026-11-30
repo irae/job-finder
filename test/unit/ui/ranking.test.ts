@@ -34,7 +34,7 @@ test('views share Hide deal breakers while keeping incomplete-data and sort pref
   await first.wrapper.find('select.jobs-sort').setValue('lastSeen');
   await flushPromises();
   expect(lastCall(calls, '/api/jobs?')).toBe(`/api/jobs?view=inbox&hideDealBreakers=true&incomplete=true&sort=lastSeen${page}`);
-  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox,unread,starred,applied,archived&incomplete=inbox');
+  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox,unread,starred,started,applied,archived&incomplete=inbox');
   expect(first.wrapper.find('.job-title a').attributes('href')).toBe(`/inbox/${job('a').id}`);
   first.wrapper.unmount();
 
@@ -130,7 +130,7 @@ test('a deterministic legacy Hide deal breakers fallback survives per-view setti
   saveViewSettings('inbox', { ...inbox, sort: 'posted' });
   await flushPromises();
   expect(viewSettings('inbox').hideDealBreakers).toBe(true);
-  expect(lastCall(calls, '/api/jobs/counts')).toContain('hideDealBreakers=inbox,unread,starred,applied,archived');
+  expect(lastCall(calls, '/api/jobs/counts')).toContain('hideDealBreakers=inbox,unread,starred,started,applied,archived');
 });
 
 test('an empty list points to Filters for the incomplete-data toggle', async () => {
@@ -190,7 +190,7 @@ test('filter settings count per-view incomplete data and shared Hide deal breake
   await flushPromises();
   await wrapper.find('input.hide-deal-breakers').setValue(true);
   await flushPromises();
-  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox,unread,starred,applied,archived&incomplete=inbox');
+  expect(lastCall(calls, '/api/jobs/counts')).toBe('/api/jobs/counts?hideDealBreakers=inbox,unread,starred,started,applied,archived&incomplete=inbox');
 });
 
 test('rows show the Final Score, dimmed when Stale, and label Jobs with incomplete data', async () => {
