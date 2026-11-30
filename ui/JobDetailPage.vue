@@ -114,9 +114,11 @@ async function applyJob() {
     if (!result.dispatched) {
       showPairingPanel.value = true;
       pairingRequestId.value += 1;
+      applyState.value = 'idle';
+    } else {
+      markApplyCooldown(job.url);
+      syncApplyCooldown();
     }
-    markApplyCooldown(job.url);
-    syncApplyCooldown();
   } catch {
     if (readyJob()?.id === job.id) applyState.value = 'error';
   }
@@ -172,7 +174,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
     <template v-else-if="state.status === 'ready'">
       <div class="detail-actions">
         <a class="btn-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })"><AppIcon name="ext" /> Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
-        <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' || isStarted(state.job.applied) }" type="button"
+        <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' }" type="button"
           :disabled="applyState === 'sending' || applyState === 'sent' || isConfirmedApplied(state.job.applied)"
           @click="applyJob">{{ applyState === 'sent' ? 'Sent' : 'Apply' }}</button>
         <span v-if="applyState === 'error'" class="apply-feedback is-error" role="alert">Error</span>

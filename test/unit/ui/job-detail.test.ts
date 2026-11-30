@@ -360,7 +360,8 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   expect(router.currentRoute.value.path).toBe(initialPath);
   expect(calls.some(call => call.url === `/api/jobs/${id}/apply` && call.init?.method === 'POST')).toBe(true);
   expect(calls.some(call => call.url === '/api/agent/pairing-token' && call.init?.method === 'POST')).toBe(true);
-  expect(wrapper.get('button.btn-apply').classes()).toContain('is-sent');
+  expect(wrapper.get('button.btn-apply').classes()).not.toContain('is-sent');
+  expect(wrapper.get('button.btn-apply').text()).not.toContain('Sent');
   expect(wrapper.find('.detail-facts').text()).toContain('Started');
 
   const panel = wrapper.get('section.apply-panel');
@@ -518,7 +519,7 @@ test('Apply can be clicked again after 15 seconds while the Job stays Started', 
   await vi.advanceTimersByTimeAsync(15_000);
   expect(button.text()).toBe('Apply');
   expect(button.attributes('disabled')).toBeUndefined();
-  expect(button.classes()).toContain('is-sent');
+  expect(button.classes()).not.toContain('is-sent');
   await button.trigger('click');
   await flushPromises();
   expect(calls.filter(call => call.url === `/api/jobs/${id}/apply`)).toHaveLength(2);
