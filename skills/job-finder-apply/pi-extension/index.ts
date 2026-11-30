@@ -47,7 +47,7 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
   };
 
   const cli = async (args: string[], ctx: CommandContext) => {
-    const result = await pi.exec(process.execPath, [cliPath, ...args]);
+    const result = await pi.exec('node', [cliPath, ...args]);
     const output = result.stdout.trim() || result.stderr.trim() || `CLI exited with code ${result.code}`;
     ctx.ui.notify(output, result.code === 0 ? 'info' : 'error');
   };

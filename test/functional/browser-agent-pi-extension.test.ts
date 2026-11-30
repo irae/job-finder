@@ -36,15 +36,19 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   const handlers = new Map<string, (...args: any[]) => unknown>();
   const commands = new Map<string, { handler: (...args: any[]) => unknown }>();
   const messages: unknown[] = [];
+  const executions: unknown[][] = [];
   const fake = {
     on: (event: string, handler: (...args: any[]) => unknown) => { handlers.set(event, handler); return () => {}; },
     registerCommand: (name: string, command: { handler: (...args: any[]) => unknown }) => commands.set(name, command),
     sendMessage: (message: unknown, options: unknown) => messages.push({ message, options }),
+    exec: async (command: string, args: string[]) => { executions.push([command, ...args]); return { stdout: '', stderr: '', code: 0 }; },
   };
   extension(fake as never, stateDir);
   await handlers.get('session_start')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 50));
   t.ok(authenticated);
+  await commands.get('apply-pending')?.handler('', { ui: { notify: () => {} } });
+  t.match(executions[0], ['node', /cli\.ts$/, 'pending']);
   t.same(messages, [{ message: { customType: 'job-finder-apply', content: 'Apply request received: job-1', display: true, details: { type: 'apply', job: { id: 'job-1' }, pending: [], candidate: {} } }, options: { triggerTurn: true, deliverAs: 'followUp' } }]);
   await handlers.get('session_shutdown')?.({}, {});
   await new Promise(resolve => setTimeout(resolve, 20));
