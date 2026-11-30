@@ -3,6 +3,7 @@ import { inject } from 'light-my-request';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { openDatabase } from '../../src/store/database.ts';
 import { fixture, testApp } from './helpers.ts';
 
 const app = testApp(t);
@@ -22,6 +23,16 @@ async function seedJob() {
 
 t.test('captures answers, validates input, paginates newest first, and retains snapshots after Job deletion', async t => {
   await seedJob();
+  const existingDb = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  try {
+    existingDb.exec("DROP TABLE apply_answers; DELETE FROM migrations WHERE name = '017_apply_answers.sql'");
+  } finally { existingDb.close(); }
+  const migrated = openDatabase(app.dataDir);
+  try {
+    t.equal((migrated.prepare('SELECT title FROM jobs WHERE url = ?').get(jobUrl) as { title: string }).title, 'Engineer');
+    t.same(migrated.prepare('PRAGMA foreign_key_list(apply_answers)').all(), []);
+    t.ok(migrated.prepare("SELECT name FROM migrations WHERE name = '017_apply_answers.sql'").get());
+  } finally { migrated.close(); }
   const headers = await bearer();
   t.equal((await inject(app.handler, { method: 'GET', url: '/api/agent/answers', headers })).statusCode, 200);
   const saved = await inject(app.handler, {
