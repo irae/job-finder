@@ -44,14 +44,14 @@ For every event or recovered Job:
 2. Open the Job URL in a visible browser using the fixed persistent profile at `<stateDir>/browser-profile/`. Enable Chromium's restore-last-session/tabs preference so a closed window can restore tabs best-effort. Load only the needed browser-tool reference: [`references/playwright-cli.md`](references/playwright-cli.md) or [`references/agent-browser.md`](references/agent-browser.md). Do not use Playwriter.
 3. Read `./candidate-notes.md` if present and `<stateDir>/user-instructions.md` if present. Follow durable user instructions and record confirmed corrections or preferences in `user-instructions.md`; never store tokens, passwords, or PDF contents. Keep per-ATS navigation and field notes in `<stateDir>/sites/<host>.md`.
 4. Before filling questions, delegate answer lookup to a sub-agent when available. Give it the Job description and form questions; have it page through `node scripts/cli.ts answers get --limit N --skip M` and return only relevant prior answer excerpts. It should stop paging once older entries are no longer useful. Use the in-use Candidate documents and user notes to ground new answers.
-5. Fill the form through all relevant steps, stopping before Submit. Attach a suitable file by its filename from `<stateDir>/candidate/files/`, without opening or parsing it. Keep the application tab visible and ready for the person; report how many tabs await review and summarize filled, unanswered, and uncertain fields.
-6. When the person confirms submission, capture final edited form values with browser `eval()` before leaving the page. Walk back through earlier steps or frames with Playwright if necessary. Exclude passwords, hidden inputs, CSRF tokens, and other secrets. Save non-sensitive question/answer pairs and actual form host in a JSON file, then run:
+5. Fill the form through all relevant steps, stopping before Submit. Attach a suitable file by its filename from `<stateDir>/candidate/files/`, without opening or parsing it. Before the person submits, use browser `eval()` to capture final field values; walk back through earlier steps or frames with Playwright if necessary. Exclude passwords, hidden inputs, CSRF tokens, and other secrets. Keep the application tab visible and ready for the person; report how many tabs await review and summarize filled, unanswered, and uncertain fields.
+6. After the person confirms successful submission, save the captured non-sensitive question/answer pairs and actual form host in a JSON file, then run:
 
    ```bash
    node scripts/cli.ts answers save <jobId> <answers.json>
    ```
 
-   After confirmation, write an Apply Proof JSON file and post it with `node scripts/cli.ts proof <jobId> <proof.json>`. Close the submitted confirmation tab, keep tabs awaiting review open, and immediately re-arm the listener.
+   Write an Apply Proof JSON file and post it with `node scripts/cli.ts proof <jobId> <proof.json>`. Close the submitted confirmation tab, keep tabs awaiting review open, and immediately re-arm the listener.
 
 ## Local state and commands
 
