@@ -8,6 +8,15 @@ import { WebSocketServer } from 'ws';
 import { writeConfig, writeStoredToken } from '../../skills/job-finder-apply/scripts/state.ts';
 import extension from '../../skills/job-finder-apply/pi-extension/index.ts';
 
+async function until(condition: () => boolean, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) return false;
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  return true;
+}
+
 t.test('Pi extension authenticates, forwards Apply messages, and disconnects on shutdown', async t => {
   const stateDir = mkdtempSync(join(tmpdir(), 'jf-pi-extension-'));
   t.teardown(() => rmSync(stateDir, { recursive: true, force: true }));
@@ -54,11 +63,9 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   };
   extension(fake as never, stateDir);
   await handlers.get('session_start')?.({}, {});
-  await new Promise(resolve => setTimeout(resolve, 50));
-  t.ok(authenticated);
+  t.ok(await until(() => authenticated && messages.length === 1), 'authenticates and forwards the first Apply message');
   latestSocket?.close();
-  await new Promise(resolve => setTimeout(resolve, 1_200));
-  t.equal(connections, 2);
+  t.ok(await until(() => connections === 2 && messages.length === 2), 'reconnects after a transient drop');
   await commands.get('apply-pending')?.handler('', { ui: { notify: () => {} } });
   t.match(executions[0], ['node', /cli\.ts$/, 'pending']);
   t.equal(messages.length, 2);
@@ -67,6 +74,5 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   await new Promise(resolve => setTimeout(resolve, 1_100));
   t.equal(connections, 2);
   await handlers.get('session_shutdown')?.({}, {});
-  await new Promise(resolve => setTimeout(resolve, 20));
-  t.ok(closed);
+  t.ok(await until(() => closed), 'closes the socket on shutdown');
 });
