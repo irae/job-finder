@@ -40,11 +40,12 @@ async function pair(pairingToken: string) {
   if (!pairingToken) throw new Error('Usage: pair <pairingToken> [--url <url>] [--name <name>]');
   ensureStateDirs(stateDir);
   const url = normalizeBaseUrl(baseUrl);
-  const response = await fetch(`${url}/api/agent/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pairingToken, ...(valueAfter('--name') ? { name: valueAfter('--name') } : {}) }) });
+  const name = valueAfter('--name') ?? process.env.JOB_FINDER_AGENT_NAME;
+  const response = await fetch(`${url}/api/agent/pair`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ pairingToken, ...(name ? { name } : {}) }) });
   const body = await response.json() as { token?: string; expiresAt?: string; error?: string };
   if (!response.ok || !body.token || !body.expiresAt) throw new Error(body.error ?? `Pairing failed (${response.status})`);
   writeConfig(stateDir, { url });
-  writeStoredToken(join(stateDir, 'token.json'), { token: body.token, expiresAt: body.expiresAt, url, name: valueAfter('--name') ?? null });
+  writeStoredToken(authPath, { token: body.token, expiresAt: body.expiresAt, url, name: name ?? null });
   output({ ok: true, expiresAt: body.expiresAt, url });
 }
 const restReference = `# Browser Agent REST API
@@ -87,7 +88,7 @@ async function connectOnce(timeoutMs?: number): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const finish = (error?: Error) => { if (done) return; done = true; if (timer) clearTimeout(timer); ws.close(); error ? reject(error) : resolve(); };
     if (timeoutMs && timeoutMs > 0) timer = setTimeout(() => finish(), timeoutMs);
-    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: saved.token, name: valueAfter('--name') ?? saved.name ?? undefined })));
+    ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: saved.token, name: valueAfter('--name') ?? process.env.JOB_FINDER_AGENT_NAME ?? saved.name ?? undefined })));
     ws.addEventListener('message', event => {
       let message: { type?: string };
       try { message = JSON.parse(String(event.data)) as { type?: string }; } catch { return; }
