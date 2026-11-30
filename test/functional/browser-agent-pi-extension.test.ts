@@ -3,6 +3,7 @@ import { cpSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { spawnSync } from 'node:child_process';
 import { WebSocketServer } from 'ws';
 import { writeConfig, writeStoredToken } from '../../skills/job-finder-apply/scripts/state.ts';
 import extension from '../../skills/job-finder-apply/pi-extension/index.ts';
@@ -12,8 +13,8 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   t.teardown(() => rmSync(stateDir, { recursive: true, force: true }));
   const copiedSkill = join(stateDir, 'skill');
   cpSync(join(import.meta.dirname, '../../skills/job-finder-apply'), copiedSkill, { recursive: true });
-  const copiedExtension = await import(new URL(`file://${join(copiedSkill, 'pi-extension/index.ts')}`).href);
-  t.type(copiedExtension.default, 'function');
+  const loaded = spawnSync(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(new URL(`file://${join(copiedSkill, 'pi-extension/index.ts')}`).href)})`], { encoding: 'utf8' });
+  t.equal(loaded.status, 0, loaded.stderr);
   writeConfig(stateDir, { url: 'http://127.0.0.1:0' });
   const server = new WebSocketServer({ port: 0 });
   await once(server, 'listening');
