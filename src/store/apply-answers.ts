@@ -16,7 +16,11 @@ type StoredAnswer = {
 };
 
 export class ApplyAnswersStore {
-  constructor(private db: DatabaseSync) {}
+  private db: DatabaseSync;
+
+  constructor(db: DatabaseSync) {
+    this.db = db;
+  }
 
   save(jobUrl: string, host: string | null, company: string | null, title: string | null, answers: AnswerInput[]) {
     const capturedAt = new Date().toISOString();
