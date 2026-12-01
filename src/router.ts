@@ -37,17 +37,22 @@ export function createRouter(
     },
   });
   router.on('POST', '/api/intake', postIntake(store, worker));
-  const judgment = judgmentRoutes(judgments, store, pages, jev, examples, logJudgmentAction, fetchPage);
+  const judgment = judgmentRoutes(judgments, store, pages, jev, examples, logJudgmentAction, fetchPage, worker);
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
-  router.on('GET', '/api/status', json(() => ({
-    environment: process.env.JOB_FINDER_ENV ?? 'local',
-    promptsInUse: judgments.inUse().length,
-    profileInUse: candidates.inUse('profile')?.title ?? null,
-    totalJobs: store.count(),
-  }), 'Could not load status'));
-  router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
+  router.on('GET', '/api/status', json(() => {
+    const pipeline = judgments.pipelineConfig();
+    return {
+      environment: process.env.JOB_FINDER_ENV ?? 'local',
+      promptsInUse: judgments.inUse().length,
+      profileInUse: candidates.inUse('profile')?.title ?? null,
+      totalJobs: store.count(),
+      pipelineEnabled: pipeline.enabled,
+      pipelineMissingBindings: pipeline.missingBindings.map(item => item.label),
+    };
+  }, 'Could not load status'));
+  router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, worker));
   router.on('POST', '/api/jobs/:id/apply', postApply(store, judgments, agent));
   router.on('POST', '/api/jobs/:id/apply-proof', postApplyProof(store, agent));
   router.on('PUT', '/api/jobs/:id/flags', putFlags(store));
@@ -66,11 +71,12 @@ export function createRouter(
   router.on('DELETE', '/api/candidate/files/:name', candidateFiles.delete);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
-  const pipeline = pipelineRoutes(judgments, worker, () => store.descriptionCounts());
+  const pipeline = pipelineRoutes(judgments, () => store.descriptionCounts());
   router.on('GET', '/api/pipeline', pipeline.get);
   router.on('PUT', '/api/pipeline', pipeline.put);
   router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);
   router.on('POST', '/api/judgment/preview', judgment.preview);
+  router.on('POST', '/api/judgment/preview-pipeline', judgment.previewPipeline);
   router.on('POST', '/api/judgment/preview/answer', judgment.previewAnswer);
   router.on('POST', '/api/judgment/starred-batch', judgment.starredBatch);
   router.on('POST', '/api/judgment/starred-batch/answer', judgment.starredBatchAnswer);

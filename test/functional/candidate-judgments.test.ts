@@ -4,7 +4,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/preferences-${label}`;
 const prompt = (id: number, context: string): PromptDraft => ({ id, title: `Prompt ${id}`, summary: '', context, archived: false,
@@ -23,7 +23,15 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
   } });
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
   const post = (path: string, payload: object) => request({ method: 'POST', url: path, payload });
-  const save = (draft: PromptDraft) => request({ method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+  const scoring = new Set<number>();
+  const save = async (draft: PromptDraft) => {
+    const res = await request({ method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+    if (res.statusCode === 200 && draft.enabled) {
+      scoring.add(draft.id);
+      await setPipeline(app, { scoring: [...scoring] });
+    }
+    return res;
+  };
   const writePreferences = (markdown: string) => setCandidateDocument(app, 'preferences', markdown);
   const addJobs = async (...labels: string[]) => {
     await post('/api/intake', { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) });
@@ -35,7 +43,7 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
   const preview = async (label: string, promptId: number | 'all' = 'all') =>
     (await post('/api/judgment/preview', { jobUrl: url(label), promptId })).json().results;
   const batch = () => post('/api/judgment/starred-batch', { promptId: 'all' });
-  const judge = (label: string, payload = {}) => post(`/api/jobs/${encodeJobId(url(label))}/judge`, payload);
+  const judge = (label: string) => post('/api/judgment/preview', { jobUrl: url(label), promptId: 1, group: 'starred' });
   const detail = async (label: string) => (await request(`/api/jobs/${encodeJobId(url(label))}?view=inbox`)).json();
   return { app, states, diagnostics, request, post, save, writePreferences, addJobs, preview, batch, judge, detail };
 }
@@ -62,14 +70,13 @@ t.test('with no Candidate Preferences in use, only the Prompts that need them ar
 
   const judged = await judge('judge');
   t.equal(judged.statusCode, 200);
-  t.match(judged.json(), { evaluated: 1, problems: [{ promptId: 1, reason }],
-    judgments: [{ state: 'Not judged' }, { state: 'Answered' }] });
-  const blocked = await judge('judge');
-  t.equal(blocked.statusCode, 400);
-  t.match(blocked.json(), { error: reason });
+  t.match(judged.json(), { results: [{ promptId: 1, outcome: { status: 'Not judged', reason } }] });
+  const blocked = await post(`/api/jobs/${encodeJobId(url('judge'))}/judge`, { mode: 'missing' });
+  t.equal(blocked.statusCode, 409);
+  t.match(blocked.json(), { error: /Pipeline is disabled/ });
 
   await addJobs('batch');
-  t.match((await batch()).json(), { answered: 1, reused: 2, failed: 0, problems: [{ promptId: 1, reason }] });
+  t.match((await batch()).json(), { answered: 2, reused: 1, failed: 0, problems: [{ promptId: 1, reason }] });
   t.match((await request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 0, issues: [reason] });
   const start = await post('/api/runs/start', { promptId: 1, selection: 'all' });
   t.equal(start.statusCode, 400);
@@ -79,7 +86,8 @@ t.test('with no Candidate Preferences in use, only the Prompts that need them ar
   await post('/api/judgment/starred-batch/answer', { promptId: 'all' });
   t.same(diagnostics, [
     '[JEV] Preview: 1 answered, 0 reused, 0 failed, 1 blocked, 0 unchecked, 0 invalid',
-    '[JEV] Starred batch: 1 answered, 2 reused, 0 failed, 1 blocked, 0 unchecked, 0 invalid',
+    '[JEV] Preview: 0 answered, 0 reused, 0 failed, 1 blocked, 0 unchecked, 0 invalid',
+    '[JEV] Starred batch: 2 answered, 1 reused, 0 failed, 1 blocked, 0 unchecked, 0 invalid',
   ]);
 });
 
@@ -119,7 +127,7 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
 
     const changed = await edit(same, { markdown: 'Second' });
     t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
-    t.match((await judge('a', { mode: 'stale' })).json(), { evaluated: 1 });
+    t.match((await judge('a')).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
 
     await edit(changed, { markdown: 'First' });

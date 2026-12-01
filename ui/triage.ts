@@ -9,7 +9,14 @@ export type TriageJob = Flags & { id: string; url: string; title: string | null 
 
 export const counts = ref<Record<string, number> | null>(null);
 export const changes = ref(0);
-export type AppStatus = { environment: string; promptsInUse: number; profileInUse: string | null; totalJobs: number };
+export type AppStatus = {
+  environment: string;
+  promptsInUse: number;
+  profileInUse: string | null;
+  totalJobs: number;
+  pipelineEnabled?: boolean;
+  pipelineMissingBindings?: string[];
+};
 export const appStatus = ref<AppStatus | null>(null);
 export const toast = ref<{ icon: IconName; message: string; undo?: () => Promise<void> } | null>(null);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,18 +97,26 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
 }
 
 export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale') {
-  const fallback = 'JEV could not judge this Job';
+  const fallback = 'The Pipeline could not run for this Job';
   try {
     const response = await fetch(`/api/jobs/${job.id}/judge`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
     });
-    const body = await response.json().catch(() => null) as { error?: string; problems?: { reason: string }[]; missingFinalScorePrompt?: boolean } | null;
+    const body = await response.json().catch(() => null) as { error?: string; pending?: boolean; interrupted?: boolean; pipelineAttempt?: { finishedAt: string | null; stopped: boolean } } | null;
     if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : fallback);
-    const reasons = [...new Set(body?.problems?.map(problem => problem.reason))];
-    const missingFinalScorePrompt = body?.missingFinalScorePrompt === true;
-    if (missingFinalScorePrompt) showToast('x', 'Final Score Prompt missing, row must stay stale');
-    else if (reasons.length) showToast('x', `Skipped Prompts for ${jobName(job)} · ${reasons.join(' ')}`);
-    return { missingFinalScorePrompt };
+    if (body?.pending) {
+      showToast('check', `Pipeline deferred for ${jobName(job)}; it will resume when the Job Page can be fetched`);
+      return { completed: false, pending: true };
+    }
+    if (body?.interrupted) {
+      showToast('check', `Pipeline interrupted for ${jobName(job)}; no new outcome was published`);
+      return { completed: false, pending: false };
+    }
+    const completed = Boolean(body?.pipelineAttempt?.finishedAt);
+    showToast(completed ? 'runs' : 'check', completed
+      ? `Pipeline completed for ${jobName(job)}`
+      : `Pipeline did not finish for ${jobName(job)}; see its Debug details`);
+    return { completed, pending: false };
   } catch (error) {
     showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : fallback}`);
     return null;

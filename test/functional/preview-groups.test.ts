@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const prompt = { id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: false,
   questions: [{ id: 1, kind: 'noul', instructions: 'Good?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }] };
@@ -127,6 +127,7 @@ t.test('score groups order fallback Final Scores and a batch runs on a real grou
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
   for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: scorePrompt });
+  await setPipeline(app, { scoring: [2] });
 
   const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 2, group: 'starred' } });
   t.equal(batch.statusCode, 200);
@@ -156,6 +157,7 @@ t.test('Deal breaker groups cap large result sets at 20 Jobs', async t => {
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
   db.close();
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
+  await setPipeline(app, { scoring: [1] });
   for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
   const first = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 1, group: 'starred' } });
   t.equal(first.json().jobs, 20);
@@ -178,6 +180,7 @@ t.test('Deal breakers include Stale answers and exclude Invalid Jobs', async t =
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
   for (const jobUrl of jobs) await setJobFlags(app, jobUrl, { starred: true });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
+  await setPipeline(app, { scoring: [1] });
   await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[0], group: 'starred' } });
   await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[1], group: 'starred' } });
   db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed' WHERE url = ?").run(jobs[1]);

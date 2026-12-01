@@ -1,159 +1,185 @@
 // @vitest-environment happy-dom
 import { flushPromises } from '@vue/test-utils';
 import { afterEach, expect, test, vi } from 'vitest';
+import { DEFAULT_PIPELINE_YAML, parsePipelineYaml } from '../../../src/pipeline/definition.ts';
 import { mountApp, stubFetch } from './helpers.ts';
 
 afterEach(() => vi.unstubAllGlobals());
 
-const rating = { id: 1, kind: 'score' as const, instructions: 'Overall?', yes: '', no: '', dealBreaker: false, threshold: 0.7,
-  criteria: [{ id: 1, name: 'Poor', description: '' }, { id: 2, name: 'Great', description: '' }] };
+const rating = {
+  id: 1, kind: 'score' as const, instructions: 'Overall?', yes: '', no: '', dealBreaker: false, threshold: 0.7,
+  criteria: [{ id: 1, name: 'Poor', description: '' }, { id: 2, name: 'Great', description: '' }],
+};
+const yesNo = {
+  id: 2, kind: 'noul' as const, instructions: 'Complete description?', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [],
+};
 const base = { summary: '', archived: false, enabled: false, created: '2026-01-01T00:00:00.000Z', edited: '2026-01-01T00:00:00.000Z' };
+const check = { ...base, id: 20, title: 'Real posting', context: '<Job> <JobMetadata>', questions: [yesNo] };
+const fit = { ...base, id: 30, title: 'Fit', context: '<Job> <Profile>', questions: [yesNo] };
+const pay = { ...base, id: 31, title: 'Pay', context: '<Job>', questions: [rating] };
 const final = { ...base, id: 10, title: 'Final', context: '<Outlet>', questions: [rating] };
-const other = { ...base, id: 11, title: 'Weighted', context: 'Weigh <Outlet>', questions: [rating] };
-const ineligible = [
-  { ...base, id: 12, title: 'Archived', context: '<Outlet>', questions: [rating], archived: true },
-  { ...base, id: 13, title: 'In use', context: '<Job> <Outlet>', questions: [rating], enabled: true },
-  { ...base, id: 14, title: 'No outlet', context: '<Job>', questions: [rating] },
-  { ...base, id: 15, title: 'Empty', context: '<Outlet>', questions: [] },
-  { ...base, id: 16, title: 'Yes / No', context: '<Outlet>', questions: [{ ...rating, kind: 'noul' as const }] },
-];
+const archived = { ...base, id: 12, title: 'Archived', context: '<Outlet>', questions: [rating], archived: true };
 
-test('the Pipeline sits under Tuning between Judgment and Runs and lists None plus eligible Prompts only', async () => {
-  stubFetch({ '/api/prompts': [final, other, ...ineligible], '/api/pipeline': { finalScorePromptId: 10 } });
+const defaultDef = (() => {
+  const parsed = parsePipelineYaml(DEFAULT_PIPELINE_YAML);
+  if (!parsed.ok) throw new Error('default YAML invalid');
+  return parsed.definition;
+})();
+
+function pipelinePayload(overrides: Record<string, unknown> = {}) {
+  return {
+    yaml: DEFAULT_PIPELINE_YAML,
+    bindings: { descriptionCheck: 20, finalScore: 10, steps: { scoring: [30] } },
+    definition: defaultDef,
+    enabled: true,
+    missingBindings: [],
+    finalScorePromptId: 10,
+    descriptionCheckPromptId: 20,
+    inUsePromptIds: [30],
+    descriptionCounts: { passedFromIntake: 3, passedFromJobPage: 2, invalid: 1, unchecked: 0 },
+    ...overrides,
+  };
+}
+
+test('renders the dependency flowchart, YAML editor, pickers, and Description Check counts under Tuning', async () => {
+  stubFetch({ '/api/prompts': [check, fit, pay, final, archived], '/api/pipeline': pipelinePayload() });
   const { wrapper } = await mountApp('/pipeline');
   expect(wrapper.find('h1').text()).toBe('Pipeline');
   const current = wrapper.get('nav a[aria-current="page"]');
   expect(current.text()).toBe('Pipeline');
   expect(current.attributes('href')).toBe('/pipeline');
-  const select = wrapper.get<HTMLSelectElement>('select');
-  expect(select.findAll('option').map(option => option.text())).toEqual(['None', 'Final', 'Weighted']);
-  expect(select.element.value).toBe('10');
-  expect(wrapper.text()).not.toContain('No Prompts can be the Final Score Prompt');
+
+  const nodes = wrapper.findAll('.pl-node').map(node => node.attributes('data-step-id'));
+  expect(nodes).toEqual(['intake-check', 'fetch-page', 'page-check', 'scoring', 'final-score']);
+  expect(wrapper.get('.pl-node[data-step-id="scoring"]').text()).toContain('any of');
+  expect(wrapper.get('.pl-node[data-step-id="scoring"]').text()).toContain('Fit');
+  const edgeLabels = wrapper.findAll('.pl-edge-label-text').map(el => el.text());
+  expect(edgeLabels).toEqual(['false', 'true', 'true', 'true']);
+
+  expect(wrapper.get<HTMLSelectElement>('select[aria-label="Description Check Prompt"]').element.value).toBe('20');
+  expect(wrapper.get<HTMLSelectElement>('select[aria-label="Final Score Prompt"]').element.value).toBe('10');
+  const checkboxes = wrapper.findAll<HTMLInputElement>('[data-binding-step="scoring"] input[type="checkbox"]');
+  expect(checkboxes.map(box => box.element.checked)).toEqual([false, true, false]);
+
+  expect(wrapper.findAll('.description-counts li').map(item => item.text())).toEqual([
+    '3 passed from Intake', '2 passed from Job Page', '1 Invalid', '0 Unchecked',
+  ]);
 });
 
-test('the Pipeline saves and clears the selection and shows server errors', async () => {
+test('edits YAML to add a single prompt step with stop-if-deal-breakers, binds Prompts, saves, and handles server errors', async () => {
+  const customYaml = `steps:
+  intake-check:
+    type: description-check
+    source: intake
+    input: prompt
+  fetch-page:
+    type: fetch-page
+    requires:
+      - step: intake-check
+        result: false
+  page-check:
+    type: description-check
+    source: job-page
+    input: prompt
+    requires:
+      - step: fetch-page
+        result: true
+  gate:
+    type: prompt
+    input: prompt
+    stop-if-deal-breakers: true
+    requires-one-of:
+      - step: intake-check
+        result: true
+      - step: page-check
+        result: true
+  details:
+    type: prompt-array
+    input: prompt-list
+    requires:
+      - gate
+  final-score:
+    type: final-score
+    input: prompt
+    requires:
+      - details
+`;
+  let failSave = false;
   const calls = stubFetch({
-    '/api/prompts': [final, other],
+    '/api/prompts': [check, fit, pay, final],
+    '/api/status': { environment: 'local', promptsInUse: 2, profileInUse: null, totalJobs: 0, pipelineEnabled: true, pipelineMissingBindings: [] },
     '/api/pipeline': (init?: RequestInit) => {
-      if (!init?.body) return { finalScorePromptId: null };
-      const { finalScorePromptId } = JSON.parse(init.body as string);
-      return finalScorePromptId === 11 ? new Response(JSON.stringify({ error: 'This Prompt cannot be the Final Score Prompt: Insert the Outlet pill.' }), { status: 400 })
-        : { finalScorePromptId };
+      if (!init?.body) return pipelinePayload();
+      if (failSave) return new Response(JSON.stringify({ error: 'Invalid graph', errors: ['Invalid graph'] }), { status: 400 });
+      const body = JSON.parse(init.body as string) as { yaml: string; bindings: { descriptionCheck: number | null; finalScore: number | null; steps: Record<string, number | number[] | null> } };
+      return pipelinePayload({ yaml: body.yaml, bindings: body.bindings, enabled: true, missingBindings: [] });
     },
   });
   const { wrapper } = await mountApp('/pipeline');
-  const select = wrapper.get<HTMLSelectElement>('select');
-  await select.setValue('10');
+  await wrapper.get('textarea[aria-label="Pipeline YAML"]').setValue(customYaml);
   await flushPromises();
-  expect(JSON.parse(calls.at(-1)!.init!.body as string)).toEqual({ finalScorePromptId: 10 });
-  expect(wrapper.find('.toast').text()).toContain('Final Score Prompt set to Final.');
-  await select.setValue('');
+
+  expect(wrapper.find('[data-binding-step="gate"] select').exists()).toBe(true);
+  expect(wrapper.find('[data-binding-step="details"] input[type="checkbox"]').exists()).toBe(true);
+  expect(wrapper.get('.pl-node[data-step-id="gate"]').text()).toContain('Stops on Deal breaker');
+
+  await wrapper.get<HTMLSelectElement>('select[aria-label="Prompt for gate"]').setValue('30');
+  const detailBoxes = wrapper.findAll<HTMLInputElement>('[data-binding-step="details"] input[type="checkbox"]');
+  expect(detailBoxes[1]!.element.disabled).toBe(true);
+  await detailBoxes[2]!.setValue(true);
+
+  failSave = true;
+  await wrapper.findAll('button').find(btn => btn.text() === 'Save Pipeline')!.trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.at(-1)!.init!.body as string)).toEqual({ finalScorePromptId: null });
-  expect(wrapper.find('.toast').text()).toContain('Final Score Prompt cleared.');
-  await select.setValue('11');
+  expect(wrapper.get('[role="alert"]').text()).toContain('Invalid graph');
+
+  failSave = false;
+  await wrapper.findAll('button').find(btn => btn.text() === 'Save Pipeline')!.trigger('click');
   await flushPromises();
-  expect(wrapper.get('[role="alert"]').text()).toBe('This Prompt cannot be the Final Score Prompt: Insert the Outlet pill.');
-  expect(select.element.value).toBe('');
+  const put = calls.filter(call => call.url === '/api/pipeline' && call.init?.method === 'PUT').at(-1)!;
+  expect(JSON.parse(put.init!.body as string)).toEqual({
+    yaml: customYaml,
+    bindings: { descriptionCheck: 20, finalScore: 10, steps: { gate: 30, details: [31] } },
+  });
+  expect(wrapper.get('.toast').text()).toContain('Pipeline saved and enabled.');
 });
 
-test('the Pipeline shows a connection error instead of empty selects and retries loading', async () => {
-  let available = false;
-  const calls = stubFetch({
-    '/api/prompts': () => available ? [final] : Promise.reject(new TypeError('Failed to fetch')),
-    '/api/pipeline': () => available ? { finalScorePromptId: 10 } : Promise.reject(new TypeError('Failed to fetch')),
+test('highlights missing bindings and links to Judgment when no Prompts are eligible', async () => {
+  stubFetch({
+    '/api/prompts': [archived],
+    '/api/pipeline': pipelinePayload({
+      bindings: { descriptionCheck: null, finalScore: null, steps: { scoring: [] } },
+      enabled: false,
+      missingBindings: [
+        { kind: 'description-check', label: 'Description Check Prompt', stepIds: ['intake-check', 'page-check'] },
+        { kind: 'step', stepId: 'scoring', input: 'prompt-list', label: 'scoring' },
+        { kind: 'final-score', stepId: 'final-score', label: 'Final Score Prompt' },
+      ],
+      finalScorePromptId: null,
+      descriptionCheckPromptId: null,
+      inUsePromptIds: [],
+    }),
   });
   const { wrapper } = await mountApp('/pipeline');
-  expect(wrapper.get('[role="alert"]').text()).toContain('Couldn’t load Pipeline. Make sure the Job Finder server is running, then try again.');
-  expect(wrapper.find('select').exists()).toBe(false);
-  expect(wrapper.text()).not.toContain('No Prompts can be the Final Score Prompt yet.');
+  expect(wrapper.get('.pl-badge').text()).toContain('Disabled');
+  expect(wrapper.findAll('.pl-binding-group.is-missing')).toHaveLength(3);
+  expect(wrapper.findAll('.pl-node.is-missing')).toHaveLength(4);
+  expect(wrapper.get('#description-check-empty a').attributes('href')).toBe('/judgment');
+  expect(wrapper.get('#final-score-empty a').attributes('href')).toBe('/judgment');
+});
+
+test('shows a connection error when loading fails and retries', async () => {
+  let available = false;
+  const calls = stubFetch({
+    '/api/prompts': () => available ? [check, fit, final] : Promise.reject(new TypeError('Failed to fetch')),
+    '/api/pipeline': () => available ? pipelinePayload() : Promise.reject(new TypeError('Failed to fetch')),
+  });
+  const { wrapper } = await mountApp('/pipeline');
+  expect(wrapper.get('[role="alert"]').text()).toContain('Couldn’t load Pipeline.');
+  expect(wrapper.find('textarea').exists()).toBe(false);
   available = true;
   await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
   await flushPromises();
-  expect(wrapper.find('select').exists()).toBe(true);
-  expect(wrapper.find('select').element.value).toBe('10');
+  expect(wrapper.find('textarea[aria-label="Pipeline YAML"]').exists()).toBe(true);
   expect(calls.filter(call => call.url === '/api/pipeline')).toHaveLength(2);
-});
-
-test('the Pipeline shows a connection error when a successful response has an unreadable body', async () => {
-  let readable = false;
-  const calls = stubFetch({
-    '/api/prompts': [final],
-    '/api/pipeline': () => readable ? { finalScorePromptId: 10 } : new Response('{', { status: 200 }),
-  });
-  const { wrapper } = await mountApp('/pipeline');
-  expect(wrapper.get('[role="alert"]').text()).toContain('Couldn’t load Pipeline. Make sure the Job Finder server is running, then try again.');
-  expect(wrapper.find('select').exists()).toBe(false);
-  readable = true;
-  await wrapper.findAll('button').find(button => button.text() === 'Try again')!.trigger('click');
-  await flushPromises();
-  expect(wrapper.find('select').element.value).toBe('10');
-  expect(calls.filter(call => call.url === '/api/pipeline')).toHaveLength(2);
-});
-
-test('the Pipeline explains eligibility and links to Judgment when no Prompt is eligible', async () => {
-  stubFetch({ '/api/prompts': ineligible, '/api/pipeline': { finalScorePromptId: null } });
-  const { wrapper } = await mountApp('/pipeline');
-  expect(wrapper.get('select').findAll('option').map(option => option.text())).toEqual(['None']);
-  expect(wrapper.text()).toContain('No Prompts can be the Final Score Prompt yet.');
-  expect(wrapper.get('.summary a').attributes('href')).toBe('/judgment');
-});
-
-const yesNo = { id: 2, kind: 'noul' as const, instructions: 'Complete description?', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
-const check = { ...base, id: 20, title: 'Real posting', context: '<Job> <JobMetadata>', questions: [yesNo] };
-const notCheck = [
-  { ...base, id: 21, title: 'Uses Profile', context: '<Job> <Profile>', questions: [yesNo] },
-  { ...base, id: 22, title: 'Two questions', context: '<Job>', questions: [yesNo, { ...yesNo, id: 3 }] },
-  { ...base, id: 23, title: 'In use check', context: '<Job>', questions: [yesNo], enabled: true },
-];
-
-test('the Pipeline lists None plus eligible Description Check Prompts next to the Final Score select and saves the choice', async () => {
-  const calls = stubFetch({
-    '/api/prompts': [final, check, ...notCheck],
-    '/api/pipeline': (init?: RequestInit) => init?.body
-      ? { finalScorePromptId: 10, descriptionCheckPromptId: JSON.parse(init.body as string).descriptionCheckPromptId }
-      : { finalScorePromptId: 10, descriptionCheckPromptId: null },
-  });
-  const { wrapper } = await mountApp('/pipeline');
-  const select = wrapper.get<HTMLSelectElement>('select[aria-label="Description Check Prompt"]');
-  expect(select.findAll('option').map(option => option.text())).toEqual(['None', 'Real posting']);
-  expect(select.element.value).toBe('');
-  expect(wrapper.text()).not.toContain('No Prompts can be the Description Check Prompt');
-  await select.setValue('20');
-  await flushPromises();
-  expect(JSON.parse(calls.at(-1)!.init!.body as string)).toEqual({ descriptionCheckPromptId: 20 });
-  expect(wrapper.find('.toast').text()).toContain('Description Check Prompt set to Real posting.');
-  expect(select.element.value).toBe('20');
-  expect(wrapper.get<HTMLSelectElement>('select[aria-label="Final Score Prompt"]').element.value).toBe('10');
-  await select.setValue('');
-  await flushPromises();
-  expect(JSON.parse(calls.at(-1)!.init!.body as string)).toEqual({ descriptionCheckPromptId: null });
-  expect(wrapper.find('.toast').text()).toContain('Description Check Prompt cleared.');
-});
-
-test('the Pipeline explains Description Check eligibility and links to Judgment when no Prompt is eligible', async () => {
-  stubFetch({ '/api/prompts': [final, ...notCheck], '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null } });
-  const { wrapper } = await mountApp('/pipeline');
-  expect(wrapper.get('select[aria-label="Description Check Prompt"]').findAll('option').map(option => option.text())).toEqual(['None']);
-  const help = wrapper.get('#description-check-empty');
-  expect(help.text()).toContain('No Prompts can be the Description Check Prompt yet.');
-  expect(help.get('a').attributes('href')).toBe('/judgment');
-});
-
-test('the Pipeline shows the four Description Check counts and refreshes them after each change', async () => {
-  const counts = (passedFromIntake: number, unchecked: number) => ({ passedFromIntake, passedFromJobPage: 2, invalid: 1, unchecked });
-  stubFetch({
-    '/api/prompts': [check],
-    '/api/pipeline': (init?: RequestInit) => init?.body
-      ? { finalScorePromptId: null, descriptionCheckPromptId: 20, descriptionCounts: counts(5, 0) }
-      : { finalScorePromptId: null, descriptionCheckPromptId: null, descriptionCounts: counts(0, 5) },
-  });
-  const { wrapper } = await mountApp('/pipeline');
-  const shown = () => wrapper.findAll('.description-counts li').map(item => item.text());
-  expect(shown()).toEqual(['0 passed from Intake', '2 passed from Job Page', '1 Invalid', '5 Unchecked']);
-  const html = wrapper.html();
-  expect(html.indexOf('description-counts')).toBeGreaterThan(html.indexOf('aria-label="Description Check Prompt"'));
-  await wrapper.get('select[aria-label="Description Check Prompt"]').setValue('20');
-  await flushPromises();
-  expect(shown()).toEqual(['5 passed from Intake', '2 passed from Job Page', '1 Invalid', '0 Unchecked']);
 });

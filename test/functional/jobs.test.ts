@@ -6,11 +6,11 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { createApp } from '../../src/app.ts';
-import { setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
+import { setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const app = testApp(t);
 const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null };
-const unchecked = { state: 'Unchecked', incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
+const unchecked = { state: 'Unchecked', incomplete: false, stopped: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
 t.test('GET /api/jobs returns an empty collection before Intake', async t => {
@@ -127,20 +127,27 @@ t.test('GET /api/status reports the in-use Profile, Prompts in use and all store
   const status = () => inject(app.handler, '/api/status');
   const empty = await status();
   t.equal(empty.statusCode, 200);
-  t.same(empty.json(), { environment: 'local', promptsInUse: 0, profileInUse: null, totalJobs: 0 });
+  t.same(empty.json(), {
+    environment: 'local', promptsInUse: 0, profileInUse: null, totalJobs: 0,
+    pipelineEnabled: false, pipelineMissingBindings: ['Description Check Prompt', 'scoring', 'Final Score Prompt'],
+  });
 
   await setCandidateDocument(app, 'profile', '# Synthetic Profile');
   const draft = {
-    title: 'Fit', summary: '', context: '<Job>', archived: false,
+    title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: false,
     questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
   };
-  for (const [id, enabled] of [[1, true], [2, false]]) {
-    t.equal((await inject(app.handler, { method: 'PUT', url: `/api/prompts/${id}`, payload: { ...draft, id, enabled } })).statusCode, 200);
+  for (const id of [1, 2]) {
+    t.equal((await inject(app.handler, { method: 'PUT', url: `/api/prompts/${id}`, payload: { ...draft, id } })).statusCode, 200);
   }
+  await setPipeline(app, { scoring: [1] });
   const url = 'https://example.com/archived';
   t.equal((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url }] } })).statusCode, 200);
   await setJobFlags(app, url, { archived: true });
-  t.same((await status()).json(), { environment: 'local', promptsInUse: 1, profileInUse: 'Profile', totalJobs: 1 });
+  t.same((await status()).json(), {
+    environment: 'local', promptsInUse: 1, profileInUse: 'Profile', totalJobs: 1,
+    pipelineEnabled: false, pipelineMissingBindings: ['Description Check Prompt', 'Final Score Prompt'],
+  });
   t.same((await inject(app.handler, '/api/jobs/counts?incomplete=archived')).json(), { inbox: 0, unread: 0, starred: 0, started: 0, applied: 0, archived: 1 });
 });
 

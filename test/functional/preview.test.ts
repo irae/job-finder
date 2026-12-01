@@ -1,7 +1,7 @@
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const jobUrl = 'https://example.com/preview';
 const example = 'https://example.com/example';
@@ -55,6 +55,7 @@ for (const endpoint of ['/api/judgment/preview', '/api/judgment/preview/answer']
     t.match(restored.json(), { archived: false, enabled: false, questions: prompt.questions });
     t.equal((await ask(example, 'all')).statusCode, 400);
     t.equal((await save(prompt)).statusCode, 200);
+    await setPipeline(app, { scoring: [prompt.id] });
     await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl }] } });
     t.equal((await ask(jobUrl)).statusCode, 404);
     await setJobFlags(app, jobUrl, { starred: true });

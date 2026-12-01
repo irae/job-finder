@@ -12,7 +12,11 @@ const renderResult = (row: DetailedRow) =>
 
 export function renderOutlet(judgments: PromptJudgment[]) {
   const ordered = [...judgments].sort((a, b) => a.prompt.id - b.prompt.id);
-  return detailedJudgmentLines(ordered).rows.map(row => [
+  const included = ordered.map(judgment => ({
+    ...judgment,
+    prompt: { ...judgment.prompt, questions: judgment.prompt.questions.filter(question => !question.excludeFromFinalScore) },
+  }));
+  return detailedJudgmentLines(included).rows.map(row => [
     `## ${row.displayName}`,
     ...row.instructions ? [row.instructions.trim()] : [],
     renderResult(row),

@@ -1,0 +1,1 @@
+ALTER TABLE pipeline_attempts ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;

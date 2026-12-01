@@ -92,6 +92,22 @@ it('loads only the Candidate documents some Prompt uses', async () => {
   expect(reads).toBe(2);
 });
 
+it('excludes evidence settings from the saved answer identity and JEV input', () => {
+  const q = { id: 1, kind: 'noul' as const, instructions: 'Can this Job be remote?', yes: 'Yes', no: 'No',
+    dealBreaker: false, threshold: 0.5, criteria: [], excludeFromFinalScore: false };
+  const original = { ...prompt('<Job>'), questions: [q] };
+  const excluded = { ...original, questions: [{ ...q, excludeFromFinalScore: true }] };
+  const candidate = { profile: '', preferences: '' };
+  const input = prepareInput(original, job, candidate);
+  expect(prepareInput(excluded, job, candidate)).toEqual(input);
+  expect(uniquePromptDigest(excluded, candidate)).toBe(uniquePromptDigest(original, candidate));
+  expect(inputDigest(excluded, input as never)).toBe(inputDigest(original, input as never));
+  const finalPrompt = prompt('<Outlet>');
+  expect(inputDigest(finalPrompt, { state: 'Included evidence', questions: {} })).not.toBe(
+    inputDigest(finalPrompt, { state: '', questions: {} }),
+  );
+});
+
 it('expands Outlet from caller-supplied text, defaulting to empty, and accepts Prompts without Job', () => {
   const blank = { profile: '', preferences: '' };
   expect(prepareInput(prompt('Upstream:\n<Outlet>'), { ...job, outlet: '## Remote check' }, blank))

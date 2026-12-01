@@ -6,7 +6,7 @@ import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft, Question } from '../../src/judgment/prompt.ts';
-import { checkPages, setJobFlags, testApp } from './helpers.ts';
+import { checkPages, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const levels = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
 const rating = (id: number, count: number): Question =>
@@ -51,6 +51,7 @@ for (const [name, page] of Object.entries(pages)) {
 }
 const write = (name: string, flags: object) => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url(name))}/flags`, payload: { ...flags } });
 for (const prompt of [fit, pay]) await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
+await setPipeline(app, { scoring: [fit.id, pay.id] });
 for (const name of ['top', 'mid', 'low', 'stale', 'failing']) {
   await write(name, { starred: true });
   await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url(name), promptId: 'all' } });
@@ -96,6 +97,7 @@ t.test('a Final Score keeps only usable Ratings and is null without one', async 
   local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector')`).run(target, target); checkPages(local);
   const onlyOneLevel = { ...pay, questions: [rating(22, 1)] };
   await inject(isolated.handler, { method: 'PUT', url: '/api/prompts/2', payload: onlyOneLevel });
+  await setPipeline(isolated, { scoring: [2] });
   await setJobFlags(isolated, target, { starred: true });
   await inject(isolated.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: target, promptId: 'all' } });
   t.match((await jobs('view=inbox', isolated))[0], { title: 'only', finalScore: null, incomplete: false });
@@ -148,9 +150,9 @@ t.test('sorts descending with nulls last, then by URL', async t => {
 });
 
 t.test('Last judged ignores Prompts no longer in use', async t => {
-  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...pay, enabled: false } });
+  await setPipeline(app, { scoring: [fit.id] });
   t.match((await jobs('view=inbox')).find(job => job.title === 'stale'), { lastJudged: '2026-03-03T00:00:00.000Z', finalScore: 50 });
-  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: pay });
+  await setPipeline(app, { scoring: [fit.id, pay.id] });
 });
 
 t.test('counts use each view\'s own toggles', async t => {
@@ -204,6 +206,7 @@ t.test('Rating sorts by the unrounded score and keeps the original scale when an
     method: 'PUT', url: '/api/prompts/2', payload: { ...pay, questions: [rating(21, levels)] },
   });
   t.equal((await save(5)).statusCode, 200);
+  await setPipeline(isolated, { scoring: [2] });
   t.match((await inject(isolated.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } })).json(), { answered: 2 });
   for (const levels of [5, 3, 1]) {
     t.equal((await save(levels)).statusCode, 200);
@@ -218,18 +221,18 @@ t.test('the selected Final Score Prompt controls ranking; Not judged falls back 
   const final = { ...pay, id: 3, title: 'Synthesis', context: 'Synthesize\n\n<Outlet>', enabled: false, questions: [rating(31, 3)] };
   const put = (url: string, payload: object) => inject(app.handler, { method: 'PUT', url, payload });
   const save = (questions = final.questions) => put('/api/prompts/3', { ...final, questions });
-  const judge = (name: string, mode: 'stale' | 'missing' = 'stale') => inject(app.handler, { method: 'POST',
-    url: `/api/jobs/${encodeJobId(url(name))}/judge`, payload: { mode },
+  const judge = (name: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview',
+    payload: { jobUrl: url(name), promptId: 3, group: 'best' },
   });
   const ranked = async () => (await jobs('view=inbox')).map(job => [job.title, job.finalScore, job.finalScoreStale, job.incomplete]);
   t.equal((await save()).statusCode, 200);
-  t.equal((await put('/api/pipeline', { finalScorePromptId: 3 })).statusCode, 200);
+  await setPipeline(app, { scoring: [fit.id, pay.id], finalScore: 3 });
   t.same(await ranked(), [['top', 100, true, false], ['stale', 75, true, false], ['mid', 50, true, false]]);
   t.match((await inject(app.handler, '/api/jobs')).json(), { inbox: { stale: 3 }, result: { stale: 3 }, jobs: [
     { judgments: [{ state: 'Answered' }, { state: 'Answered' }, { state: 'Not judged', finalScore: true }] }, {}, {},
   ] });
   t.equal((await judge('top')).statusCode, 200);
-  t.equal((await judge('mid', 'missing')).statusCode, 200);
+  t.equal((await judge('mid')).statusCode, 200);
   t.same(await ranked(), [['mid', 100, false, false], ['stale', 75, true, false], ['top', 0, false, false]]);
   t.match((await inject(app.handler, '/api/jobs')).json(), { inbox: { stale: 1 }, result: { stale: 1 } });
 
@@ -242,9 +245,7 @@ t.test('the selected Final Score Prompt controls ranking; Not judged falls back 
     {}, {}, { prompt: { id: 3 }, state: 'Stale', finalScore: true },
   ] });
 
-  for (const prompt of [fit, pay]) {
-    t.equal((await put(`/api/prompts/${prompt.id}`, { ...prompt, enabled: false })).statusCode, 200);
-  }
+  await setPipeline(app, { scoring: [], finalScore: 3 });
   t.match((await inject(app.handler, '/api/jobs?view=inbox')).json(), {
     inbox: { stale: 2, notScored: 5 }, result: { stale: 2, notScored: 5 },
   }, 'leftover Final Score Judgments count as Stale but not as answers from Prompts in use');

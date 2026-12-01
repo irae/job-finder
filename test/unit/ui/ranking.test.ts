@@ -54,12 +54,13 @@ test('Filters refresh Questions when opened, count current in-use filters, and r
   const prompt = { id: 4, title: 'Fit', questions: [
     { id: 8, kind: 'noul', instructions: 'Remote?', displayName: 'Remote', dealBreaker: false },
   ] };
-  const current = { id: 7, title: 'Current', enabled: true, archived: false, questions: [
+  const current = { id: 7, title: 'Current', enabled: false, archived: false, questions: [
     { id: 10, kind: 'noul', instructions: 'Eligible?', displayName: 'Eligible', dealBreaker: false },
   ] };
   let jobsPrompts = [prompt];
   let currentPrompts = [current];
-  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': () => ({ prompts: jobsPrompts, jobs: [job('a')] }), '/api/prompts': () => currentPrompts });
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': () => ({ prompts: jobsPrompts, jobs: [job('a')] }), '/api/prompts': () => currentPrompts,
+    '/api/pipeline': () => ({ inUsePromptIds: currentPrompts.map(prompt => prompt.id) }) });
   localStorage.setItem('jobs-question-filters', JSON.stringify({ '4:8': 'no', '9:2': 'yes', '7:10': 'yes' }));
   const { wrapper } = await mountApp('/inbox');
   (wrapper.find('details.jobs-filter-popup').element as HTMLDetailsElement).open = true;
@@ -100,7 +101,8 @@ test('reopening the same Filters popup refreshes Prompts without a Jobs reload',
     { id: 10, kind: 'noul', instructions: 'Eligible?', displayName: 'Eligible', dealBreaker: false },
   ] };
   let prompts = [inUse];
-  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [], jobs: [job('a')] }, '/api/prompts': () => prompts });
+  const calls = stubFetch({ '/api/jobs/counts': {}, '/api/jobs?': { prompts: [], jobs: [job('a')] }, '/api/prompts': () => prompts,
+    '/api/pipeline': () => ({ inUsePromptIds: prompts.map(prompt => prompt.id) }) });
   localStorage.setItem('jobs-question-filters', JSON.stringify({ '7:10': 'yes' }));
   const { wrapper } = await mountApp('/inbox');
   const popup = wrapper.find('details.jobs-filter-popup');
@@ -235,7 +237,7 @@ test('Inbox shows Final Score only in its primary gauge and refreshes a fallback
   await stale!.get('button.score-refresh').trigger('click');
   await flushPromises();
   expect(calls.find(call => call.url.endsWith('/judge'))?.init?.body).toBe(JSON.stringify({ mode: 'stale' }));
-  expect(wrapper.get('[role=status].toast .msg').text()).toBe('Final Score Prompt missing, row must stay stale');
+  expect(wrapper.get('[role=status].toast .msg').text()).toBe('Pipeline did not finish for fallback; see its Debug details');
   expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
   expect(wrapper.findAll('.job-row')[1]!.find('button.score-refresh').exists()).toBe(true);
 });
@@ -353,7 +355,7 @@ test('Load more refreshes the Question list from its Jobs response', async () =>
     { id: 8, kind: 'noul', instructions: 'Remote?', displayName: 'Remote', dealBreaker: false },
   ] };
   const calls = stubFetch({
-    '/api/jobs/counts': {}, '/api/prompts': [prompt],
+    '/api/jobs/counts': {}, '/api/prompts': [prompt], '/api/pipeline': { inUsePromptIds: [prompt.id] },
     '/api/jobs?': () => {
       const request = calls.filter(call => call.url.startsWith('/api/jobs?')).length;
       return request === 1

@@ -2,7 +2,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/metadata-${label}`;
 const question = { id: 71, kind: 'noul' as const, instructions: 'Is the pay acceptable?', yes: 'Yes', no: 'No', threshold: 0.5,
@@ -25,7 +25,15 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
   }, ...options });
   const post = (path: string, payload: object) => inject(app.handler, { method: 'POST', url: path, payload });
   const intake = (...jobs: object[]) => post('/api/intake', { source: 'synthetic', jobs });
-  const save = (prompt: PromptDraft) => inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
+  const scoring = new Set<number>();
+  const save = async (prompt: PromptDraft) => {
+    const res = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
+    if (res.statusCode === 200 && prompt.enabled) {
+      scoring.add(prompt.id);
+      await setPipeline(app, { scoring: [...scoring] });
+    }
+    return res;
+  };
   const preview = async (jobUrl: string, promptId: number | 'all' = 'all', lookup = false) =>
     (await post(`/api/judgment/preview${lookup ? '/answer' : ''}`, { jobUrl, promptId })).json().results;
   const judgmentStates = async (jobUrl: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}?view=inbox`)).json()
@@ -65,8 +73,8 @@ t.test('a metadata change makes only metadata-using Judgments Stale, and restore
 
   await intake({ ...submission, salary: { ...submission.salary, estimated: true } });
   t.same(await judgmentStates(url('a')), ['Stale', 'Answered']);
-  const judged = await post(`/api/jobs/${encodeJobId(url('a'))}/judge`, { mode: 'stale' });
-  t.match(judged.json(), { evaluated: 1, reused: 0, judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
+  const judged = await post('/api/judgment/preview', { jobUrl: url('a'), promptId: 1, group: 'starred' });
+  t.match(judged.json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
   t.match(states.at(-1), /Salary: USD 120,000~150,000 per year \(estimated\)$/);
 
   await intake(submission);

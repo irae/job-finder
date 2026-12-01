@@ -200,6 +200,27 @@ test('Debug mode shows the per-source results, the Description source, the Job P
   expect(sections[1]!.get('.result-line').text()).toBe('Result: yes');
   expect(sections[2]!.findAll('tbody tr').map(row => row.get('.prompt').text())).toEqual(['Synthesis · Rating', 'Synthesis · Rating']);
   expect(wrapper.find('.judgment-summary').exists()).toBe(false);
+  expect(wrapper.findAll('table.debug tbody tr')).toHaveLength(11);
+});
+
+test('Debug renders saved Pipeline step and array-member outcomes directly', async () => {
+  stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered], { debug: debug({
+    pipelineAttempt: { startedAt: '2026-01-04T10:00:00.000Z', finishedAt: '2026-01-04T10:01:00.000Z', stopped: true, outcomes: {
+      score: { status: 'error', reason: 'JEV unavailable', members: [
+        { promptId: 2, status: 'finished', reused: true },
+        { promptId: 3, status: 'error', reason: 'JEV unavailable' },
+      ] },
+      final: { status: 'skipped' },
+    } },
+  }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const panel = wrapper.get('.pipeline-debug');
+  expect(panel.text()).toContain('score · error · JEV unavailable');
+  expect(panel.text()).toContain('Prompt #2 · finished · reused');
+  expect(panel.text()).toContain('Prompt #3 · error · JEV unavailable');
+  expect(panel.text()).toContain('final · skipped');
+  expect(panel.text()).toContain('Stopped by a Deal breaker; remains excluded until a complete non-stop attempt.');
 });
 
 test('Debug mode is available on Invalid Jobs and marks migrated results', async () => {
@@ -218,6 +239,8 @@ test('Debug mode is available on Invalid Jobs and marks migrated results', async
   expect(facts).toContain('HTTP 404');
   expect(wrapper.findAll('.pipeline-debug section h3').map(heading => heading.text())).toEqual([]);
   expect(wrapper.get('.pipeline-debug').text()).toContain('No Description Check Judgments');
+  expect(wrapper.find('.judgment-unusable').text()).toContain('Invalid ·');
+  expect(wrapper.find('table.debug').exists()).toBe(false);
 });
 
 test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {

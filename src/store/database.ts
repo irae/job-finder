@@ -5,11 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { up as jobPageFiles } from '../../migrations/005_job_page_files.ts';
 import { up as descriptionChecks } from '../../migrations/015_description_checks.ts';
 import { up as appliedLifecycle } from '../../migrations/016_applied_lifecycle.ts';
+import { up as yamlPipeline } from '../../migrations/019_yaml_pipeline.ts';
 
 const scripted: Record<string, (db: DatabaseSync, dataDir: string) => void> = {
   '005_job_page_files.ts': jobPageFiles,
   '015_description_checks.ts': descriptionChecks,
   '016_applied_lifecycle.ts': appliedLifecycle,
+  '019_yaml_pipeline.ts': yamlPipeline,
 };
 
 export function openDatabase(dataDir: string): DatabaseSync {

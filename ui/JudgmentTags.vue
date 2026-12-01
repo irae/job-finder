@@ -61,10 +61,10 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
         </span>
       </template>
       <span v-if="unjudged && interactive && judging === 'missing'" class="tag tag-muted" role="status">
-        <span class="judge-loader" aria-hidden="true"></span> Judging…
+        <span class="judge-loader" aria-hidden="true"></span> Pipeline…
       </span>
       <button v-else-if="unjudged && interactive" type="button" class="tag tag-judge"
-        :aria-label="`${notJudgedLabel}: Judge ${name ?? 'this Job'}`" title="Judge this Job" @click="$emit('judge', 'missing')">{{ notJudgedLabel }}</button>
+        :aria-label="`${notJudgedLabel}: Run Pipeline for ${name ?? 'this Job'}`" title="Run Pipeline for this Job" @click="$emit('judge', 'missing')">{{ notJudgedLabel }}</button>
       <span v-else-if="unjudged" class="tag tag-muted">{{ notJudgedLabel }}</span>
     </div>
   </template>

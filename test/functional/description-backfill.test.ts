@@ -7,7 +7,16 @@ import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { FetchedJobPage } from '../../src/jobpages/fetch.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { JevError } from '../../src/judgment/jev.ts';
-import { testApp } from './helpers.ts';
+import { setPipeline, testApp } from './helpers.ts';
+
+const scoringStub: PromptDraft = {
+  id: 90, title: 'Scoring stub', summary: '', context: '<Job>', archived: false, enabled: false,
+  questions: [{ id: 901, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const finalStub: PromptDraft = {
+  id: 91, title: 'Final stub', summary: '', context: '<Outlet>', archived: false, enabled: false,
+  questions: [{ id: 911, kind: 'score', instructions: 'Overall?', yes: '', no: '', threshold: 0.5, dealBreaker: false, criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] }],
+};
 
 const prompt = (threshold = 0.5): PromptDraft => ({
   id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -33,8 +42,13 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
     strictEqual(response.statusCode, 200, response.body);
   };
   const select = async (id: number | null) => {
-    const response = await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: id } });
-    strictEqual(response.statusCode, 200, response.body);
+    if (id !== null) {
+      strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/90', payload: scoringStub })).statusCode, 200);
+      strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/91', payload: finalStub })).statusCode, 200);
+      await setPipeline(app, { descriptionCheck: id, scoring: [90], finalScore: 91 });
+    } else {
+      await setPipeline(app, { descriptionCheck: null, scoring: [], finalScore: null });
+    }
   };
   const intake = async (jobs: object[]) => {
     await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } });
@@ -53,7 +67,7 @@ t.test('a raised Threshold sends a rejected Intake description to the Job Page w
   const requests: string[] = [];
   const fetches: string[] = [];
   const { app, save, select, intake, backfill, detail } = setup(t, {
-    jev: async input => { requests.push(input.state); return answer(input.state === text('raised') ? 0.9 : 0.6); },
+    jev: async input => { if (input.questions[10]) requests.push(input.state); return answer(input.state === text('raised') ? 0.9 : 0.6); },
     fetchPage: async target => { fetches.push(target); return page(target.slice(url('').length)); },
   });
   await save();
@@ -78,7 +92,7 @@ t.test('a raised Threshold sends a rejected Intake description to the Job Page w
 t.test('selects empty and rejected Intake descriptions, skipping accepted, Stale and migrated ones', async t => {
   const requests: string[] = [];
   const { save, select, intake, backfill, detail, sql } = setup(t, {
-    jev: async input => { requests.push(input.state); return answer(input.state.startsWith('Strong') ? 0.9 : 0.1); },
+    jev: async input => { if (input.questions[10]) requests.push(input.state); return answer(input.state.startsWith('Strong') ? 0.9 : 0.1); },
     fetchPage: async target => page(target.slice(url('').length), 404),
   });
   await save();
@@ -143,7 +157,7 @@ t.test('an Intake that now passes is not replaced while a backfill fetch is in f
   const fetched = gate<FetchedJobPage>();
   const requests: string[] = [];
   const { save, select, intake, backfill, detail } = setup(t, {
-    jev: async input => { requests.push(input.state); return answer(0.6); },
+    jev: async input => { if (input.questions[10]) requests.push(input.state); return answer(0.6); },
     fetchPage: async () => { started.resolve(); return fetched.promise; },
   });
   await save();
@@ -232,6 +246,12 @@ t.test('selecting None stops a configured backfill during a JEV deferral', async
   const requests: string[] = [];
   const { save, select, intake, backfill, detail } = setup(t, {
     jev: async input => {
+      if (!input.questions[10]) {
+        const [id, question] = Object.entries(input.questions)[0]!;
+        return { model: 'jev-test', answers: { [id]: question.type === 'noul'
+          ? { type: 'noul', noul: 0.9 }
+          : { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+      }
       requests.push(input.state);
       if (input.state === 'Original Intake') return answer(0.6);
       if (fail) {
@@ -260,6 +280,12 @@ t.test('an answer arriving after None is not saved by the cancelled backfill', a
   const answered = gate<ReturnType<typeof answer>>();
   const { app, save, select, intake, backfill, detail } = setup(t, {
     jev: async input => {
+      if (!input.questions[10]) {
+        const [id, question] = Object.entries(input.questions)[0]!;
+        return { model: 'jev-test', answers: { [id]: question.type === 'noul'
+          ? { type: 'noul', noul: 0.9 }
+          : { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+      }
       if (input.state === 'Original Intake') return answer(0.6);
       started.resolve();
       return answered.promise;

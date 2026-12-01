@@ -53,10 +53,11 @@ async function filterPopupToggled(event: Event) {
   const current = ++questionListRequest;
   filterLoading.value = true;
   try {
-    const response = await fetch('/api/prompts');
-    if (!response.ok) return;
-    const prompts = await response.json() as Prompt[];
-    if (current === questionListRequest) filterPrompts.value = prompts.filter(prompt => prompt.enabled && !prompt.archived);
+    const [promptsResponse, pipelineResponse] = await Promise.all([fetch('/api/prompts'), fetch('/api/pipeline')]);
+    if (!promptsResponse.ok || !pipelineResponse.ok) return;
+    const [prompts, pipeline] = await Promise.all([promptsResponse.json() as Promise<Prompt[]>, pipelineResponse.json() as Promise<{ inUsePromptIds: number[] }>]);
+    const inUse = new Set(pipeline.inUsePromptIds);
+    if (current === questionListRequest) filterPrompts.value = prompts.filter(prompt => inUse.has(prompt.id) && !prompt.archived);
   } catch {} finally {
     if (loadRequest === filterLoadRequest) filterLoading.value = false;
   }
@@ -180,14 +181,14 @@ async function judge(job: ListedJob, mode: Mode) {
     return;
   }
   if (current !== request) { delete judging[job.id]; return; }
-  await placeJudgedRow(job.id, jobName(job), page, current, questionVersion, report.missingFinalScorePrompt);
+  await placeJudgedRow(job.id, jobName(job), page, current, questionVersion);
 }
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const canAnimate = (element: Element) => typeof element.animate === 'function';
 
 let placing = false;
-async function placeJudgedRow(id: string, name: string, page: Page, current: number, questionVersion: number, missingFinalScorePrompt: boolean) {
+async function placeJudgedRow(id: string, name: string, page: Page, current: number, questionVersion: number) {
   const items = () => [...(list.value?.children ?? [])] as HTMLElement[];
   const old = items().find(item => item.dataset.id === id);
   const index = page.jobs.findIndex(job => job.id === id);
@@ -196,7 +197,7 @@ async function placeJudgedRow(id: string, name: string, page: Page, current: num
     if (current !== request) return false;
     applyPage(page, questionVersion);
     await nextTick();
-    if (index < 0 && !missingFinalScorePrompt) showToast('check', `Judged ${name} · it moved outside the loaded Jobs in this view`);
+    if (index < 0) showToast('check', `Pipeline finished for ${name} · it moved outside the loaded Jobs in this view`);
     return true;
   };
   const row = () => items().find(item => item.dataset.id === id);

@@ -6,7 +6,7 @@ import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { createApp } from '../../src/app.ts';
-import { checkPages, setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
+import { checkPages, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const noul = { id: 7001, kind: 'noul', instructions: ' Can this Job be remote? ', yes: 'Remote allowed', no: 'Office required', threshold: 0.7, dealBreaker: true, criteria: [] } as const;
 const prompt: PromptDraft = {
@@ -45,16 +45,13 @@ t.test('saves, reopens, archives, and restores a whole draft with server timesta
   t.equal(restored.title, 'Draft');
   t.same(restored.questions, []);
   t.equal(restored.edited, saved.edited);
-  const refused = await save({ ...restored, context: 'No pill', enabled: true });
-  t.equal(refused.statusCode, 400);
-  t.same(refused.json(), { error: 'Fix these issues before using this Prompt in the Inbox: Insert the Job pill. Add a question.' });
-  t.same((await inject(app.handler, '/api/prompts')).json(), [restored]);
-  t.equal((await save({ ...restored, enabled: false })).statusCode, 200);
-  const used = (await save({ ...restored, questions: prompt.questions, enabled: true })).json();
-  t.equal(used.enabled, true);
+  const used = (await save({ ...restored, questions: prompt.questions })).json();
   t.not(used.edited, saved.edited);
+  await setPipeline(app, { scoring: [used.id] });
+  t.equal((await save({ ...used, context: 'No pill' })).statusCode, 400);
   t.equal((await save({ ...used, questions: [{ ...noul, instructions: ' ' }] })).statusCode, 400);
-  t.equal((await save({ ...used, questions: [{ ...noul, instructions: ' ' }], enabled: false })).statusCode, 200);
+  await setPipeline(app, { scoring: [] });
+  t.equal((await save({ ...used, questions: [{ ...noul, instructions: ' ' }] })).statusCode, 200);
   const edited = (await save({ ...used, summary: 'New notes' })).json();
   t.not(edited.edited, used.edited);
   t.equal(edited.created, saved.created);
@@ -111,6 +108,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
     return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
   };
   t.equal((await save({ ...draft, title: 'Mixed' })).statusCode, 200);
+  await setPipeline(app, { scoring: [draft.id] });
   await setCandidateDocument(app, 'profile', 'Configured test Profile <Job>');
   const response = await preview();
   t.equal(response.statusCode, 200);
@@ -134,9 +132,9 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   const asked = await post({ jobUrl: sample, promptId: 'all' });
   t.same(asked.json().results.map((r: { promptId: number }) => r.promptId), [draft.id]);
   t.same((await post({ jobUrl: sample, promptId: 'all' }, '/api/judgment/preview/answer')).json().results.map((r: { outcome: unknown }) => r.outcome), [response.json()]);
-  t.equal((await save({ ...draft, title: 'Mixed', enabled: false })).statusCode, 200);
+  await setPipeline(app, { scoring: [] });
   t.equal((await post({ jobUrl: sample, promptId: 'all' })).statusCode, 400);
-  t.equal((await save({ ...draft, title: 'Mixed', enabled: true })).statusCode, 200);
+  await setPipeline(app, { scoring: [draft.id] });
   t.equal(calls.length, 1);
   const jobUrl = 'https://example.com/live';
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Live Job' }] } });
@@ -150,6 +148,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview/answer')).json().results, [{ promptId: draft.id, outcome: null }]);
   t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: invalid_response']);
   t.equal(calls.length, 2);
+  await setPipeline(app, { scoring: [] });
   await save({ ...draft, title: 'Mixed', questions: [], enabled: false });
   t.same((await preview()).json(), { status: 'Not judged', reason: 'Add a question.' });
   t.equal(calls.length, 2);
@@ -173,7 +172,11 @@ t.test('saves only answers, logs failures, and hides Answered and Stale deal bre
     const content = job === invalid ? ' ' : job!.url.split('/').at(-1)!;
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', 'job-pages/x', '2026-01-01', content, 'selector'); checkPages(db);
   }
-  const save = (payload: PromptDraft) => inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+  const save = async (payload: PromptDraft) => {
+    const res = await inject(app.handler, { method: 'PUT', url: savedUrl, payload });
+    if (res.statusCode === 200) await setPipeline(app, { scoring: payload.enabled ? [payload.id] : [] });
+    return res;
+  };
   const urls = async (filtered = true) => ((await inject(app.handler, `/api/jobs?incomplete=true&hideDealBreakers=${filtered}`)).json().jobs as typeof jobs).map(job => job.url);
   const states = async () => Object.fromEntries(await Promise.all(jobs.map(async job =>
     [job.url.split('/').at(-1), (await inject(app.handler, `/api/jobs/${encodeJobId(job.url)}`)).json().judgments[0].state])));
@@ -240,6 +243,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   const star = (url: string, starred: boolean) => setJobFlags(app, url, { starred });
   const picker = async () => (await inject(app.handler, '/api/judgment/preview-jobs')).json() as { group: string; jobs: { url: string }[] };
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
+  await setPipeline(app, { scoring: [prompt.id] });
   const preview = async (jobUrl: string) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
     return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
@@ -285,6 +289,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[i], 'http', 200, urls[i], 'text/plain', 'job-pages/x', '2026-01-01', body!, 'selector'); checkPages(db);
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
+  await setPipeline(app, { scoring: [prompt.id] });
   const detail = async (index: number, filtered = true) =>
     (await inject(app.handler, `/api/jobs/${encodeJobId(urls[index]!)}?incomplete=true${filtered ? '&hideDealBreakers=true' : ''}`)).json();
   t.same((await detail(1)).judgments.map((group: { state: string }) => group.state), ['Not judged']);
@@ -341,6 +346,7 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
     db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/html', 'job-pages/x', '2026-01-01', description, 'selector'); checkPages(db);
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
+  await setPipeline(app, { scoring: [prompt.id] });
   const preview = async (jobUrl: string) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: prompt.id } });
     return { json: () => response.json().results[0].outcome };
@@ -363,7 +369,7 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   t.same([page, intake, errorPage, blank].map(url => listedFor(url!).map(group => group.state)),
     [['Answered'], ['Unchecked'], ['Invalid'], ['Invalid']]);
   t.match(listedFor(page!)[0], { answer: { answers: { 7001: { noul: 0.9 } } }, promptId: prompt.id });
-  await inject(app.handler, { method: 'PUT', url: savedUrl, payload: { ...prompt, enabled: false } });
+  await setPipeline(app, { scoring: [] });
   t.match(await detail(errorPage!), { job: { state: 'Invalid', incomplete: false }, judgments: [] });
   t.match(await detail(intake!), { job: { state: 'Unchecked', incomplete: false }, judgments: [] });
   const defaultStarred = (await inject(app.handler, '/api/jobs?view=starred')).json().jobs;

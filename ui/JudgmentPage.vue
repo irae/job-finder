@@ -8,14 +8,16 @@ let returnState: ReturnState | null = null;
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { descriptionCheckIssues, finalScoreIssues, inboxIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
-import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
+import type { JobDetail, ListedJob, PreviewJob } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, questionLabel } from './answers.ts';
 import { jobName } from './format.ts';
 import JobRow from './JobRow.vue';
+import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
 import JudgmentModeSwitch from './JudgmentModeSwitch.vue';
 import { judgmentMode } from './judgment-mode.ts';
@@ -32,7 +34,7 @@ const kinds: Record<Kind, string> = { noul: 'Yes / No', score: 'Rating', choice:
 const nextId = () => crypto.getRandomValues(new Uint32Array(2)).reduce((id, part) => id * 2097152 + (part & 0x1fffff), 0) + 1;
 const criterion = (name = '', description = ''): Criterion => ({ id: nextId(), name, description });
 const newQuestion = (kind: Kind): Question => ({
-  id: nextId(), kind, instructions: '', yes: '', no: '', dealBreaker: false, threshold: 0.70,
+  id: nextId(), kind, instructions: '', yes: '', no: '', dealBreaker: false, threshold: 0.70, excludeFromFinalScore: false,
   criteria: kind === 'noul' ? [] : [criterion()],
 });
 const copy = (prompt: Prompt): Prompt => JSON.parse(JSON.stringify(prompt)) as Prompt;
@@ -47,7 +49,7 @@ const jobs = ref<PreviewJob[]>([]);
 const group = ref('starred');
 type Picker = { group: string; jobs: PreviewJob[]; starredUrls: string[] };
 const starredUrls = ref<string[]>([]);
-const groupLabels: Record<string, string> = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', examples: 'Example Jobs' };
+const groupLabels: Record<string, string> = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', 'not-run': 'Not run', incomplete: 'Incomplete', stopped: 'Stopped', examples: 'Example Jobs' };
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -61,12 +63,16 @@ const finalScoreId = ref<number | null>(null);
 const isFinalScore = computed(() => saved.value !== undefined && saved.value.id === finalScoreId.value);
 const descriptionCheckId = ref<number | null>(null);
 const isDescriptionCheck = computed(() => saved.value !== undefined && saved.value.id === descriptionCheckId.value);
-const isGuarded = computed(() => isFinalScore.value || isDescriptionCheck.value);
+const inUseIds = ref<number[]>([]);
+const isInUse = computed(() => saved.value !== undefined && inUseIds.value.includes(saved.value.id));
+const isGuarded = computed(() => isFinalScore.value || isDescriptionCheck.value || isInUse.value);
 const guardBlocks = computed(() => isFinalScore.value ? finalScoreIssues(draft.value)
-  : isDescriptionCheck.value ? descriptionCheckIssues(draft.value) : []);
-const finalScoreHelp = 'This is the Final Score Prompt. Keep the Outlet pill and only Rating questions; deselect it in Pipeline before archiving it or using it in the Inbox.';
-const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly one Yes / No question and only the Job and Job Metadata pills; deselect it in Pipeline before archiving it or using it in the Inbox.';
-const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
+  : isDescriptionCheck.value ? descriptionCheckIssues(draft.value)
+  : isInUse.value ? ordinaryPromptIssues(draft.value) : []);
+const finalScoreHelp = 'This is the Final Score Prompt. Keep the Outlet pill and only Rating questions; unbind it in Pipeline before archiving it.';
+const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly one Yes / No question and only the Job and Job Metadata pills; unbind it in Pipeline before archiving it.';
+const inUseHelp = 'This Prompt is in use in the Pipeline. Keep the Job pill, valid questions, and no Outlet pill; unbind it in Pipeline before archiving it.';
+const promptsInUse = computed(() => prompts.value.filter(prompt => inUseIds.value.includes(prompt.id) && !prompt.archived));
 const router = useRouter();
 const previewAll = ref(false);
 const allInGroup = ref(false);
@@ -98,8 +104,7 @@ const finalScorePrompt = computed(() => prompts.value.find(prompt => prompt.id =
 const previewPrompts = computed(() => previewAll.value
   ? promptsInUse.value.length && finalScorePrompt.value ? [...promptsInUse.value, finalScorePrompt.value] : promptsInUse.value
   : saved.value && !saved.value.archived ? [saved.value] : []);
-const inboxOutletBlocked = computed(() => saved.value && !saved.value.enabled && usesPill(saved.value.context, '<Outlet>'));
-const runIssues = computed(() => draft.value.enabled ? inboxIssues(draft.value) : promptIssues(draft.value));
+const runIssues = computed(() => isInUse.value ? ordinaryPromptIssues(draft.value) : promptIssues(draft.value));
 const previewIssues = computed(() => previewAll.value ? [] : previewPrompts.value.flatMap(prompt => promptIssues(prompt)));
 const previewDocuments = computed(() => PILLS.filter(pill => pill.scope === 'candidate' &&
   previewPrompts.value.some(prompt => usesPill(prompt.context, pill.token))).map(pill => pill.label));
@@ -146,7 +151,7 @@ async function loadPage() {
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
     request<Picker>(restored ? pickerUrl() : '/api/judgment/preview-jobs'),
-    request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
+    request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null; inUsePromptIds?: number[] }>('/api/pipeline'),
   ]);
   if (library.status !== 'fulfilled' || picker.status !== 'fulfilled' || pipeline.status !== 'fulfilled') {
     loadError.value = true;
@@ -156,12 +161,13 @@ async function loadPage() {
   if (pipeline.status === 'fulfilled') {
     finalScoreId.value = pipeline.value.finalScorePromptId;
     descriptionCheckId.value = pipeline.value.descriptionCheckPromptId ?? null;
+    inUseIds.value = pipeline.value.inUsePromptIds ?? [];
   }
   prompts.value = library.value;
   if (library.value.length) {
     drafts.value = {};
     const prior = restored ? library.value.find(prompt => prompt.id === restored.selectedId) : undefined;
-    openPrompt(prior ?? library.value.find(prompt => prompt.enabled && !prompt.archived)
+    openPrompt(prior ?? library.value.find(prompt => inUseIds.value.includes(prompt.id) && !prompt.archived)
       ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
     if (restored) previewAll.value = restored.previewAll;
   }
@@ -227,7 +233,7 @@ async function toggleArchive() {
   const prompt = copy(saved.value);
   prompt.archived = !prompt.archived;
   if (prompt.archived) prompt.enabled = false;
-  await persist(prompt, prompt.archived ? 'Prompt archived.' : 'Prompt restored. Turn on Use in Inbox to include it.', copy(draft.value));
+  await persist(prompt, prompt.archived ? 'Prompt archived.' : 'Prompt restored. Bind it in Pipeline to include it.', copy(draft.value));
   await nextTick();
   document.getElementById('jpx2-archive')?.focus();
 }
@@ -285,16 +291,6 @@ async function removeQuestion(index: number) {
   else document.getElementById('jpx2-add-kind')?.focus();
 }
 
-async function setInboxEnabled(event: Event) {
-  const prompt = saved.value;
-  if (!prompt || prompt.archived || isGuarded.value) return;
-  const field = event.target as HTMLInputElement;
-  const enabled = field.checked;
-  if (enabled && inboxOutletBlocked.value) { field.checked = false; return; }
-  await persist({ ...copy(prompt), enabled }, enabled ? 'Prompt now in use in the Inbox.' : 'Prompt removed from the Inbox.', copy(draft.value));
-  field.checked = drafts.value[prompt.id]?.enabled ?? prompt.enabled;
-}
-
 function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : question.kind === 'score' ? 'Counts toward Final Score' : 'Informational';
 }
@@ -307,6 +303,8 @@ type BatchReport = {
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
+type PipelinePreviewDetail = { job: JobDetail; judgments: PromptJudgment[]; debug: PipelineDebug };
+type PipelinePreviewReply = { job: Pick<ListedJob, 'id'> } | { pending: true } | { interrupted: true };
 
 function applyPicker(picker: Picker) {
   group.value = picker.group;
@@ -316,10 +314,15 @@ function applyPicker(picker: Picker) {
   if (!jobs.value.length) allInGroup.value = false;
 }
 function changeGroup() {
+  pipelineResult.value = undefined;
   allInGroup.value = false;
+  if (group.value === 'examples') previewAll.value = false;
   void reloadPicker();
 }
-watch([previewAll, isDescriptionCheck], () => { if (previewAll.value || !isDescriptionCheck.value) checkInput.value = 'auto'; });
+watch([previewAll, isDescriptionCheck], () => {
+  if (previewAll.value || !isDescriptionCheck.value) checkInput.value = 'auto';
+  if (previewAll.value) allInGroup.value = false;
+});
 
 async function reloadPicker() {
   const url = pickerUrl();
@@ -334,6 +337,10 @@ async function reloadPicker() {
 
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
+  if (previewAll.value) {
+    const selected = jobs.value.find(job => job.url === jobUrl.value);
+    return selected ? [selected] : [];
+  }
   if (allInGroup.value) return jobs.value;
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
@@ -350,10 +357,12 @@ const previewKey = computed(() => JSON.stringify([
   allInGroup.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
+const pipelineResult = ref<{ detail: PipelinePreviewDetail }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
 const previewError = ref('');
 
 watch(previewKey, async (key, _, onCleanup) => {
+  if (previewAll.value) return;
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
   if (promptId === undefined || !previewPrompts.value.length || !targetJobs.value.length) return;
   const batch = allInGroup.value;
@@ -385,8 +394,22 @@ async function runPreview() {
   const scope = runScope.value;
   const key = previewKey.value;
   lastRun.value = undefined;
+  pipelineResult.value = undefined;
   try {
     const outcomes: Record<string, StoredOutcome> = {};
+    if (previewAll.value) {
+      const result = await request<PipelinePreviewReply>('/api/judgment/preview-pipeline', 'POST', { group: group.value, jobUrl: url });
+      if ('pending' in result || 'interrupted' in result) {
+        showToast('check', 'pending' in result ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.' : 'Pipeline interrupted; no new outcome was published.');
+        return;
+      }
+      const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=inbox&incomplete=true`);
+      pipelineResult.value = { detail };
+      void refreshCounts();
+      void refreshStatus();
+      await reloadPicker();
+      return;
+    }
     if (batch) {
       const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, urls: batchUrls, ...inputChoice() });
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
@@ -449,7 +472,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   const state = groups.map(group => group.judgment.state).find(state => state === 'Unchecked' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
     ...job, id: job.id ?? '', read: true, starred: starredUrls.value.includes(job.url), archived: false, applied: null, appliedAt: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, lastSeen: '',
-    state, incomplete: inUse.some(group => !group.judgment.answer),
+    state, incomplete: inUse.some(group => !group.judgment.answer), stopped: false,
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: previewAll.value && !final && inUse.some(group => group.judgment.answer !== null), lastJudged: null,
   };
@@ -509,7 +532,7 @@ const jobNote = computed(() => !jobs.value.length
             <span v-else class="jpx2-meta">Unsaved draft</span>
             <span v-if="prompt.id === finalScoreId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Final Score</span>
             <span v-if="prompt.id === descriptionCheckId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Description Check</span>
-            <span v-if="prompt.archived || prompt.enabled" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
+            <span v-if="prompt.archived || inUseIds.includes(prompt.id)" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
           </button>
         </div>
       </section>
@@ -541,10 +564,6 @@ const jobNote = computed(() => !jobs.value.length
                 <button v-if="dirty" type="button" class="jpx2-btn jpx2-quiet-btn" :disabled="saving" @click="discard">Discard changes</button>
               </template>
               <div v-if="saved" class="jpx2-toolbar jpx2-edge jpx2-prompt-actions">
-                <label v-if="!draft.archived" class="jpx2-check">
-                  <input :checked="draft.enabled" :disabled="saving || isGuarded || inboxOutletBlocked"
-                    :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
-                </label>
                 <button id="jpx2-archive" type="button" class="jpx2-btn jpx2-quiet-btn"
                   :disabled="saving || dirty || isGuarded"
                   :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
@@ -552,7 +571,7 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <p v-if="isFinalScore" id="jpx2-guard-help" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
             <p v-else-if="isDescriptionCheck" id="jpx2-guard-help" class="jpx2-help jpx2-description-check-help">{{ descriptionCheckHelp }}</p>
-            <p v-else-if="!draft.archived && inboxOutletBlocked" class="jpx2-help">Remove the Outlet pill to use in Inbox.</p>
+            <p v-else-if="isInUse" id="jpx2-guard-help" class="jpx2-help jpx2-in-use-help">{{ inUseHelp }}</p>
             <div v-if="guardBlocks.length" class="jpx2-run-issues">
               <strong>Before you save</strong>
               <ul class="jpx2-issues-list"><li v-for="issue in guardBlocks" :key="issue">{{ issue }}</li></ul>
@@ -570,7 +589,7 @@ const jobNote = computed(() => !jobs.value.length
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
             <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="isPill(part)" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the Job's Description, or the selected input in a Description Check Preview. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Inbox. All are saved as literal placeholders.</p>
+            <p class="jpx2-help">Job inserts the Job's Description, or the selected input in a Description Check Preview. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Pipeline. All are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">
@@ -625,7 +644,14 @@ const jobNote = computed(() => !jobs.value.length
                         <p :id="'jpx2-threshold-help-' + question.id" class="jpx2-help">At or above the threshold resolves to yes. Save to apply it to the Inbox and to previews.</p>
                       </details>
                     </template>
-                    <template v-else>
+                    <label class="jpx2-check"><input v-model="question.excludeFromFinalScore" class="jpx2-check-input" type="checkbox" aria-label="Exclude from Final Score">
+                      Exclude from Final Score
+                      <span class="jpx2-tooltip-anchor">
+                        <button type="button" class="jpx2-info" aria-label="About Exclude from Final Score" :aria-describedby="'jpx2-exclude-help-' + question.id">i</button>
+                        <span :id="'jpx2-exclude-help-' + question.id" role="tooltip" class="jpx2-tooltip">Some questions can skew the Final Score. If you created a question mainly to filter the Inbox, turn this on to hide it and its answer from the Final Score Prompt. The question still works as an Inbox filter.</span>
+                      </span>
+                    </label>
+                    <template v-if="question.kind !== 'noul'">
                       <p class="jpx2-label">{{ question.kind === 'score' ? 'Levels, lowest to highest' : 'Options' }}</p>
                       <div v-for="(item, itemIndex) in question.criteria" :key="item.id" class="jpx2-criterion">
                         <label class="jpx2-criterion-label">
@@ -675,7 +701,8 @@ const jobNote = computed(() => !jobs.value.length
               </div>
               <div class="jpx2-field">
                 <label for="jpx2-job" class="jpx2-label">Preview Job</label>
-                <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allInGroup" aria-describedby="jpx2-job-note">
+                <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allInGroup || running" aria-describedby="jpx2-job-note"
+                  @change="pipelineResult = undefined">
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.company?.trim() || 'Company not given' }} - {{ job.title?.trim() || job.url }}</option>
                 </select>
                 <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
@@ -683,10 +710,10 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <div class="jpx2-preview-options">
               <label class="jpx2-check">
-                <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
+                <input v-model="previewAll" class="jpx2-check-input" type="checkbox" :disabled="group === 'examples'"> Preview Pipeline
               </label>
               <label class="jpx2-check">
-                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length"> Run on every Job in this group
+                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length || previewAll"> Run on every Job in this group
               </label>
               <fieldset class="seg" :disabled="!checkPreview || running" aria-label="Description Check input">
                 <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="intake"> Intake description</label>
@@ -696,18 +723,32 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || pickerLoading || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
-              @click="runPreview">{{ running ? (allInGroup ? 'Running on every Job…' : 'Running preview…') : 'Run preview' }}</button>
+              @click="runPreview">{{ running ? (previewAll ? 'Running Pipeline…' : allInGroup ? 'Running on every Job…' : 'Running preview…') : previewAll ? 'Run Pipeline' : 'Run preview' }}</button>
             <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
               <ul class="jpx2-issues-list"><li v-for="issue in previewIssues" :key="issue">{{ issue }}</li></ul>
             </div>
-            <p v-if="!previewPrompts.length" class="jpx2-help">{{ previewAll ? 'Turn on Use in Inbox for a saved Prompt.' : 'Restore this Prompt to run it again.' }}</p>
+            <p v-if="!previewPrompts.length" class="jpx2-help">{{ previewAll ? 'Bind an ordinary Prompt in Pipeline first.' : 'Restore this Prompt to run it again.' }}</p>
             <p v-if="previewError" class="jpx2-run-issues" role="alert">{{ previewError }}</p>
             <p v-for="problem in runProblems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
               <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}
             </p>
-            <div v-if="hasPreviewResults && previewRows.length" class="jpx2-result" aria-live="polite">
+            <div v-if="previewAll && pipelineResult" class="jpx2-result" aria-live="polite">
+              <div class="jpx2-result-header"><JudgmentModeSwitch debug /></div>
+              <JobRow :job="pipelineResult.detail.job" :lines="judgmentLines(pipelineResult.detail.judgments)" view="judgment" static link />
+              <template v-if="judgmentMode === 'inbox'">
+                <p class="jpx2-help">How this Job reads in the Inbox.</p>
+              </template>
+              <template v-else>
+                <JobPipelineDebug v-if="judgmentMode === 'debug'" :debug="pipelineResult.detail.debug" :state="pipelineResult.detail.job.state" />
+                <p v-if="pipelineResult.detail.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
+                <p v-else-if="pipelineResult.detail.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
+                <p v-else-if="!pipelineResult.detail.judgments.length" class="judgment-unusable missing">No Prompts are in use. Bind an ordinary Prompt on the Pipeline screen.</p>
+                <JudgmentDebugTable v-else :judgments="pipelineResult.detail.judgments.filter(judgment => !judgment.finalScore)" />
+              </template>
+            </div>
+            <div v-else-if="!previewAll && hasPreviewResults && previewRows.length" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">
                 <dl class="jpx2-counters" role="status">
                   <div><dt>answered</dt><dd class="num">{{ previewCounts.answered }}</dd></div>

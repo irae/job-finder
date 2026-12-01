@@ -33,6 +33,7 @@ const picker = (wrapper: Wrapper) => wrapper.get('#jpx2-job').element as HTMLSel
 const counters = (wrapper: Wrapper) => wrapper.get('.jpx2-result-header dl').findAll('dt, dd').map(item => item.text());
 const handlers = (extra: Record<string, unknown> = {}) => ({
   '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior')],
+  '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null, inUsePromptIds: [7, 8] },
   '/api/judgment/preview-jobs': starred,
   '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   '/api/judgment/starred-batch/answer': { results: [] },
@@ -46,7 +47,7 @@ test('the Judgment page tries Prompts on Jobs in one panel, with a Judge all Sta
   expect(headings).toEqual(['try on jobs']);
   expect(wrapper.findAll('button').some(button => button.text() === 'Run on every Job in this group')).toBe(false);
   expect([...wrapper.get<HTMLSelectElement>('#jpx2-group').element.options].map(option => option.text)).toEqual([
-    'Starred', 'Invalid', 'Best score', 'Lower score', 'Deal breakers', 'Example Jobs',
+    'Starred', 'Invalid', 'Best score', 'Lower score', 'Deal breakers', 'Not run', 'Incomplete', 'Stopped', 'Example Jobs',
   ]);
   expect(picker(wrapper).options[0]!.text).toBe('Co - A');
   expect(picker(wrapper).disabled).toBe(false);
@@ -103,15 +104,36 @@ test('Run preview judges all Starred Jobs without a confirm, lists each Job, and
   expect(calls.slice(calls.indexOf(post) + 1).map(call => call.url)).toEqual(expect.arrayContaining([expect.stringMatching(/^\/api\/jobs\/counts/), '/api/status']));
 });
 
-test('Run preview on all Starred Jobs uses every Prompt in use when Preview all Prompts is on, and toasts a clean batch', async () => {
-  const calls = stubFetch(handlers({ '/api/judgment/starred-batch': { ...report, failed: 0, failures: [], problems: [], results: [] } }));
+test('Preview Pipeline runs only the selected real Job and displays persisted step outcomes', async () => {
+  const pipelineJob = { ...pickerJob('A'), read: true, starred: false, archived: false, applied: null, appliedAt: null,
+    applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, lastSeen: '', state: null, incomplete: false,
+    stopped: false, finalScore: 100, finalScoreStale: false, lastJudged: null, judgments: [] };
+  const calls = stubFetch(handlers({ '/api/judgment/preview-pipeline': { job: pipelineJob,
+    pipelineAttempt: { outcomes: { 'final-score': { status: 'finished' } } } },
+    '/api/jobs/id-a?view=inbox&incomplete=true': {
+      job: { ...pipelineJob, description: 'Detailed description' }, previous: null, next: null, hidden: true, position: null, total: 1,
+      judgments: [{ prompt: prompt(7, 'Remote'), state: 'Answered', answer: answered(0.9), evaluatedAt: '2026-01-02T00:00:00.000Z' }],
+      debug: { description: 'intake', intake: { result: 'passed', migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z', stopped: false, outcomes: { 'final-score': { status: 'finished' } } } },
+    },
+  }));
   const { wrapper } = await mountApp('/judgment');
-  await allStarred(wrapper).setValue(true);
-  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.setValue(true);
   await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/starred-batch')!.init!.body as string)).toEqual({ promptId: 'all', group: 'starred', urls: ['https://example.com/a', 'https://example.com/b'] });
-  expect(wrapper.get('.toast .msg').text()).toBe('JEV batch complete · 1 answered · 2 reused');
+  expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview-pipeline')!.init!.body as string)).toEqual({ group: 'starred', jobUrl: 'https://example.com/a' });
+  expect(wrapper.get('.jpx2-result .score-num').text()).toBe('Final Score 100');
+  await wrapper.get('.jpx2-result [data-mode="debug"]').trigger('click');
+  expect(wrapper.get('.jpx2-result').text()).toContain('final-score');
+  expect(calls.map(call => call.url)).toContain('/api/jobs/id-a?view=inbox&incomplete=true');
+  expect(wrapper.find('.jpx2-result [data-mode="detailed"]').exists()).toBe(true);
+  await wrapper.get('.jpx2-result [data-mode="detailed"]').trigger('click');
+  expect(wrapper.findAll('.jpx2-result table.debug tbody tr')).toHaveLength(1);
+  await wrapper.get('.jpx2-result [data-mode="debug"]').trigger('click');
+  expect(wrapper.get('.jpx2-result .pipeline-debug').text()).toContain('final-score');
+  expect(wrapper.findAll('.jpx2-result table.debug tbody tr')).toHaveLength(1);
+  expect(calls.filter(call => call.url === '/api/judgment/preview-pipeline')).toHaveLength(1);
+  await wrapper.get('#jpx2-job').setValue('https://example.com/b');
+  expect(wrapper.find('.jpx2-result').exists()).toBe(false);
 });
 
 test('a refused JEV batch shows the server message as an alert', async () => {
@@ -147,7 +169,7 @@ test('a one-Job preview shows the same counters in the results bar', async () =>
   expect(wrapper.get('.jpx2-result article.job-row h3 a').attributes('href')).toBe('/judgment/id-a');
 });
 
-test('a Starred Job opens under /judgment, steps through all Starred Jobs regardless of Starred filters, and the breadcrumb restores preview state', async () => {
+test('a Starred Job opens under /judgment, steps through all Starred Jobs, and the breadcrumb restores Pipeline preview settings', async () => {
   localStorage.setItem('jobs-starred', JSON.stringify({ hideDealBreakers: true, incomplete: false, sort: 'posted' }));
   localStorage.setItem('jobs-question-filters', JSON.stringify({ '1:12': 'no' }));
   const detail = { job: { ...pickerJob('A'), lastSeen: '2026-01-01T00:00:00.000Z', starred: true, read: true, archived: false,
@@ -155,27 +177,36 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs regard
   previous: null, next: 'id-b', hidden: false, position: 1, total: 2, judgments: [] };
   const calls = stubFetch(handlers({
     '/api/judgment/starred-batch/answer': { results: [{ url: 'https://example.com/a', promptId: 8, outcome: answered(0.9) }] },
+    '/api/judgment/preview-pipeline': { job: { ...pickerJob('A'), read: true, starred: true, archived: false, applied: null, appliedAt: null,
+      applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, lastSeen: '', state: null, incomplete: false, stopped: false,
+      finalScore: 100, finalScoreStale: false, lastJudged: null, judgments: [] }, pipelineAttempt: { outcomes: {} } },
+    '/api/jobs/id-a?view=inbox&incomplete=true': {
+      ...detail,
+      debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: null, stopped: false, outcomes: {} } },
+    },
     '/api/jobs/id-a?': detail,
   }));
   const { wrapper, router } = await mountApp('/judgment');
   await wrapper.findAll('.jpx2-record')[1]!.trigger('click');
   await allStarred(wrapper).setValue(true);
-  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
+  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.setValue(true);
+  await flushPromises();
+  await wrapper.get('button.jpx2-run').trigger('click');
   await flushPromises();
   await wrapper.get('.jpx2-result article.job-row h3 a').trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe('/judgment/id-a');
-  expect(calls.find(call => call.url.startsWith('/api/jobs/id-a?'))!.url).toBe('/api/jobs/id-a?view=starred&incomplete=true&sort=posted');
+  expect(calls.some(call => call.url === '/api/jobs/id-a?view=inbox&incomplete=true')).toBe(true);
+  expect(calls.some(call => call.url === '/api/jobs/id-a?view=starred&incomplete=true&sort=posted')).toBe(true);
   expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('Judgment');
   expect(wrapper.findAll('.detail-actions a').find(link => link.text() === 'Next')!.attributes('href')).toBe('/judgment/id-b');
   const crumb = wrapper.findAll('a').find(link => link.attributes('href') === '/judgment' && link.text() === 'Judgment' && !link.classes('nav-item'))!;
   await crumb.trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe('/judgment');
-  expect((allStarred(wrapper).element as HTMLInputElement).checked).toBe(true);
-  expect((wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.element as HTMLInputElement).checked).toBe(true);
+  expect((wrapper.get<HTMLSelectElement>('#jpx2-group').element).value).toBe('starred');
+  expect((wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.element as HTMLInputElement).checked).toBe(true);
   expect(wrapper.get('.jpx2-record[aria-pressed="true"] .jpx2-record-title').text()).toBe('Senior');
-  expect(wrapper.findAll('.jpx2-result article.job-row')).toHaveLength(2);
 
   await router.push('/inbox');
   await flushPromises();

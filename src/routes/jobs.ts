@@ -53,6 +53,7 @@ async function triage(store: JobStore, judgments: JudgmentStore, includeRatings:
 type TriageRow = Awaited<ReturnType<typeof triage>>['jobs'][number];
 
 function inView({ job }: TriageRow, view: View) {
+  if (job.stopped) return false;
   switch (view) {
     case 'inbox': return !job.archived && job.applied === null && job.state !== 'Invalid';
     case 'unread': return !job.archived && job.applied === null && !job.read && job.state !== 'Invalid';
@@ -73,10 +74,10 @@ function validQuestionFilters(questionFilters: Settings['questionFilters'], prom
 }
 
 function visible(row: TriageRow, view: View, { hideDealBreakers, incomplete }: Omit<Settings, 'sort' | 'questionFilters'>, showAll: boolean, filters: ActiveQuestionFilter[]) {
-  return showAll || (inView(row, view)
+  return !row.job.stopped && (showAll || (inView(row, view)
     && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid') || (view === 'archived' && !!row.job.applyBlocker))
     && !(hideDealBreakers && row.dealBreaker)
-    && filters.every(([key, expected]) => row.questionAnswers.get(key) === (expected === 'yes')));
+    && filters.every(([key, expected]) => row.questionAnswers.get(key) === (expected === 'yes'))));
 }
 
 function compare(sort: Sort) {
@@ -118,6 +119,7 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
     }
     const detailJudgments = target.judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index]! }));
     const results = store.descriptionResults(url)!;
+    const pipelineAttempt = store.pipelineAttempt(url);
     const sourceDebug = ({ result, migrated, text }: typeof results.intakeResult) =>
       ({ result, migrated, judgment: judgments.descriptionCheckJudgment(url, results.intake, text) });
     return {
@@ -129,6 +131,7 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
         page: sourceDebug(results.pageResult),
         jobPage: results.jobPage,
         finalScore: detailJudgments.find(judgment => judgment.finalScore) ?? null,
+        ...(pipelineAttempt ? { pipelineAttempt } : {}),
       },
       previous: previous?.job.id ?? null,
       next: next?.job.id ?? null,
