@@ -97,6 +97,25 @@ test('JudgmentPage saves a Question Display name and keeps the full Question in 
   expect(wrapper.get('.jpx2-question-meta').text()).toContain('threshold 0.50');
 });
 
+test('JudgmentPage saves Question exclusion and provides an accessible explanatory tooltip', async () => {
+  const calls = stubFetch({
+    '/api/prompts/7': (init?: RequestInit) => JSON.parse(init!.body as string),
+    '/api/prompts': [prompt],
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  await wrapper.find('.jpx2-question-open').trigger('click');
+  const input = wrapper.get('input[type="checkbox"][aria-label="Exclude from Final Score"]');
+  expect((input.element as HTMLInputElement).checked).toBe(false);
+  const tooltip = wrapper.get('[role="tooltip"]');
+  expect(tooltip.text()).toBe('Some questions can skew the Final Score. If you created a question mainly to filter the Inbox, turn this on to hide it and its answer from the Final Score Prompt. The question still works as an Inbox filter.');
+  expect(wrapper.get('button[aria-label="About Exclude from Final Score"]').attributes('aria-describedby')).toBe(tooltip.attributes('id'));
+  await input.setValue(true);
+  await wrapper.findAll('button').find(button => button.text() === 'Save Prompt')!.trigger('click');
+  await flushPromises();
+  expect(JSON.parse(calls.find(call => call.url === '/api/prompts/7')!.init!.body as string).questions[0].excludeFromFinalScore).toBe(true);
+});
+
 test('JudgmentPage summarizes unnamed Rating and Single choice Questions', async () => {
   stubFetch({
     '/api/prompts': [{ ...prompt, questions: [

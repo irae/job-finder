@@ -1,10 +1,17 @@
 import { expect, test } from 'vitest';
-import { finalScoreIssues, inboxIssues, isDealBreaker, jevQuestions, promptIssues, resolveAnswer, type PromptDraft, type Question } from '../../../src/judgment/prompt.ts';
+import { finalScoreIssues, inboxIssues, isDealBreaker, jevQuestions, parsePrompt, promptIssues, resolveAnswer, type PromptDraft, type Question } from '../../../src/judgment/prompt.ts';
 
 const base: Question = { id: 1, kind: 'noul', instructions: 'Q', yes: '', no: '', dealBreaker: true, threshold: 0.7, criteria: [] };
 const choice = (names: string[]): PromptDraft => ({
   id: 1, title: 'T', summary: '', context: '<Job>', archived: false, enabled: false,
   questions: [{ ...base, kind: 'choice', criteria: names.map((name, id) => ({ id: id + 1, name, description: '' })) }],
+});
+
+test('Question exclusion round-trips and defaults off for saved Questions without the setting', () => {
+  const legacy = { id: 1, title: 'T', summary: '', context: '<Job>', archived: false, enabled: true,
+    questions: [{ id: 1, kind: 'noul', instructions: 'Q', yes: '', no: '', dealBreaker: true, threshold: 0.7, criteria: [] }] };
+  expect(parsePrompt(legacy)?.questions[0]?.excludeFromFinalScore).toBe(false);
+  expect(parsePrompt({ ...legacy, questions: [{ ...legacy.questions[0], excludeFromFinalScore: true }] })?.questions[0]?.excludeFromFinalScore).toBe(true);
 });
 
 test('choice options are sorted so equivalent orderings send the same wire question', () => {

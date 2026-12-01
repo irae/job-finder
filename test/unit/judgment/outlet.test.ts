@@ -64,6 +64,18 @@ Probability: 0.40
 Threshold: 0.60`);
 });
 
+test('renderOutlet omits excluded Questions and their answers without affecting included evidence', () => {
+  const excluded = { ...remote, excludeFromFinalScore: true };
+  const withExcluded = judged(prompt(5, 'Eligibility', [excluded, visa]), {
+    1: { type: 'noul', noul: 0.9 }, 2: { type: 'noul', noul: 0.4 },
+  });
+  const text = renderOutlet([withExcluded]);
+  expect(text).not.toContain('Is the role fully remote?');
+  expect(text).not.toContain('Probability: 0.90');
+  expect(text).toContain('Visa offered?');
+  expect(text).toContain('Deal breaker: yes');
+});
+
 test('renderOutlet reflects Threshold and Deal breaker changes', () => {
   const passed = judged(prompt(5, 'Eligibility', [{ ...visa, threshold: 0.3 }]), { 2: { type: 'noul', noul: 0.4 } });
   expect(renderOutlet([passed])).toContain('Result: yes\nDeal breaker: no\nProbability: 0.40\nThreshold: 0.30');

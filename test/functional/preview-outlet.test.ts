@@ -121,6 +121,23 @@ t.test('a Starred batch of an Outlet Prompt judges In use Prompts first and send
   t.match(states[1], /^Weigh:\n## Q10/);
 });
 
+t.test('excluding a Question reuses its Judgment and changes only the Final Score input', async t => {
+  const { states, post, save, app } = setup(t);
+  await save({ ...first, questions: [{ ...noul(10), instructions: 'Filter only', excludeFromFinalScore: false }] });
+  await save(outlet);
+  await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { finalScorePromptId: 3 } });
+  const run = () => post('/api/judgment/preview', { jobUrl: exampleUrl, promptId: 'all' });
+  t.equal((await run()).statusCode, 200);
+  t.match(states[1], /## Filter only\n\nResult: yes/);
+
+  await save({ ...first, questions: [{ ...noul(10), instructions: 'Filter only', excludeFromFinalScore: true }] });
+  t.equal(states.length, 2, 'changing the setting does not request new upstream answers');
+
+  t.equal((await run()).statusCode, 200);
+  t.equal(states.length, 3, 'only Final Score is judged again');
+  t.notMatch(states[2], /Filter only|Result: yes/);
+});
+
 t.test('Preview all Prompts in use runs the configured Final Score Prompt last', async t => {
   const { states, post, save, app } = setup(t);
   await save(first);

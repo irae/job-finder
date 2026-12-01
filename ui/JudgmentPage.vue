@@ -32,7 +32,7 @@ const kinds: Record<Kind, string> = { noul: 'Yes / No', score: 'Rating', choice:
 const nextId = () => crypto.getRandomValues(new Uint32Array(2)).reduce((id, part) => id * 2097152 + (part & 0x1fffff), 0) + 1;
 const criterion = (name = '', description = ''): Criterion => ({ id: nextId(), name, description });
 const newQuestion = (kind: Kind): Question => ({
-  id: nextId(), kind, instructions: '', yes: '', no: '', dealBreaker: false, threshold: 0.70,
+  id: nextId(), kind, instructions: '', yes: '', no: '', dealBreaker: false, threshold: 0.70, excludeFromFinalScore: false,
   criteria: kind === 'noul' ? [] : [criterion()],
 });
 const copy = (prompt: Prompt): Prompt => JSON.parse(JSON.stringify(prompt)) as Prompt;
@@ -625,7 +625,14 @@ const jobNote = computed(() => !jobs.value.length
                         <p :id="'jpx2-threshold-help-' + question.id" class="jpx2-help">At or above the threshold resolves to yes. Save to apply it to the Inbox and to previews.</p>
                       </details>
                     </template>
-                    <template v-else>
+                    <label class="jpx2-check"><input v-model="question.excludeFromFinalScore" class="jpx2-check-input" type="checkbox" aria-label="Exclude from Final Score">
+                      Exclude from Final Score
+                      <span class="jpx2-tooltip-anchor">
+                        <button type="button" class="jpx2-info" aria-label="About Exclude from Final Score" :aria-describedby="'jpx2-exclude-help-' + question.id">i</button>
+                        <span :id="'jpx2-exclude-help-' + question.id" role="tooltip" class="jpx2-tooltip">Some questions can skew the Final Score. If you created a question mainly to filter the Inbox, turn this on to hide it and its answer from the Final Score Prompt. The question still works as an Inbox filter.</span>
+                      </span>
+                    </label>
+                    <template v-if="question.kind !== 'noul'">
                       <p class="jpx2-label">{{ question.kind === 'score' ? 'Levels, lowest to highest' : 'Options' }}</p>
                       <div v-for="(item, itemIndex) in question.criteria" :key="item.id" class="jpx2-criterion">
                         <label class="jpx2-criterion-label">
