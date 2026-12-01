@@ -59,7 +59,7 @@ function inView({ job }: TriageRow, view: View) {
     case 'starred': return !job.archived && job.starred;
     case 'started': return !job.archived && isStarted(job.applied);
     case 'applied': return !job.archived && isConfirmedApplied(job.applied);
-    case 'archived': return job.archived && job.state !== 'Invalid';
+    case 'archived': return job.archived && (job.state !== 'Invalid' || !!job.applyBlocker);
   }
 }
 
@@ -74,7 +74,7 @@ function validQuestionFilters(questionFilters: Settings['questionFilters'], prom
 
 function visible(row: TriageRow, view: View, { hideDealBreakers, incomplete }: Omit<Settings, 'sort' | 'questionFilters'>, showAll: boolean, filters: ActiveQuestionFilter[]) {
   return showAll || (inView(row, view)
-    && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid'))
+    && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid') || (view === 'archived' && !!row.job.applyBlocker))
     && !(hideDealBreakers && row.dealBreaker)
     && filters.every(([key, expected]) => row.questionAnswers.get(key) === (expected === 'yes')));
 }

@@ -9,6 +9,7 @@ import { judgmentLines, ratingGauges } from './answers.ts';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
 import ApplyPairingPanel from './ApplyPairingPanel.vue';
+import ApplyBlockerPill from './ApplyBlockerPill.vue';
 import { experienceFact, fmtDate, hostOf, jobName, salaryFact, whereText } from './format.ts';
 import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
@@ -47,7 +48,11 @@ async function act(action: () => Promise<void>) {
 }
 
 const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
-const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
+const setJobFlags = (flags: Partial<Flags>) => act(async () => {
+  const hadBlocker = !!readyJob()?.applyBlocker;
+  await setFlags(readyJob()!, flags);
+  if (flags.applied !== undefined && hadBlocker) await loadJob(true);
+});
 
 let request = 0;
 async function loadJob(silent = false) {
@@ -108,9 +113,11 @@ async function applyJob() {
       return;
     }
     const result = await response.json() as { dispatched: boolean; applied: 'apply-clicked' };
+    const hadBlocker = !!job.applyBlocker;
     job.read = true;
     job.applied = result.applied;
     void refreshCounts();
+    if (hadBlocker) await loadJob(true);
     if (!result.dispatched) {
       showPairingPanel.value = true;
       pairingRequestId.value += 1;
@@ -201,6 +208,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
       <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
+        <div v-if="state.job.applyBlocker" class="tags"><ApplyBlockerPill :blocker="state.job.applyBlocker" :reason="state.job.applyBlockerReason" /></div>
         <div class="judgment-head">
           <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
           <component v-else-if="hasStale || state.job.finalScore !== null" :is="hasStale ? 'button' : 'span'" class="final"

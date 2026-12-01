@@ -448,7 +448,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
     : lines.flatMap(line => line.normalized === null ? [] : [line.normalized]);
   const state = groups.map(group => group.judgment.state).find(state => state === 'Unchecked' || state === 'Invalid') ?? null;
   const listed: ListedJob = {
-    ...job, id: job.id ?? '', read: true, starred: starredUrls.value.includes(job.url), archived: false, applied: null, appliedAt: null, lastSeen: '',
+    ...job, id: job.id ?? '', read: true, starred: starredUrls.value.includes(job.url), archived: false, applied: null, appliedAt: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, lastSeen: '',
     state, incomplete: inUse.some(group => !group.judgment.answer),
     finalScore: ratings.length ? Math.round(100 * ratings.reduce((sum, value) => sum + value, 0) / ratings.length) : null,
     finalScoreStale: previewAll.value && !final && inUse.some(group => group.judgment.answer !== null), lastJudged: null,

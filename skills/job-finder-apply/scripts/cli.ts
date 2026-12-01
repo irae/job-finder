@@ -55,6 +55,7 @@ Use Authorization: Bearer <token> on every protected endpoint. JSON request bodi
 - POST /api/agent/pair — { pairingToken, name? } → { token, expiresAt } (pairing is public).
 - GET /api/agent/pending[?includeAcknowledged=1] → { jobs: JobDetail[], candidate: CandidateEntry[] }; default includes apply-clicked, option also includes agent-acknowledged.
 - POST /api/agent/jobs/:id/ack → { id, applied: agent-acknowledged }.
+- POST /api/agent/jobs/:id/blocker body { blocker, reason? } → archived Job with applyBlocker state. Values: job-not-found, job-unavailable, candidate-ineligible, other (other requires reason).
 - GET /api/agent/answers?limit=50&skip=0 → { answers, total, hasMore } (limit 1–200, skip ≥0).
 - POST /api/agent/jobs/:id/answers body { host?, answers: [{ question, answer, field? }] } → { id, saved, capturedAt }.
 - GET /api/agent/candidate-files[?archived=1] → { files: CandidateEntry[] }.
@@ -154,6 +155,12 @@ async function main() {
     case 'rest': process.stdout.write(restReference); return;
     case 'pending': process.stdout.write(`${await request(`/api/agent/pending${cli.includes('--include-acknowledged') ? '?includeAcknowledged=1' : ''}`)}\n`); return;
     case 'ack': if (!cli[0]) throw new Error('Usage: ack <jobId>'); process.stdout.write(`${await request(`/api/agent/jobs/${encodeURIComponent(cli[0])}/ack`, { method: 'POST' })}\n`); return;
+    case 'blocker': {
+      const id = cli[0], blocker = cli[1], reason = valueAfter('--reason');
+      if (!id || !blocker) throw new Error('Usage: blocker <jobId> <value> [--reason "…"]');
+      process.stdout.write(`${await request(`/api/agent/jobs/${encodeURIComponent(id)}/blocker`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ blocker, ...(reason !== undefined ? { reason } : {}) })})}\n`);
+      return;
+    }
     case 'answers': {
       if (cli[0] === 'get') process.stdout.write(`${await request(`/api/agent/answers?limit=${encodeURIComponent(valueAfter('--limit') ?? '50')}&skip=${encodeURIComponent(valueAfter('--skip') ?? '0')}`)}\n`);
       else if (cli[0] === 'save' && cli[1] && cli[2]) process.stdout.write(`${await request(`/api/agent/jobs/${encodeURIComponent(cli[1])}/answers`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(jsonFile(cli[2])) })}\n`);
@@ -165,7 +172,7 @@ async function main() {
     case 'watch': await watch(); return;
     case 'wait': await connectOnce(Number(valueAfter('--timeout')) || undefined); return;
     case 'idle': await idle(); return;
-    default: throw new Error('Usage: node scripts/cli.ts <pair|rest|pending|ack|answers|sync|proof|watch|wait|idle>');
+    default: throw new Error('Usage: node scripts/cli.ts <pair|rest|pending|ack|blocker|answers|sync|proof|watch|wait|idle>');
   }
 }
 main().catch(error => { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exit(1); });

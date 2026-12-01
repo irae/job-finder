@@ -27,6 +27,16 @@ t.test('skill captures final answers only after the person finishes reviewing', 
   t.match(skill.slice(save), /run before proof/);
 });
 
+t.test('skill checks for an Apply Blocker on opening the posting before filling', async t => {
+  const skill = readFileSync(skillPath, 'utf8');
+  const open = skill.indexOf('Open the Job URL');
+  const blocker = skill.indexOf('If the posting is gone');
+  const fill = skill.indexOf('Fill the form through all relevant steps');
+  t.ok(open >= 0 && open < blocker && blocker < fill);
+  t.match(skill.slice(blocker, fill), /skip the rest of that Job/);
+  t.match(skill.slice(blocker, fill), /node scripts\/cli\.ts blocker/);
+});
+
 t.test('skill guardrails state the agent operating boundaries', async t => {
   const skill = readFileSync(skillPath, 'utf8');
   const guardrailsStart = skill.indexOf('## Guardrails');
@@ -95,6 +105,7 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   t.equal(rest.code, 0, rest.stderr);
   t.match(rest.stdout, /GET \/api\/agent\/pending/);
   t.match(rest.stdout, /candidate-documents/);
+  t.match(rest.stdout, /\/api\/agent\/jobs\/:id\/blocker/);
 
   const jobUrl = 'https://example.com/jobs/skill-cli';
   const intake = await fetch(`${url}/api/intake`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ source: 'skill-test', jobs: [{ url: jobUrl, title: 'Engineer', company: 'Acme' }] }) });
@@ -121,6 +132,14 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   const answers = await runCli(['answers', 'get', '--limit', '10'], env);
   t.equal(answers.code, 0, answers.stderr);
   t.equal((JSON.parse(answers.stdout) as { answers: { answer: string }[] }).answers[0]?.answer, 'Strong mission');
+  const blocker = await runCli(['blocker', jobId, 'job-unavailable', '--reason', 'Applications are closed'], env);
+  t.equal(blocker.code, 0, blocker.stderr);
+  t.equal((JSON.parse(blocker.stdout) as { applyBlocker: string; applyBlockerReason: string }).applyBlocker, 'job-unavailable');
+  const archived = await fetch(`${url}/api/jobs/${jobId}?view=archived&incomplete=true`);
+  t.equal(((await archived.json()) as { job: { applyBlockerReason: string } }).job.applyBlockerReason, 'Applications are closed');
+  await fetch(`${url}/api/jobs/${jobId}/apply`, { method: 'POST' });
+  const restarted = await fetch(`${url}/api/jobs/${jobId}?view=started&incomplete=true`);
+  t.equal(((await restarted.json()) as { job: { applyBlocker: string | null; archived: boolean } }).job.applyBlocker, null);
 
   await setCandidateDocument(app, 'profile', '# Candidate Profile\nSynthetic candidate.');
   mkdirSync(join(app.dataDir, 'candidate-files'), { recursive: true });

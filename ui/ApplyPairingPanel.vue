@@ -113,7 +113,7 @@ Follow \`skills/job-finder-apply/SKILL.md\`:
 1. Pair with \`node scripts/cli.ts pair ${token} --url ${instanceUrl}\` to exchange the one-time token for a 12-hour Bearer token.
 2. Sync Candidate documents and files with \`node scripts/cli.ts sync\`.
 3. Check pending Jobs with \`node scripts/cli.ts pending\` and connect (\`watch\`, \`wait\`, or the Pi extension) to handle pending and incoming Apply requests.
-4. Fill forms in a visible browser and stop before Submit for my review. After I say review is done, capture every non-sensitive field across all steps and frames; after submission, use that single capture for \`answers save\` before posting the proof fields.`;
+4. Open each posting in a visible browser before filling. If it is gone (404), applications are closed, or I am ineligible (location, work authorization, etc.), report it with \`node scripts/cli.ts blocker <jobId> <value> [--reason "…"]\` (job-not-found, job-unavailable, candidate-ineligible, or other with a reason) and skip the rest of that Job. Otherwise fill forms and stop before Submit for my review. After I say review is done, capture every non-sensitive field across all steps and frames; after submission, use that single capture for \`answers save\` before posting the proof fields.`;
 });
 
 const noSkillPrompt = computed(() => {
@@ -159,7 +159,7 @@ Resolve \`<stateDir>\` as \`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA
 
 5. Reuse prior answers: GET ${instanceUrl}/api/agent/answers?limit=50&skip=0.
 
-6. Open each Job in a visible browser using \`<stateDir>/browser-profile/\`; track tabs and filled fields in \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`. Stop before Submit for my review.
+6. Open each Job in a visible browser using \`<stateDir>/browser-profile/\`; track tabs and filled fields in \`<stateDir>/tabs.json\` and \`<stateDir>/tabs/<jobId>.md\`. If the posting is gone (404), applications are closed, or I am ineligible (location, work authorization, etc.), post the blocker to ${instanceUrl}/api/agent/jobs/<jobId>/blocker with job-not-found, job-unavailable, candidate-ineligible, or other (with a reason), then skip the rest of that Job. Otherwise stop before Submit for my review.
 
 7. Once I say review is done, capture every non-sensitive field present across all steps and frames, including blank values. Exclude passwords, hidden inputs, and CSRF tokens. After I confirm submission, send that same capture as answers first, then as Apply Proof \`fields\` (each field name mapped to its submitted value):
    POST ${instanceUrl}/api/agent/jobs/<jobId>/answers with \`host\` (the form's host) and \`answers\`, a list of \`question\`, \`answer\` and optional \`field\` (input name or id)
