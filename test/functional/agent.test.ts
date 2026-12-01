@@ -755,6 +755,7 @@ t.test('Apply Blocker is authenticated, archives the Job, appears in payloads, a
   t.teardown(() => client.ws.close());
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   const endpoint = `${httpUrl}/api/agent/jobs/${ids.blocked}/blocker`;
+  await fetch(`${httpUrl}/api/jobs/${ids.blocked}/flags`, { method: 'PUT', headers, body: JSON.stringify({ applied: 'apply-clicked' }) });
   await fetch(`${httpUrl}/api/jobs/${ids.invalid}/flags`, { method: 'PUT', headers, body: JSON.stringify({ applied: 'apply-clicked' }) });
   t.equal((await fetch(`${httpUrl}/api/agent/jobs/${ids.invalid}/blocker`, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 200);
   t.equal((await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 200);

@@ -27,6 +27,16 @@ t.test('skill captures final answers only after the person finishes reviewing', 
   t.match(skill.slice(save), /run before proof/);
 });
 
+t.test('skill checks for an Apply Blocker on opening the posting before filling', async t => {
+  const skill = readFileSync(skillPath, 'utf8');
+  const open = skill.indexOf('Open the Job URL');
+  const blocker = skill.indexOf('If the posting is gone');
+  const fill = skill.indexOf('Fill the form through all relevant steps');
+  t.ok(open >= 0 && open < blocker && blocker < fill);
+  t.match(skill.slice(blocker, fill), /skip the rest of that Job/);
+  t.match(skill.slice(blocker, fill), /node scripts\/cli\.ts blocker/);
+});
+
 t.test('skill guardrails state the agent operating boundaries', async t => {
   const skill = readFileSync(skillPath, 'utf8');
   const guardrailsStart = skill.indexOf('## Guardrails');
