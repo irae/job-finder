@@ -65,7 +65,7 @@ test('JudgmentPage previews the Description Check Prompt against the chosen inpu
   expect(wrapper.get<HTMLSelectElement>('#jpx2-group').element.value).toBe('starred');
   const options = wrapper.get('.jpx2-preview-options').text();
   expect(options).toContain('Run on every Job in this group');
-  expect(options).toContain('Preview all Prompts in use');
+  expect(options).toContain('Preview Pipeline');
   expect(wrapper.findAll<HTMLInputElement>('.jpx2-preview-options input[type="checkbox"]')[1]!.element.disabled).toBe(false);
 
   await wrapper.get('input[type="radio"][value="page"]').setValue();

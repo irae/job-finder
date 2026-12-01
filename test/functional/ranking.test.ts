@@ -221,8 +221,8 @@ t.test('the selected Final Score Prompt controls ranking; Not judged falls back 
   const final = { ...pay, id: 3, title: 'Synthesis', context: 'Synthesize\n\n<Outlet>', enabled: false, questions: [rating(31, 3)] };
   const put = (url: string, payload: object) => inject(app.handler, { method: 'PUT', url, payload });
   const save = (questions = final.questions) => put('/api/prompts/3', { ...final, questions });
-  const judge = (name: string, mode: 'stale' | 'missing' = 'stale') => inject(app.handler, { method: 'POST',
-    url: `/api/jobs/${encodeJobId(url(name))}/judge`, payload: { mode },
+  const judge = (name: string) => inject(app.handler, { method: 'POST', url: '/api/judgment/preview',
+    payload: { jobUrl: url(name), promptId: 3, group: 'best' },
   });
   const ranked = async () => (await jobs('view=inbox')).map(job => [job.title, job.finalScore, job.finalScoreStale, job.incomplete]);
   t.equal((await save()).statusCode, 200);
@@ -232,7 +232,7 @@ t.test('the selected Final Score Prompt controls ranking; Not judged falls back 
     { judgments: [{ state: 'Answered' }, { state: 'Answered' }, { state: 'Not judged', finalScore: true }] }, {}, {},
   ] });
   t.equal((await judge('top')).statusCode, 200);
-  t.equal((await judge('mid', 'missing')).statusCode, 200);
+  t.equal((await judge('mid')).statusCode, 200);
   t.same(await ranked(), [['mid', 100, false, false], ['stale', 75, true, false], ['top', 0, false, false]]);
   t.match((await inject(app.handler, '/api/jobs')).json(), { inbox: { stale: 1 }, result: { stale: 1 } });
 

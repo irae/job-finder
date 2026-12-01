@@ -50,14 +50,14 @@ t.test('<Job> renders the Description from whichever source passed, and Unchecke
   checks('invalid', 'failed', 'failed');
   await save();
 
-  t.equal((await judge('intake')).statusCode, 200);
-  t.equal((await judge('page')).statusCode, 200);
-  t.same(inputs, ['Intake text', 'page page']);
+  t.equal((await judge('intake')).statusCode, 409);
+  t.equal((await judge('page')).statusCode, 409);
+  t.same(inputs, [], 'manual refresh does not fall back to single-Prompt JEV when the Pipeline lacks required bindings');
   t.match(await detail('intake'), { job: { description: 'Intake text', state: null } });
   t.match(await detail('unchecked'), { job: { description: null, state: 'Unchecked' } });
   t.match(await detail('invalid'), { job: { description: null, state: 'Invalid' } });
-  t.match((await judge('unchecked')).json(), { error: /^Unchecked/ });
-  t.match((await judge('invalid')).json(), { error: /^Invalid/ });
+  t.match((await judge('unchecked')).json(), { error: /Pipeline is disabled/ });
+  t.match((await judge('invalid')).json(), { error: /Pipeline is disabled/ });
 
   const estimate = (await inject(app.handler, '/api/runs/estimate?promptId=1&selection=all')).json();
   t.match(estimate, { eligibleJobs: 2, unchecked: 1, invalid: 1 });
@@ -77,7 +77,7 @@ t.test('the migration keeps existing Descriptions and Judgments current', async 
   page('kept', 'Kept page');
   db.prepare("UPDATE jobs SET page_check = 'passed' WHERE url = ?").run(url('kept'));
   await save();
-  t.equal((await judge('kept')).statusCode, 200);
+  t.equal((await judge('kept')).statusCode, 409);
   await app.close();
 
   db.exec(`ALTER TABLE jobs DROP COLUMN intake_check; ALTER TABLE jobs DROP COLUMN intake_check_migrated;
@@ -90,8 +90,8 @@ t.test('the migration keeps existing Descriptions and Judgments current', async 
   });
   t.teardown(() => migrated.close());
   const get = async (name: string) => (await inject(migrated.handler, `/api/jobs/${encodeJobId(url(name))}`)).json();
-  t.match(await get('kept'), { job: { description: 'Kept page', state: null }, judgments: [{ prompt: { id: 1 }, state: 'Answered' }] });
+  t.match(await get('kept'), { job: { description: 'Kept page', state: null }, judgments: [{ prompt: { id: 1 }, state: 'Not judged' }] });
   t.match(await get('never'), { job: { state: 'Unchecked' } });
-  t.same(db.prepare('SELECT count(*) AS n FROM judgments').get(), { n: 1 });
-  t.same(inputs, ['Kept page']);
+  t.same(db.prepare('SELECT count(*) AS n FROM judgments').get(), { n: 0 });
+  t.same(inputs, [], 'migration does not start historical scoring');
 });

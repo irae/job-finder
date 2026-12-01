@@ -189,7 +189,7 @@ t.test('streams from start, locks only Runs, drains on Stop, and resumes without
     t.equal(locked.statusCode, 409);
     t.same(locked.json(), { error: 'Parallel runs are disabled for now' });
     await setJobFlags(app, url('b'), { starred: true });
-    t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('b'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
+    t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url('b'), promptId: 1, group: 'starred' } })).statusCode, 200);
     t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: url('b') } })).statusCode, 200);
     t.equal((await app.request({ method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } })).statusCode, 200);
     const reconnect = frames(await stream());
@@ -286,8 +286,9 @@ t.test('a stale zero-match Start leaves the stopped Run resumable in another Sel
   }
   const estimate = (selection: string) => app.request(`/api/runs/estimate?promptId=1&selection=${selection}`);
   t.match((await estimate('not-judged')).json(), { matchingJobs: 1, resumableRun: { id: run.id } });
+  await setJobFlags(app, url('a'), { starred: true });
   waiting = false;
-  t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('a'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
+  t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url('a'), promptId: 1, group: 'starred' } })).statusCode, 200);
   t.equal((await app.start('not-judged')).statusCode, 400);
   t.match((await estimate('all')).json(), { matchingJobs: 1, resumableRun: { id: run.id, sessionsCount: 1 } });
 });
@@ -369,7 +370,8 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
     payload: { ...prompt, context: '<Job>\n<Profile>', questions: [{ ...prompt.questions[0], threshold }] } });
   t.equal((await select('First')).statusCode, 200);
   t.equal((await save(0.5)).statusCode, 200);
-  t.equal((await app.request({ method: 'POST', url: `/api/jobs/${encodeJobId(url('a'))}/judge`, payload: { mode: 'missing' } })).statusCode, 200);
+  await setJobFlags(app, url('a'), { starred: true });
+  t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url('a'), promptId: 1, group: 'starred' } })).statusCode, 200);
 
   const stream = await listen(t, app);
   const first = frames(await stream(true));

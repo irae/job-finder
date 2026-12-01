@@ -243,17 +243,17 @@ test('clicking Not judged judges that one Job, shows Judging… meanwhile, ignor
   const { wrapper } = await mountApp('/inbox');
   await wrapper.find('button.tag-judge').trigger('click');
   await wrapper.vm.$nextTick();
-  expect(wrapper.findAll('.job-row')[1]!.find('[role="status"]').text()).toBe('Judging…');
+  expect(wrapper.findAll('.job-row')[1]!.find('[role="status"]').text()).toBe('Pipeline…');
   expect(wrapper.find('button.tag-judge').exists()).toBe(false);
   await wrapper.findAll('.job-row')[1]!.find('[role="status"]').trigger('click');
-  finish({ job: {}, judgments: [], evaluated: 1, reused: 0, failures: [] });
+  finish({ job: {}, judgments: [], pipelineAttempt: { finishedAt: '2026-01-02T00:00:00.000Z', stopped: false } });
   await flushPromises();
   const posts = calls.filter(call => call.init?.method === 'POST');
   expect(posts).toEqual([{ url: `/api/jobs/${before[1]!.id}/judge`, init: expect.objectContaining({ body: JSON.stringify({ mode: 'missing' }) }) }]);
   expect(titles(wrapper)).toEqual(['Job 2', 'Job 1', 'Job 3']);
   expect(wrapper.findAll('.job-row')[0]!.find('.tags .tag-yes').exists()).toBe(true);
   expect(calls.filter(call => call.url.startsWith('/api/jobs/counts')).length).toBeGreaterThan(1);
-  expect(wrapper.find('.toast').exists()).toBe(false);
+  expect(wrapper.find('.toast').text()).toContain('Pipeline completed for Job 2');
 });
 
 test('a Stale score refreshes with mode stale and the row animates to its new place when motion is allowed', async () => {
@@ -261,7 +261,7 @@ test('a Stale score refreshes with mode stale and the row animates to its new pl
   const animate = vi.fn(() => ({ finished: Promise.resolve(), cancel: vi.fn() }));
   vi.spyOn(Element.prototype, 'animate').mockImplementation(animate as never);
   const { calls, before } = judgeFixture(
-    () => ({ job: {}, judgments: [], evaluated: 1, reused: 0, failures: [] }),
+    () => ({ job: {}, judgments: [], pipelineAttempt: { finishedAt: '2026-01-02T00:00:00.000Z', stopped: false } }),
     () => [before[0]!, before[2]!, listed(2, { finalScore: 5 })],
   );
   before[1]!.finalScore = 70;
@@ -280,23 +280,23 @@ test('a Stale score refreshes with mode stale and the row animates to its new pl
 
 test('a judged Job that moves past the loaded Jobs leaves the list with a quiet status toast', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
-  const { before } = judgeFixture(() => ({ job: {}, judgments: [], evaluated: 1, reused: 0, failures: [] }), () => [before[0]!, before[2]!]);
+  const { before } = judgeFixture(() => ({ job: {}, judgments: [], pipelineAttempt: { finishedAt: '2026-01-02T00:00:00.000Z', stopped: false } }), () => [before[0]!, before[2]!]);
   const { wrapper } = await mountApp('/inbox');
   await wrapper.find('button.tag-judge').trigger('click');
   await flushPromises();
   expect(titles(wrapper)).toEqual(['Job 1', 'Job 3']);
-  expect(wrapper.find('.toast').text()).toContain('Judged Job 2');
+  expect(wrapper.find('.toast').text()).toContain('Pipeline finished for Job 2 · it moved outside the loaded Jobs in this view');
 });
 
-test('a successful judge still reports when missing Candidate Preferences skip a Prompt', async () => {
+test('a Pipeline attempt with no terminal outcome reports Debug as the next step', async () => {
   const { before } = judgeFixture(
-    () => ({ evaluated: 1, problems: [{ promptId: 2, reason: 'Missing Candidate Preferences content.' }] }),
+    () => ({ pipelineAttempt: { finishedAt: null, stopped: false } }),
     () => [before[0]!, listed(2, { finalScore: 70 }), before[2]!],
   );
   const { wrapper } = await mountApp('/inbox');
   await wrapper.find('button.tag-judge').trigger('click');
   await flushPromises();
-  expect(wrapper.find('.toast').text()).toContain('Missing Candidate Preferences content.');
+  expect(wrapper.find('.toast').text()).toContain('Pipeline did not finish for Job 2; see its Debug details');
 });
 
 test('a failed judge keeps the row unchanged, restores Not judged, and shows an error toast', async () => {

@@ -235,7 +235,7 @@ test('Inbox shows Final Score only in its primary gauge and refreshes a fallback
   await stale!.get('button.score-refresh').trigger('click');
   await flushPromises();
   expect(calls.find(call => call.url.endsWith('/judge'))?.init?.body).toBe(JSON.stringify({ mode: 'stale' }));
-  expect(wrapper.get('[role=status].toast .msg').text()).toBe('Final Score Prompt missing, row must stay stale');
+  expect(wrapper.get('[role=status].toast .msg').text()).toBe('Pipeline did not finish for fallback; see its Debug details');
   expect(wrapper.find('.jobs-filter-popup summary').text()).toBe('Filters (0)');
   expect(wrapper.findAll('.job-row')[1]!.find('button.score-refresh').exists()).toBe(true);
 });

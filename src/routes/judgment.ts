@@ -4,6 +4,7 @@ import type { Jev } from '../judgment/jev.ts';
 import { descriptionCheckIssues, finalScoreIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
 import { ordinaryPromptIssues } from '../pipeline/definition.ts';
 import type { Job, PreviewJob } from '../jobs/job.ts';
+import { encodeJobId } from '../jobs/job-id.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { CandidateDocuments, JobEvidence } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
@@ -15,11 +16,12 @@ import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.t
 import { checkInPipelineOrder, descriptionCheckEvidence, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import type { Outcome } from '../judgment/evaluate.ts';
 import type { Prompt } from '../judgment/prompt.ts';
+import type { Pipeline } from '../pipeline/worker.ts';
 import { json as route, readJson, RequestError } from './http.ts';
 
 export type ExampleJob = Job & Partial<Omit<PreviewJob, keyof Job>> & { page: string };
 type DescriptionInput = 'intake' | 'page' | 'auto';
-const groupScopes = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', examples: 'Example Jobs' };
+const groupScopes = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', 'not-run': 'Not run', incomplete: 'Incomplete', stopped: 'Stopped', examples: 'Example Jobs' };
 type JobGroup = keyof typeof groupScopes;
 
 function previewJob({ id, url, title, company, locations = [], remote = null, hybrid = null, salary = null, postedAt = null }: Job & Partial<PreviewJob>): PreviewJob {
@@ -39,7 +41,7 @@ function readExampleJobs(): ExampleJob[] {
 
 export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobPageStore, jev: Jev,
   examples: () => ExampleJob[] = readExampleJobs, logJudgmentAction?: (message: string) => void,
-  fetchPage: PageFetcher = jobPageFetcher(),
+  fetchPage: PageFetcher = jobPageFetcher(), pipeline?: Pipeline,
 ) {
   let running = false;
   function summarize(action: 'Preview' | 'Starred batch', counts: {
@@ -65,7 +67,15 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     if (group === 'starred') return jobs.starred().slice(0, 20);
     if (group === 'invalid') return jobs.invalid().slice(0, 20);
     const { forJob } = await store.triageProjections(true);
-    const inbox = jobs.list().filter(job => !job.archived && job.applied === null).map(job => ({ job, ...forJob(job.url) }))
+    const candidates = jobs.list().map(job => ({ job, ...forJob(job.url) }));
+    if (group === 'not-run') return candidates.filter(row => {
+      if (row.job.archived || row.triage.stopped) return false;
+      const attempt = jobs.pipelineAttempt(row.job.url);
+      return !attempt || Object.values(attempt.outcomes).every(outcome => outcome.status === 'queued');
+    }).slice(0, 20).map(row => row.job);
+    if (group === 'incomplete') return candidates.filter(row => !row.job.archived && !row.triage.stopped && row.triage.incomplete).slice(0, 20).map(row => row.job);
+    if (group === 'stopped') return candidates.filter(row => row.triage.stopped).slice(0, 20).map(row => row.job);
+    const inbox = candidates.filter(row => !row.job.archived && row.job.applied === null && !row.triage.stopped)
       .filter(row => row.triage.state !== 'Invalid');
     const listed = group === 'deal-breakers' ? inbox.filter(row => row.dealBreaker)
       : inbox.filter(row => row.rawScore !== null).sort((a, b) => group === 'best' ? b.rawScore! - a.rawScore! : a.rawScore! - b.rawScore!);
@@ -200,6 +210,21 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const saved = store.savePrompt(prompt);
       if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
       return saved;
+    }),
+    previewPipeline: json(async req => {
+      if (!pipeline) throw new RequestError(409, 'Pipeline retry is unavailable.');
+      const body = await readJson(req);
+      if (!isObject(body) || typeof body.jobUrl !== 'string' || Object.keys(body).some(key => key !== 'jobUrl' && key !== 'group')) {
+        throw new RequestError(400, 'Choose a real Job to Preview Pipeline.');
+      }
+      const group = groupOf(body.group);
+      if (group === 'examples') throw new RequestError(400, 'Example Jobs do not enter the Pipeline.');
+      const listed = await groupJobs(group);
+      if (!listed.some(job => job.url === body.jobUrl)) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
+      if (!await pipeline.runOne(encodeJobId(body.jobUrl))) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+      const [stored] = jobs.list(body.jobUrl);
+      const projection = (await store.triageProjections(true, body.jobUrl)).forJob(body.jobUrl, true);
+      return { job: { ...stored, ...projection.triage, judgments: projection.judgments }, pipelineAttempt: jobs.pipelineAttempt(body.jobUrl) };
     }),
     previewJobs: json(async req => {
       const group = groupOf(new URL(req.url ?? '', 'http://localhost').searchParams.get('group') ?? undefined);

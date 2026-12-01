@@ -143,7 +143,7 @@ test('JudgmentTags offers a Click-to-judge button for unjudged Questions only wh
   const wrapper = tags({ lines, interactive: true, name: 'Dev' });
   const button = wrapper.find('button.tag-judge');
   expect(button.text()).toBe('Not judged');
-  expect(button.attributes('aria-label')).toBe('Not judged: Judge Dev');
+  expect(button.attributes('aria-label')).toBe('Not judged: Run Pipeline for Dev');
   await button.trigger('click');
   expect(wrapper.emitted('judge')).toEqual([['missing']]);
 
@@ -159,7 +159,7 @@ test('JudgmentTags counts partly judged Questions and swaps the button for a Jud
   expect(tags({ lines: lone, interactive: true }).find('button.tag-judge').text()).toBe('1 Question not judged');
   const spinning = tags({ lines: partial, interactive: true, judging: 'missing' });
   expect(spinning.find('button').exists()).toBe(false);
-  expect(spinning.find('.tag-muted').text()).toBe('Judging…');
+  expect(spinning.find('.tag-muted').text()).toBe('Pipeline…');
   expect(spinning.find('.tag-muted .judge-loader').exists()).toBe(true);
   expect(spinning.find('.tag-muted').attributes('role')).toBe('status');
 });
@@ -339,14 +339,14 @@ test('JobRow turns a Stale score into a refresh button and a spinner while judgi
   const wrapper = await row(stale, [judged('Stale')]);
   const refresh = wrapper.find('button.score-refresh');
   expect(refresh.classes()).toContain('is-stale');
-  expect(refresh.attributes('aria-label')).toBe('Refresh Stale score 84 for Staff Engineer');
+  expect(refresh.attributes('aria-label')).toBe('Run Pipeline to refresh Stale score 84 for Staff Engineer');
   expect(refresh.find('.score-label').text()).toBe('stale');
   await refresh.trigger('click');
   expect(wrapper.emitted('judge')).toEqual([['stale']]);
 
   const spinning = await row(stale, [judged('Stale')], { judging: 'stale' });
   expect(spinning.find('button.score-refresh').exists()).toBe(false);
-  expect(spinning.find('.score-judging').text()).toBe('Refreshing…');
+  expect(spinning.find('.score-judging').text()).toBe('Pipeline…');
   expect(spinning.find('.score-judging .judge-loader').exists()).toBe(true);
 });
 
@@ -355,14 +355,14 @@ test('JobRow refreshes Stale answers even without a Final Score', async () => {
   const stale = judged('Stale', { 1: allAnswers[1] }, { prompt: { ...prompt, questions: [noul] } });
   const wrapper = await row(noScore, [stale]);
   const refresh = wrapper.get('button.score-refresh');
-  expect(refresh.attributes('aria-label')).toBe('Refresh Stale answers for Staff Engineer');
+  expect(refresh.attributes('aria-label')).toBe('Run Pipeline to refresh Stale answers for Staff Engineer');
   expect(refresh.get('.score-num').text()).toBe('–');
   expect(refresh.get('.score-label').text()).toBe('stale');
   await refresh.trigger('click');
   expect(wrapper.emitted('judge')).toEqual([['stale']]);
   await wrapper.setProps({ judging: 'stale' });
   expect(wrapper.find('button.score-refresh').exists()).toBe(false);
-  expect(wrapper.get('[role="status"]').text()).toBe('Refreshing…');
+  expect(wrapper.get('[role="status"]').text()).toBe('Pipeline…');
 });
 
 test('JobRow Not judged tag emits judge missing and shows Judging… while in flight', async () => {
@@ -370,7 +370,7 @@ test('JobRow Not judged tag emits judge missing and shows Judging… while in fl
   await wrapper.find('button.tag-judge').trigger('click');
   expect(wrapper.emitted('judge')).toEqual([['missing']]);
   const spinning = await row(listed({ finalScore: null }), [unjudged], { judging: 'missing' });
-  expect(spinning.find('.tags .tag-muted').text()).toBe('Judging…');
+  expect(spinning.find('.tags .tag-muted').text()).toBe('Pipeline…');
 });
 
 test('JobRow static mode has no title link, triage buttons or click-to-judge, and notes extra gauges in Detailed', async () => {

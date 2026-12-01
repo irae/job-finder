@@ -25,6 +25,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   let active: { jobId: string; stop: AbortController } | undefined;
   let closed = false;
   const deferred = new Map<string, NodeJS.Timeout>();
+  const waiters = new Map<string, (() => void)[]>();
 
   const schedule = (jobId: string, until: string) => {
     clearTimeout(deferred.get(jobId));
@@ -228,7 +229,11 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       active = { jobId, stop };
       try { await processJob(jobId, stop.signal); }
       catch (error) { if (!stop.signal.aborted) console.error('Pipeline failed:', error); }
-      finally { active = undefined; }
+      finally {
+        active = undefined;
+        for (const resolve of waiters.get(jobId) ?? []) resolve();
+        waiters.delete(jobId);
+      }
     }
   };
   const enqueue = (jobId: string) => {
@@ -239,8 +244,20 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   return {
     enqueue,
     configChanged(_previous: Pick<PipelineSnapshot, 'enabled' | 'descriptionCheckPromptId'>, _next: Pick<PipelineSnapshot, 'enabled' | 'descriptionCheckPromptId'>) {},
+    async runOne(jobId: string) {
+      if (closed || !isEnabled()) return false;
+      const alreadyActive = active?.jobId === jobId;
+      const completion = new Promise<void>(resolve => {
+        const listeners = waiters.get(jobId) ?? [];
+        listeners.push(resolve);
+        waiters.set(jobId, listeners);
+      });
+      if (!alreadyActive) enqueue(jobId);
+      await completion;
+      return true;
+    },
     async idle() { while (task) await task; },
-    async close() { closed = true; clearDeferrals(); active?.stop.abort(); await task; },
+    async close() { closed = true; clearDeferrals(); active?.stop.abort(); await task; for (const listeners of waiters.values()) for (const resolve of listeners) resolve(); waiters.clear(); },
   };
 }
 

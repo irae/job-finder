@@ -10,7 +10,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { descriptionCheckIssues, finalScoreIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
-import type { Outcome } from '../src/judgment/evaluate.ts';
+import type { Outcome, SavedAnswer } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
@@ -48,7 +48,7 @@ const jobs = ref<PreviewJob[]>([]);
 const group = ref('starred');
 type Picker = { group: string; jobs: PreviewJob[]; starredUrls: string[] };
 const starredUrls = ref<string[]>([]);
-const groupLabels: Record<string, string> = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', examples: 'Example Jobs' };
+const groupLabels: Record<string, string> = { starred: 'Starred', invalid: 'Invalid', best: 'Best score', lower: 'Lower score', 'deal-breakers': 'Deal breakers', 'not-run': 'Not run', incomplete: 'Incomplete', stopped: 'Stopped', examples: 'Example Jobs' };
 const selectedId = ref(initial.id);
 const drafts = ref<Record<number, Prompt>>({ [initial.id]: initial });
 const draft = computed(() => drafts.value[selectedId.value]);
@@ -302,6 +302,10 @@ type BatchReport = {
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
+type PipelinePreviewResponse = {
+  job: ListedJob & { judgments: { promptId: number; state: string; answer: SavedAnswer | null; evaluatedAt: string | null }[] };
+  pipelineAttempt: { outcomes: Record<string, { status: string; reason?: string; members?: { promptId: number; status: string; reason?: string }[] }> };
+};
 
 function applyPicker(picker: Picker) {
   group.value = picker.group;
@@ -312,9 +316,13 @@ function applyPicker(picker: Picker) {
 }
 function changeGroup() {
   allInGroup.value = false;
+  if (group.value === 'examples') previewAll.value = false;
   void reloadPicker();
 }
-watch([previewAll, isDescriptionCheck], () => { if (previewAll.value || !isDescriptionCheck.value) checkInput.value = 'auto'; });
+watch([previewAll, isDescriptionCheck], () => {
+  if (previewAll.value || !isDescriptionCheck.value) checkInput.value = 'auto';
+  if (previewAll.value) allInGroup.value = false;
+});
 
 async function reloadPicker() {
   const url = pickerUrl();
@@ -329,6 +337,10 @@ async function reloadPicker() {
 
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
+  if (previewAll.value) {
+    const selected = jobs.value.find(job => job.url === jobUrl.value);
+    return selected ? [selected] : [];
+  }
   if (allInGroup.value) return jobs.value;
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
@@ -345,10 +357,12 @@ const previewKey = computed(() => JSON.stringify([
   allInGroup.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
+const pipelineResult = ref<{ key: string; job: PipelinePreviewResponse['job']; attempt: PipelinePreviewResponse['pipelineAttempt'] }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
 const previewError = ref('');
 
 watch(previewKey, async (key, _, onCleanup) => {
+  if (previewAll.value) return;
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
   if (promptId === undefined || !previewPrompts.value.length || !targetJobs.value.length) return;
   const batch = allInGroup.value;
@@ -380,8 +394,17 @@ async function runPreview() {
   const scope = runScope.value;
   const key = previewKey.value;
   lastRun.value = undefined;
+  pipelineResult.value = undefined;
   try {
     const outcomes: Record<string, StoredOutcome> = {};
+    if (previewAll.value) {
+      const result = await request<PipelinePreviewResponse>('/api/judgment/preview-pipeline', 'POST', { group: group.value, jobUrl: url });
+      pipelineResult.value = { key, job: result.job, attempt: result.pipelineAttempt };
+      void refreshCounts();
+      void refreshStatus();
+      await reloadPicker();
+      return;
+    }
     if (batch) {
       const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, urls: batchUrls, ...inputChoice() });
       for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
@@ -681,10 +704,10 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <div class="jpx2-preview-options">
               <label class="jpx2-check">
-                <input v-model="previewAll" class="jpx2-check-input" type="checkbox"> Preview all Prompts in use
+                <input v-model="previewAll" class="jpx2-check-input" type="checkbox" :disabled="group === 'examples'"> Preview Pipeline
               </label>
               <label class="jpx2-check">
-                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length"> Run on every Job in this group
+                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length || previewAll"> Run on every Job in this group
               </label>
               <fieldset class="seg" :disabled="!checkPreview || running" aria-label="Description Check input">
                 <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="intake"> Intake description</label>
@@ -694,7 +717,7 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || pickerLoading || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
-              @click="runPreview">{{ running ? (allInGroup ? 'Running on every Job…' : 'Running preview…') : 'Run preview' }}</button>
+              @click="runPreview">{{ running ? (previewAll ? 'Running Pipeline…' : allInGroup ? 'Running on every Job…' : 'Running preview…') : previewAll ? 'Run Pipeline' : 'Run preview' }}</button>
             <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
@@ -705,7 +728,20 @@ const jobNote = computed(() => !jobs.value.length
             <p v-for="problem in runProblems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
               <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}
             </p>
-            <div v-if="hasPreviewResults && previewRows.length" class="jpx2-result" aria-live="polite">
+            <div v-if="previewAll && pipelineResult" class="jpx2-result" aria-live="polite">
+              <section class="jpx2-result-job">
+                <JobRow :job="pipelineResult.job" :lines="judgmentLines(pipelineResult.job.judgments.flatMap(item => {
+                  const prompt = prompts.find(candidate => candidate.id === item.promptId);
+                  return prompt ? [{ prompt, state: item.state as PromptJudgment['state'], answer: item.answer, evaluatedAt: item.evaluatedAt }] : [];
+                }))" view="judgment" static link />
+                <h3>Pipeline attempt</h3>
+                <ol><li v-for="(outcome, id) in pipelineResult.attempt.outcomes" :key="id">
+                  {{ id }} · {{ outcome.status }}<template v-if="outcome.reason"> · {{ outcome.reason }}</template>
+                  <ul v-if="outcome.members?.length"><li v-for="member in outcome.members" :key="member.promptId">{{ promptTitle(member.promptId) }} · {{ member.status }}<template v-if="member.reason"> · {{ member.reason }}</template></li></ul>
+                </li></ol>
+              </section>
+            </div>
+            <div v-else-if="!previewAll && hasPreviewResults && previewRows.length" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">
                 <dl class="jpx2-counters" role="status">
                   <div><dt>answered</dt><dd class="num">{{ previewCounts.answered }}</dd></div>

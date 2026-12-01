@@ -73,8 +73,8 @@ t.test('a metadata change makes only metadata-using Judgments Stale, and restore
 
   await intake({ ...submission, salary: { ...submission.salary, estimated: true } });
   t.same(await judgmentStates(url('a')), ['Stale', 'Answered']);
-  const judged = await post(`/api/jobs/${encodeJobId(url('a'))}/judge`, { mode: 'stale' });
-  t.match(judged.json(), { evaluated: 1, reused: 0, judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
+  const judged = await post('/api/judgment/preview', { jobUrl: url('a'), promptId: 1, group: 'starred' });
+  t.match(judged.json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
   t.match(states.at(-1), /Salary: USD 120,000~150,000 per year \(estimated\)$/);
 
   await intake(submission);

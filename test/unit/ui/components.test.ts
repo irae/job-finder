@@ -284,14 +284,9 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
   expect(results.findAll('h3')).toHaveLength(0);
   expect(results.findAll('details summary').map(summary => summary.text())).toEqual(['JEV payload state', 'Raw JEV answers']);
   expect(results.text()).toContain('Expanded Job description');
-  await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview all'))!.setValue(true);
-  await flushPromises();
-  const allResults = wrapper.get('.jpx2-result');
-  expect(allResults.findAll('h3').map(heading => heading.text())).toEqual(['Remote check', 'Language check']);
-  expect(allResults.findAll('table')).toHaveLength(2);
-  await allResults.get('button[data-mode="inbox"]').trigger('click');
-  expect(allResults.findAll('.tag-yes')).toHaveLength(2);
-  expect(allResults.text()).toContain('How this Job reads in the Inbox.');
+  const pipelinePreview = wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!;
+  expect((pipelinePreview.element as HTMLInputElement).disabled).toBe(false);
+  expect(wrapper.get('.jpx2-preview-options').text()).not.toContain('Preview all Prompts in use');
   wrapper.unmount();
 });
 

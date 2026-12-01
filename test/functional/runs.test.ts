@@ -10,7 +10,7 @@ const prompt = {
 const url = (label: string) => `https://example.com/${label}`;
 const answer = { model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.9 } }, usage: { input_tokens: 100, output_tokens: 7 } };
 
-t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with timing, tokens, reused counts and failures', async t => {
+t.test('GET /api/runs records Starred Runs and Previews, but not disabled Pipeline retries', async t => {
   let fail = false;
   const app = testApp(t, { jev: async () => {
     await new Promise(resolve => setTimeout(resolve, 15));
@@ -72,10 +72,10 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
 
   seedJobPage(app, url('ok'), 'changed again');
   const refreshed = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('ok'))}/judge`, payload: { mode: 'stale' } });
-  t.equal(refreshed.statusCode, 200);
+  t.equal(refreshed.statusCode, 409);
 
   const { totals, runs } = await get();
-  t.same(runs.map((run: { kind: string }) => run.kind), ['single', 'preview', 'preview', 'preview', 'run', 'run', 'run']);
+  t.same(runs.map((run: { kind: string }) => run.kind), ['preview', 'preview', 'preview', 'run', 'run', 'run']);
   t.ok(runs.every((run: { id: number }, index: number) => index === 0 || run.id < runs[index - 1].id));
-  t.same(totals, { runs: 3, previews: 3, singles: 1, calls: 5, failedCalls: 1, judgmentRows: 4, inputTokens: 400, outputTokens: 28 });
+  t.same(totals, { runs: 3, previews: 3, singles: 0, calls: 4, failedCalls: 1, judgmentRows: 3, inputTokens: 300, outputTokens: 21 });
 });

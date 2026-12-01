@@ -97,18 +97,18 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
 }
 
 export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale') {
-  const fallback = 'JEV could not judge this Job';
+  const fallback = 'The Pipeline could not run for this Job';
   try {
     const response = await fetch(`/api/jobs/${job.id}/judge`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
     });
-    const body = await response.json().catch(() => null) as { error?: string; problems?: { reason: string }[]; missingFinalScorePrompt?: boolean } | null;
+    const body = await response.json().catch(() => null) as { error?: string; pipelineAttempt?: { finishedAt: string | null; stopped: boolean } } | null;
     if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : fallback);
-    const reasons = [...new Set(body?.problems?.map(problem => problem.reason))];
-    const missingFinalScorePrompt = body?.missingFinalScorePrompt === true;
-    if (missingFinalScorePrompt) showToast('x', 'Final Score Prompt missing, row must stay stale');
-    else if (reasons.length) showToast('x', `Skipped Prompts for ${jobName(job)} · ${reasons.join(' ')}`);
-    return { missingFinalScorePrompt };
+    const completed = Boolean(body?.pipelineAttempt?.finishedAt);
+    showToast(completed ? 'runs' : 'check', completed
+      ? `Pipeline completed for ${jobName(job)}`
+      : `Pipeline did not finish for ${jobName(job)}; see its Debug details`);
+    return { completed };
   } catch (error) {
     showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : fallback}`);
     return null;
