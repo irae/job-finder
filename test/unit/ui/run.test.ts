@@ -132,6 +132,8 @@ test('Preview Pipeline runs only the selected real Job and displays persisted st
   expect(wrapper.get('.jpx2-result .pipeline-debug').text()).toContain('final-score');
   expect(wrapper.findAll('.jpx2-result table.debug tbody tr')).toHaveLength(1);
   expect(calls.filter(call => call.url === '/api/judgment/preview-pipeline')).toHaveLength(1);
+  await wrapper.get('#jpx2-job').setValue('https://example.com/b');
+  expect(wrapper.find('.jpx2-result').exists()).toBe(false);
 });
 
 test('a refused JEV batch shows the server message as an alert', async () => {

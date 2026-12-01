@@ -10,7 +10,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { descriptionCheckIssues, finalScoreIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
 import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
-import type { Outcome, SavedAnswer } from '../src/judgment/evaluate.ts';
+import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { JobDetail, ListedJob, PreviewJob } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
@@ -303,12 +303,8 @@ type BatchReport = {
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
   results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
 };
-type PipelinePreviewResponse = {
-  job: ListedJob & { judgments: { promptId: number; state: string; answer: SavedAnswer | null; evaluatedAt: string | null }[] };
-  pipelineAttempt: { outcomes: Record<string, { status: string; reason?: string; members?: { promptId: number; status: string; reason?: string }[] }> };
-};
 type PipelinePreviewDetail = { job: JobDetail; judgments: PromptJudgment[]; debug: PipelineDebug };
-type PipelinePreviewReply = PipelinePreviewResponse | { pending: true } | { interrupted: true };
+type PipelinePreviewReply = { job: Pick<ListedJob, 'id'> } | { pending: true } | { interrupted: true };
 
 function applyPicker(picker: Picker) {
   group.value = picker.group;
@@ -318,6 +314,7 @@ function applyPicker(picker: Picker) {
   if (!jobs.value.length) allInGroup.value = false;
 }
 function changeGroup() {
+  pipelineResult.value = undefined;
   allInGroup.value = false;
   if (group.value === 'examples') previewAll.value = false;
   void reloadPicker();
@@ -704,7 +701,8 @@ const jobNote = computed(() => !jobs.value.length
               </div>
               <div class="jpx2-field">
                 <label for="jpx2-job" class="jpx2-label">Preview Job</label>
-                <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allInGroup" aria-describedby="jpx2-job-note">
+                <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allInGroup || running" aria-describedby="jpx2-job-note"
+                  @change="pipelineResult = undefined">
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.company?.trim() || 'Company not given' }} - {{ job.title?.trim() || job.url }}</option>
                 </select>
                 <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
