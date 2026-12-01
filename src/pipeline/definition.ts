@@ -45,6 +45,7 @@ export type DescriptionCheckStep = {
   type: 'description-check';
   source: 'intake' | 'job-page';
   input: 'prompt';
+  stopIfDealBreakers: boolean;
   requires: DependencyRef[];
   requiresOneOf: DependencyRef[];
 };
@@ -132,7 +133,7 @@ const FORBIDDEN_PROMPT_KEYS = new Set(['prompt', 'promptId', 'prompt-id', 'promp
 function allowedKeysFor(type: string): Set<string> {
   const common = ['type', 'requires', 'requires-one-of'];
   switch (type) {
-    case 'description-check': return new Set([...common, 'source', 'input']);
+    case 'description-check': return new Set([...common, 'source', 'input', 'stop-if-deal-breakers']);
     case 'fetch-page': return new Set(common);
     case 'prompt':
     case 'prompt-array': return new Set([...common, 'input', 'stop-if-deal-breakers']);
@@ -327,8 +328,12 @@ export function parsePipelineYaml(yaml: string): ParseResult {
       if (rawStep.input !== 'prompt') {
         errors.push(`Step "${id}": "description-check" requires input: prompt.`);
       }
+      const stopFlag = rawStep['stop-if-deal-breakers'];
+      if (stopFlag !== undefined && typeof stopFlag !== 'boolean') {
+        errors.push(`Step "${id}": "stop-if-deal-breakers" must be true or false.`);
+      }
       const step: DescriptionCheckStep = {
-        id, type, source: source === 'job-page' ? 'job-page' : 'intake', input: 'prompt', requires, requiresOneOf,
+        id, type, source: source === 'job-page' ? 'job-page' : 'intake', input: 'prompt', stopIfDealBreakers: stopFlag === true, requires, requiresOneOf,
       };
       steps.push(step);
       byId[id] = step;

@@ -10,7 +10,7 @@ import { setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpe
 
 const app = testApp(t);
 const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null };
-const unchecked = { state: 'Unchecked', incomplete: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
+const unchecked = { state: 'Unchecked', incomplete: false, stopped: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
 t.test('GET /api/jobs returns an empty collection before Intake', async t => {

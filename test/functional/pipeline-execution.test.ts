@@ -113,6 +113,107 @@ t.test('Pipeline waits for every parallel member, keeps successful Judgments, an
   });
 });
 
+t.test('a flagged Prompt step stops on its own Deal breaker answer and remains hidden from every triage view', async t => {
+  const dealBreaker = { ...prompt(2, 20), questions: [{ ...prompt(2, 20).questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, { jev: async input => answerFor(input, Number(Object.keys(input.questions)[0]) === 20 ? 0.1 : 0.9) });
+  await configure(app, [dealBreaker]);
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, yaml.replace('type: prompt\n    input: prompt', 'type: prompt\n    input: prompt\n    stop-if-deal-breakers: true'));
+  await intake(app, 'stopped', 'A clear description');
+  await app.pipeline.idle();
+
+  const detail = await result(app, 'stopped');
+  t.equal((await inject(app.handler, { method: 'PUT', url: `/api/jobs/${detail.job.id}/flags`, payload: { starred: true, read: false, applied: 'user-confirmed' } })).statusCode, 200);
+  t.match(detail.debug.pipelineAttempt, { stopped: true, outcomes: {
+    'branch-a': { status: 'stopped' }, 'branch-b': { status: 'skipped' }, fanout: { status: 'skipped' }, 'final-score': { status: 'skipped' },
+  } });
+  const inbox = (await inject(app.handler, '/api/jobs?view=inbox&hideDealBreakers=false&incomplete=true')).json();
+  t.equal(inbox.total, 0);
+  t.same(inbox.inbox, { total: 0, unread: 0, stale: 0, notScored: 0 });
+  t.equal((await inject(app.handler, '/api/jobs?view=starred&incomplete=true')).json().total, 0);
+  t.same((await inject(app.handler, '/api/jobs/counts?incomplete=inbox,unread,starred,started,applied,archived')).json(), {
+    inbox: 0, unread: 0, starred: 0, started: 0, applied: 0, archived: 0,
+  });
+  const flagged = await result(app, 'stopped');
+  t.equal(flagged.job.archived, false);
+  t.equal(flagged.job.starred, true);
+  t.equal(flagged.job.applied, 'user-confirmed');
+});
+
+t.test('a prior stop survives configuration edits and failed retries until a full non-stop completion', async t => {
+  let fail = false;
+  const dealBreaker = { ...prompt(2, 20), questions: [{ ...prompt(2, 20).questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, { jev: async input => {
+    if (fail && Number(Object.keys(input.questions)[0]) === 20) throw new Error('retry failed');
+    return answerFor(input, Number(Object.keys(input.questions)[0]) === 20 ? 0.1 : 0.9);
+  } });
+  await configure(app, [dealBreaker]);
+  const flaggedYaml = yaml.replace('type: prompt\n    input: prompt', 'type: prompt\n    input: prompt\n    stop-if-deal-breakers: true');
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, flaggedYaml);
+  await intake(app, 'sticky', 'First description');
+  await app.pipeline.idle();
+  t.equal((await result(app, 'sticky')).debug.pipelineAttempt.stopped, true);
+
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, yaml);
+  t.equal((await inject(app.handler, '/api/jobs/counts')).json().starred, 0, 'configuration edits do not clear exclusion');
+  fail = true;
+  await intake(app, 'sticky', 'Second description');
+  await app.pipeline.idle();
+  t.equal((await result(app, 'sticky')).debug.pipelineAttempt.stopped, true, 'a failed attempt retains the earlier stop');
+  t.equal((await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().total, 0);
+
+  fail = false;
+  await intake(app, 'sticky', 'Third description');
+  await app.pipeline.idle();
+  t.equal((await result(app, 'sticky')).debug.pipelineAttempt.stopped, false, 'only completed non-stop execution clears the exclusion');
+  t.equal((await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().total, 1);
+});
+
+t.test('flagged and unflagged Prompt arrays preserve member outcomes and only flagged Deal breaker answers stop', async t => {
+  let failOne = true;
+  const arrayPrompt = { ...prompt(6, 50), questions: [{ ...prompt(6, 50).questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, { jev: async input => {
+    const qid = Number(Object.keys(input.questions)[0]);
+    if (failOne && qid === 40) throw new Error('array member failed');
+    return answerFor(input, qid === 50 ? 0.1 : 0.9);
+  } });
+  await configure(app, [arrayPrompt]);
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, yaml.replace('type: prompt-array\n    input: prompt-list', 'type: prompt-array\n    input: prompt-list\n    stop-if-deal-breakers: true'));
+  await intake(app, 'array-stop', 'A clear description');
+  await app.pipeline.idle();
+  t.match((await result(app, 'array-stop')).debug.pipelineAttempt, { stopped: true, outcomes: {
+    fanout: { status: 'stopped', reason: 'Could not complete the JEV request.', members: [
+      { promptId: 4, status: 'error' }, { promptId: 6, status: 'finished', result: true },
+    ] }, 'final-score': { status: 'skipped' },
+  } });
+
+  failOne = false;
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, yaml);
+  await intake(app, 'array-continue', 'Another clear description');
+  await app.pipeline.idle();
+  t.match((await result(app, 'array-continue')).debug.pipelineAttempt, { stopped: false, outcomes: {
+    fanout: { status: 'finished', members: [{ promptId: 4, status: 'finished' }, { promptId: 6, status: 'finished', result: true }] },
+    'final-score': { status: 'finished' },
+  } });
+});
+
+t.test('a Description Check step accepts the stop flag and blank input is not a Deal breaker No', async t => {
+  const checkDealBreaker = { ...check, questions: [{ ...check.questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, { jev: async input => answerFor(input, 0.1), fetchPage: async () => ({ kind: 'page', via: 'generic', status: 404, finalUrl: url('description-stop'), contentType: 'text/html', body: Buffer.from('') }) });
+  await configure(app, [checkDealBreaker]);
+  const flaggedYaml = yaml.replace('type: description-check\n    source: intake\n    input: prompt', 'type: description-check\n    source: intake\n    input: prompt\n    stop-if-deal-breakers: true');
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, flaggedYaml);
+  await intake(app, 'description-stop', '');
+  await app.pipeline.idle();
+  const blank = await result(app, 'description-stop');
+  t.equal(blank.debug.pipelineAttempt.stopped, false);
+  t.equal(blank.debug.pipelineAttempt.outcomes['intake-check'].status, 'finished');
+  await intake(app, 'description-stop', 'A rejected posting');
+  await app.pipeline.idle();
+  const rejected = await result(app, 'description-stop');
+  t.equal(rejected.debug.pipelineAttempt.stopped, true);
+  t.equal(rejected.debug.pipelineAttempt.outcomes['intake-check'].status, 'stopped');
+});
+
 t.test('an attempt keeps its Prompt and Candidate input snapshot through all steps', async t => {
   let release!: () => void;
   let started!: () => void;

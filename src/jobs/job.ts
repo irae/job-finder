@@ -33,6 +33,7 @@ export type PreviewJob = Pick<StoredJob, 'url' | 'title' | 'company' | 'location
 export interface ListedJob extends StoredJob {
   state: 'Unchecked' | 'Invalid' | null;
   incomplete: boolean;
+  stopped: boolean;
   finalScore: number | null;
   finalScoreStale: boolean;
   lastJudged: string | null;

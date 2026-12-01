@@ -424,11 +424,12 @@ export class JudgmentStore {
     const candidate = await this.candidate(prompts);
     const { projectJudgment, latestDates } = this.judgmentHistory(prompts, onlyUrl);
     const projectOutlet = this.outletProjector(upstream, candidate, projectJudgment);
-    const attemptRows = this.db.prepare(`SELECT attempts.url, attempts.required_steps AS requiredSteps, attempts.outcomes
-      FROM pipeline_attempts attempts JOIN jobs ON jobs.url = attempts.url AND jobs.intake_revision = attempts.intake_revision`).all() as { url: string; requiredSteps: string; outcomes: string }[];
+    const attemptRows = this.db.prepare(`SELECT attempts.url, attempts.required_steps AS requiredSteps, attempts.outcomes, attempts.stopped
+      FROM pipeline_attempts attempts JOIN jobs ON jobs.url = attempts.url AND jobs.intake_revision = attempts.intake_revision`).all() as { url: string; requiredSteps: string; outcomes: string; stopped: number }[];
     const attempts = new Map(attemptRows.map(row => [row.url, {
       requiredSteps: JSON.parse(row.requiredSteps) as string[],
       outcomes: JSON.parse(row.outcomes) as Record<string, { status: string }>,
+      stopped: row.stopped === 1,
     }]));
     const project = (url: string, job: JobEvidence, includeAnswers: boolean) => {
       const outlet = projectOutlet(url, job);
@@ -450,7 +451,7 @@ export class JudgmentStore {
       const judgments: CompactJudgment[] = includeAnswers ? projected.map(({ prompt, ...judgment }) => ({ ...judgment, promptId: prompt.id })) : [];
       const triage = {
         state: job.description.state, incomplete, finalScore: rawScore === null ? null : Math.round(rawScore),
-        finalScoreStale, lastJudged: latestDates.get(url) ?? null,
+        finalScoreStale, lastJudged: latestDates.get(url) ?? null, stopped: attempt?.stopped ?? false,
       };
       return { triage, judgments, dealBreaker, rawScore, hasStale: finalScoreStale || inUse.some(item => item.state === 'Stale'),
         hasAnswers: inUse.some(item => item.answer !== null) };

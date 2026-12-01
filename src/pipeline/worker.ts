@@ -6,6 +6,7 @@ import { decodeJobId } from '../jobs/job-id.ts';
 import { checkDescription, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import { prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
 import type { Jev } from '../judgment/jev.ts';
+import { isDealBreaker } from '../judgment/prompt.ts';
 import { jevRateLimitBackoff, waitForRetry } from '../judgment/retry.ts';
 import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
@@ -48,7 +49,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
     const outcomes = startPipelineAttempt(db, url, revision, snapshot.definition.order,
       [...snapshot.definition.scoringStepIds, snapshot.definition.finalScoreId]);
     const current = () => !signal.aborted && intakeRevision(db, url) === revision;
-    const save = (terminal = false) => { if (current()) updatePipelineAttempt(db, url, revision, outcomes, terminal); };
+    const save = (terminal = false, completed = false) => { if (current()) updatePipelineAttempt(db, url, revision, outcomes, terminal, completed); };
     const promptFor = (id: number | null) => id === null ? null : promptById.get(id) ?? null;
     const dependenciesMatch = (ref: DependencyRef, outcome: PipelineStepOutcome | undefined) => outcome?.status === 'finished'
       && (ref.result === undefined || outcome.result === ref.result);
@@ -76,14 +77,15 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       logAttempt(reason);
       return status;
     };
-    const check = async (promptId: number | null, text: string | null): Promise<boolean> => {
-      if (!text?.trim()) return false;
+    const check = async (promptId: number | null, text: string | null): Promise<{ passed: boolean; stopped: boolean }> => {
+      if (!text?.trim()) return { passed: false, stopped: false };
       const prompt = promptFor(promptId);
       if (!prompt) throw new Error('Description Check Prompt is not bound.');
       const answer = await checkDescription(judgments, jev, { url, prompt, intake: evidence.intake, text }, signal, current);
-      if (!current()) return false;
+      if (!current()) return { passed: false, stopped: false };
       if (!answer) throw new Error('Description Check failed operationally.');
-      return resolveDescriptionCheck(prompt, answer) === 'passed';
+      const question = prompt.questions[0]!;
+      return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: isDealBreaker(question, answer.answers[question.id]) };
     };
     const fetch = async () => {
       const retryAt = pages.refreshAfter(url);
@@ -121,7 +123,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
     try {
       while (current()) {
         const queued = snapshot.definition.order.filter(id => outcomes[id]?.status === 'queued');
-        if (!queued.length) { save(true); break; }
+        if (!queued.length) { save(true, true); break; }
         let progressed = false;
         for (const id of queued) {
           const step = snapshot.definition.byId[id]!;
@@ -143,22 +145,24 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
           } else if (step.type === 'description-check') {
             if (step.source === 'intake') {
               const text = intakeDescription(evidence.intake);
-              const result = await check(snapshot.descriptionCheckPromptId, text);
+              const checked = await check(snapshot.descriptionCheckPromptId, text);
               if (!current()) break;
-              recordDescriptionCheck(db, url, 'intake', result ? 'passed' : 'failed');
-              outcomes[id] = { status: 'finished', result };
-              if (text && !result) evidence = { ...evidence, description: { state: 'Unchecked', text: null } };
-              if (result && text) evidence = { ...evidence, description: { state: null, text } };
+              recordDescriptionCheck(db, url, 'intake', checked.passed ? 'passed' : 'failed');
+              outcomes[id] = { status: checked.stopped && step.stopIfDealBreakers ? 'stopped' : 'finished', result: checked.passed };
+              if (text && !checked.passed) evidence = { ...evidence, description: { state: 'Unchecked', text: null } };
+              if (checked.passed && text) evidence = { ...evidence, description: { state: null, text } };
+              if (checked.stopped && step.stopIfDealBreakers) { terminalize('stopped'); return; }
             } else {
               const page = pages.get(url);
               const text = page ? usablePageDescription(page) : null;
-              const result = await check(snapshot.descriptionCheckPromptId, text);
+              const checked = await check(snapshot.descriptionCheckPromptId, text);
               if (!current()) break;
               if (page && !text) recordDescriptionCheck(db, url, 'page', 'failed');
-              else if (text) recordDescriptionCheck(db, url, 'page', result ? 'passed' : 'failed');
-              outcomes[id] = { status: 'finished', result };
-              if (result && text) evidence = { ...evidence, description: { state: null, text } };
-              else if (!result) evidence = { ...evidence, description: { state: 'Invalid', text: null } };
+              else if (text) recordDescriptionCheck(db, url, 'page', checked.passed ? 'passed' : 'failed');
+              outcomes[id] = { status: checked.stopped && step.stopIfDealBreakers ? 'stopped' : 'finished', result: checked.passed };
+              if (checked.passed && text) evidence = { ...evidence, description: { state: null, text } };
+              else if (!checked.passed) evidence = { ...evidence, description: { state: 'Invalid', text: null } };
+              if (checked.stopped && step.stopIfDealBreakers) { terminalize('stopped'); return; }
             }
           } else if (step.type === 'prompt' || step.type === 'prompt-array') {
             const raw = snapshot.bindings.steps[id];
@@ -173,10 +177,14 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
             }));
             if (!current()) break;
             const failed = settled.filter(item => item.status === 'error');
-            outcomes[id] = { status: failed.length ? 'error' : 'finished', members: settled.map(item => item.status === 'finished'
-              ? { promptId: item.promptId, status: 'finished', reused: item.reused }
+            const stopped = step.stopIfDealBreakers && settled.some(item => item.status === 'finished' && item.answer
+              && item.answer.answers && promptFor(item.promptId)?.questions.some(question => isDealBreaker(question, item.answer!.answers[question.id])));
+            outcomes[id] = { status: stopped ? 'stopped' : failed.length ? 'error' : 'finished', members: settled.map(item => item.status === 'finished'
+              ? { promptId: item.promptId, status: 'finished', reused: item.reused,
+                result: !!item.answer && !!promptFor(item.promptId)?.questions.some(question => isDealBreaker(question, item.answer!.answers[question.id])) }
               : { promptId: item.promptId, status: 'error', reason: item.reason }), ...(failed.length ? { reason: failed.map(item => item.reason).join('; ') } : {}) };
             save();
+            if (stopped) { terminalize('stopped'); return; }
             if (failed.length) { terminalize('error'); return; }
           } else {
             const finalPrompt = promptFor(snapshot.finalScorePromptId);

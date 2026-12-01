@@ -11,7 +11,7 @@ export type PipelineDebug = {
   page: SourceDebug;
   jobPage: { status: number; fetchedAt: string } | null;
   finalScore: PromptJudgment | null;
-  pipelineAttempt?: { startedAt: string; finishedAt: string | null; outcomes: PipelineAttemptOutcomes } | null;
+  pipelineAttempt?: { startedAt: string; finishedAt: string | null; stopped: boolean; outcomes: PipelineAttemptOutcomes } | null;
 };
 
 const props = defineProps<{ debug: PipelineDebug; state: 'Unchecked' | 'Invalid' | null }>();
@@ -37,12 +37,13 @@ const sections = () => [
     <section v-if="debug.pipelineAttempt">
       <h3>Pipeline attempt · {{ debug.pipelineAttempt.finishedAt ? 'finished' : 'in progress' }}</h3>
       <p>Started {{ fmtUtcTimestamp(debug.pipelineAttempt.startedAt) }}</p>
+      <p v-if="debug.pipelineAttempt.stopped" class="missing">Stopped by a Deal breaker; remains excluded until a complete non-stop attempt.</p>
       <ol class="pipeline-step-outcomes">
         <li v-for="(outcome, id) in debug.pipelineAttempt.outcomes" :key="id">
           <strong>{{ id }}</strong> · {{ outcome.status }}<span v-if="outcome.result !== undefined"> · {{ outcome.result ? 'yes' : 'no' }}</span>
           <span v-if="outcome.reason"> · {{ outcome.reason }}</span>
           <ul v-if="outcome.members?.length">
-            <li v-for="member in outcome.members" :key="member.promptId">Prompt #{{ member.promptId }} · {{ member.status }}<span v-if="member.reused"> · reused</span><span v-if="member.reason"> · {{ member.reason }}</span></li>
+            <li v-for="member in outcome.members" :key="member.promptId">Prompt #{{ member.promptId }} · {{ member.status }}<span v-if="member.reused"> · reused</span><span v-if="member.result"> · Deal breaker No</span><span v-if="member.reason"> · {{ member.reason }}</span></li>
           </ul>
         </li>
       </ol>
