@@ -3,7 +3,7 @@ import { pillsIn, usesPill } from './pills.ts';
 export type Criterion = { id: number; name: string; description: string };
 export type Question = {
   id: number; kind: 'noul' | 'score' | 'choice'; instructions: string; displayName?: string; yes: string; no: string;
-  dealBreaker: boolean; threshold: number; criteria: Criterion[];
+  dealBreaker: boolean; threshold: number; criteria: Criterion[]; excludeFromFinalScore?: boolean;
 };
 export type PromptDraft = {
   id: number; title: string; summary: string; context: string; questions: Question[];
@@ -48,14 +48,14 @@ export function parsePrompt(value: unknown): PromptDraft | null {
   const ids = new Set<number>();
   for (const item of value.questions) {
     if (!isObject(item)) return null;
-    const { id, kind, instructions, displayName, yes, no, dealBreaker, threshold } = item;
+    const { id, kind, instructions, displayName, yes, no, dealBreaker, threshold, excludeFromFinalScore = false } = item;
     const criteria = parseCriteria(item.criteria);
     if (!isId(id) || ids.has(id) || (kind !== 'noul' && kind !== 'score' && kind !== 'choice') ||
         typeof instructions !== 'string' || typeof yes !== 'string' || typeof no !== 'string' ||
-        typeof dealBreaker !== 'boolean' || !isProbability(threshold) || !criteria ||
+        typeof dealBreaker !== 'boolean' || typeof excludeFromFinalScore !== 'boolean' || !isProbability(threshold) || !criteria ||
         (displayName !== undefined && typeof displayName !== 'string')) return null;
     ids.add(id);
-    questions.push({ id, kind, instructions, ...(displayName === undefined ? {} : { displayName }), yes, no, dealBreaker, threshold, criteria });
+    questions.push({ id, kind, instructions, ...(displayName === undefined ? {} : { displayName }), yes, no, dealBreaker, threshold, criteria, excludeFromFinalScore });
   }
   return { id, title, summary, context, questions, archived, enabled };
 }

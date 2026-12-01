@@ -330,6 +330,44 @@
   margin: 0;
   accent-color: var(--orange-ink);
 }
+.jpx2-tooltip-anchor { position: relative; display: inline-flex; }
+.jpx2-info {
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--quiet);
+  border-radius: 50%;
+  padding: 0;
+  background: transparent;
+  color: var(--quiet);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  cursor: help;
+}
+.jpx2-info:focus-visible { outline: 2px solid var(--orange-ink); outline-offset: 2px; }
+.jpx2-tooltip {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  width: min(300px, 75vw);
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 3px 12px #0002;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+.jpx2-tooltip-anchor:hover .jpx2-tooltip,
+.jpx2-tooltip-anchor:focus-within .jpx2-tooltip { opacity: 1; transform: translate(-50%, 0); }
 
 .jpx2-criterion {
   display: flex;
