@@ -10,7 +10,7 @@ import { createAppRouter } from '../../../ui/router.ts';
 import { createMemoryHistory } from 'vue-router';
 import { mountApp, stubFetch } from './helpers.ts';
 
-const counts = { inbox: 7, unread: 5, starred: 2, applied: 3, archived: 1 };
+const counts = { inbox: 7, unread: 5, starred: 2, started: 0, applied: 3, archived: 1 };
 
 beforeEach(() => { appStatus.value = null; resetAgentStream(); });
 afterEach(() => { resetAgentStream(); vi.unstubAllGlobals(); dismissToast(); vi.useRealTimers(); });
@@ -39,9 +39,9 @@ test('every sidebar item has an icon, Triage items a tabular count, and Runs lin
   stubFetch({ '/api/jobs/counts': counts, '/api/jobs': { jobs: [] } });
   const { wrapper } = await mountApp('/inbox');
   const items = wrapper.findAll('nav .nav-item');
-  expect(items).toHaveLength(9);
+  expect(items).toHaveLength(10);
   for (const item of items) expect(item.find('svg.ico').exists()).toBe(true);
-  expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '3', '1']);
+  expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '0', '3', '1']);
   const runs = items.at(-1)!;
   expect(runs.text()).toBe('Runs');
   expect(runs.attributes('href')).toBe('/runs');
@@ -126,7 +126,7 @@ test('a toast dismisses itself after six seconds', async () => {
   expect(toast.value).toBeNull();
 });
 
-test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-digit OTP with Cancel in handshake, and shows green connected status with Disconnect', async () => {
+test('the sidebar hides the Browser Agent widget when disconnected and shows green connected status with Disconnect when connected', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
     '/api/jobs': { jobs: [] },
@@ -135,14 +135,12 @@ test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-
   const { wrapper } = await mountApp('/inbox');
   expect(wrapper.find('.sidebar-agent').exists()).toBe(false);
 
-  agentStatus.value = { status: 'handshake', otp: '042918', name: 'Codex', expiresAt: '2026-11-24T20:03:00.000Z' };
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T20:01:00.000Z' };
   await flushPromises();
-  const handshake = wrapper.get('.sidebar-agent.is-handshake');
-  expect(handshake.get('.sidebar-agent-otp').text()).toBe('042918');
-  expect(handshake.text()).toContain('Codex');
-  await handshake.get('button').trigger('click');
-  await flushPromises();
-  expect(calls.some(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toBe(true);
+  const named = wrapper.get('.sidebar-agent.is-connected');
+  expect(named.find('.sidebar-agent-dot').exists()).toBe(true);
+  expect(named.text()).toContain('Codex');
+  expect(named.get('button').text()).toBe('Disconnect');
 
   agentStatus.value = { status: 'connected', name: null, connectedAt: '2026-11-24T20:01:00.000Z' };
   await flushPromises();
@@ -152,5 +150,5 @@ test('the sidebar hides the Browser Agent widget when disconnected, shows the 6-
   expect(connected.get('button').text()).toBe('Disconnect');
   await connected.get('button').trigger('click');
   await flushPromises();
-  expect(calls.filter(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toHaveLength(2);
+  expect(calls.filter(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toHaveLength(1);
 });

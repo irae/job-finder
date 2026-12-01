@@ -2,7 +2,7 @@ import type { IncomingMessage } from 'node:http';
 import type { JobStore } from '../store/jobs.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
-import { views, type Flags, type ListedJob, type View } from '../jobs/job.ts';
+import { isConfirmedApplied, isStarted, views, type AppliedState, type Flags, type ListedJob, type View } from '../jobs/job.ts';
 import { isObject, resolveAnswer, type Prompt } from '../judgment/prompt.ts';
 import { json, readJson, RequestError } from './http.ts';
 
@@ -54,11 +54,12 @@ type TriageRow = Awaited<ReturnType<typeof triage>>['jobs'][number];
 
 function inView({ job }: TriageRow, view: View) {
   switch (view) {
-    case 'inbox': return !job.archived && !job.applied && job.state !== 'Invalid';
-    case 'unread': return !job.archived && !job.applied && !job.read && job.state !== 'Invalid';
+    case 'inbox': return !job.archived && job.applied === null && job.state !== 'Invalid';
+    case 'unread': return !job.archived && job.applied === null && !job.read && job.state !== 'Invalid';
     case 'starred': return !job.archived && job.starred;
-    case 'applied': return !job.archived && job.applied;
-    case 'archived': return job.archived && job.state !== 'Invalid';
+    case 'started': return !job.archived && isStarted(job.applied);
+    case 'applied': return !job.archived && isConfirmedApplied(job.applied);
+    case 'archived': return job.archived && (job.state !== 'Invalid' || !!job.applyBlocker);
   }
 }
 
@@ -73,7 +74,7 @@ function validQuestionFilters(questionFilters: Settings['questionFilters'], prom
 
 function visible(row: TriageRow, view: View, { hideDealBreakers, incomplete }: Omit<Settings, 'sort' | 'questionFilters'>, showAll: boolean, filters: ActiveQuestionFilter[]) {
   return showAll || (inView(row, view)
-    && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid'))
+    && (incomplete || (!row.job.incomplete && row.job.state !== 'Invalid') || (view === 'archived' && !!row.job.applyBlocker))
     && !(hideDealBreakers && row.dealBreaker)
     && filters.every(([key, expected]) => row.questionAnswers.get(key) === (expected === 'yes')));
 }
@@ -206,6 +207,11 @@ export function putFlags(store: JobStore) {
     const flags: Partial<Flags> = {};
     for (const flag of ['starred', 'read', 'archived', 'applied'] as const) {
       if (body[flag] === undefined) continue;
+      if (flag === 'applied') {
+        if (body.applied !== null && body.applied !== 'user-confirmed') throw new RequestError(400, 'Expected applied to be user-confirmed or null');
+        flags.applied = body.applied as AppliedState;
+        continue;
+      }
       if (typeof body[flag] !== 'boolean') throw new RequestError(400, `Expected ${flag} to be true or false`);
       flags[flag] = body[flag];
     }

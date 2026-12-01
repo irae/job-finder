@@ -16,7 +16,7 @@ const detail = (flags: object = {}) => ({
   job: { ...job(flags), description: 'Text', state: null, locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null },
   previous: null, next: null, hidden: false, judgments: [],
 });
-const counts = { inbox: 7, unread: 5, starred: 2, applied: 3, archived: 1 };
+const counts = { inbox: 7, unread: 5, starred: 2, started: 0, applied: 3, archived: 1 };
 const puts = (calls: { url: string; init?: RequestInit }[]) =>
   calls.filter(call => call.init?.method === 'PUT').map(call => ({ url: call.url, body: JSON.parse(call.init!.body as string) }));
 
@@ -28,7 +28,7 @@ test('the sidebar groups Triage with a count per view and links to all Tuning pa
   const { wrapper } = await mountApp('/inbox');
   const groups = wrapper.findAll('nav .nav-group');
   expect(groups.map(group => group.find('.nav-label').text())).toEqual(['Triage', 'Tuning']);
-  expect(groups[0]!.findAll('a').map(link => link.text())).toEqual(['Inbox 7', 'Unread 5', 'Starred 2', 'Applied 3', 'Archived 1']);
+  expect(groups[0]!.findAll('a').map(link => link.text())).toEqual(['Inbox 7', 'Unread 5', 'Starred 2', 'Started 0', 'Applied 3', 'Archived 1']);
   expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Candidate', 'Judgment', 'Pipeline', 'Runs']);
 });
 

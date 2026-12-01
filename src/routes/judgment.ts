@@ -64,7 +64,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     if (group === 'starred') return jobs.starred().slice(0, 20);
     if (group === 'invalid') return jobs.invalid().slice(0, 20);
     const { forJob } = await store.triageProjections(true);
-    const inbox = jobs.list().filter(job => !job.archived && !job.applied).map(job => ({ job, ...forJob(job.url) }))
+    const inbox = jobs.list().filter(job => !job.archived && job.applied === null).map(job => ({ job, ...forJob(job.url) }))
       .filter(row => row.triage.state !== 'Invalid');
     const listed = group === 'deal-breakers' ? inbox.filter(row => row.dealBreaker)
       : inbox.filter(row => row.rawScore !== null).sort((a, b) => group === 'best' ? b.rawScore! - a.rawScore! : a.rawScore! - b.rawScore!);

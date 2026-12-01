@@ -37,23 +37,9 @@ test('the Applied view shows its empty state when no Jobs are Applied', async ()
   expect(wrapper.find('.panel-message').text()).toContain('Mark a Job Applied from its detail page to add it here.');
 });
 
-test('/help/browser-agent renders the setup guide with skill path, instance URL, pairing code, and apply flow', async () => {
-  stubFetch({ '/api/jobs/counts': {} });
-  const { wrapper } = await mountApp('/help/browser-agent');
-  expect(wrapper.find('h1').text()).toContain('Browser Agent');
-  const text = wrapper.text();
-  expect(text).toContain('skills/job-finder-apply');
-  expect(text).toContain(window.location.origin);
-  expect(text).toContain('6-digit');
-  expect(text).toContain('Once connected');
-  expect(text).toContain('Applied');
-  expect(text).not.toContain('playwright-cli');
-  expect(text).not.toContain('vercel-labs/agent-browser');
-});
-
-test('unknown paths, including the old Jobs routes, show Page not found with an Inbox link', async () => {
+test('unknown paths, including the removed help and old Jobs routes, show Page not found with an Inbox link', async () => {
   stubFetch({});
-  for (const path of ['/nope', '/jobs', '/job?url=x']) {
+  for (const path of ['/nope', '/jobs', '/job?url=x', '/help/browser-agent']) {
     const { wrapper, router } = await mountApp(path);
     expect(wrapper.find('h1').text()).toBe('Page not found');
     await wrapper.find('a').trigger('click');

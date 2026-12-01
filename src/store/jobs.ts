@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
 import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader } from './description.ts';
-import type { Flags, Job, JobDetail, ListedJob, StoredJob } from '../jobs/job.ts';
+import { isConfirmedApplied, type AppliedState, type ApplyBlocker, type Flags, type Job, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -53,18 +53,20 @@ export class JobStore {
   private readJobs(where: string, order: string, ...params: string[]): StoredJob[] {
     return (this.db.prepare(
       `WITH submitted AS (
-        SELECT url, title, company, first_seen, last_seen, starred, read, archived, applied, applied_at, data,
+        SELECT url, title, company, first_seen, last_seen, starred, read, archived, applied, applied_at,
+          apply_blocker, apply_blocker_reason, apply_blocker_at, data,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
         FROM jobs ${where}
       )
-      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, applied, applied_at AS appliedAt, data,
+      SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, applied, applied_at AS appliedAt,
+        apply_blocker AS applyBlocker, apply_blocker_reason AS applyBlockerReason, apply_blocker_at AS applyBlockerAt, data,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted
       ORDER BY ${order}`,
-    ).all(...params) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'applied' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; applied: number; data: string })[])
-      .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, applied: job.applied === 1, ...metadata(JSON.parse(data)) }));
+    ).all(...params) as (Omit<StoredJob, 'starred' | 'read' | 'archived' | 'id' | keyof ReturnType<typeof metadata>> & { starred: number; read: number; archived: number; data: string })[])
+      .map(({ data, ...job }) => ({ id: encodeJobId(job.url), ...job, starred: job.starred === 1, read: job.read === 1, archived: job.archived === 1, ...metadata(JSON.parse(data)) }));
   }
 
   count(): number {
@@ -72,18 +74,30 @@ export class JobStore {
   }
 
   setFlags(url: string, flags: Partial<Flags>): Flags | 'not-found' | 'invalid' {
-    const row = this.db.prepare('SELECT starred, read, archived, applied, applied_at FROM jobs WHERE url = ?').get(url) as { starred: number; read: number; archived: number; applied: number; applied_at: string | null } | undefined;
+    const row = this.db.prepare('SELECT starred, read, archived, applied, applied_at FROM jobs WHERE url = ?').get(url) as { starred: number; read: number; archived: number; applied: AppliedState; applied_at: string | null } | undefined;
     if (!row) return 'not-found';
-    const current: Flags = { starred: row.starred === 1, read: row.read === 1, archived: row.archived === 1, applied: row.applied === 1 };
+    const current: Flags = { starred: row.starred === 1, read: row.read === 1, archived: row.archived === 1, applied: row.applied };
     if (flags.starred && !current.starred && jobDescriptionReader(this.db)(url)?.state === 'Invalid') return 'invalid';
     const next = { ...current, ...flags };
-    const appliedAt = next.applied ? (row.applied_at ?? new Date().toISOString()) : null;
-    this.db.prepare('UPDATE jobs SET starred = ?, read = ?, archived = ?, applied = ?, applied_at = ? WHERE url = ?')
-      .run(next.starred ? 1 : 0, next.read ? 1 : 0, next.archived ? 1 : 0, next.applied ? 1 : 0, appliedAt, url);
+    const appliedAt = next.applied === null ? null : isConfirmedApplied(next.applied) ? (row.applied_at ?? new Date().toISOString()) : row.applied_at;
+    this.db.prepare(`UPDATE jobs SET starred = ?, read = ?, archived = ?, applied = ?, applied_at = ?,
+      apply_blocker = CASE WHEN ? IS NOT NULL THEN NULL ELSE apply_blocker END,
+      apply_blocker_reason = CASE WHEN ? IS NOT NULL THEN NULL ELSE apply_blocker_reason END,
+      apply_blocker_at = CASE WHEN ? IS NOT NULL THEN NULL ELSE apply_blocker_at END WHERE url = ?`)
+      .run(next.starred ? 1 : 0, next.read ? 1 : 0, next.archived ? 1 : 0, next.applied, appliedAt,
+        flags.applied ?? null, flags.applied ?? null, flags.applied ?? null, url);
     return next;
   }
 
-  saveApplyProof(url: string, proof: Record<string, unknown>): { applied: true; appliedAt: string; proofPath: string } | 'not-found' {
+  setApplyBlocker(url: string, blocker: ApplyBlocker, reason: string | null): { blocker: ApplyBlocker; reason: string | null; blockedAt: string } | 'not-found' {
+    const blockedAt = new Date().toISOString();
+    const result = this.db.prepare(`UPDATE jobs SET applied = NULL, applied_at = NULL, archived = 1,
+      apply_blocker = ?, apply_blocker_reason = ?, apply_blocker_at = ? WHERE url = ?`)
+      .run(blocker, reason, blockedAt, url);
+    return result.changes ? { blocker, reason, blockedAt } : 'not-found';
+  }
+
+  saveApplyProof(url: string, proof: Record<string, unknown>): { applied: 'agent-confirmed'; appliedAt: string; proofPath: string } | 'not-found' {
     if (!this.db.prepare('SELECT 1 FROM jobs WHERE url = ?').get(url)) return 'not-found';
     const appliedAt = new Date().toISOString();
     const filename = `${createHash('sha256').update(url).digest('hex')}-${appliedAt.replace(/[:.]/g, '-')}.json`;
@@ -97,12 +111,12 @@ export class JobStore {
       if (process.platform !== 'win32') chmodSync(temp, 0o600);
       this.db.exec('BEGIN');
       try {
-        this.db.prepare('UPDATE jobs SET applied = 1, applied_at = ?, apply_proof_path = ? WHERE url = ?')
+        this.db.prepare("UPDATE jobs SET applied = 'agent-confirmed', applied_at = ?, apply_proof_path = ?, apply_blocker = NULL, apply_blocker_reason = NULL, apply_blocker_at = NULL WHERE url = ?")
           .run(appliedAt, proofPath, url);
         renameSync(temp, target);
         this.db.exec('COMMIT');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-      return { applied: true, appliedAt, proofPath };
+      return { applied: 'agent-confirmed', appliedAt, proofPath };
     } catch (error) {
       try { rmSync(temp, { force: true }); } catch {}
       throw error;

@@ -31,7 +31,7 @@ const jobUrl = 'https://www.example.com/jobs/1';
 const detail = (job: object, judgments: object[], extra: object = {}) => ({
   job: {
     id, url: jobUrl, title: 'Engineer', company: 'Example', lastSeen: '2026-01-01T00:00:00.000Z',
-    postedAt: null, starred: false, read: true, archived: false, applied: false, appliedAt: null, description: '## About\n\nBuild things', state: null,
+    postedAt: null, starred: false, read: true, archived: false, applied: null, appliedAt: null, description: '## About\n\nBuild things', state: null,
     locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null,
     finalScore: null, finalScoreStale: false, ...job,
   },
@@ -50,6 +50,36 @@ test('JobDetailPage heads the page with a View breadcrumb and a Company · Arran
   expect(wrapper.find('h1 a.crumb').attributes('href')).toBe('/starred');
   expect(wrapper.find('h1').text()).toBe('Starred / Engineer');
   expect(wrapper.find('.page-header .summary').text()).toBe('Acme · Remote · Lisbon · Posted Jan 5, 2026');
+});
+
+test('JobDetailPage shows an Apply Blocker pill with its reason even when the Job is Unchecked', async () => {
+  stubFetch({ '/api/jobs/': detail({ applyBlocker: 'candidate-ineligible', applyBlockerReason: 'Work authorization' }, []) });
+  const { wrapper } = await open(`/archived/${id}`);
+  expect(wrapper.find('.judgment-panel .elig').text()).toBe('Ineligible');
+  expect(wrapper.find('.judgment-panel .elig').attributes('title')).toBe('Work authorization');
+});
+
+test('JobDetailPage reflects server-cleared Apply Blockers after Apply and Mark applied', async () => {
+  for (const action of ['apply', 'mark-applied'] as const) {
+    let detailLoads = 0;
+    const calls = stubFetch({
+      '/api/jobs/': () => detailLoads++ === 0
+        ? detail({ archived: true, applyBlocker: 'job-not-found', applyBlockerReason: 'Gone' }, [])
+        : detail({ applied: action === 'apply' ? 'apply-clicked' : 'user-confirmed' }, []),
+      [`/api/jobs/${id}/apply`]: { dispatched: true, applied: 'apply-clicked' },
+      [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: 'user-confirmed' },
+      '/api/jobs/counts': {},
+    });
+    const { wrapper } = await open(`/archived/${id}`);
+    expect(wrapper.find('.judgment-panel .elig').text()).toBe('Not found');
+    if (action === 'apply') await wrapper.get('button.btn-apply').trigger('click');
+    else await wrapper.get('button[aria-label="Mark applied Engineer"]').trigger('click');
+    await flushPromises();
+    expect(calls.filter(call => call.url.startsWith('/api/jobs/')).length).toBeGreaterThan(2);
+    expect(wrapper.find('.judgment-panel .elig').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Archived ·');
+    expect(wrapper.text()).toContain(action === 'apply' ? 'Started' : 'Applied');
+  }
 });
 
 test('JobDetailPage action bar has the primary posting link, triage buttons, X of Y and Previous / Next', async () => {
@@ -335,18 +365,153 @@ test('JobDetailPage facts panel lists the compact facts with Triage and a Postin
 });
 
 test('JobDetailPage facts show Unread for an unread Job and skip empty facts', async () => {
-  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: false } });
+  stubFetch({ '/api/jobs/': detail({ read: false, company: null }, []), [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: null } });
   const { wrapper } = await open();
   const labels = wrapper.findAll('.detail-facts dt').map(dt => dt.text());
   expect(labels).toEqual(['Last seen', 'Triage', 'Posting']);
 });
 
-test('JobDetailPage Apply routes to /help/browser-agent when disconnected', async () => {
-  stubFetch({ '/api/jobs/': detail({}, []), '/api/jobs/counts': {} });
+test('JobDetailPage Apply while disconnected mints a pairing token and opens the inline panel with both copyable prompts without navigating', async () => {
+  const token = 'a'.repeat(64);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const calls = stubFetch({
+    '/api/jobs/': detail({}, []),
+    '/api/jobs/counts': {},
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: false, applied: 'apply-clicked' },
+    '/api/agent/pairing-token': { pairingToken: token, expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() },
+  });
   const { wrapper, router } = await open();
+  const initialPath = router.currentRoute.value.path;
+
   await wrapper.get('button.btn-apply').trigger('click');
   await flushPromises();
-  expect(router.currentRoute.value.path).toBe('/help/browser-agent');
+
+  expect(router.currentRoute.value.path).toBe(initialPath);
+  expect(calls.some(call => call.url === `/api/jobs/${id}/apply` && call.init?.method === 'POST')).toBe(true);
+  expect(calls.some(call => call.url === '/api/agent/pairing-token' && call.init?.method === 'POST')).toBe(true);
+  expect(wrapper.get('button.btn-apply').classes()).not.toContain('is-sent');
+  expect(wrapper.get('button.btn-apply').text()).not.toContain('Sent');
+  expect(wrapper.find('.detail-facts').text()).toContain('Started');
+
+  const panel = wrapper.get('section.apply-panel');
+  const actionsEl = wrapper.get('.detail-actions').element;
+  const judgmentEl = wrapper.get('section.judgment-panel').element;
+  expect(Boolean(actionsEl.compareDocumentPosition(panel.element) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  expect(Boolean(panel.element.compareDocumentPosition(judgmentEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+
+  const tabs = panel.findAll('.seg[role="tablist"] button[role="tab"]');
+  expect(tabs.map(tab => tab.text())).toEqual(["Don't install skill", 'Install skill']);
+  expect(tabs[0]!.attributes('aria-selected')).toBe('true');
+
+  const noSkillPrompt = panel.get('[role="tabpanel"][data-prompt="no-skill"] pre').text();
+  expect(noSkillPrompt).toContain(window.location.origin);
+  expect(noSkillPrompt).toContain(token);
+  expect(noSkillPrompt).toContain('/api/agent/pair');
+  expect(noSkillPrompt).toContain('/api/agent/pending');
+  expect(noSkillPrompt).toContain('/ack');
+  expect(noSkillPrompt).toContain('/answers');
+  expect(noSkillPrompt).toContain('/api/agent/candidate-files');
+  expect(noSkillPrompt).toContain('/apply-proof');
+  expect(noSkillPrompt).toContain('every non-sensitive field present across all steps and frames');
+  expect(noSkillPrompt).toContain('same capture as answers first');
+  expect(noSkillPrompt).not.toContain('"fields":{}');
+
+  await panel.get('button.copy-prompt').trigger('click');
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledWith(noSkillPrompt);
+  expect(panel.get('button.copy-prompt').text()).toBe('Copied');
+
+  await tabs[1]!.trigger('click');
+  const skillPrompt = panel.get('[role="tabpanel"][data-prompt="skill"] pre').text();
+  expect(skillPrompt).toContain(window.location.origin);
+  expect(skillPrompt).toContain(token);
+  expect(skillPrompt).toContain('/api/agent/skill');
+  expect(skillPrompt).toContain('job-finder-apply');
+  expect(skillPrompt).not.toContain('from this repository');
+  expect(skillPrompt).toContain('every non-sensitive field across all steps and frames');
+  expect(skillPrompt).toContain('single capture for `answers save` before posting the proof fields');
+
+  await panel.get('button.copy-prompt').trigger('click');
+  await flushPromises();
+  expect(writeText).toHaveBeenCalledWith(skillPrompt);
+  expect(panel.get('button.copy-prompt').text()).toBe('Copied');
+});
+
+test('JobDetailPage inline Apply panel handles token expiry, refreshes token, dismisses, and closes on connect', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-24T20:00:00.000Z'));
+  const token1 = '1'.repeat(64);
+  const token2 = '2'.repeat(64);
+  let mintCount = 0;
+  stubFetch({
+    '/api/jobs/': detail({}, []),
+    '/api/jobs/counts': {},
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: false, applied: 'apply-clicked' },
+    '/api/agent/pairing-token': () => {
+      mintCount += 1;
+      const now = Date.now();
+      return {
+        pairingToken: mintCount === 1 ? token1 : token2,
+        expiresAt: new Date(now + 5 * 60 * 1000).toISOString(),
+      };
+    },
+  });
+  const { wrapper } = await open();
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+
+  const panel = wrapper.get('section.apply-panel');
+  expect(panel.text()).toContain(token1);
+  expect(panel.find('.apply-token-expired').exists()).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+  expect(panel.find('.apply-token-expired').exists()).toBe(true);
+  expect(panel.get('button.copy-prompt').attributes('disabled')).toBeDefined();
+
+  await panel.get('button.refresh-token').trigger('click');
+  await flushPromises();
+  expect(mintCount).toBe(2);
+  expect(panel.find('.apply-token-expired').exists()).toBe(false);
+  expect(panel.text()).toContain(token2);
+  expect(panel.text()).not.toContain(token1);
+  expect(panel.get('button.copy-prompt').attributes('disabled')).toBeUndefined();
+
+  await panel.get('button.dismiss-panel').trigger('click');
+  expect(wrapper.find('section.apply-panel').exists()).toBe(false);
+
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('section.apply-panel').exists()).toBe(true);
+
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T20:06:00.000Z' };
+  await flushPromises();
+  expect(wrapper.find('section.apply-panel').exists()).toBe(false);
+});
+
+test('JobDetailPage inline Apply panel shows an error when minting fails and allows retry or dismiss', async () => {
+  let fail = true;
+  const token = '3'.repeat(64);
+  stubFetch({
+    '/api/jobs/': detail({}, []),
+    '/api/jobs/counts': {},
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: false, applied: 'apply-clicked' },
+    '/api/agent/pairing-token': () => fail
+      ? new Response(JSON.stringify({ error: 'Server busy' }), { status: 500 })
+      : { pairingToken: token, expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() },
+  });
+  const { wrapper } = await open();
+  await wrapper.get('button.btn-apply').trigger('click');
+  await flushPromises();
+
+  const panel = wrapper.get('section.apply-panel');
+  expect(panel.get('[role="alert"]').text()).toContain('Server busy');
+
+  fail = false;
+  await panel.get('button.refresh-token').trigger('click');
+  await flushPromises();
+  expect(panel.find('[role="alert"]').exists()).toBe(false);
+  expect(panel.text()).toContain(token);
 });
 
 test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Sent, and enforces 15s cooldown per Job', async () => {
@@ -356,8 +521,8 @@ test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Se
   const calls = stubFetch({
     '/api/jobs/': detail({ read: false }, [], { next: 'next1' }),
     '/api/jobs/next1': detail({ id: 'next1', url: 'https://www.example.com/jobs/2', title: 'Next Engineer' }, []),
-    [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: false },
-    [`/api/jobs/${id}/apply`]: { ok: true, sentAt: '2026-11-24T20:00:00.000Z' },
+    [`/api/jobs/${id}/flags`]: { starred: false, read: false, archived: false, applied: null },
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: true, sentAt: '2026-11-24T20:00:00.000Z', applied: 'apply-clicked' },
     '/api/jobs/counts': {},
   });
   const { wrapper } = await open();
@@ -378,6 +543,29 @@ test('JobDetailPage Apply sends to connected Browser Agent, marks Read, shows Se
   await vi.advanceTimersByTimeAsync(15_000);
 });
 
+test('Apply can be clicked again after 15 seconds while the Job stays Started', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-24T20:00:00.000Z'));
+  agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T19:55:00.000Z' };
+  const calls = stubFetch({
+    '/api/jobs/': detail({}, []),
+    [`/api/jobs/${id}/apply`]: { ok: true, dispatched: true, applied: 'apply-clicked' },
+    '/api/jobs/counts': {},
+  });
+  const { wrapper } = await open();
+  const button = wrapper.get('button.btn-apply');
+  await button.trigger('click');
+  await flushPromises();
+  expect(button.classes()).toContain('is-sent');
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(button.text()).toBe('Apply');
+  expect(button.attributes('disabled')).toBeUndefined();
+  expect(button.classes()).not.toContain('is-sent');
+  await button.trigger('click');
+  await flushPromises();
+  expect(calls.filter(call => call.url === `/api/jobs/${id}/apply`)).toHaveLength(2);
+});
+
 test('JobDetailPage Apply shows Error when the dispatch fails and stays clickable', async () => {
   agentStatus.value = { status: 'connected', name: 'Codex', connectedAt: '2026-11-24T19:55:00.000Z' };
   stubFetch({
@@ -396,8 +584,8 @@ test('JobDetailPage Apply shows Error when the dispatch fails and stays clickabl
 
 test('JobDetailPage toggles Applied manually and shows Applied in the Triage fact row', async () => {
   const calls = stubFetch({
-    '/api/jobs/': detail({ applied: false }, []),
-    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: true },
+    '/api/jobs/': detail({ applied: null }, []),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: 'user-confirmed' },
     '/api/jobs/counts': {},
   });
   const { wrapper } = await open();
@@ -408,8 +596,30 @@ test('JobDetailPage toggles Applied manually and shows Applied in the Triage fac
   await button.trigger('click');
   await flushPromises();
 
-  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: true }))).toBe(true);
+  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: 'user-confirmed' }))).toBe(true);
   expect(button.text()).toBe('Applied');
   expect(button.attributes('aria-pressed')).toBe('true');
   expect(wrapper.find('.detail-facts').text()).toContain('Read · Applied');
+});
+
+test('confirmed Applied Jobs can only be unmarked in the Applied view and cannot be submitted again', async () => {
+  stubFetch({ '/api/jobs/': detail({ applied: 'agent-confirmed' }, []), '/api/jobs/counts': {} });
+  const inbox = await open();
+  expect(inbox.wrapper.get('button.act.applied').text()).toBe('Applied');
+  expect(inbox.wrapper.get('button.act.applied').attributes('disabled')).toBeDefined();
+  expect(inbox.wrapper.get('button.btn-apply').attributes('disabled')).toBeDefined();
+
+  inbox.wrapper.unmount();
+  const calls = stubFetch({
+    '/api/jobs/': detail({ applied: 'user-confirmed' }, []),
+    [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: null },
+    '/api/jobs/counts': {},
+  });
+  const applied = await open(`/applied/${id}`);
+  const button = applied.wrapper.get('button.act.applied');
+  expect(button.text()).toBe('Applied');
+  expect(button.attributes('disabled')).toBeUndefined();
+  await button.trigger('click');
+  await flushPromises();
+  expect(calls.some(call => call.url === `/api/jobs/${id}/flags` && call.init?.body === JSON.stringify({ applied: null }))).toBe(true);
 });

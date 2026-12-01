@@ -14,7 +14,7 @@ Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold
 
 - **First System 1 scoring project:** Calls JEV (`jev-1.14.0`) for calibrated probabilities, ratings, and categories—not LLM prose—with instant local threshold and deal-breaker re-ranking.
 - **Lean runtime stack:** Node 26 native TypeScript, built-in `node:http` and `node:sqlite` (WAL), Vue 3, 9 runtime dependencies, Dockerized.
-- **Hard architectural boundaries:** External collectors behind `POST /api/intake`, zero-token deterministic extraction, and an out-of-process WebSocket browser agent (OTP-paired, never auto-submits).
+- **Hard architectural boundaries:** External collectors behind `POST /api/intake`, zero-token deterministic extraction, and an out-of-process WebSocket browser agent (short-lived token pairing, never auto-submits).
 - **Adversarial multi-model UI design:** Competing offline HTML prototypes across Claude (`frontend-design`), Codex, and a design-taste critique pass before writing Vue.
 - **Multi-agent delivery & CI/CD:** Coordinated agent workflow with 40+ test suites, Docker smoke tests, and automated deploy on a private Forgejo (the project's main tracker is a private Forgejo, treated as public, not GitHub).
 
@@ -23,7 +23,7 @@ Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold
 ## Screenshots
 
 ![Job Finder Inbox showing roles ranked by overall score, compact scoring tags, rating gauges, deal-breaker filter, and triage sidebar](docs/screenshots/inbox.png)
-*The Inbox: roles ranked by overall score with compact scoring tags, rating gauges, deal-breaker filtering, and Unread/Starred/Applied/Archived views.*
+*The Inbox: roles ranked by overall score with compact scoring tags, rating gauges, deal-breaker filtering, and Unread/Starred/Started/Applied/Archived views.*
 
 ![Detailed scoring view showing per-question JEV probabilities, confidence scores, rating levels, and pass thresholds](docs/screenshots/job-detail.png)
 *Detailed scoring: inspect per-question JEV probability distributions, confidence scores, and pass thresholds.*
@@ -51,9 +51,9 @@ External job sources (your scripts, crawlers, search agents, or manual links)
 │     → local pass thresholds & deal-breaker evaluation                   │
 │                                                                         │
 │  3. Mailbox-Style Inbox Triage                                          │
-│     Unread / Read / Starred / Applied / Archived (never delete)         │
+│     Unread / Read / Starred / Started / Applied / Archived              │
 └───────────────────────────────┬─────────────────────────────────────────┘
-                                │  WebSocket (/api/agent/ws) + 6-digit OTP
+                                │  WebSocket (/api/agent/ws) + one-time token
                                 ▼
 External Browser Agent (skills/job-finder-apply/, zero npm dependencies)
   → fills forms in a visible browser → stops before Submit → posts receipt
@@ -93,9 +93,9 @@ Every active job lands in the **Inbox**, ranked by overall score. Triage works l
 
 When you are ready to apply, Job Finder pairs with an external AI browser agent using the bundled portable skill in [`skills/job-finder-apply/`](skills/job-finder-apply/SKILL.md):
 
-1. The agent connects over WebSocket and completes an interactive **6-digit OTP handshake** shown in the sidebar, receiving a persisted 12-hour Bearer token.
+1. In the inline Apply panel, copy a one-time pairing token and give it to the agent. The agent exchanges it over REST for a persisted 12-hour Bearer token, then connects over WebSocket.
 2. It syncs your resume PDFs and your profile and job preferences documents to local files, deleting any you removed; PDFs are used strictly as upload file paths (with a guardrail never to read or parse PDF contents).
-3. Clicking **Apply** on a job sends the stripped posting details plus the current list of your files and documents over WebSocket, so the agent re-syncs when anything changed.
+3. Clicking **Apply** marks the job **Started**. If an agent is connected, the app sends stripped posting details and your current files and documents over WebSocket; if offline, the inline panel offers pairing and the Started job can be recovered later.
 4. The agent opens the posting in a visible shared browser session, fills multi-step forms and drafts tailored answers grounded in your profile, **stops before the final Submit button** for your review, and—once you confirm submission—posts a JSON application receipt back to mark the job **Applied**.
 
 ---

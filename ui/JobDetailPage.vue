@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import MarkdownIt from 'markdown-it';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
-import type { Flags, JobDetail } from '../src/jobs/job.ts';
+import { useRoute } from 'vue-router';
+import { isConfirmedApplied, isStarted, type Flags, type JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { agentStatus, applyCooldownRemainingMs, markApplyCooldown } from './agent-stream.ts';
 import { judgmentLines, ratingGauges } from './answers.ts';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
+import ApplyPairingPanel from './ApplyPairingPanel.vue';
+import ApplyBlockerPill from './ApplyBlockerPill.vue';
 import { experienceFact, fmtDate, hostOf, jobName, salaryFact, whereText } from './format.ts';
 import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
@@ -25,7 +27,6 @@ type DetailState =
 
 const state = ref<DetailState>({ status: 'loading' });
 const route = useRoute();
-const router = useRouter();
 const view = computed(() => route.meta.view as string);
 const listView = computed(() => (route.meta.listView as string | undefined) ?? view.value);
 const jobId = computed(() => route.params.jobId as string);
@@ -47,7 +48,11 @@ async function act(action: () => Promise<void>) {
 }
 
 const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
-const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
+const setJobFlags = (flags: Partial<Flags>) => act(async () => {
+  const hadBlocker = !!readyJob()?.applyBlocker;
+  await setFlags(readyJob()!, flags);
+  if (flags.applied !== undefined && hadBlocker) await loadJob(true);
+});
 
 let request = 0;
 async function loadJob(silent = false) {
@@ -71,6 +76,8 @@ async function loadJob(silent = false) {
 
 const judging = ref<'missing' | 'stale' | null>(null);
 const applyState = ref<'idle' | 'sending' | 'sent' | 'error'>('idle');
+const showPairingPanel = ref(false);
+const pairingRequestId = ref(0);
 let cooldownTimer: ReturnType<typeof setTimeout> | undefined;
 
 function clearCooldownTimer() {
@@ -96,10 +103,6 @@ function syncApplyCooldown() {
 async function applyJob() {
   const job = readyJob();
   if (!job) return;
-  if (agentStatus.value.status !== 'connected') {
-    await router.push('/help/browser-agent');
-    return;
-  }
   if (applyState.value === 'sending' || applyCooldownRemainingMs(job.url) > 0) return;
   applyState.value = 'sending';
   try {
@@ -109,10 +112,20 @@ async function applyJob() {
       applyState.value = 'error';
       return;
     }
+    const result = await response.json() as { dispatched: boolean; applied: 'apply-clicked' };
+    const hadBlocker = !!job.applyBlocker;
     job.read = true;
+    job.applied = result.applied;
     void refreshCounts();
-    markApplyCooldown(job.url);
-    syncApplyCooldown();
+    if (hadBlocker) await loadJob(true);
+    if (!result.dispatched) {
+      showPairingPanel.value = true;
+      pairingRequestId.value += 1;
+      applyState.value = 'idle';
+    } else {
+      markApplyCooldown(job.url);
+      syncApplyCooldown();
+    }
   } catch {
     if (readyJob()?.id === job.id) applyState.value = 'error';
   }
@@ -136,14 +149,18 @@ const hasStale = computed(() => state.value.status === 'ready'
   && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
 const inUseJudgments = computed(() => state.value.status === 'ready' ? state.value.judgments.filter(judgment => !judgment.finalScore) : []);
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
-const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', job.applied && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
+const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', isStarted(job.applied) && 'Started', isConfirmedApplied(job.applied) && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
 onMounted(() => loadJob());
 watch([jobId, view], () => {
   clearCooldownTimer();
   applyState.value = 'idle';
+  showPairingPanel.value = false;
   void refreshCounts();
   void loadJob();
+});
+watch(() => agentStatus.value.status, status => {
+  if (status === 'connected') showPairingPanel.value = false;
 });
 watch(() => state.value.status === 'ready' ? state.value.job.url : null, () => syncApplyCooldown());
 onUnmounted(() => { request++; clearCooldownTimer(); });
@@ -165,7 +182,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
       <div class="detail-actions">
         <a class="btn-primary" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })"><AppIcon name="ext" /> Open original posting <span class="visually-hidden">(opens in a new tab)</span></a>
         <button class="btn-apply" :class="{ 'is-sent': applyState === 'sent' }" type="button"
-          :disabled="applyState === 'sending' || applyState === 'sent'"
+          :disabled="applyState === 'sending' || applyState === 'sent' || isConfirmedApplied(state.job.applied)"
           @click="applyJob">{{ applyState === 'sent' ? 'Sent' : 'Apply' }}</button>
         <span v-if="applyState === 'error'" class="apply-feedback is-error" role="alert">Error</span>
         <button class="act star" type="button" :aria-pressed="state.job.starred" :disabled="state.job.state === 'Invalid'"
@@ -175,9 +192,10 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
         <button class="act read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })"><AppIcon :name="state.job.read ? 'unread' : 'read'" /><span>{{ state.job.read ? 'Mark unread' : 'Mark read' }}</span></button>
         <button v-if="state.job.archived" class="act" type="button" :aria-label="`Restore ${jobName(state.job)}`" @click="act(() => restore(readyJob()!))"><AppIcon name="restore" /><span>Restore</span></button>
         <button v-else class="act" type="button" :aria-label="`Archive ${jobName(state.job)}`" @click="act(() => archive(readyJob()!))"><AppIcon name="archive" /><span>Archive</span></button>
-        <button class="act applied" type="button" :aria-pressed="state.job.applied"
-          :aria-label="`${state.job.applied ? 'Unmark applied' : 'Mark applied'} ${jobName(state.job)}`"
-          @click="setJobFlags({ applied: !readyJob()!.applied })"><AppIcon name="applied" /><span>{{ state.job.applied ? 'Applied' : 'Mark applied' }}</span></button>
+        <button class="act applied" type="button" :aria-pressed="isConfirmedApplied(state.job.applied)"
+          :disabled="isConfirmedApplied(state.job.applied) && view !== 'applied'"
+          :aria-label="`${isConfirmedApplied(state.job.applied) ? 'Unmark applied' : 'Mark applied'} ${jobName(state.job)}`"
+          @click="setJobFlags({ applied: isConfirmedApplied(state.job.applied) ? null : 'user-confirmed' })"><AppIcon name="applied" /><span>{{ isConfirmedApplied(state.job.applied) ? 'Applied' : 'Mark applied' }}</span></button>
         <span class="spacer"></span>
         <span v-if="state.position !== null" class="pos num">{{ state.position }} of {{ state.total }}</span>
         <RouterLink v-if="state.previous" class="act" :to="detailLink(state.previous)"><AppIcon name="left" />Previous</RouterLink>
@@ -186,9 +204,11 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
         <span v-else class="act" aria-disabled="true">Next<AppIcon name="right" /></span>
       </div>
       <p v-if="actionError" role="alert">{{ actionError }}</p>
+      <ApplyPairingPanel v-if="showPairingPanel" :request-id="pairingRequestId" @dismiss="showPairingPanel = false" />
       <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
+        <div v-if="state.job.applyBlocker" class="tags"><ApplyBlockerPill :blocker="state.job.applyBlocker" :reason="state.job.applyBlockerReason" /></div>
         <div class="judgment-head">
           <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
           <component v-else-if="hasStale || state.job.finalScore !== null" :is="hasStale ? 'button' : 'span'" class="final"

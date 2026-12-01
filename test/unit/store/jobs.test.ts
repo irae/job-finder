@@ -76,12 +76,12 @@ describe('Intake and Job persistence', () => {
   it('toggles applied flag with appliedAt lifecycle without deleting saved proof files', () => {
     const url = 'https://example.com/applied-flag';
     store.save('one', { url, title: 'Role' }, JSON.stringify({ url, title: 'Role' }));
-    expect(store.list(url)[0]).toMatchObject({ applied: false, appliedAt: null });
+    expect(store.list(url)[0]).toMatchObject({ applied: null, appliedAt: null });
 
-    const first = store.setFlags(url, { applied: true });
-    expect(first).toEqual({ starred: false, read: false, archived: false, applied: true });
+    const first = store.setFlags(url, { applied: 'user-confirmed' });
+    expect(first).toEqual({ starred: false, read: false, archived: false, applied: 'user-confirmed' });
     const afterOn = store.list(url)[0]!;
-    expect(afterOn.applied).toBe(true);
+    expect(afterOn.applied).toBe('user-confirmed');
     expect(afterOn.appliedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
     const proof = store.saveApplyProof(url, { submittedAt: '2026-11-24T20:00:00.000Z', url, fields: { name: 'Jane' }, extraData: { custom: 1 } });
@@ -93,11 +93,11 @@ describe('Intake and Job persistence', () => {
       submittedAt: '2026-11-24T20:00:00.000Z', url, fields: { name: 'Jane' }, extraData: { custom: 1 },
     });
 
-    store.setFlags(url, { applied: true });
+    store.setFlags(url, { applied: 'user-confirmed' });
     expect(store.list(url)[0]!.appliedAt).toBe(savedAt);
 
-    expect(store.setFlags(url, { applied: false })).toEqual({ starred: false, read: false, archived: false, applied: false });
-    expect(store.list(url)[0]).toMatchObject({ applied: false, appliedAt: null });
+    expect(store.setFlags(url, { applied: null })).toEqual({ starred: false, read: false, archived: false, applied: null });
+    expect(store.list(url)[0]).toMatchObject({ applied: null, appliedAt: null });
     expect(JSON.parse(readFileSync(diskPath, 'utf8'))).toMatchObject({ url });
   });
 
@@ -110,16 +110,16 @@ describe('Intake and Job persistence', () => {
     const result = store.saveApplyProof(url, { url, notes: 'Submitted', extraData: { ok: true } });
     expect(result).not.toBe('not-found');
     if (result === 'not-found') throw new Error('expected proof result');
-    expect(result.applied).toBe(true);
+    expect(result.applied).toBe('agent-confirmed');
     expect(result.appliedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(result.proofPath).toMatch(new RegExp(`^apply-proofs/${hash}-\\d{4}-\\d{2}-\\d{2}T.+\\.json$`));
     expect(JSON.parse(readFileSync(join(data, result.proofPath), 'utf8'))).toEqual({
       url, notes: 'Submitted', extraData: { ok: true },
     });
     expect(readdirSync(join(data, 'apply-proofs')).some(f => f.endsWith('.tmp'))).toBe(false);
-    expect(store.list(url)[0]).toMatchObject({ applied: true, appliedAt: result.appliedAt });
+    expect(store.list(url)[0]).toMatchObject({ applied: 'agent-confirmed', appliedAt: result.appliedAt });
     expect(db.prepare('SELECT applied, applied_at, apply_proof_path FROM jobs WHERE url = ?').get(url)).toEqual({
-      applied: 1, applied_at: result.appliedAt, apply_proof_path: result.proofPath,
+      applied: 'agent-confirmed', applied_at: result.appliedAt, apply_proof_path: result.proofPath,
     });
   });
 });

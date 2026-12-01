@@ -10,7 +10,7 @@ import { connectIfRunning, sidebarRun } from './run-stream.ts';
 import { appStatus, counts, refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 const route = useRoute();
-const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', applied: 'applied', archived: 'archive' };
+const viewIcons: Record<string, IconName> = { inbox: 'inbox', unread: 'unread', starred: 'star', started: 'started', applied: 'applied', archived: 'archive' };
 
 const sidebar = ref<HTMLElement>();
 const disconnecting = ref(false);
@@ -66,14 +66,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       ({{ sidebarRun.total ? Math.round(sidebarRun.processed / sidebarRun.total * 100) : 0 }}%)
       <br>{{ sidebarRun.promptTitle }}<template v-if="sidebarRun.failed"> · {{ plural(sidebarRun.failed, 'error') }}</template>
     </RouterLink>
-    <div v-if="agentStatus.status === 'handshake'" class="sidebar-agent is-handshake" role="status">
-      <div class="sidebar-agent-head">
-        <span>{{ agentStatus.name || 'Browser agent' }}</span>
-        <button class="sidebar-agent-btn" type="button" :disabled="disconnecting" @click="onDisconnectAgent">Cancel</button>
-      </div>
-      <div class="sidebar-agent-otp num" aria-label="Pairing code">{{ agentStatus.otp }}</div>
-    </div>
-    <div v-else-if="agentStatus.status === 'connected'" class="sidebar-agent is-connected" role="status">
+    <div v-if="agentStatus.status === 'connected'" class="sidebar-agent is-connected" role="status">
       <div class="sidebar-agent-head">
         <span class="sidebar-agent-label"><span class="sidebar-agent-dot" aria-hidden="true"></span>{{ agentStatus.name || 'Browser agent' }}</span>
         <button class="sidebar-agent-btn" type="button" :disabled="disconnecting" @click="onDisconnectAgent">Disconnect</button>

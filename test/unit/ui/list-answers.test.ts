@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, test, vi } from 'vitest';
 import { mountApp, stubFetch } from './helpers.ts';
-import { detailedJudgmentLines, eligibility, judgmentLines, ratingGauges } from '../../../ui/answers.ts';
+import { applyBlockerPill, detailedJudgmentLines, eligibility, judgmentLines, ratingGauges } from '../../../ui/answers.ts';
 import type { PromptJudgment } from '../../../src/store/judgments.ts';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -33,10 +33,10 @@ test('list rows show answers as tags across Prompts, deal breakers in their own 
   const row = wrapper.find('.job-list .job-row');
   expect(row.find('.deal-strip .tag-db').text()).toBe('Is it remote?deal breaker');
   const tags = row.findAll('.tags .tag');
-  expect(tags.map(tag => tag.text())).toEqual(['Ineligible', 'Is it senior?', 'Is it lead? not asked in this version']);
-  expect(tags[1]!.classes()).toEqual(expect.arrayContaining(['tag-yes', 'is-stale']));
-  expect(tags[1]!.attributes('title')).toContain('Stale');
-  expect(tags[2]!.classes()).toContain('tag-unasked');
+  expect(tags.map(tag => tag.text())).toEqual(['Is it senior?', 'Is it lead? not asked in this version']);
+  expect(tags[0]!.classes()).toEqual(expect.arrayContaining(['tag-yes', 'is-stale']));
+  expect(tags[0]!.attributes('title')).toContain('Stale');
+  expect(tags[1]!.classes()).toContain('tag-unasked');
   expect(wrapper.find('.judgment-lines').exists()).toBe(false);
   expect(row.text()).not.toContain('Remote check');
   expect(row.text()).not.toContain('Seniority');
@@ -57,16 +57,14 @@ test('every view shows the same tags, with Not judged as a quiet judge button an
   }
 });
 
-test('eligibility is a temporary score heuristic overridden by an Answered deal breaker', () => {
-  expect(eligibility(81, false)).toMatchObject({ label: 'Eligible', tone: 'positive' });
-  expect(eligibility(80, false)).toBeNull();
-  expect(eligibility(60, false)).toMatchObject({ label: 'Review', tone: 'neutral-blue' });
-  expect(eligibility(50, false)).toMatchObject({ label: 'Review', tone: 'neutral-blue' });
-  expect(eligibility(49, false)).toBeNull();
-  expect(eligibility(61, false)).toBeNull();
-  expect(eligibility(null, false)).toBeNull();
-  expect(eligibility(95, true)).toMatchObject({ label: 'Ineligible', tone: 'negative' });
-  expect(eligibility(null, true)).toMatchObject({ label: 'Ineligible', tone: 'negative' });
+test('Apply Blocker pill labels map only explicit negative states and retain their reason', () => {
+  expect(applyBlockerPill('job-not-found', null)).toMatchObject({ label: 'Not found', tone: 'negative' });
+  expect(applyBlockerPill('job-unavailable', 'Closed')).toMatchObject({ label: 'Unavailable', tone: 'negative', why: 'Closed' });
+  expect(applyBlockerPill('candidate-ineligible', 'Location')).toMatchObject({ label: 'Ineligible', tone: 'negative', why: 'Location' });
+  expect(applyBlockerPill('other', 'Site error')).toMatchObject({ label: 'Other', tone: 'negative', why: 'Site error' });
+  expect(applyBlockerPill(null, null)).toBeNull();
+  expect(eligibility(95, true)).toBeNull();
+  expect(eligibility(95, false)).toBeNull();
 });
 
 const rating = (id: number, name: string, levels: number) => ({
