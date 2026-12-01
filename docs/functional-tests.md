@@ -21,4 +21,6 @@ t.test('accepts a batch', async t => {
 });
 ```
 
+For asynchronous Pipeline behavior, wait with `await app.pipeline.idle()` before asserting persisted outcomes; it waits for the runnable queue to drain, not for future Job Page deferrals. Stub `jev` and `fetchPage` with controlled responses, and assert deferral state or resume behavior without making real network calls.
+
 Run the functional suite with `npm run test:functional`.
