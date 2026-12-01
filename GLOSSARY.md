@@ -45,7 +45,7 @@ _Avoid_: Skipped (it sounds like a choice), broken, failed
 ### Reviewing jobs
 
 **Inbox**:
-Every Job that is neither Archived, Started, nor Applied, triaged like a mailbox. Judgment answers rank and annotate the Inbox; they do not decide what is in it.
+Every **Job** that is neither **Archived**, **Stopped**, **Started**, nor **Applied**, triaged like a mailbox. Hiding **Deal breakers** is a view preference, not a **Pipeline** stop.
 _Avoid_: Feed, list, queue
 
 **Unread**:
@@ -80,12 +80,15 @@ An external interactive AI agent paired with Job Finder via a short-lived one-ti
 _Avoid_: Scraper, autofiller, headless runner
 
 **Incomplete**:
-A Job with no Answered or Stale Judgment for at least one Prompt in use: it is Unchecked, Invalid, or Not judged for that Prompt. In production, lists hide Incomplete Jobs unless the person asks to see them; outside production, each list shows them until the person turns that off. Invalid Jobs stay hidden even when shown, except in Starred.
+A **Job** missing a required **Judgment** or whose **Pipeline** could not finish required work, including Final Score. Triage views can hide Incomplete Jobs, but **Stopped** Jobs stay out of triage whether or not Incomplete Jobs are shown.
 _Avoid_: Unjudged, pending
 
 **Archived**:
 A Job the person took out of the Inbox with one click, or a Job a Browser Agent could not apply to and reported with an Apply Blocker. Archived Jobs are kept and can come back; restoring a Job with an Apply Blocker keeps its blocker visible. Nothing is ever deleted.
 _Avoid_: Deleted, dismissed, hidden
+
+**Stopped**:
+A **Job** withheld from all triage views because a **Pipeline** step was configured to stop on a **Deal breaker**. The Job remains Stopped until a completed Pipeline attempt clears the stop, and can be retried from the Stopped group on the Judgment screen.
 
 ### Judging jobs
 
@@ -133,7 +136,7 @@ The Markdown part of a Prompt that builds what JEV reads about a Job, using opti
 _Avoid_: Question text, body
 
 **Outlet**:
-A Context template placeholder (`<Outlet>`) that renders Judgments from earlier Pipeline steps (currently the Prompts in use) as Markdown for a downstream Prompt.
+A **Context template** placeholder (`<Outlet>`) that renders **Judgments** from all ordinary scoring **Prompts** in the **Pipeline** as Markdown, omitting Questions marked **Exclude from Final Score**.
 _Avoid_: PipelineOutput, pipeline output
 
 **Job Metadata**:
@@ -144,15 +147,18 @@ _Avoid_: Posting data
 One typed ask in a Prompt: Yes / No, Rating, or Single choice. Each carries its own instructions and answer criteria.
 _Avoid_: Dimension, criterion, metric
 
+**Exclude from Final Score**:
+A **Question** setting that leaves the Question and its answer out of **Outlet** without changing its **Judgment**, triage filters, or **Deal breaker** behavior.
+
 **Threshold**:
 The probability at or above which a Yes / No answer resolves to yes. Changing it re-reads saved answers without asking JEV again.
 
 **Deal breaker**:
-A Yes / No Question whose no hides the Job when Hide deal breakers is on. Stale answers count too; Jobs that are Not judged, or whose Stale Judgment did not ask that Question, are never hidden by it.
+A Yes / No **Question** whose no can hide the **Job** when Hide deal breakers is on, or stop the **Pipeline** when its step is set to stop on Deal breakers. **Stale** answers can hide a Job in a triage view but do not stop a Pipeline attempt.
 _Avoid_: Knockout, filter
 
 **In use**:
-A Prompt the Inbox reads, switched on with Use in Inbox, or the Profile or Candidate Preferences every Prompt reads, chosen with Use in Judgments. Several Prompts can be in use at once, but only one Profile and one Candidate Preferences. A run asks JEV only when there is no matching answer for the Prompt and Job.
+An ordinary scoring **Prompt** included in the current **Pipeline**, or the **Profile** or **Candidate Preferences** selected with Use in Judgments. Several Prompts can be in use at once, but only one Profile and one Candidate Preferences.
 _Avoid_: Active, enabled
 
 **Judgment**:
@@ -174,7 +180,7 @@ A Job that has a Description but no Answered or Stale Judgment for a Prompt in u
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
-Running one saved Prompt, or every Prompt in use (plus the configured Final Score Prompt), on a single Job (or switching to a JEV batch across a selected Job group) from the Judgment screen to inspect answers before a Run. A Preview never reads Stale data—previewing a Prompt with `<Outlet>` evaluates any Not judged or Stale upstream Prompts first—and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
+Running one saved **Prompt** or the current **Pipeline** on a single **Job** from the Judgment screen to inspect the result. A Preview never reads Stale data, and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
@@ -194,7 +200,7 @@ Judging a chosen selection of eligible Inbox Jobs with one saved Prompt on the R
 _Avoid_: Bulk run, batch run, dry run, test run
 
 **Pipeline**:
-The flow a single Job goes through from Intake to the Inbox, starting with the required Description Check and ending with the required Final Score Prompt (currently the Description Check, then the Prompts in use, then the Final Score Prompt).
+The dependent steps a single **Job** goes through from **Intake** to the **Inbox**. It starts with the required **Description Check** and ends with the **Final Score Prompt** unless it stops or cannot finish.
 _Avoid_: Workflow, chain, flow, automated run
 
 **Description Check Prompt**:
