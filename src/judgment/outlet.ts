@@ -15,7 +15,6 @@ export function renderOutlet(judgments: PromptJudgment[]) {
   return detailedJudgmentLines(ordered).rows.map(row => [
     `## ${row.displayName}`,
     ...row.instructions ? [row.instructions.trim()] : [],
-    `Prompt: ${row.promptTitle} · ${row.kind}`,
     renderResult(row),
   ].join('\n\n')).join('\n\n');
 }

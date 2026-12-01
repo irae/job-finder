@@ -76,7 +76,8 @@ t.test('Outlet Runs skip Jobs with Not judged In use Prompts and send the Outlet
   await settle();
   t.equal(calls.length, 2);
   const states = calls.map(call => call.state).sort();
-  t.ok(states.every(state => state.startsWith('Upstream:\n') && state.includes('Up 1') && state.includes('Up 2')));
+  t.ok(states.every(state => state.startsWith('Upstream:\n') && state.includes('Result: yes')));
+  t.notOk(states.some(state => state.includes('Up 1') || state.includes('Up 2')));
   t.notOk(states.some(state => state.includes('<Outlet>')));
   t.match((await estimate(9, 'not-judged')).json(), { matchingJobs: 0, skippedMissingInUse: 2 });
 });
