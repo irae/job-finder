@@ -1,6 +1,6 @@
 # Pipeline
 
-Choose a Description Check Prompt on `/pipeline`. It is a saved, non-archived Prompt that is neither In use nor the Final Score Prompt. It has one Yes / No Question and a Context template that uses `<Job>` and optionally `<JobMetadata>`. Yes means the text is a usable posting. With **None** selected, the worker makes no new checks or fetches; existing Descriptions stay as they are, and new Jobs stay Unchecked.
+`/pipeline` stores one YAML Pipeline definition and its Prompt bindings in SQLite. YAML declares named steps and their all-of (`requires`) and any-of (`requires-one-of`) dependencies; Prompt IDs stay in the binding pickers, not YAML. The flowchart previews the dependency graph. Description Check and Final Score are fixed specialized steps; ordinary `prompt` and `prompt-array` steps bind one or more saved Prompts. A Pipeline with missing or invalid bindings is disabled and an app-wide banner links to `/pipeline`. Saving a definition, changing bindings, or enabling a Pipeline never replays Jobs.
 
 ## From Intake to a Description
 
@@ -22,7 +22,7 @@ The worker checks the new Intake description if there is one, even when the Job 
 
 One in-process worker consumes Job IDs one at a time. Producers enqueue IDs, not Job data or Pipeline state. The worker loads the current state from SQLite and records each outcome before starting the next step. The small enqueue/consume interface keeps the worker independent of the queue implementation.
 
-Startup and selection of a Prompt after **None** rebuild the queue from Unchecked Jobs and Jobs with a passed Job Page and an Intake description still waiting to be checked. A deferred Job Page is re-enqueued when its recorded refresh time is due; the worker can process other Jobs meanwhile. JEV HTTP 429 waits and retries the same check using the Runs Retry-After policy. Other JEV failures log to the server console and save no Judgment. The incomplete check is not retried automatically in the same session. The standalone server handles SIGTERM and SIGINT through the app's `close()`, which stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
+Only new Jobs and changed Intake descriptions enqueue work; there is no startup replay or configuration/Prompt/Candidate-change catch-up. Producers enqueue Job IDs only, and the worker reads definition, bindings, Prompts, Candidate documents and Job evidence from SQLite when an attempt starts. Each attempt keeps that snapshot. A Job Page 429 defers that Job until its recorded refresh time while other Jobs remain runnable; it is not a terminal step outcome. JEV HTTP 429 waits and retries the same check using the Runs Retry-After policy. Other JEV failures log to the server console and save no Judgment. The standalone server handles SIGTERM and SIGINT through the app's `close()`, which stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
 
 ## Preview and manual retry
 
@@ -36,7 +36,7 @@ For a Description Check Prompt's individual Preview, the **Intake description**,
 
 ## Debug
 
-Debug is a development tool for inspecting how the Pipeline handled a Job. It ships in production but is not a triage surface. In Job detail, the judgment mode switch offers **Debug** next to Inbox-like and Detailed (Detailed shows In use Prompts only). Debug shows:
+Debug is a development tool for inspecting how the Pipeline handled a Job. It ships in production but is not a triage surface. In Job detail, the judgment mode switch offers **Debug** next to Inbox-like and Detailed (Detailed shows In use Prompts only). Debug shows the latest attempt's step outcomes (`queued`, `finished`, `skipped`, `error` or `stopped`) and, for Prompt-array steps, each bound member's outcome. Its concise attempt log follows actual execution order. A Job Page 429 remains a deferral rather than a terminal step result; the recorded Job Page status and refresh time appear in the page-attempt diagnostics. It also shows:
 
 - the result for each source (passed, failed or not checked), marked "migrated, not checked" when the migration set it without a Judgment
 - which source is the Description
@@ -50,7 +50,7 @@ Debug is a development tool for inspecting how the Pipeline handled a Job. It sh
 
 ## Job Page backfill
 
-`GET /api/job-pages/backfill` is an emergency and diagnosis tool, used mostly on dev. It is also how to process Jobs rejected after a Threshold change, since nothing re-checks them automatically. It streams plain-text progress and refuses a second run while one is going (HTTP 409).
+`GET /api/job-pages/backfill` is an emergency and diagnosis tool, used mostly on dev. It is also how to process Jobs rejected after a Threshold change, since nothing re-checks them automatically. It is a diagnostic/manual backfill, not Pipeline replay. It streams plain-text progress and refuses a second run while one is going (HTTP 409).
 
 With a Description Check Prompt selected, it selects Jobs whose Job Page has not passed and that either have no Intake description or have a current-digest Intake check Judgment that resolves no at the current Threshold. Accepted intakes, Stale intake checks (no Judgment for the current input digest) and migrated Jobs whose Job Page passed are skipped; it never asks JEV about an Intake description. For each selected Job it fetches the Job Page when none is cached or its deferral is due, runs the Job Page check with hash reuse, and records the result. An Intake result that still says passed but now resolves no is recorded as failed, so the Description follows the current Threshold.
 
