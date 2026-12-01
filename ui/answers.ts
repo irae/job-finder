@@ -39,7 +39,7 @@ export function applyBlockerPill(blocker: ApplyBlocker | null, reason: string | 
   const labels: Record<ApplyBlocker, string> = {
     'job-not-found': 'Not found', 'job-unavailable': 'Unavailable', 'candidate-ineligible': 'Ineligible', other: 'Other',
   };
-  return { label: labels[blocker] ?? 'Other', tone: 'negative' as const, why: reason ?? '' };
+  return { label: labels[blocker], tone: 'negative' as const, why: reason ?? '' };
 }
 
 type JudgmentLine = ReturnType<typeof judgmentLines>[number];

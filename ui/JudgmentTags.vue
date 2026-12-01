@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { applyBlockerPill, eligibility, questionLabel, type judgmentLines } from './answers.ts';
+import { questionLabel, type judgmentLines } from './answers.ts';
 import type { ApplyBlocker } from '../src/jobs/job.ts';
 import AppIcon from './AppIcon.vue';
+import ApplyBlockerPill from './ApplyBlockerPill.vue';
 import { plural } from './format.ts';
 
 type Line = ReturnType<typeof judgmentLines>[number];
@@ -24,8 +25,6 @@ const shown = computed(() => props.lines.filter(line => !line.dealBreaker && (li
   || (line.result && !(line.result.kind === 'score' && line.result.normalized !== null)))));
 const unjudged = computed(() => props.lines.filter(line => !line.result && !line.notAsked).length);
 const notJudgedLabel = computed(() => unjudged.value === props.lines.length ? 'Not judged' : `${plural(unjudged.value, 'Question')} not judged`);
-const pill = computed(() => eligibility(props.finalScore, blocked.value.length > 0));
-const blockerPill = computed(() => applyBlockerPill(props.applyBlocker ?? null, props.applyBlockerReason ?? null));
 
 const title = (line: Line, extra = '') => [line.question.instructions, extra, line.state === 'Stale' ? 'Stale: answered against an older version' : '']
   .filter(Boolean).join('\n');
@@ -34,11 +33,11 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
 
 <template>
   <template v-if="state === 'Unchecked'">
-    <span v-if="blockerPill" class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span>
+    <ApplyBlockerPill :blocker="applyBlocker" :reason="applyBlockerReason" />
     <span class="state-chip">Unchecked · no description yet</span>
   </template>
   <template v-else-if="state === 'Invalid'">
-    <span v-if="blockerPill" class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span>
+    <ApplyBlockerPill :blocker="applyBlocker" :reason="applyBlockerReason" />
     <span class="state-chip">Invalid · its Job Page has no usable description</span>
   </template>
   <template v-else>
@@ -47,9 +46,8 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
         <AppIcon name="x" /><span class="k">{{ questionLabel(line.question) }}</span><span>deal breaker</span>
       </span>
     </div>
-    <div v-if="blockerPill || pill || shown.length || unjudged" class="tags">
-      <span v-if="blockerPill" class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span>
-      <span v-if="pill" class="tag elig" :class="`tone-${pill.tone}`" :title="pill.why">{{ pill.label }}</span>
+    <div v-if="applyBlocker || shown.length || unjudged" class="tags">
+      <ApplyBlockerPill :blocker="applyBlocker" :reason="applyBlockerReason" />
       <template v-for="line in shown" :key="line.key">
         <span v-if="line.notAsked" class="tag tag-unasked" :class="{ 'is-stale': line.state === 'Stale' }" :title="title(line)">
           <span class="k">{{ questionLabel(line.question) }}</span> not asked in this version

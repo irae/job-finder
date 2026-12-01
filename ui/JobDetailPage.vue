@@ -5,10 +5,11 @@ import { useRoute } from 'vue-router';
 import { isConfirmedApplied, isStarted, type Flags, type JobDetail } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { agentStatus, applyCooldownRemainingMs, markApplyCooldown } from './agent-stream.ts';
-import { applyBlockerPill, judgmentLines, ratingGauges } from './answers.ts';
+import { judgmentLines, ratingGauges } from './answers.ts';
 import AppIcon from './AppIcon.vue';
 import AppLayout from './AppLayout.vue';
 import ApplyPairingPanel from './ApplyPairingPanel.vue';
+import ApplyBlockerPill from './ApplyBlockerPill.vue';
 import { experienceFact, fmtDate, hostOf, jobName, salaryFact, whereText } from './format.ts';
 import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
@@ -148,7 +149,6 @@ const hasStale = computed(() => state.value.status === 'ready'
   && (state.value.job.finalScoreStale || state.value.judgments.some(judgment => judgment.state === 'Stale')));
 const inUseJudgments = computed(() => state.value.status === 'ready' ? state.value.judgments.filter(judgment => !judgment.finalScore) : []);
 const lines = computed(() => state.value.status === 'ready' ? judgmentLines(state.value.judgments) : []);
-const blockerPill = computed(() => state.value.status === 'ready' ? applyBlockerPill(state.value.job.applyBlocker, state.value.job.applyBlockerReason) : null);
 const triageFact = (job: JobDetail) => [job.read ? 'Read' : 'Unread', job.starred && 'Starred', isStarted(job.applied) && 'Started', isConfirmedApplied(job.applied) && 'Applied', job.archived && 'Archived'].filter(Boolean).join(' · ');
 
 onMounted(() => loadJob());
@@ -208,7 +208,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
       <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
-        <div v-if="blockerPill" class="tags"><span class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span></div>
+        <div v-if="state.job.applyBlocker" class="tags"><ApplyBlockerPill :blocker="state.job.applyBlocker" :reason="state.job.applyBlockerReason" /></div>
         <div class="judgment-head">
           <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
           <component v-else-if="hasStale || state.job.finalScore !== null" :is="hasStale ? 'button' : 'span'" class="final"

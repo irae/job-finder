@@ -760,7 +760,7 @@ t.test('Apply Blocker is authenticated, archives the Job, appears in payloads, a
   t.equal((await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 200);
   const blocked = (await (await fetch(`${httpUrl}/api/jobs/${ids.blocked}`)).json() as { job: Record<string, unknown> }).job;
   t.match(blocked, { applied: null, archived: true, applyBlocker: 'job-not-found' });
-  t.equal(blocked.applyBlockerAt instanceof String || typeof blocked.applyBlockerAt === 'string', true);
+  t.type(blocked.applyBlockerAt, 'string');
   t.equal(((await (await fetch(`${httpUrl}/api/jobs?view=started&incomplete=true`)).json()) as { total: number }).total, 0);
   const archived = await (await fetch(`${httpUrl}/api/jobs?view=archived&incomplete=true`)).json() as { jobs: Record<string, unknown>[] };
   t.equal(archived.jobs.find(job => job.id === ids.blocked)?.applyBlocker, 'job-not-found');
@@ -776,7 +776,7 @@ t.test('Apply Blocker is authenticated, archives the Job, appears in payloads, a
   }
   t.equal((await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ blocker: 'other' }) })).status, 401);
   t.equal((await fetch(`${httpUrl}/api/agent/jobs/${encodeJobId('https://example.com/jobs/missing')}/blocker`, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 404);
-  for (const body of [{ blocker: 'invalid' }, { blocker: 'other' }, { blocker: 'other', reason: '   ' }, { blocker: 'other', reason: 'x'.repeat(501) }]) {
+  for (const body of [{ blocker: 'invalid' }, { blocker: 'other' }, { blocker: 'other', reason: '   ' }, { blocker: 'other', reason: 1 }, { blocker: 'other', reason: 'x'.repeat(501) }]) {
     t.equal((await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) })).status, 400);
   }
   const restore = await fetch(`${httpUrl}/api/jobs/${ids.ineligible}/flags`, { method: 'PUT', headers, body: JSON.stringify({ archived: false }) });

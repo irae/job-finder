@@ -86,6 +86,8 @@ test('JudgmentTags shows answer tags without deriving eligibility from score or 
   const tagTexts = wrapper.findAll('.tags .tag').map(tag => tag.text());
   expect(tagTexts).toEqual(['Remote', 'Visa', 'StackVue', 'SoloOnly']);
   expect(wrapper.find('.elig').exists()).toBe(false);
+  expect(tags({ lines: judgmentLines([judged('Answered')]), finalScore: 55 }).find('.elig').exists()).toBe(false);
+  expect(tags({ lines: judgmentLines([judged('Answered')]), finalScore: 95 }).find('.elig').exists()).toBe(false);
   expect(wrapper.find('.tag-yes').exists()).toBe(true);
   expect(wrapper.find('.tag-choice').text()).toContain('Stack');
   expect(wrapper.text()).not.toContain('Seniority');

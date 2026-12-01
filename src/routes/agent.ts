@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename } from 'node:path';
 import type { AgentHub } from '../agent/hub.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
-import { isConfirmedApplied, type ApplyBlocker, type JobDetail } from '../jobs/job.ts';
+import { applyBlockers, isConfirmedApplied, type ApplyBlocker, type JobDetail } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
 import { listCandidateEntries } from '../agent/candidate-list.ts';
 import type { CandidateFiles } from '../store/candidate-files.ts';
@@ -61,10 +61,9 @@ export function postApplyBlocker(store: JobStore, agent: AgentHub) {
         throw new RequestError(400, 'Expected application/json');
       }
       const body = await readJson(req);
-      const blockers: ApplyBlocker[] = ['job-not-found', 'job-unavailable', 'candidate-ineligible', 'other'];
-      if (!isObject(body) || !blockers.includes(body.blocker as ApplyBlocker)) throw new RequestError(400, 'Invalid Apply Blocker');
-      const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (!isObject(body) || !applyBlockers.includes(body.blocker as ApplyBlocker)) throw new RequestError(400, 'Invalid Apply Blocker');
       if (body.reason !== undefined && typeof body.reason !== 'string') throw new RequestError(400, 'Reason must be a string');
+      const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
       if (body.blocker === 'other' && !reason) throw new RequestError(400, 'Other requires a reason');
       if (reason.length > 500) throw new RequestError(400, 'Reason must be 500 characters or fewer');
       const url = decodeJobId(id);
