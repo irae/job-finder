@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
 import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader } from './description.ts';
+import { pipelineAttemptReader } from './pipeline-attempts.ts';
 import { isConfirmedApplied, type AppliedState, type ApplyBlocker, type Flags, type Job, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
@@ -125,6 +126,8 @@ export class JobStore {
 
   descriptionResults(url: string) { return descriptionResultsReader(this.db)(url); }
 
+  pipelineAttempt(url: string) { return pipelineAttemptReader(this.db)(url); }
+
   descriptionCounts() { return descriptionCounts(this.db); }
 
   detail(job: ListedJob): JobDetail {
@@ -150,10 +153,10 @@ export class JobStore {
       writeFileSync(temp, raw);
       this.db.exec('BEGIN');
       try {
-        if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen) VALUES (?,?,?,?,?,?)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
+        if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen,intake_revision) VALUES (?,?,?,?,?,?,1)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
         else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ? WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
         if (descriptionChanged) {
-          this.db.prepare(`UPDATE jobs SET intake_check = NULL, intake_check_migrated = 0,
+          this.db.prepare(`UPDATE jobs SET intake_revision = intake_revision + 1, intake_check = NULL, intake_check_migrated = 0,
             page_check = CASE page_check WHEN 'passed' THEN 'passed' END,
             page_check_migrated = CASE page_check WHEN 'passed' THEN page_check_migrated ELSE 0 END WHERE url = ?`).run(job.url);
         }

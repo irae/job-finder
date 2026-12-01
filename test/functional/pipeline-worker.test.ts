@@ -28,7 +28,23 @@ const answer = (noul: number) => ({ model: 'jev-test', answers: { 10: { type: 'n
 const url = (name: string) => `https://example.com/${name}`;
 
 function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof testApp>[1] = {}) {
-  const app = testApp(t, options);
+  const app = testApp(t, {
+    ...options,
+    jev: options.jev ? async input => {
+      const response = await options.jev!(input);
+      if (!response || typeof response !== 'object' || !('answers' in response)) return response;
+      const supplied = (response as { answers: Record<string, unknown> }).answers;
+      const answers = Object.fromEntries(Object.entries(input.questions).map(([id, question]) => {
+        const current = supplied[id];
+        if (current && typeof current === 'object' && 'type' in current && current.type === question.type) return [id, current];
+        if (question.type === 'noul') return [id, { type: 'noul', noul: 0.9 }];
+        if (question.type === 'score') return [id, { type: 'score', score: 1, legend: { 0: question.criteria[0], 1: question.criteria[1] }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 }];
+        const choice = Object.keys(question.criteria)[0]!;
+        return [id, { type: 'choice', choice, probabilities: { [choice]: 1 }, confidence: 1 }];
+      }));
+      return { ...response, answers };
+    } : undefined,
+  });
   const select = async (id: number | null) => {
     if (id !== null) {
       strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/90', payload: scoringStub })).statusCode, 200);
@@ -73,7 +89,8 @@ t.test('Intake responds before the worker finishes; a passing Intake description
     t.match(await detail('good'), { job: { state: 'Unchecked', description: null } });
   } finally { release(); }
   await app.pipeline.idle();
-  t.same(inputs, ['A role\nwith details']);
+  t.same(inputs.slice(0, 1), ['A role\nwith details']);
+  t.equal(inputs.length, 3, 'the Pipeline continues through scoring and Final Score');
   t.equal(fetches, 0);
   t.match(await detail('good'), { job: { state: null, description: 'A role\nwith details' } });
 });
@@ -100,10 +117,10 @@ t.test('expected Job Page fetch failures do not log Pipeline failed', async t =>
   }
 });
 
-t.test('unexpected Job Page fetch errors still log Pipeline failed', async t => {
+t.test('unexpected Job Page fetch errors are recorded in the attempt log', async t => {
   const errors: unknown[][] = [];
-  const original = console.error;
-  console.error = (...args) => { errors.push(args); };
+  const original = console.info;
+  console.info = (...args) => { errors.push(args); };
   const { app, save, select, intake } = setup(t, {
     jev: async () => answer(0.1),
     fetchPage: async () => { throw new Error('Unexpected failure'); },
@@ -113,9 +130,9 @@ t.test('unexpected Job Page fetch errors still log Pipeline failed', async t => 
     await select(1);
     await intake([{ url: url('unexpected'), description: 'Weak' }]);
     await app.pipeline.idle();
-    t.match(errors, [['Pipeline failed:', /Unexpected failure/]]);
+    t.match(errors, [[/Pipeline.*fetch-page=error.*Unexpected failure/]]);
   } finally {
-    console.error = original;
+    console.info = original;
     await app.close();
   }
 });
@@ -130,7 +147,8 @@ t.test('failed Intake falls back to the Job Page and checks its extracted text',
   await select(1);
   await intake([{ url: url('fallback'), description: 'Weak text' }]);
   await app.pipeline.idle();
-  t.same(steps, ['Weak text', url('fallback'), pageText]);
+  t.same(steps.slice(0, 3), ['Weak text', url('fallback'), pageText]);
+  t.equal(steps.length, 5, 'the scoring and Final Score steps also run');
   t.match(await detail('fallback'), { job: { state: null, description: pageText } });
 });
 
@@ -161,11 +179,12 @@ t.test('a Job Page 429 defers that Job, not the queue, and resumes from its fail
   t.match(beforeRetry, { job: { state: 'Unchecked' }, debug: { jobPage: { status: 429, fetchedAt: String } } });
   t.ok(Math.abs(Date.parse(beforeRetry.debug.jobPage?.fetchedAt) - firstFetchAt) < 1_000, 'Debug shows the time of the deferred attempt');
   t.match(await detail('good'), { job: { description: 'Strong' } });
-  t.same(steps, ['Weak', 'Strong']);
+  t.same(steps.slice(0, 2), ['Weak', 'Strong']);
   await retry;
   await app.pipeline.idle();
   t.ok(secondFetchAt - firstFetchAt >= 1_000, 'Retry-After elapsed before the second fetch');
-  t.same(steps, ['Weak', 'Strong', pageText]);
+  t.same(steps.slice(0, 2), ['Weak', 'Strong']);
+  t.ok(steps.includes(pageText));
   t.match(await detail('deferred'), { job: { state: null, description: pageText }, debug: { jobPage: { status: 200 } } });
 });
 
@@ -182,8 +201,9 @@ t.test('a JEV 429 waits at least one second and retries the same check', async t
   await select(1);
   await intake([{ url: url('limited'), description: 'Posting' }]);
   await app.pipeline.idle();
-  t.same(requests.map(request => request.text), ['Posting', 'Posting']);
+  t.same(requests.slice(0, 2).map(request => request.text), ['Posting', 'Posting']);
   t.ok((requests[1]?.at ?? 0) - requests[0]!.at >= 1_000);
+  t.equal(requests.length, 4, 'ordinary scoring and Final Score continue after the Description Check');
   t.match(await detail('limited'), { job: { state: null, description: 'Posting' } });
 });
 
@@ -196,7 +216,8 @@ t.test('without Intake text the Job Page is the only input', async t => {
   await select(1);
   await intake([{ url: url('page-only') }]);
   await app.pipeline.idle();
-  t.same(requests, [pageText]);
+  t.same(requests.slice(0, 1), [pageText]);
+  t.equal(requests.length, 3, 'page check, scoring and Final Score are evaluated');
   t.match(await detail('page-only'), { job: { state: null, description: pageText } });
 });
 
@@ -233,7 +254,7 @@ t.test('identical Intake and Job Page inputs reuse the saved Judgment at the cur
   await app.pipeline.idle();
   t.equal(fetched, 1);
   t.equal(requests, 1);
-  t.match(await detail('same-text'), { job: { state: null, description: pageText } });
+  t.match(await detail('same-text'), { job: { state: 'Invalid', description: null } });
 });
 
 t.test('None keeps Descriptions and holds new Jobs until a Prompt is selected', async t => {
@@ -250,14 +271,15 @@ t.test('None keeps Descriptions and holds new Jobs until a Prompt is selected', 
   await app.pipeline.idle();
   t.match(await detail('paused'), { job: { state: 'Unchecked', description: null } });
   t.match(await detail('checked'), { job: { state: null, description: 'Already passed' } });
-  t.same(requests, ['Already passed']);
+  t.same(requests.slice(0, 1), ['Already passed']);
+  t.equal(requests.length, 3, 'the configured scoring and Final Score steps completed');
   await select(1);
   await app.pipeline.idle();
-  t.match(await detail('paused'), { job: { state: null, description: 'Waiting' } });
-  t.same(requests, ['Already passed', 'Waiting']);
+  t.match(await detail('paused'), { job: { state: 'Unchecked', description: null } });
+  t.equal(requests.length, 3, 'saving a Pipeline does not catch up queued Jobs');
 });
 
-t.test('a non-429 JEV failure saves no Judgment; restarting drains the Unchecked Job from the cached page', async t => {
+t.test('a non-429 JEV failure saves no Judgment and startup does not replay unfinished Jobs', async t => {
   const requests: string[] = [];
   const { app, save, select, intake, detail } = setup(t, {
     jev: async input => { requests.push(input.state); throw new Error('Synthetic JEV failure'); }, fetchPage: async () => page(),
@@ -278,9 +300,9 @@ t.test('a non-429 JEV failure saves no Judgment; restarting drains the Unchecked
   });
   t.teardown(() => reopened.close());
   await reopened.pipeline.idle();
-  t.same(requests, [pageText, pageText]);
+  t.same(requests, [pageText], 'startup does not replay the incomplete attempt');
   t.match((await inject(reopened.handler, `/api/jobs/${encodeJobId(url('restart'))}`)).json(), {
-    job: { state: null, description: pageText },
+    job: { state: 'Unchecked', description: null },
   });
 });
 

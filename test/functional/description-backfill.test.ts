@@ -67,7 +67,7 @@ t.test('a raised Threshold sends a rejected Intake description to the Job Page w
   const requests: string[] = [];
   const fetches: string[] = [];
   const { app, save, select, intake, backfill, detail } = setup(t, {
-    jev: async input => { requests.push(input.state); return answer(input.state === text('raised') ? 0.9 : 0.6); },
+    jev: async input => { if (input.questions[10]) requests.push(input.state); return answer(input.state === text('raised') ? 0.9 : 0.6); },
     fetchPage: async target => { fetches.push(target); return page(target.slice(url('').length)); },
   });
   await save();
@@ -92,7 +92,7 @@ t.test('a raised Threshold sends a rejected Intake description to the Job Page w
 t.test('selects empty and rejected Intake descriptions, skipping accepted, Stale and migrated ones', async t => {
   const requests: string[] = [];
   const { save, select, intake, backfill, detail, sql } = setup(t, {
-    jev: async input => { requests.push(input.state); return answer(input.state.startsWith('Strong') ? 0.9 : 0.1); },
+    jev: async input => { if (input.questions[10]) requests.push(input.state); return answer(input.state.startsWith('Strong') ? 0.9 : 0.1); },
     fetchPage: async target => page(target.slice(url('').length), 404),
   });
   await save();
@@ -157,7 +157,7 @@ t.test('an Intake that now passes is not replaced while a backfill fetch is in f
   const fetched = gate<FetchedJobPage>();
   const requests: string[] = [];
   const { save, select, intake, backfill, detail } = setup(t, {
-    jev: async input => { requests.push(input.state); return answer(0.6); },
+    jev: async input => { if (input.questions[10]) requests.push(input.state); return answer(0.6); },
     fetchPage: async () => { started.resolve(); return fetched.promise; },
   });
   await save();
@@ -246,6 +246,12 @@ t.test('selecting None stops a configured backfill during a JEV deferral', async
   const requests: string[] = [];
   const { save, select, intake, backfill, detail } = setup(t, {
     jev: async input => {
+      if (!input.questions[10]) {
+        const [id, question] = Object.entries(input.questions)[0]!;
+        return { model: 'jev-test', answers: { [id]: question.type === 'noul'
+          ? { type: 'noul', noul: 0.9 }
+          : { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+      }
       requests.push(input.state);
       if (input.state === 'Original Intake') return answer(0.6);
       if (fail) {
@@ -274,6 +280,12 @@ t.test('an answer arriving after None is not saved by the cancelled backfill', a
   const answered = gate<ReturnType<typeof answer>>();
   const { app, save, select, intake, backfill, detail } = setup(t, {
     jev: async input => {
+      if (!input.questions[10]) {
+        const [id, question] = Object.entries(input.questions)[0]!;
+        return { model: 'jev-test', answers: { [id]: question.type === 'noul'
+          ? { type: 'noul', noul: 0.9 }
+          : { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+      }
       if (input.state === 'Original Intake') return answer(0.6);
       started.resolve();
       return answered.promise;

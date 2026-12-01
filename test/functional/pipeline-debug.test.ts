@@ -32,7 +32,11 @@ const page = (status = 200, text = pageText) => ({
 
 function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof testApp>[1] = {}) {
   const app = testApp(t, {
-    jev: async input => answer(input.state.startsWith('Strong') || input.state === pageText ? 0.9 : 0.1),
+    jev: async input => ({ model: 'jev-test', answers: Object.fromEntries(Object.entries(input.questions).map(([id, question]) => [id,
+      question.type === 'noul' ? { type: 'noul', noul: input.state.startsWith('Strong') || input.state === pageText ? 0.9 : 0.1 }
+        : question.type === 'score' ? { type: 'score', score: 1, legend: { 0: question.criteria[0], 1: question.criteria[1] }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 }
+          : { type: 'choice', choice: Object.keys(question.criteria)[0]!, probabilities: { [Object.keys(question.criteria)[0]!]: 1 }, confidence: 1 },
+    ])) }),
     fetchPage: async () => page(),
     ...options,
   });
@@ -66,7 +70,7 @@ t.test('Debug shows a Description passed from Intake with its Judgment and no Jo
     intake: { result: 'passed', migrated: false, judgment: { prompt: { id: 1 }, state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
     page: { result: null, migrated: false, judgment: null },
     jobPage: null,
-    finalScore: { prompt: { id: 91 }, state: 'Not judged', finalScore: true },
+    finalScore: { prompt: { id: 91 }, state: 'Answered', finalScore: true },
   });
 });
 
@@ -109,7 +113,7 @@ t.test('Debug shows the Final Score Prompt Judgment', async t => {
   await put('/api/prompts/2', final);
   await enablePipeline(1, 2);
   await intake([{ url: url('scored'), description: 'Strong role' }]);
-  t.match(await debug('scored'), { finalScore: { prompt: { id: 2 }, state: 'Not judged', finalScore: true } });
+  t.match(await debug('scored'), { finalScore: { prompt: { id: 2 }, state: 'Answered', finalScore: true } });
 });
 
 t.test('descriptionCounts follow the flow and include Archived and Applied Jobs', async t => {
@@ -130,7 +134,7 @@ t.test('descriptionCounts follow the flow and include Archived and Applied Jobs'
   ]);
   await setJobFlags(app, url('waiting'), { archived: true });
   await setJobFlags(app, url('applied'), { applied: 'user-confirmed' });
-  t.same(await counts(), { passedFromIntake: 2, passedFromJobPage: 1, invalid: 1, unchecked: 0 });
+  t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 1, invalid: 1, unchecked: 1 }, 'enabling Pipeline does not catch up the earlier Job');
 });
 
 t.test('Debug and descriptionCounts after the migration mark results as migrated', async t => {

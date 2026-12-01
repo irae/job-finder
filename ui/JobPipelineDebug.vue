@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { PromptJudgment } from '../src/store/judgments.ts';
+import type { PipelineAttemptOutcomes } from '../src/store/pipeline-attempts.ts';
 import { fmtUtcTimestamp } from './format.ts';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
 
@@ -10,6 +11,7 @@ export type PipelineDebug = {
   page: SourceDebug;
   jobPage: { status: number; fetchedAt: string } | null;
   finalScore: PromptJudgment | null;
+  pipelineAttempt?: { startedAt: string; finishedAt: string | null; outcomes: PipelineAttemptOutcomes } | null;
 };
 
 const props = defineProps<{ debug: PipelineDebug; state: 'Unchecked' | 'Invalid' | null }>();
@@ -32,6 +34,19 @@ const sections = () => [
       <dd v-if="debug.jobPage">HTTP {{ debug.jobPage.status }} · fetched {{ fmtUtcTimestamp(debug.jobPage.fetchedAt) }}</dd>
       <dd v-else>No fetch recorded</dd>
     </dl>
+    <section v-if="debug.pipelineAttempt">
+      <h3>Pipeline attempt · {{ debug.pipelineAttempt.finishedAt ? 'finished' : 'in progress' }}</h3>
+      <p>Started {{ fmtUtcTimestamp(debug.pipelineAttempt.startedAt) }}</p>
+      <ol class="pipeline-step-outcomes">
+        <li v-for="(outcome, id) in debug.pipelineAttempt.outcomes" :key="id">
+          <strong>{{ id }}</strong> · {{ outcome.status }}<span v-if="outcome.result !== undefined"> · {{ outcome.result ? 'yes' : 'no' }}</span>
+          <span v-if="outcome.reason"> · {{ outcome.reason }}</span>
+          <ul v-if="outcome.members?.length">
+            <li v-for="member in outcome.members" :key="member.promptId">Prompt #{{ member.promptId }} · {{ member.status }}<span v-if="member.reused"> · reused</span><span v-if="member.reason"> · {{ member.reason }}</span></li>
+          </ul>
+        </li>
+      </ol>
+    </section>
     <section v-for="section in sections()" :key="section.title">
       <h3>{{ section.title }}</h3>
       <JudgmentDebugTable :judgments="[section.judgment]" />

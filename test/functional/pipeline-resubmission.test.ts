@@ -36,7 +36,12 @@ function setup(t: Parameters<typeof testApp>[0], options: { gate?: Promise<void>
   const fetches: string[] = [];
   const app = testApp(t, {
     jev: async (input: JevInput) => {
-      if (!input.questions[10]) return { model: 'jev-test', answers: { 20: { type: 'noul', noul: 0.8 } } };
+      if (!input.questions[10]) {
+        const [questionId, question] = Object.entries(input.questions)[0]!;
+        return { model: 'jev-test', answers: { [questionId]: question.type === 'noul'
+          ? { type: 'noul', noul: 0.8 }
+          : { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+      }
       checks.push(input.state);
       if (checks.length === 1) await options.gate;
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul: passing(input.state) ? 0.9 : 0.1 } } };
@@ -76,7 +81,7 @@ t.test('a byte-identical trimmed Intake description enqueues nothing', async t =
   t.match(await detail('same'), { job: { state: null, description: 'Strong posting' } });
 });
 
-t.test('a changed passing description becomes the Description and makes In use Judgments Stale', async t => {
+t.test('a changed passing description becomes the Description and reruns In use scoring', async t => {
   const { app, checks, fetches, put, ready, intake, detail, reset } = setup(t);
   await ready();
   await put('/api/prompts/2', fit);
@@ -85,7 +90,6 @@ t.test('a changed passing description becomes the Description and makes In use J
   t.match(await detail('switch'), { job: { description: pageText } });
   const counts = async () => (await inject(app.handler, '/api/pipeline')).json().descriptionCounts;
   t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 0, unchecked: 0 });
-  t.equal((await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('switch'))}/judge`, payload: {} })).statusCode, 200);
   const ordinaryStates = async () => (await detail('switch', '?view=inbox')).judgments
     .filter((judgment: { finalScore?: boolean }) => !judgment.finalScore)
     .map((judgment: { state: string }) => judgment.state);
@@ -97,11 +101,11 @@ t.test('a changed passing description becomes the Description and makes In use J
   t.same(fetches, []);
   t.match(await detail('switch'), { job: { state: null, description: 'Strong new posting' } });
   t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
-  t.same(await ordinaryStates(), ['Stale']);
+  t.same(await ordinaryStates(), ['Answered'], 'the current Pipeline scores the new description automatically');
 });
 
 for (const restart of [false, true]) {
-  t.test(`pending Intake with a passed Job Page recovers ${restart ? 'on restart' : 'after None'}`, async t => {
+  t.test(`pending Intake with a passed Job Page is not replayed ${restart ? 'on restart' : 'after None'}`, async t => {
     const { app, put, ready, intake, detail, checks, fetches, reset } = setup(t);
     await ready();
     await intake({ url: url('recover') });
@@ -125,9 +129,9 @@ for (const restart of [false, true]) {
     } else await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 91 });
 
     await resumed.pipeline.idle();
-    t.same(checks, ['Strong new']);
+    t.same(checks, [], 'enabling or restarting does not catch up pending Intake');
     t.same(fetches, []);
-    t.match((await inject(resumed.handler, `/api/jobs/${encodeJobId(url('recover'))}`)).json(), { job: { description: 'Strong new' } });
+    t.match((await inject(resumed.handler, `/api/jobs/${encodeJobId(url('recover'))}`)).json(), { job: { description: pageText } });
   });
 }
 

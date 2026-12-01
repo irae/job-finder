@@ -202,6 +202,25 @@ test('Debug mode shows the per-source results, the Description source, the Job P
   expect(wrapper.find('.judgment-summary').exists()).toBe(false);
 });
 
+test('Debug renders saved Pipeline step and array-member outcomes directly', async () => {
+  stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered], { debug: debug({
+    pipelineAttempt: { startedAt: '2026-01-04T10:00:00.000Z', finishedAt: '2026-01-04T10:01:00.000Z', outcomes: {
+      score: { status: 'error', reason: 'JEV unavailable', members: [
+        { promptId: 2, status: 'finished', reused: true },
+        { promptId: 3, status: 'error', reason: 'JEV unavailable' },
+      ] },
+      final: { status: 'skipped' },
+    } },
+  }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const panel = wrapper.get('.pipeline-debug');
+  expect(panel.text()).toContain('score · error · JEV unavailable');
+  expect(panel.text()).toContain('Prompt #2 · finished · reused');
+  expect(panel.text()).toContain('Prompt #3 · error · JEV unavailable');
+  expect(panel.text()).toContain('final · skipped');
+});
+
 test('Debug mode is available on Invalid Jobs and marks migrated results', async () => {
   stubFetch({ '/api/jobs/': detail({ state: 'Invalid', description: null }, [], { debug: debug({
     description: null,
