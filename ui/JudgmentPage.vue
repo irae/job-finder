@@ -12,11 +12,12 @@ import { descriptionCheckIssues, finalScoreIssues, jevQuestions, promptIssues, q
 import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
 import type { Outcome, SavedAnswer } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
-import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
+import type { JobDetail, ListedJob, PreviewJob } from '../src/jobs/job.ts';
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, questionLabel } from './answers.ts';
 import { jobName } from './format.ts';
 import JobRow from './JobRow.vue';
+import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
 import JudgmentModeSwitch from './JudgmentModeSwitch.vue';
 import { judgmentMode } from './judgment-mode.ts';
@@ -306,6 +307,7 @@ type PipelinePreviewResponse = {
   job: ListedJob & { judgments: { promptId: number; state: string; answer: SavedAnswer | null; evaluatedAt: string | null }[] };
   pipelineAttempt: { outcomes: Record<string, { status: string; reason?: string; members?: { promptId: number; status: string; reason?: string }[] }> };
 };
+type PipelinePreviewDetail = { job: JobDetail; judgments: PromptJudgment[]; debug: PipelineDebug };
 type PipelinePreviewReply = PipelinePreviewResponse | { pending: true } | { interrupted: true };
 
 function applyPicker(picker: Picker) {
@@ -358,7 +360,7 @@ const previewKey = computed(() => JSON.stringify([
   allInGroup.value ? targetJobs.value.map(job => job.url) : jobUrl.value,
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
-const pipelineResult = ref<{ key: string; job: PipelinePreviewResponse['job']; attempt: PipelinePreviewResponse['pipelineAttempt'] }>();
+const pipelineResult = ref<{ detail: PipelinePreviewDetail }>();
 const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
 const previewError = ref('');
 
@@ -404,7 +406,8 @@ async function runPreview() {
         showToast('check', 'pending' in result ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.' : 'Pipeline interrupted; no new outcome was published.');
         return;
       }
-      pipelineResult.value = { key, job: result.job, attempt: result.pipelineAttempt };
+      const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=judgment&incomplete=true`);
+      pipelineResult.value = { detail };
       void refreshCounts();
       void refreshStatus();
       await reloadPicker();
@@ -734,17 +737,18 @@ const jobNote = computed(() => !jobs.value.length
               <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}
             </p>
             <div v-if="previewAll && pipelineResult" class="jpx2-result" aria-live="polite">
-              <section class="jpx2-result-job">
-                <JobRow :job="pipelineResult.job" :lines="judgmentLines(pipelineResult.job.judgments.flatMap(item => {
-                  const prompt = prompts.find(candidate => candidate.id === item.promptId);
-                  return prompt ? [{ prompt, state: item.state as PromptJudgment['state'], answer: item.answer, evaluatedAt: item.evaluatedAt }] : [];
-                }))" view="judgment" static link />
-                <h3>Pipeline attempt</h3>
-                <ol><li v-for="(outcome, id) in pipelineResult.attempt.outcomes" :key="id">
-                  {{ id }} · {{ outcome.status }}<template v-if="outcome.reason"> · {{ outcome.reason }}</template>
-                  <ul v-if="outcome.members?.length"><li v-for="member in outcome.members" :key="member.promptId">{{ promptTitle(member.promptId) }} · {{ member.status }}<template v-if="member.reason"> · {{ member.reason }}</template></li></ul>
-                </li></ol>
-              </section>
+              <div class="jpx2-result-header"><JudgmentModeSwitch debug /></div>
+              <JobRow :job="pipelineResult.detail.job" :lines="judgmentLines(pipelineResult.detail.judgments)" view="judgment" static link />
+              <template v-if="judgmentMode === 'inbox'">
+                <p class="jpx2-help">How this Job reads in the Inbox.</p>
+              </template>
+              <template v-else>
+                <JobPipelineDebug v-if="judgmentMode === 'debug'" :debug="pipelineResult.detail.debug" :state="pipelineResult.detail.job.state" />
+                <p v-if="pipelineResult.detail.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
+                <p v-else-if="pipelineResult.detail.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
+                <p v-else-if="!pipelineResult.detail.judgments.length" class="judgment-unusable missing">No Prompts are in use. Bind an ordinary Prompt on the Pipeline screen.</p>
+                <JudgmentDebugTable v-else :judgments="pipelineResult.detail.judgments.filter(judgment => !judgment.finalScore)" />
+              </template>
             </div>
             <div v-else-if="!previewAll && hasPreviewResults && previewRows.length" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header">

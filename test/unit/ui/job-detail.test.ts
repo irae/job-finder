@@ -200,6 +200,7 @@ test('Debug mode shows the per-source results, the Description source, the Job P
   expect(sections[1]!.get('.result-line').text()).toBe('Result: yes');
   expect(sections[2]!.findAll('tbody tr').map(row => row.get('.prompt').text())).toEqual(['Synthesis · Rating', 'Synthesis · Rating']);
   expect(wrapper.find('.judgment-summary').exists()).toBe(false);
+  expect(wrapper.findAll('table.debug tbody tr')).toHaveLength(11);
 });
 
 test('Debug renders saved Pipeline step and array-member outcomes directly', async () => {
@@ -238,6 +239,8 @@ test('Debug mode is available on Invalid Jobs and marks migrated results', async
   expect(facts).toContain('HTTP 404');
   expect(wrapper.findAll('.pipeline-debug section h3').map(heading => heading.text())).toEqual([]);
   expect(wrapper.get('.pipeline-debug').text()).toContain('No Description Check Judgments');
+  expect(wrapper.find('.judgment-unusable').text()).toContain('Invalid ·');
+  expect(wrapper.find('table.debug').exists()).toBe(false);
 });
 
 test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {

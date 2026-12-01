@@ -76,6 +76,11 @@ test('JudgmentPage blocks breaking edits on a saved Prompt bound in the Pipeline
 const previewJob = { url: 'https://example.com/e', title: 'E', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
 const score = (id: number, score: number) => ({ status: 'Answered', model: 'jev-test', state: 'Expanded', questions: {},
   evaluatedAt: '2026-01-02T00:00:00.000Z', answers: { [id]: { type: 'score', score, confidence: 1, legend: { 0: 'Poor', 1: 'Great' }, probabilities: { 0: 1 - score, 1: score } } } });
+const detail = (job: object, outcomes: Record<string, { status: string }>) => ({
+  job: { ...job, description: null, minYearsExp: null, maxYearsExp: null }, previous: null, next: null, hidden: false, position: 1, total: 1, judgments: [],
+  debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null,
+    pipelineAttempt: { startedAt: '2026-01-02T00:00:00.000Z', finishedAt: '2026-01-02T00:01:00.000Z', stopped: false, outcomes } },
+});
 
 test.each([10, null])('Preview Pipeline shows stored score and stale fallback state (Final Score Prompt: %s)', async finalScorePromptId => {
   const source = { ...scratch, context: '<Job>', enabled: false };
@@ -88,6 +93,7 @@ test.each([10, null])('Preview Pipeline shows stored score and stale fallback st
     '/api/pipeline': { finalScorePromptId, inUsePromptIds: [source.id] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'not-run', jobs: [previewJob] },
     '/api/judgment/preview-pipeline': { job, pipelineAttempt: { outcomes: { scoring: { status: 'finished' } } } },
+    '/api/jobs/id-e?view=judgment&incomplete=true': detail(job, { scoring: { status: 'finished' } }),
   });
   const { wrapper } = await mountApp('/judgment');
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.setValue(true);
@@ -111,6 +117,7 @@ test('Preview Pipeline shows the Final Score and each persisted graph outcome', 
     '/api/pipeline': { finalScorePromptId: 10, inUsePromptIds: [12] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'not-run', jobs: [previewJob] },
     '/api/judgment/preview-pipeline': { job, pipelineAttempt: { outcomes: { scoring: { status: 'finished' }, 'final-score': { status: 'finished' } } } },
+    '/api/jobs/id-e?view=judgment&incomplete=true': detail(job, { scoring: { status: 'finished' }, 'final-score': { status: 'finished' } }),
   });
   const { wrapper } = await mountApp('/judgment');
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.setValue(true);
@@ -118,5 +125,6 @@ test('Preview Pipeline shows the Final Score and each persisted graph outcome', 
   await flushPromises();
   expect(JSON.parse(calls.find(call => call.url === '/api/judgment/preview-pipeline')!.init!.body as string)).toEqual({ group: 'not-run', jobUrl: job.url });
   expect(wrapper.get('.jpx2-result .score-num').text()).toBe('Final Score 100');
+  await wrapper.get('.jpx2-result [data-mode="debug"]').trigger('click');
   expect(wrapper.get('.jpx2-result').text()).toContain('final-score · finished');
 });

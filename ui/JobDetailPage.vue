@@ -226,10 +226,10 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
           <JudgmentModeSwitch debug />
         </div>
         <JobPipelineDebug v-if="judgmentMode === 'debug'" :debug="state.debug" :state="state.job.state" />
-        <p v-else-if="state.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
+        <p v-if="state.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use. Bind an ordinary Prompt on the Pipeline screen.</p>
-        <JudgmentDebugTable v-else-if="judgmentMode === 'detailed'" :judgments="inUseJudgments" />
+        <JudgmentDebugTable v-else-if="judgmentMode === 'detailed' || judgmentMode === 'debug'" :judgments="inUseJudgments" />
         <div v-else class="judgment-summary">
           <div><JudgmentTags :lines="lines" :final-score="state.job.finalScore" :name="jobName(state.job)" interactive :judging="judging" @judge="judge" /></div>
           <RatingGauges :gauges="ratingGauges(lines)" />
