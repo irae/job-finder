@@ -406,7 +406,7 @@ async function runPreview() {
         showToast('check', 'pending' in result ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.' : 'Pipeline interrupted; no new outcome was published.');
         return;
       }
-      const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=judgment&incomplete=true`);
+      const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=inbox&incomplete=true`);
       pipelineResult.value = { detail };
       void refreshCounts();
       void refreshStatus();

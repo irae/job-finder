@@ -93,7 +93,7 @@ test.each([10, null])('Preview Pipeline shows stored score and stale fallback st
     '/api/pipeline': { finalScorePromptId, inUsePromptIds: [source.id] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'not-run', jobs: [previewJob] },
     '/api/judgment/preview-pipeline': { job, pipelineAttempt: { outcomes: { scoring: { status: 'finished' } } } },
-    '/api/jobs/id-e?view=judgment&incomplete=true': detail(job, { scoring: { status: 'finished' } }),
+    '/api/jobs/id-e?view=inbox&incomplete=true': detail(job, { scoring: { status: 'finished' } }),
   });
   const { wrapper } = await mountApp('/judgment');
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.setValue(true);
@@ -117,7 +117,7 @@ test('Preview Pipeline shows the Final Score and each persisted graph outcome', 
     '/api/pipeline': { finalScorePromptId: 10, inUsePromptIds: [12] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'not-run', jobs: [previewJob] },
     '/api/judgment/preview-pipeline': { job, pipelineAttempt: { outcomes: { scoring: { status: 'finished' }, 'final-score': { status: 'finished' } } } },
-    '/api/jobs/id-e?view=judgment&incomplete=true': detail(job, { scoring: { status: 'finished' }, 'final-score': { status: 'finished' } }),
+    '/api/jobs/id-e?view=inbox&incomplete=true': detail(job, { scoring: { status: 'finished' }, 'final-score': { status: 'finished' } }),
   });
   const { wrapper } = await mountApp('/judgment');
   await wrapper.findAll('input[type="checkbox"]').find(field => field.element.parentElement?.textContent?.includes('Preview Pipeline'))!.setValue(true);

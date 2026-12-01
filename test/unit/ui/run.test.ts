@@ -110,7 +110,7 @@ test('Preview Pipeline runs only the selected real Job and displays persisted st
     stopped: false, finalScore: 100, finalScoreStale: false, lastJudged: null, judgments: [] };
   const calls = stubFetch(handlers({ '/api/judgment/preview-pipeline': { job: pipelineJob,
     pipelineAttempt: { outcomes: { 'final-score': { status: 'finished' } } } },
-    '/api/jobs/id-a?view=judgment&incomplete=true': {
+    '/api/jobs/id-a?view=inbox&incomplete=true': {
       job: { ...pipelineJob, description: 'Detailed description' }, previous: null, next: null, hidden: true, position: null, total: 1,
       judgments: [{ prompt: prompt(7, 'Remote'), state: 'Answered', answer: answered(0.9), evaluatedAt: '2026-01-02T00:00:00.000Z' }],
       debug: { description: 'intake', intake: { result: 'passed', migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z', stopped: false, outcomes: { 'final-score': { status: 'finished' } } } },
@@ -124,7 +124,7 @@ test('Preview Pipeline runs only the selected real Job and displays persisted st
   expect(wrapper.get('.jpx2-result .score-num').text()).toBe('Final Score 100');
   await wrapper.get('.jpx2-result [data-mode="debug"]').trigger('click');
   expect(wrapper.get('.jpx2-result').text()).toContain('final-score');
-  expect(calls.map(call => call.url)).toContain('/api/jobs/id-a?view=judgment&incomplete=true');
+  expect(calls.map(call => call.url)).toContain('/api/jobs/id-a?view=inbox&incomplete=true');
   expect(wrapper.find('.jpx2-result [data-mode="detailed"]').exists()).toBe(true);
   await wrapper.get('.jpx2-result [data-mode="detailed"]').trigger('click');
   expect(wrapper.findAll('.jpx2-result table.debug tbody tr')).toHaveLength(1);
@@ -178,7 +178,7 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs, and t
     '/api/judgment/preview-pipeline': { job: { ...pickerJob('A'), read: true, starred: true, archived: false, applied: null, appliedAt: null,
       applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, lastSeen: '', state: null, incomplete: false, stopped: false,
       finalScore: 100, finalScoreStale: false, lastJudged: null, judgments: [] }, pipelineAttempt: { outcomes: {} } },
-    '/api/jobs/id-a?view=judgment&incomplete=true': {
+    '/api/jobs/id-a?view=inbox&incomplete=true': {
       ...detail,
       debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: null, stopped: false, outcomes: {} } },
     },
@@ -194,7 +194,7 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs, and t
   await wrapper.get('.jpx2-result article.job-row h3 a').trigger('click');
   await flushPromises();
   expect(router.currentRoute.value.path).toBe('/judgment/id-a');
-  expect(calls.some(call => call.url === '/api/jobs/id-a?view=judgment&incomplete=true')).toBe(true);
+  expect(calls.some(call => call.url === '/api/jobs/id-a?view=inbox&incomplete=true')).toBe(true);
   expect(calls.some(call => call.url === '/api/jobs/id-a?view=starred&incomplete=true&sort=posted')).toBe(true);
   expect(wrapper.get('nav a[aria-current="page"]').text()).toBe('Judgment');
   expect(wrapper.findAll('.detail-actions a').find(link => link.text() === 'Next')!.attributes('href')).toBe('/judgment/id-b');

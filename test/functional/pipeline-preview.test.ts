@@ -79,6 +79,9 @@ t.test('Preview Pipeline retries Incomplete and Stopped Jobs into the Inbox', as
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: stoppedUrl, description: 'A clear job posting' }] } });
   await app.pipeline.idle();
   t.same(await urls(app, 'stopped'), [stoppedUrl]);
+  const stoppedDetail = await inject(app.handler, `/api/jobs/${encodeJobId(stoppedUrl)}?view=inbox&incomplete=true`);
+  t.equal(stoppedDetail.statusCode, 200, stoppedDetail.body);
+  t.match(stoppedDetail.json(), { hidden: true, job: { stopped: true }, debug: { pipelineAttempt: { outcomes: { scoring: { status: 'stopped' } } } } });
   await setPipeline(app, { descriptionCheck: 1, finalScore: 3, scoring: [2] });
   const unstopped = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'stopped', jobUrl: stoppedUrl } });
   t.equal(unstopped.statusCode, 200, unstopped.body);
