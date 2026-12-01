@@ -36,14 +36,20 @@ test('ApplyPairingPanel shows "Don\'t install skill" first by default and switch
   expect(wrapper.findAll('[role="tabpanel"]')).toHaveLength(1);
   expect(wrapper.get('[role="tabpanel"]').attributes('data-prompt')).toBe('no-skill');
   expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('/api/agent/pair');
-  expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('/api/agent/jobs/<jobId>/blocker');
+  const noSkillPrompt = wrapper.get('[role="tabpanel"] pre').text();
+  expect(noSkillPrompt).toContain('/api/agent/jobs/<jobId>/blocker');
+  expect(noSkillPrompt.indexOf('Open each Job')).toBeLessThan(noSkillPrompt.indexOf('If the posting is gone'));
+  expect(noSkillPrompt).toContain('skip the rest of that Job');
 
   await tabs[1]!.trigger('click');
   expect(tabs[0]!.attributes('aria-selected')).toBe('false');
   expect(tabs[1]!.attributes('aria-selected')).toBe('true');
   expect(wrapper.get('[role="tabpanel"]').attributes('data-prompt')).toBe('skill');
   expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('skills/job-finder-apply');
-  expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('node scripts/cli.ts blocker');
+  const skillPrompt = wrapper.get('[role="tabpanel"] pre').text();
+  expect(skillPrompt).toContain('node scripts/cli.ts blocker');
+  expect(skillPrompt.indexOf('Open each posting')).toBeLessThan(skillPrompt.indexOf('If it is gone'));
+  expect(skillPrompt).toContain('skip the rest of that Job');
 
   await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' });
   expect(tabs[0]!.attributes('aria-selected')).toBe('true');
