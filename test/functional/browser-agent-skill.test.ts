@@ -152,7 +152,7 @@ t.test('skill captures final answers only after the person finishes reviewing', 
   t.match(skill.slice(capture), /passwords, hidden inputs, and CSRF tokens/);
   t.match(skill.slice(save), /run before proof/);
   t.ok(skill.includes('\n1. At session start, run `node scripts/cli.ts update --if-stale`'));
-  t.match(skill, /Finish when it is current, or after an update re-read this file/);
+  t.match(skill, /Finish when current, or after an update re-read this file/);
   t.match(skill, /reload or restart Pi/);
 });
 
