@@ -81,24 +81,28 @@ test('JudgmentTags groups deal breakers in a crimson strip above the other tags'
   expect(wrapper.html().indexOf('deal-strip')).toBeLessThan(wrapper.html().indexOf('class="tags"'));
 });
 
-test('JudgmentTags shows the Eligibility pill first, then Yes/No, Choice and single-level Rating tags only', () => {
+test('JudgmentTags shows answer tags without deriving eligibility from score or deal breakers', () => {
   const wrapper = tags({ lines: judgmentLines([judged('Answered', { ...allAnswers, 2: { type: 'noul', noul: 0.9 } })]), finalScore: 85 });
   const tagTexts = wrapper.findAll('.tags .tag').map(tag => tag.text());
-  expect(tagTexts).toEqual(['Eligible', 'Remote', 'Visa', 'StackVue', 'SoloOnly']);
-  expect(wrapper.find('.tags .tag').classes()).toEqual(expect.arrayContaining(['elig', 'tone-positive']));
+  expect(tagTexts).toEqual(['Remote', 'Visa', 'StackVue', 'SoloOnly']);
+  expect(wrapper.find('.elig').exists()).toBe(false);
   expect(wrapper.find('.tag-yes').exists()).toBe(true);
   expect(wrapper.find('.tag-choice').text()).toContain('Stack');
   expect(wrapper.text()).not.toContain('Seniority');
 });
 
-test('JudgmentTags Eligibility tones follow the placeholder rules and are omitted otherwise', () => {
-  const lines = judgmentLines([judged('Answered', { ...allAnswers, 2: { type: 'noul', noul: 0.9 } })]);
-  expect(tags({ lines, finalScore: 55 }).find('.elig').classes()).toContain('tone-neutral-blue');
-  expect(tags({ lines, finalScore: 70 }).find('.elig').exists()).toBe(false);
-  expect(tags({ lines, finalScore: null }).find('.elig').exists()).toBe(false);
-  const blocked = tags({ lines: judgmentLines([judged('Answered')]), finalScore: 95 });
-  expect(blocked.find('.elig').classes()).toContain('tone-negative');
-  expect(blocked.find('.elig').text()).toBe('Ineligible');
+test('Apply Blocker pills use negative styling and show the reason on hover', () => {
+  const labels = [['job-not-found', 'Not found'], ['job-unavailable', 'Unavailable'], ['candidate-ineligible', 'Ineligible'], ['other', 'Other']];
+  for (const [applyBlocker, label] of labels) {
+    const pill = tags({ lines: [], applyBlocker, applyBlockerReason: 'Closed to applicants' }).find('.elig');
+    expect(pill.text()).toBe(label);
+    expect(pill.classes()).toContain('tone-negative');
+    expect(pill.attributes('title')).toBe('Closed to applicants');
+  }
+  expect(tags({ lines: judgmentLines([judged('Answered')]), finalScore: 95 }).find('.elig').exists()).toBe(false);
+  const archived = tags({ lines: [], state: 'Unchecked', applyBlocker: 'job-not-found', applyBlockerReason: 'Page returned 404' });
+  expect(archived.find('.elig').text()).toBe('Not found');
+  expect(archived.find('.elig').attributes('title')).toBe('Page returned 404');
 });
 
 test('JudgmentTags dims Stale tags, including deal breakers, dashes them and notes Stale in the tooltip', () => {
@@ -129,7 +133,7 @@ test('JudgmentTags shows Unchecked and Invalid chips instead of tags', () => {
   expect(fetched.find('.state-chip').text()).toBe('Unchecked · no description yet');
   expect(fetched.find('.tags').exists()).toBe(false);
   expect(tags({ lines, state: 'Invalid' }).find('.state-chip').text()).toBe('Invalid · its Job Page has no usable description');
-  expect(tags({ lines: [] }).html()).toBe('<!--v-if-->');
+  expect(tags({ lines: [] }).find('.tags').exists()).toBe(false);
 });
 
 test('JudgmentTags offers a Click-to-judge button for unjudged Questions only when interactive', async () => {
@@ -244,7 +248,7 @@ test('JudgmentDebugTable marks the last line of every Stale row and ends with on
 
 const listed = (extra: Partial<ListedJob> = {}): ListedJob => ({
   id: 'abc', url: 'https://www.jobs.example.com/p/1', title: 'Staff Engineer', company: 'Acme', lastSeen: '2026-01-01T00:00:00.000Z',
-  postedAt: '2026-03-05T00:00:00.000Z', starred: false, read: false, archived: false, applied: null, appliedAt: null, locations: ['Berlin', 'Lisbon', 'Paris'], remote: false,
+  postedAt: '2026-03-05T00:00:00.000Z', starred: false, read: false, archived: false, applied: null, appliedAt: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, locations: ['Berlin', 'Lisbon', 'Paris'], remote: false,
   hybrid: true, salary: { min: 90000, max: 120000, currency: 'EUR', period: 'year', estimated: false }, state: null, incomplete: false,
   finalScore: 84, finalScoreStale: false, lastJudged: null, ...extra,
 });
@@ -290,11 +294,17 @@ test('JobRow shows fallbacks for a missing title, company, salary, score and loc
   expect(wrapper.find('.score-num').text()).toBe('–');
 });
 
-test('JobRow shows deal breakers, the Eligibility pill and four Rating gauges with a +N note', async () => {
+test('JobRow shows a blocker pill in its answer tags with the hover reason', async () => {
+  const wrapper = await row(listed({ applyBlocker: 'job-unavailable', applyBlockerReason: 'Applications closed' }), []);
+  expect(wrapper.find('.tags .elig').text()).toBe('Unavailable');
+  expect(wrapper.find('.tags .elig').attributes('title')).toBe('Applications closed');
+});
+
+test('JobRow shows deal breakers, no eligibility pill and four Rating gauges with a +N note', async () => {
   const wrapper = await row(listed({ finalScore: 95 }), [judged('Answered')]);
   expect(wrapper.find('.deal-strip .tag-db .k').text()).toBe('Visa');
   expect(wrapper.find('.deal-strip .tag-db').text()).toContain('deal breaker');
-  expect(wrapper.find('.tags .elig').text()).toBe('Ineligible');
+  expect(wrapper.find('.tags .elig').exists()).toBe(false);
   expect(wrapper.findAll('.job-rail .gauge')).toHaveLength(4);
   expect(wrapper.find('.job-rail .gauge-note').text()).toBe('+1 on Job detail');
 });

@@ -113,7 +113,7 @@ Follow \`skills/job-finder-apply/SKILL.md\`:
 1. Pair with \`node scripts/cli.ts pair ${token} --url ${instanceUrl}\` to exchange the one-time token for a 12-hour Bearer token.
 2. Sync Candidate documents and files with \`node scripts/cli.ts sync\`.
 3. Check pending Jobs with \`node scripts/cli.ts pending\` and connect (\`watch\`, \`wait\`, or the Pi extension) to handle pending and incoming Apply requests.
-4. Fill forms in a visible browser and stop before Submit for my review. After I say review is done, capture every non-sensitive field across all steps and frames; after submission, use that single capture for \`answers save\` before posting the proof fields.`;
+4. Fill forms in a visible browser and stop before Submit for my review. If the posting is gone (404), applications are closed, or I am ineligible (such as location or work authorization), run \`node scripts/cli.ts blocker <jobId> <value> [--reason "…"]\`; use job-not-found, job-unavailable, candidate-ineligible, or other (with a reason). After I say review is done, capture every non-sensitive field across all steps and frames; after submission, use that single capture for \`answers save\` before posting the proof fields.`;
 });
 
 const noSkillPrompt = computed(() => {
@@ -163,7 +163,9 @@ Resolve \`<stateDir>\` as \`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA
 
 7. Once I say review is done, capture every non-sensitive field present across all steps and frames, including blank values. Exclude passwords, hidden inputs, and CSRF tokens. After I confirm submission, send that same capture as answers first, then as Apply Proof \`fields\` (each field name mapped to its submitted value):
    POST ${instanceUrl}/api/agent/jobs/<jobId>/answers with \`host\` (the form's host) and \`answers\`, a list of \`question\`, \`answer\` and optional \`field\` (input name or id)
-   POST ${instanceUrl}/api/jobs/<jobId>/apply-proof with \`submittedAt\`, \`url\` and \`fields\``;
+   POST ${instanceUrl}/api/jobs/<jobId>/apply-proof with \`submittedAt\`, \`url\` and \`fields\`
+
+8. If the posting is gone (404), applications are closed, or I am ineligible (such as location or work authorization), report it with POST ${instanceUrl}/api/agent/jobs/<jobId>/blocker and \`{ "blocker": "job-not-found|job-unavailable|candidate-ineligible|other", "reason"?: "…" }\` (\`other\` requires a reason).`;
 });
 
 const activePrompt = computed(() => activeTab.value === 'skill' ? skillPrompt.value : noSkillPrompt.value);

@@ -90,6 +90,20 @@ it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', ()
   } finally { migrated.close(); }
 });
 
+it('018 adds nullable Apply Blocker state to existing Jobs', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  let db = openDatabase(dataDir);
+  db.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/existing', '{}', 'x', 'x')").run();
+  db.exec(`ALTER TABLE jobs DROP COLUMN apply_blocker_at; ALTER TABLE jobs DROP COLUMN apply_blocker_reason; ALTER TABLE jobs DROP COLUMN apply_blocker;
+    DELETE FROM migrations WHERE name = '018_apply_blocker.sql'`);
+  db.close();
+  db = openDatabase(dataDir);
+  try {
+    expect(db.prepare('SELECT apply_blocker, apply_blocker_reason, apply_blocker_at FROM jobs').get()).toEqual({ apply_blocker: null, apply_blocker_reason: null, apply_blocker_at: null });
+  } finally { db.close(); }
+});
+
 it('009 adds a system_settings key/value table', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);

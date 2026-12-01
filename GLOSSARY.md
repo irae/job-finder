@@ -60,12 +60,16 @@ A Job the person flagged to come back to. Non-Archived Starred Jobs appear in th
 _Avoid_: Saved, favorite
 
 **Started**:
-A Job whose application is in progress — either Apply was clicked or a Browser Agent acknowledged responsibility for bringing the person up to submission — and that has not yet been confirmed Applied. Started Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Started view unless Archived, and stay in Starred if Starred.
+A Job whose application is in progress — either Apply was clicked or a Browser Agent acknowledged responsibility for bringing the person up to submission — and that has not yet been confirmed Applied. Started Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Started view unless Archived, and stay in Starred if Starred. Reporting an Apply Blocker clears Started.
 _Avoid_: Pending, in-progress, queued
 
 **Applied**:
 A Job whose application is confirmed, either manually by the person (`user-confirmed`) or through an Apply Proof from a Browser Agent (`agent-confirmed`). Applied Jobs leave the Inbox, Unread, Started, and Inbox Runs, appear in the Applied view unless Archived, and stay in Starred if Starred. An Applied Job can only be unmarked from the Applied view.
 _Avoid_: Submitted, sent
+
+**Apply Blocker**:
+A Browser Agent's report that a Job cannot be applied to: `job-not-found`, `job-unavailable`, `candidate-ineligible`, or `other`, with an optional short reason. It is stored separately from `applied`; reporting one clears Started and archives the Job. Restoring keeps the blocker visible; applying again, marking Applied, or posting an Apply Proof clears it.
+_Avoid_: Apply failure, application status
 
 **Apply Proof**:
 A JSON record written to disk under `data/apply-proofs/` when an external Browser Agent confirms a submitted application, marking the Job Applied (`agent-confirmed`) and recording when it was submitted.
@@ -80,7 +84,7 @@ A Job with no Answered or Stale Judgment for at least one Prompt in use: it is U
 _Avoid_: Unjudged, pending
 
 **Archived**:
-A Job the person took out of the Inbox with one click. Archived Jobs are kept and can come back; nothing is ever deleted.
+A Job the person took out of the Inbox with one click, or a Job a Browser Agent could not apply to and reported with an Apply Blocker. Archived Jobs are kept and can come back; restoring a Job with an Apply Blocker keeps its blocker visible. Nothing is ever deleted.
 _Avoid_: Deleted, dismissed, hidden
 
 ### Judging jobs

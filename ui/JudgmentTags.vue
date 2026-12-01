@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { eligibility, questionLabel, type judgmentLines } from './answers.ts';
+import { applyBlockerPill, eligibility, questionLabel, type judgmentLines } from './answers.ts';
+import type { ApplyBlocker } from '../src/jobs/job.ts';
 import AppIcon from './AppIcon.vue';
 import { plural } from './format.ts';
 
@@ -10,6 +11,8 @@ const props = defineProps<{
   lines: Line[];
   state?: 'Unchecked' | 'Invalid' | null;
   finalScore: number | null;
+  applyBlocker?: ApplyBlocker | null;
+  applyBlockerReason?: string | null;
   name?: string;
   interactive?: boolean;
   judging?: 'missing' | 'stale' | null;
@@ -22,6 +25,7 @@ const shown = computed(() => props.lines.filter(line => !line.dealBreaker && (li
 const unjudged = computed(() => props.lines.filter(line => !line.result && !line.notAsked).length);
 const notJudgedLabel = computed(() => unjudged.value === props.lines.length ? 'Not judged' : `${plural(unjudged.value, 'Question')} not judged`);
 const pill = computed(() => eligibility(props.finalScore, blocked.value.length > 0));
+const blockerPill = computed(() => applyBlockerPill(props.applyBlocker ?? null, props.applyBlockerReason ?? null));
 
 const title = (line: Line, extra = '') => [line.question.instructions, extra, line.state === 'Stale' ? 'Stale: answered against an older version' : '']
   .filter(Boolean).join('\n');
@@ -29,15 +33,22 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
 </script>
 
 <template>
-  <span v-if="state === 'Unchecked'" class="state-chip">Unchecked · no description yet</span>
-  <span v-else-if="state === 'Invalid'" class="state-chip">Invalid · its Job Page has no usable description</span>
-  <template v-else-if="lines.length">
+  <template v-if="state === 'Unchecked'">
+    <span v-if="blockerPill" class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span>
+    <span class="state-chip">Unchecked · no description yet</span>
+  </template>
+  <template v-else-if="state === 'Invalid'">
+    <span v-if="blockerPill" class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span>
+    <span class="state-chip">Invalid · its Job Page has no usable description</span>
+  </template>
+  <template v-else>
     <div v-if="blocked.length" class="deal-strip">
       <span v-for="line in blocked" :key="line.key" class="tag tag-db" :class="{ 'is-stale': line.state === 'Stale' }" :title="title(line)">
         <AppIcon name="x" /><span class="k">{{ questionLabel(line.question) }}</span><span>deal breaker</span>
       </span>
     </div>
-    <div v-if="pill || shown.length || unjudged" class="tags">
+    <div v-if="blockerPill || pill || shown.length || unjudged" class="tags">
+      <span v-if="blockerPill" class="tag elig tone-negative" :title="blockerPill.why">{{ blockerPill.label }}</span>
       <span v-if="pill" class="tag elig" :class="`tone-${pill.tone}`" :title="pill.why">{{ pill.label }}</span>
       <template v-for="line in shown" :key="line.key">
         <span v-if="line.notAsked" class="tag tag-unasked" :class="{ 'is-stale': line.state === 'Stale' }" :title="title(line)">

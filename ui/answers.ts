@@ -1,5 +1,6 @@
 import type { PromptJudgment } from '../src/store/judgments.ts';
 import type { Result } from '../src/judgment/prompt.ts';
+import type { ApplyBlocker } from '../src/jobs/job.ts';
 import { questionLabel, resolveJudgmentAnswer } from '../src/judgment/detailed.ts';
 
 export { detailedJudgmentLines, questionKinds, questionLabel, type DebugDetail } from '../src/judgment/detailed.ts';
@@ -24,13 +25,21 @@ export function judgmentLines(judgments: PromptJudgment[]) {
 
 export type EligibilityTone = 'negative' | 'positive' | 'neutral-blue';
 
-// Temporary placeholder until real Eligibility rules land: a score/deal-breaker heuristic,
-// not a judgment about remote hiring from the person's location or visa sponsorship.
 export function eligibility(finalScore: number | null, hasDealBreaker: boolean): { label: string; tone: EligibilityTone; why: string } | null {
-  if (hasDealBreaker) return { label: 'Ineligible', tone: 'negative', why: 'An answered deal breaker resolved to No.' };
-  if (finalScore !== null && finalScore > 80) return { label: 'Eligible', tone: 'positive', why: 'Temporary score preview: Final Score above 80.' };
-  if (finalScore !== null && finalScore >= 50 && finalScore <= 60) return { label: 'Review', tone: 'neutral-blue', why: 'Temporary score preview: Final Score between 50 and 60.' };
+  void finalScore;
+  void hasDealBreaker;
+  // #92: restore Eligible (>80) and Review (50–60) only after their meanings are decided.
+  // if (finalScore !== null && finalScore > 80) return { label: 'Eligible', tone: 'positive', why: 'Temporary score preview: Final Score above 80.' };
+  // if (finalScore !== null && finalScore >= 50 && finalScore <= 60) return { label: 'Review', tone: 'neutral-blue', why: 'Temporary score preview: Final Score between 50 and 60.' };
   return null;
+}
+
+export function applyBlockerPill(blocker: ApplyBlocker | null, reason: string | null) {
+  if (!blocker) return null;
+  const labels: Record<ApplyBlocker, string> = {
+    'job-not-found': 'Not found', 'job-unavailable': 'Unavailable', 'candidate-ineligible': 'Ineligible', other: 'Other',
+  };
+  return { label: labels[blocker] ?? 'Other', tone: 'negative' as const, why: reason ?? '' };
 }
 
 type JudgmentLine = ReturnType<typeof judgmentLines>[number];

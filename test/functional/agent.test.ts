@@ -737,6 +737,56 @@ t.test('malformed WebSocket frames are handled cleanly without crashing the serv
   t.equal(statusRes.status, 200);
 });
 
+t.test('Apply Blocker is authenticated, archives the Job, appears in payloads, and clears on apply transitions', async t => {
+  const app = testApp(t);
+  const { httpUrl, wsUrl } = await listen(app, t);
+  const urls = ['blocked', 'not-found', 'unavailable', 'ineligible', 'other'];
+  await fetch(`${httpUrl}/api/intake`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ source: 'test', jobs: urls.map(name => ({ url: `https://example.com/jobs/${name}`, title: name, company: 'Acme' })) }),
+  });
+  for (const name of urls) seedJobPage(app, `https://example.com/jobs/${name}`, `Description for ${name}`);
+  const ids = Object.fromEntries(urls.map(name => [name, encodeJobId(`https://example.com/jobs/${name}`)]));
+  const { client, token } = await pairAgent(httpUrl, wsUrl);
+  t.teardown(() => client.ws.close());
+  const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const endpoint = `${httpUrl}/api/agent/jobs/${ids.blocked}/blocker`;
+  t.equal((await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 200);
+  const blocked = (await (await fetch(`${httpUrl}/api/jobs/${ids.blocked}`)).json() as { job: Record<string, unknown> }).job;
+  t.match(blocked, { applied: null, archived: true, applyBlocker: 'job-not-found' });
+  t.equal(blocked.applyBlockerAt instanceof String || typeof blocked.applyBlockerAt === 'string', true);
+  t.equal(((await (await fetch(`${httpUrl}/api/jobs?view=started&incomplete=true`)).json()) as { total: number }).total, 0);
+  const archived = await (await fetch(`${httpUrl}/api/jobs?view=archived&incomplete=true`)).json() as { jobs: Record<string, unknown>[] };
+  t.equal(archived.jobs.find(job => job.id === ids.blocked)?.applyBlocker, 'job-not-found');
+  for (const [name, blocker, reason] of [
+    ['not-found', 'job-not-found', undefined], ['unavailable', 'job-unavailable', '  Applications are closed  '],
+    ['ineligible', 'candidate-ineligible', 'Location not supported'], ['other', 'other', 'Site error'],
+  ] as const) {
+    const res = await fetch(`${httpUrl}/api/agent/jobs/${ids[name]}/blocker`, { method: 'POST', headers, body: JSON.stringify({ blocker, ...(reason ? { reason } : {}) }) });
+    t.equal(res.status, 200, name);
+    if (name === 'unavailable') t.equal(((await res.json()) as { applyBlockerReason: string }).applyBlockerReason, 'Applications are closed');
+  }
+  t.equal((await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ blocker: 'other' }) })).status, 401);
+  t.equal((await fetch(`${httpUrl}/api/agent/jobs/${encodeJobId('https://example.com/jobs/missing')}/blocker`, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 404);
+  for (const body of [{ blocker: 'invalid' }, { blocker: 'other' }, { blocker: 'other', reason: '   ' }, { blocker: 'other', reason: 'x'.repeat(501) }]) {
+    t.equal((await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) })).status, 400);
+  }
+  const restore = await fetch(`${httpUrl}/api/jobs/${ids.ineligible}/flags`, { method: 'PUT', headers, body: JSON.stringify({ archived: false }) });
+  t.equal(restore.status, 200);
+  const restored = (await (await fetch(`${httpUrl}/api/jobs/${ids.ineligible}`)).json() as { job: Record<string, unknown> }).job;
+  t.equal(restored.applyBlocker, 'candidate-ineligible');
+  await fetch(`${httpUrl}/api/jobs/${ids.ineligible}/flags`, { method: 'PUT', headers, body: JSON.stringify({ applied: 'user-confirmed' }) });
+  const manuallyApplied = (await (await fetch(`${httpUrl}/api/jobs/${ids.ineligible}`)).json() as { job: Record<string, unknown> }).job;
+  t.equal(manuallyApplied.applyBlocker, null);
+  await fetch(`${httpUrl}/api/jobs/${ids.other}/apply-proof`, { method: 'POST', headers, body: JSON.stringify({ submittedAt: new Date().toISOString(), url: 'https://example.com/jobs/other', fields: { name: 'Candidate' } }) });
+  const proofApplied = (await (await fetch(`${httpUrl}/api/jobs/${ids.other}`)).json() as { job: Record<string, unknown> }).job;
+  t.equal(proofApplied.applyBlocker, null);
+  await fetch(`${httpUrl}/api/jobs/${ids.unavailable}/apply`, { method: 'POST' });
+  const reapplied = (await (await fetch(`${httpUrl}/api/jobs/${ids.unavailable}`)).json() as { job: Record<string, unknown> }).job;
+  t.equal(reapplied.applyBlocker, null);
+  t.equal(reapplied.archived, false);
+});
+
 t.test('valid-token reconnect replaces an existing connected slot while unauthenticated auth:request is rejected', async t => {
   const app = testApp(t);
   const { httpUrl, wsUrl } = await listen(app, t);

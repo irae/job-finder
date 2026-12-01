@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { basename } from 'node:path';
 import type { AgentHub } from '../agent/hub.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
-import { isConfirmedApplied, type JobDetail } from '../jobs/job.ts';
+import { isConfirmedApplied, type ApplyBlocker, type JobDetail } from '../jobs/job.ts';
 import { isObject } from '../judgment/prompt.ts';
 import { listCandidateEntries } from '../agent/candidate-list.ts';
 import type { CandidateFiles } from '../store/candidate-files.ts';
@@ -53,6 +53,32 @@ export function getAgentPending(store: JobStore, judgments: JudgmentStore, agent
   };
 }
 
+export function postApplyBlocker(store: JobStore, agent: AgentHub) {
+  return async (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
+    try {
+      requireBearer(agent, req);
+      if (req.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+        throw new RequestError(400, 'Expected application/json');
+      }
+      const body = await readJson(req);
+      const blockers: ApplyBlocker[] = ['job-not-found', 'job-unavailable', 'candidate-ineligible', 'other'];
+      if (!isObject(body) || !blockers.includes(body.blocker as ApplyBlocker)) throw new RequestError(400, 'Invalid Apply Blocker');
+      const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+      if (body.reason !== undefined && typeof body.reason !== 'string') throw new RequestError(400, 'Reason must be a string');
+      if (body.blocker === 'other' && !reason) throw new RequestError(400, 'Other requires a reason');
+      if (reason.length > 500) throw new RequestError(400, 'Reason must be 500 characters or fewer');
+      const url = decodeJobId(id);
+      if (!url) throw new RequestError(404, 'Job not found');
+      const saved = store.setApplyBlocker(url, body.blocker as ApplyBlocker, reason || null);
+      if (saved === 'not-found') throw new RequestError(404, 'Job not found');
+      respond(res, 200, { id, applied: null, archived: true, applyBlocker: saved.blocker, applyBlockerReason: saved.reason, applyBlockerAt: saved.blockedAt });
+    } catch (error) {
+      if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
+      else respond(res, 500, { error: 'Could not save Apply Blocker' });
+    }
+  };
+}
+
 export function postAgentAck(store: JobStore, agent: AgentHub) {
   return (req: IncomingMessage, res: ServerResponse, { id = '' }: { id?: string }) => {
     try {
@@ -99,7 +125,7 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
       if (!stored) throw new RequestError(404, 'Job not found');
       if (isConfirmedApplied(stored.applied)) throw new RequestError(409, 'Job is already confirmed Applied');
       agent.assertCanApply(url);
-      store.setFlags(url, { applied: 'apply-clicked', read: true });
+      store.setFlags(url, { applied: 'apply-clicked', read: true, archived: false });
       const updated = store.list(url)[0]!;
       const { forJob } = await judgments.triageProjections(true);
       const detail = store.detail({ ...updated, ...forJob(url).triage });

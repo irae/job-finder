@@ -55,7 +55,7 @@ const canRefresh = computed(() => hasStale.value && interactive.value);
         <span><a class="posting-link" :href="job.url" target="_blank" rel="noreferrer" @click="$emit('posting')">{{ hostOf(job.url) }} <AppIcon name="ext" /><span class="visually-hidden"> (opens in a new tab)</span></a></span>
       </div>
       <div class="salary-row"><small>Salary</small> <b v-if="salary">{{ salary }}</b><span v-else class="missing">Not recorded</span></div>
-      <JudgmentTags :lines="lines" :state="job.state" :final-score="job.finalScore" :name="name"
+      <JudgmentTags :lines="lines" :state="job.state" :final-score="job.finalScore" :apply-blocker="job.applyBlocker" :apply-blocker-reason="job.applyBlockerReason" :name="name"
         :interactive="interactive" :judging="judging" @judge="$emit('judge', 'missing')" />
       <slot />
     </div>

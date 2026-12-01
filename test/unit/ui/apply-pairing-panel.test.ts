@@ -36,12 +36,14 @@ test('ApplyPairingPanel shows "Don\'t install skill" first by default and switch
   expect(wrapper.findAll('[role="tabpanel"]')).toHaveLength(1);
   expect(wrapper.get('[role="tabpanel"]').attributes('data-prompt')).toBe('no-skill');
   expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('/api/agent/pair');
+  expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('/api/agent/jobs/<jobId>/blocker');
 
   await tabs[1]!.trigger('click');
   expect(tabs[0]!.attributes('aria-selected')).toBe('false');
   expect(tabs[1]!.attributes('aria-selected')).toBe('true');
   expect(wrapper.get('[role="tabpanel"]').attributes('data-prompt')).toBe('skill');
   expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('skills/job-finder-apply');
+  expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('node scripts/cli.ts blocker');
 
   await tabs[1]!.trigger('keydown', { key: 'ArrowLeft' });
   expect(tabs[0]!.attributes('aria-selected')).toBe('true');

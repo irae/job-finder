@@ -52,6 +52,13 @@ test('JobDetailPage heads the page with a View breadcrumb and a Company · Arran
   expect(wrapper.find('.page-header .summary').text()).toBe('Acme · Remote · Lisbon · Posted Jan 5, 2026');
 });
 
+test('JobDetailPage shows an Apply Blocker pill with its reason even when the Job is Unchecked', async () => {
+  stubFetch({ '/api/jobs/': detail({ applyBlocker: 'candidate-ineligible', applyBlockerReason: 'Work authorization' }, []) });
+  const { wrapper } = await open(`/archived/${id}`);
+  expect(wrapper.find('.judgment-panel .elig').text()).toBe('Ineligible');
+  expect(wrapper.find('.judgment-panel .elig').attributes('title')).toBe('Work authorization');
+});
+
 test('JobDetailPage action bar has the primary posting link, triage buttons, X of Y and Previous / Next', async () => {
   const calls = stubFetch({
     '/api/jobs/': detail({ read: false }, [], { previous: 'prev1', next: 'next1', position: 3, total: 12 }),
