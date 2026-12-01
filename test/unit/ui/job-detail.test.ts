@@ -59,6 +59,29 @@ test('JobDetailPage shows an Apply Blocker pill with its reason even when the Jo
   expect(wrapper.find('.judgment-panel .elig').attributes('title')).toBe('Work authorization');
 });
 
+test('JobDetailPage reflects server-cleared Apply Blockers after Apply and Mark applied', async () => {
+  for (const action of ['apply', 'mark-applied'] as const) {
+    let detailLoads = 0;
+    const calls = stubFetch({
+      '/api/jobs/': () => detailLoads++ === 0
+        ? detail({ archived: true, applyBlocker: 'job-not-found', applyBlockerReason: 'Gone' }, [])
+        : detail({ applied: action === 'apply' ? 'apply-clicked' : 'user-confirmed' }, []),
+      [`/api/jobs/${id}/apply`]: { dispatched: true, applied: 'apply-clicked' },
+      [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: 'user-confirmed' },
+      '/api/jobs/counts': {},
+    });
+    const { wrapper } = await open(`/archived/${id}`);
+    expect(wrapper.find('.judgment-panel .elig').text()).toBe('Not found');
+    if (action === 'apply') await wrapper.get('button.btn-apply').trigger('click');
+    else await wrapper.get('button[aria-label="Mark applied Engineer"]').trigger('click');
+    await flushPromises();
+    expect(calls.filter(call => call.url.startsWith('/api/jobs/')).length).toBeGreaterThan(2);
+    expect(wrapper.find('.judgment-panel .elig').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('Archived ·');
+    expect(wrapper.text()).toContain(action === 'apply' ? 'Started' : 'Applied');
+  }
+});
+
 test('JobDetailPage action bar has the primary posting link, triage buttons, X of Y and Previous / Next', async () => {
   const calls = stubFetch({
     '/api/jobs/': detail({ read: false }, [], { previous: 'prev1', next: 'next1', position: 3, total: 12 }),

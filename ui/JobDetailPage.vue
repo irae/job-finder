@@ -47,7 +47,11 @@ async function act(action: () => Promise<void>) {
 }
 
 const readyJob = () => state.value.status === 'ready' ? state.value.job : null;
-const setJobFlags = (flags: Partial<Flags>) => act(() => setFlags(readyJob()!, flags));
+const setJobFlags = (flags: Partial<Flags>) => act(async () => {
+  const hadBlocker = !!readyJob()?.applyBlocker;
+  await setFlags(readyJob()!, flags);
+  if (flags.applied !== undefined && hadBlocker) await loadJob(true);
+});
 
 let request = 0;
 async function loadJob(silent = false) {
@@ -108,9 +112,11 @@ async function applyJob() {
       return;
     }
     const result = await response.json() as { dispatched: boolean; applied: 'apply-clicked' };
+    const hadBlocker = !!job.applyBlocker;
     job.read = true;
     job.applied = result.applied;
     void refreshCounts();
+    if (hadBlocker) await loadJob(true);
     if (!result.dispatched) {
       showPairingPanel.value = true;
       pairingRequestId.value += 1;
