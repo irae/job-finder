@@ -17,6 +17,7 @@ COPY package.json ./
 COPY src ./src
 COPY migrations ./migrations
 COPY samples/judgment/jobs.json ./samples/judgment/jobs.json
+COPY skills/job-finder-apply ./skills/job-finder-apply
 RUN mkdir /data && chown node:node /data
 USER node
 EXPOSE 3000

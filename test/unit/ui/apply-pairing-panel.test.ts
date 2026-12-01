@@ -38,6 +38,7 @@ test('ApplyPairingPanel shows "Don\'t install skill" first by default and switch
   expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('/api/agent/pair');
   const noSkillPrompt = wrapper.get('[role="tabpanel"] pre').text();
   expect(noSkillPrompt).toContain('/api/agent/jobs/<jobId>/blocker');
+  expect(noSkillPrompt).toContain(`GET ${window.location.origin}/api/agent/skill`);
   expect(noSkillPrompt.indexOf('Open each Job')).toBeLessThan(noSkillPrompt.indexOf('If the posting is gone'));
   expect(noSkillPrompt).toContain('skip the rest of that Job');
 
@@ -45,8 +46,10 @@ test('ApplyPairingPanel shows "Don\'t install skill" first by default and switch
   expect(tabs[0]!.attributes('aria-selected')).toBe('false');
   expect(tabs[1]!.attributes('aria-selected')).toBe('true');
   expect(wrapper.get('[role="tabpanel"]').attributes('data-prompt')).toBe('skill');
-  expect(wrapper.get('[role="tabpanel"] pre').text()).toContain('skills/job-finder-apply');
   const skillPrompt = wrapper.get('[role="tabpanel"] pre').text();
+  expect(skillPrompt).toContain(`${window.location.origin}/api/agent/skill`);
+  expect(skillPrompt).toContain('api/agent/skill/files/<path>');
+  expect(skillPrompt).not.toContain('from this repository');
   expect(skillPrompt).toContain('node scripts/cli.ts blocker');
   expect(skillPrompt.indexOf('Open each posting')).toBeLessThan(skillPrompt.indexOf('If it is gone'));
   expect(skillPrompt).toContain('skip the rest of that Job');

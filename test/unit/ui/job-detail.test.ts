@@ -426,7 +426,9 @@ test('JobDetailPage Apply while disconnected mints a pairing token and opens the
   const skillPrompt = panel.get('[role="tabpanel"][data-prompt="skill"] pre').text();
   expect(skillPrompt).toContain(window.location.origin);
   expect(skillPrompt).toContain(token);
-  expect(skillPrompt).toContain('skills/job-finder-apply');
+  expect(skillPrompt).toContain('/api/agent/skill');
+  expect(skillPrompt).toContain('job-finder-apply');
+  expect(skillPrompt).not.toContain('from this repository');
   expect(skillPrompt).toContain('every non-sensitive field across all steps and frames');
   expect(skillPrompt).toContain('single capture for `answers save` before posting the proof fields');
 

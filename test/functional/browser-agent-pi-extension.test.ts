@@ -47,6 +47,7 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
     socket.on('message', raw => {
       const message = JSON.parse(String(raw)) as { type: string; token: string };
       authenticated = message.type === 'auth' && message.token === 'saved-secret';
+      socket.send(JSON.stringify({ type: 'auth:ok', expiresAt: new Date(Date.now() + 60_000).toISOString(), candidate: [] }));
       socket.send(JSON.stringify({ type: 'apply', job: { id: 'job-1' }, pending: [], candidate: {} }));
     });
     socket.on('close', () => { closed = true; });
@@ -63,13 +64,20 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   };
   extension(fake as never, stateDir);
   await handlers.get('session_start')?.({}, {});
-  t.ok(await until(() => authenticated && messages.length === 1), 'authenticates and forwards the first Apply message');
+  t.ok(await until(() => authenticated && messages.length === 2), 'reports connection and forwards the first Apply message');
+  const connected = messages[0] as { message: { customType: string; content: string }; options: Record<string, unknown> };
+  t.equal(connected.message.customType, 'job-finder-apply');
+  t.match(connected.message.content, /connected.*Browser Agent/i);
+  t.match(connected.message.content, url);
+  t.notOk(connected.options.triggerTurn);
+  t.notOk(connected.options.deliverAs);
   latestSocket?.close();
-  t.ok(await until(() => connections === 2 && messages.length === 2), 'reconnects after a transient drop');
+  t.ok(await until(() => connections === 2 && messages.length === 4), 'reconnects after a transient drop');
   await commands.get('apply-pending')?.handler('', { ui: { notify: () => {} } });
   t.match(executions[0], ['node', /cli\.ts$/, 'pending']);
-  t.equal(messages.length, 2);
-  t.equal((messages[0] as { message: { customType: string } }).message.customType, 'job-finder-apply');
+  t.equal(messages.length, 4);
+  t.equal((messages[1] as { message: { customType: string } }).message.customType, 'job-finder-apply');
+  t.equal((messages[2] as { message: { customType: string } }).message.customType, 'job-finder-apply');
   await commands.get('apply-disconnect')?.handler('', { ui: { notify: () => {} } });
   await new Promise(resolve => setTimeout(resolve, 1_100));
   t.equal(connections, 2);

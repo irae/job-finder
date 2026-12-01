@@ -101,7 +101,12 @@ const skillPrompt = computed(() => {
   const devNotice = env.production
     ? ''
     : '\n\nYou are testing a development instance—treat it as a remote production service reachable only through the APIs listed, and do not probe anything locally.';
-  return `Install or refresh the Job Finder Browser Agent skill from \`skills/job-finder-apply\` in this repository, then pair and connect to Job Finder:
+  return `Install or refresh the Job Finder Browser Agent skill hosted by this Job Finder instance, then pair and connect:
+
+1. Find a skills directory loaded by your harness and create \`job-finder-apply\` inside it.
+2. GET ${instanceUrl}/api/agent/skill for the manifest; download every listed file from ${instanceUrl}/api/agent/skill/files/<path>, preserving its relative path under that directory.
+3. Run \`node scripts/cli.ts update --url ${instanceUrl}\` once to record the private \`<stateDir>/skill-update.json\` update state, then read the installed \`SKILL.md\`.
+4. Pair and connect to Job Finder:
 
 - Job Finder URL: ${instanceUrl}
 - One-time pairing token (valid 5 minutes, single-use): ${token}${devNotice}
@@ -109,7 +114,7 @@ const skillPrompt = computed(() => {
 Boundaries:
 Use only your current working directory (where \`./candidate-notes.md\` lives), \`<stateDir>\` (\`JOB_FINDER_APPLY_DIR\` if set; otherwise \`$XDG_DATA_HOME/job-finder-apply\` or \`~/.local/share/job-finder-apply\` on Linux, \`~/Library/Application Support/job-finder-apply\` on macOS, or \`%LOCALAPPDATA%\\job-finder-apply\` on Windows), the installed \`job-finder-apply\` skill CLI, the Job Finder API endpoints at ${instanceUrl}, and the job application sites you open in the browser. Do not inspect the Job Finder process, its source code, its data directory or database, or other local ports and services.
 
-Follow \`skills/job-finder-apply/SKILL.md\`:
+Follow the installed \`SKILL.md\`:
 1. Pair with \`node scripts/cli.ts pair ${token} --url ${instanceUrl}\` to exchange the one-time token for a 12-hour Bearer token.
 2. Sync Candidate documents and files with \`node scripts/cli.ts sync\`.
 3. Check pending Jobs with \`node scripts/cli.ts pending\` and connect (\`watch\`, \`wait\`, or the Pi extension) to handle pending and incoming Apply requests.
@@ -126,6 +131,8 @@ const noSkillPrompt = computed(() => {
 
 - Job Finder URL: ${instanceUrl}
 - One-time pairing token (valid 5 minutes, single-use): ${token}${devNotice}
+
+If you later install the skill, get it from this instance at \`GET ${instanceUrl}/api/agent/skill\` and its listed file URLs.
 
 Boundaries:
 Use only your current working directory (where \`./candidate-notes.md\` lives), \`<stateDir>\`, the Job Finder API endpoints below, and the job application sites you open in the browser. Do not inspect the Job Finder process, its source code, its data directory or database, or other local ports and services.

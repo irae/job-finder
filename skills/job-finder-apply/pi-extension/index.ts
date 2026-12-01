@@ -2,7 +2,7 @@ type CommandContext = { ui: { notify(message: string, level?: string): void } };
 type ExtensionAPI = {
   on(event: 'session_start' | 'session_shutdown', handler: (...args: any[]) => unknown): unknown;
   registerCommand(name: string, command: { description: string; handler: (args: string, ctx: CommandContext) => unknown }): unknown;
-  sendMessage(message: { customType: string; content: string; display: boolean; details: unknown }, options: { triggerTurn: true; deliverAs: 'followUp' }): unknown;
+  sendMessage(message: { customType: string; content: string; display: boolean; details: unknown }, options: { triggerTurn?: boolean; deliverAs?: 'followUp' }): unknown;
   exec(command: string, args: string[]): Promise<{ stdout: string; stderr: string; code: number }>;
 };
 import { readConfig, readStoredToken, resolveAuthFilePath, resolveStateDir, toAgentWsUrl } from '../scripts/state.ts';
@@ -57,7 +57,16 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
     ws.addEventListener('message', event => {
       let payload: ApplyMessage;
       try { payload = JSON.parse(String(event.data)) as ApplyMessage; } catch { return; }
-      if (payload.type === 'auth:ok') { reconnectAttempt = 0; return; }
+      if (payload.type === 'auth:ok') {
+        reconnectAttempt = 0;
+        pi.sendMessage({
+          customType: 'job-finder-apply',
+          content: `Connected to ${config.url} as ${token.name ?? 'Browser Agent'}.`,
+          display: true,
+          details: {},
+        }, { triggerTurn: false });
+        return;
+      }
       if (payload.type === 'auth:error') { notifyAuthProblem('Browser Agent authentication failed or expired; run /apply-pair to reconnect.'); ws.close(); return; }
       if (payload.type !== 'apply') return;
       const job = payload.job as { id?: string; title?: string } | undefined;

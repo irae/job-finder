@@ -9,6 +9,9 @@
 !samples/
 !samples/judgment/
 !samples/judgment/jobs.json
+!skills/
+!skills/job-finder-apply/
+!skills/job-finder-apply/**
 !src/
 !src/**
 !ui/
