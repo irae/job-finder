@@ -10,6 +10,7 @@ import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../
 import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
 import { renderOutlet } from '../judgment/outlet.ts';
 import { prepareDescriptionCheckInput } from '../judgment/description-check.ts';
+import { PipelineStore, type PipelineSnapshot } from './pipeline.ts';
 
 export type JobState = 'Unchecked' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = {
@@ -28,19 +29,21 @@ type JudgmentTarget = { url: string; prompt: PromptDraft };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
 export type Describe = (judge: (job: JobEvidence) => Promise<Recorded>) => Promise<Pick<Recorded, 'outcome' | 'reused'>>;
 type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
-const noneInUse = 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt to build the Outlet.';
+const noneInUse = 'No Prompts are in use. Bind an ordinary Prompt in Pipeline to build the Outlet.';
 
 export class JudgmentStore {
   private db: DatabaseSync;
   private candidates: CandidateStore;
   private runs: RunStore;
+  private pipeline: PipelineStore;
   private pending = new Map<string, { evaluation: Promise<{ outcome: Outcome; call: RunCall }>; consumers: Set<AbortSignal | undefined> }>();
   private descriptionCheckSelection = new AbortController();
 
-  constructor(db: DatabaseSync, candidates: CandidateStore, runs: RunStore) {
+  constructor(db: DatabaseSync, candidates: CandidateStore, runs: RunStore, pipeline = new PipelineStore(db)) {
     this.db = db;
     this.candidates = candidates;
     this.runs = runs;
+    this.pipeline = pipeline;
   }
 
   prompts(): Prompt[] {
@@ -57,7 +60,7 @@ export class JudgmentStore {
     const source = previous?.archived ? previous : draft;
     const saved: Prompt = {
       ...source, title: source.title.trim(), archived: draft.archived,
-      enabled: !draft.archived && !previous?.archived && draft.enabled,
+      enabled: false,
       created: previous?.created ?? now,
       edited: previous && content(previous) === content(source) ? previous.edited : now,
     };
@@ -68,41 +71,40 @@ export class JudgmentStore {
     return saved;
   }
 
-  finalScorePromptId() { return this.setting('finalScorePromptId'); }
+  pipelineConfig(): PipelineSnapshot { return this.pipeline.read(); }
 
-  setFinalScorePromptId(id: number | null) { this.setSetting('finalScorePromptId', id); }
+  pipelineEnabled(): boolean { return this.pipeline.isEnabled(); }
+
+  savePipeline(yaml: string, bindings: unknown): { previous: PipelineSnapshot; current: PipelineSnapshot } {
+    const previous = this.pipeline.read();
+    const current = this.pipeline.save(yaml, bindings, this.prompts());
+    if (previous.descriptionCheckPromptId !== current.descriptionCheckPromptId) {
+      this.descriptionCheckSelection.abort();
+      this.descriptionCheckSelection = new AbortController();
+    }
+    return { previous, current };
+  }
+
+  promptRole(id: number) { return this.pipeline.roleOf(id); }
+
+  finalScorePromptId() { return this.pipeline.finalScorePromptId(); }
 
   finalScorePrompt() { return this.promptById(this.finalScorePromptId()); }
 
-  descriptionCheckPromptId() { return this.setting('descriptionCheckPromptId'); }
-
-  setDescriptionCheckPromptId(id: number | null) {
-    if (id === this.descriptionCheckPromptId()) return;
-    this.setSetting('descriptionCheckPromptId', id);
-    this.descriptionCheckSelection.abort();
-    this.descriptionCheckSelection = new AbortController();
-  }
+  descriptionCheckPromptId() { return this.pipeline.descriptionCheckPromptId(); }
 
   descriptionCheckSelectionSignal() { return this.descriptionCheckSelection.signal; }
 
   descriptionCheckPrompt() { return this.promptById(this.descriptionCheckPromptId()); }
 
-  private setting(key: string): number | null {
-    const row = this.db.prepare('SELECT value FROM system_settings WHERE key = ?').get(key) as { value: string } | undefined;
-    return row ? Number(row.value) : null;
-  }
-
-  private setSetting(key: string, id: number | null) {
-    if (id === null) this.db.prepare('DELETE FROM system_settings WHERE key = ?').run(key);
-    else this.db.prepare(`INSERT INTO system_settings (key, value) VALUES (?, ?)
-      ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, String(id));
-  }
-
   private promptById(id: number | null): Prompt | null {
     return id === null ? null : this.prompts().find(prompt => prompt.id === id) ?? null;
   }
 
-  inUse() { return this.prompts().filter(prompt => prompt.enabled && !prompt.archived); }
+  inUse() {
+    const ids = new Set(this.pipeline.inUsePromptIds());
+    return this.prompts().filter(prompt => ids.has(prompt.id) && !prompt.archived);
+  }
 
   candidate(prompts: PromptDraft[]) {
     return loadCandidate(prompts, {

@@ -10,6 +10,7 @@ import { callJev, type Jev } from './judgment/jev.ts';
 import type { ExampleJob } from './routes/judgment.ts';
 import { CandidateStore } from './store/candidate.ts';
 import { JudgmentStore } from './store/judgments.ts';
+import { PipelineStore } from './store/pipeline.ts';
 import { RunStore } from './store/runs.ts';
 import { RunRunner, type RunTiming } from './runs/runner.ts';
 import { listCandidateEntries } from './agent/candidate-list.ts';
@@ -35,13 +36,14 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const candidates = new CandidateStore(db);
   const answers = new ApplyAnswersStore(db);
   const runs = new RunStore(db);
-  const judgments = new JudgmentStore(db, candidates, runs);
+  const pipelineStore = new PipelineStore(db);
+  const judgments = new JudgmentStore(db, candidates, runs, pipelineStore);
   const jev = options.jev ?? callJev;
   const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
   const files = new CandidateFiles(dataDir);
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const pages = new JobPageStore(db, dataDir);
-  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
+  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage, pipelineStore);
   const shutdown = new AbortController();
   const router = createRouter(
     new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,

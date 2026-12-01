@@ -6,7 +6,7 @@ import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { JevError, type JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const check: PromptDraft = {
   id: 1, title: 'Usable posting', summary: '', context: 'Posting: <Job>', archived: false, enabled: false,
@@ -31,7 +31,7 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   const save = async (prompt: PromptDraft) => strictEqual((await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt })).statusCode, 200);
-  const select = async () => strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: 1 } })).statusCode, 200);
+  const select = async (scoring: number[] = []) => { await setPipeline(app, { descriptionCheck: 1, scoring }); };
   const intake = async (jobs: object[]) => strictEqual((await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } })).statusCode, 200);
   const checks = (name: string, intakeCheck: string | null, pageCheck: string | null, firstSeen?: string) => {
     db.prepare('UPDATE jobs SET intake_check = ?, page_check = ? WHERE url = ?').run(intakeCheck, pageCheck, url(name));
@@ -304,7 +304,7 @@ t.test('Preview all Prompts in use excludes the Description Check Prompt', async
   await setJobFlags(app, url('starred'), { starred: true });
   await save(check);
   await save(inUse);
-  await select();
+  await select([2]);
   t.match((await preview({ promptId: 'all', jobUrl: url('starred') })).json(), { results: [{ promptId: 2 }] });
   t.equal((await preview({ promptId: 'all', jobUrl: url('starred') })).json().results.length, 1);
   t.same(inputs, ['Good intake']);
@@ -321,7 +321,7 @@ t.test('an Auto batch resolves Intake with the Prompt it is judging when the Pip
     },
     pipelineQueue: { enqueue: () => {}, consume: () => undefined },
   });
-  deselect = async () => { await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: null } }); };
+  deselect = async () => { await setPipeline(app, { descriptionCheck: null }); };
   await intake([{ url: url('first'), description: 'Weak intake' }, { url: url('second'), description: 'Good intake' }]);
   await setJobFlags(app, url('first'), { starred: true });
   await setJobFlags(app, url('second'), { starred: true });

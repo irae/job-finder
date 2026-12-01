@@ -1,7 +1,7 @@
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/${label}`;
 const noul = (id: number, threshold = 0.5) => ({ id, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold, dealBreaker: false, criteria: [] });
@@ -21,7 +21,16 @@ async function setup(t: Parameters<typeof testApp>[0], jev: (input: JevInput) =>
       : { model: 'jev-test', answers: Object.fromEntries(Object.keys(input.questions).map(id => [id, { type: 'noul', noul: 0.9 }])) });
   } });
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
-  const save = (prompt: { id: number } & Record<string, unknown>) => request({ method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
+  const scoring = new Set<number>();
+  const save = async (prompt: { id: number; enabled?: boolean } & Record<string, unknown>) => {
+    const res = await request({ method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
+    if (res.statusCode === 200) {
+      if (prompt.enabled) scoring.add(prompt.id);
+      else scoring.delete(prompt.id);
+      await setPipeline(app, { scoring: [...scoring] });
+    }
+    return res;
+  };
   const estimate = (promptId: number, selection: string) => request(`/api/runs/estimate?promptId=${promptId}&selection=${selection}`);
   const start = (promptId: number, selection: string) => request({ method: 'POST', url: '/api/runs/start', payload: { promptId, selection } });
   const preview = (label: string, promptId: number) => request({ method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url(label), promptId } });
@@ -45,7 +54,7 @@ t.test('Runs reject Prompts with neither Job nor Outlet, and Outlet Prompts with
   await addJobs(['a']);
   await save({ ...upstream(1), context: 'No pills', enabled: false });
   await save(final);
-  for (const [id, issue] of [[1, /Job or Outlet pill/], [9, /In use/]] as const) {
+  for (const [id, issue] of [[1, /Job or Outlet pill/], [9, /ordinary Prompt in Pipeline/]] as const) {
     const estimated = await estimate(id, 'all');
     t.equal(estimated.statusCode, 200);
     t.match(estimated.json(), { matchingJobs: 0, issues: [issue] });

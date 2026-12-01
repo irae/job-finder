@@ -8,6 +8,7 @@ import { openDatabase } from '../../../src/store/database.ts';
 import { rawFileName, writeRawFile } from '../../../src/store/job-pages.ts';
 import { up as jobPageFiles } from '../../../migrations/005_job_page_files.ts';
 import { up as descriptionChecks } from '../../../migrations/015_description_checks.ts';
+import { up as appliedLifecycle } from '../../../migrations/016_applied_lifecycle.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -18,6 +19,7 @@ function at002() {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  db.exec('BEGIN');
   db.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
   for (const name of ['001_jobs.sql', '002_job_pages.sql']) { db.exec(migration(name)); db.prepare('INSERT INTO migrations VALUES (?)').run(name); }
   for (const [i, body] of [Buffer.from('<html>one</html>'), Buffer.from([0, 255, 10, 13])].entries()) {
@@ -25,6 +27,7 @@ function at002() {
     db.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES (?, '{}', 'x', 'x')").run(url);
     db.prepare('INSERT INTO job_pages VALUES (?,?,?,?,?,?,?)').run(url, 'http', 200 + i * 204, `${url}?final`, i ? null : 'text/html', body, `2026-01-0${i + 1}T00:00:00.000Z`);
   }
+  db.exec('COMMIT');
   db.close();
   return dataDir;
 }
@@ -62,6 +65,7 @@ it('005 rolls back when an existing raw file does not match', () => {
 it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', () => {
   const dataDir = at002();
   const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  db.exec('BEGIN');
   for (const name of ['003_judgment.sql', '004_starred.sql']) { db.exec(migration(name)); db.prepare('INSERT INTO migrations VALUES (?)').run(name); }
   db.exec('DELETE FROM job_pages');
   jobPageFiles(db, dataDir);
@@ -75,6 +79,7 @@ it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', ()
   insert.run(null, '{"status":"Skipped","reason":"Job has no description."}', 1);
   insert.run('b', '{"status":"Failed","reason":"JEV timed out."}', 0);
   insert.run('c', '{"status":"Answered","model":"m","answers":{}}', 0);
+  db.exec('COMMIT');
   db.close();
 
   const migrated = openDatabase(dataDir);
@@ -201,6 +206,7 @@ it('013 adds application metadata and 016 migrates its state on existing and fre
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
   before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
   for (const name of [
     '001_jobs.sql', '002_job_pages.sql', '003_judgment.sql', '004_starred.sql',
@@ -213,6 +219,7 @@ it('013 adds application metadata and 016 migrates its state on existing and fre
   jobPageFiles(before, dataDir);
   before.prepare("INSERT INTO migrations VALUES ('005_job_page_files.ts')").run();
   before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, starred, read) VALUES ('https://example.com/a', '{}', 'x', 'x', 1, 1)").run();
+  before.exec('COMMIT');
   before.close();
 
   const db = openDatabase(dataDir);
@@ -241,6 +248,7 @@ it('014 forgets the file-backed Profile and Candidate Preferences selections and
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
   before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
   for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '014').sort()) {
     if (name.endsWith('.sql')) before.exec(migration(name));
@@ -248,12 +256,13 @@ it('014 forgets the file-backed Profile and Candidate Preferences selections and
     before.prepare('INSERT INTO migrations VALUES (?)').run(name);
   }
   const settings = before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)');
-  for (const [key, value] of [['selectedProfile', 'resume.md'], ['selectedPreferences', 'prefs.md'], ['finalScorePromptId', '3']]) settings.run(key, value);
+  for (const [key, value] of [['selectedProfile', 'resume.md'], ['selectedPreferences', 'prefs.md'], ['unrelatedSetting', 'kept']]) settings.run(key, value);
+  before.exec('COMMIT');
   before.close();
 
   const db = openDatabase(dataDir);
   try {
-    expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'finalScorePromptId', value: '3' }]);
+    expect(db.prepare('SELECT key, value FROM system_settings').all()).toEqual([{ key: 'unrelatedSetting', value: 'kept' }]);
     expect(db.prepare('SELECT count(*) AS count FROM candidate_documents').get()).toEqual({ count: 0 });
   } finally { db.close(); }
 });
@@ -262,6 +271,7 @@ it('016 maps boolean application state to nullable lifecycle values without losi
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
   before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
   for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '016').sort()) {
     if (name.endsWith('.sql')) before.exec(migration(name));
@@ -276,6 +286,7 @@ it('016 maps boolean application state to nullable lifecycle values without losi
     VALUES (?, '{}', 'x', 'x', 1, ?)`)
     .run('https://example.com/manual', 'manual-time');
   before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen) VALUES ('https://example.com/not-applied', '{}', 'x', 'x')").run();
+  before.exec('COMMIT');
   before.close();
 
   const db = openDatabase(dataDir);
@@ -293,6 +304,7 @@ it('015 maps Job Pages to per-source Description Check results, creates no Judgm
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
   before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
   for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '015').sort()) {
     if (name.endsWith('.sql')) before.exec(migration(name));
@@ -307,6 +319,7 @@ it('015 maps Job Pages to per-source Description Check results, creates no Judgm
     if (status !== null) page.run(url, status, url, description);
   }
   before.prepare(`INSERT INTO job_page_deferrals VALUES ('https://example.com/deferred', 429, '2999-01-01', 'x')`).run();
+  before.exec('COMMIT');
   before.close();
 
   const db = openDatabase(dataDir);
@@ -322,5 +335,71 @@ it('015 maps Job Pages to per-source Description Check results, creates no Judgm
     expect(columns).not.toContain('fetch_required');
     expect(columns).not.toContain('judgment_required');
     expect(db.prepare('SELECT count(*) AS count FROM judgments').get()).toEqual({ count: 0 });
+  } finally { db.close(); }
+});
+
+it('019 migrates existing selectors and In use Prompts into the default YAML Pipeline while preserving Jobs and Judgments', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '019').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  const noul = { id: 1, kind: 'noul', instructions: 'Real?', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
+  const rating = { id: 2, kind: 'score', instructions: 'Overall?', yes: '', no: '', dealBreaker: false, threshold: 0.7,
+    criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] };
+  const insertPrompt = before.prepare('INSERT INTO prompts (id, definition) VALUES (?, ?)');
+  insertPrompt.run(10, JSON.stringify({ id: 10, title: 'Check', summary: '', context: '<Job>', questions: [noul], archived: false, enabled: false, created: 'x', edited: 'x' }));
+  insertPrompt.run(20, JSON.stringify({ id: 20, title: 'Fit', summary: '', context: '<Job>', questions: [noul], archived: false, enabled: true, created: 'x', edited: 'x' }));
+  insertPrompt.run(21, JSON.stringify({ id: 21, title: 'Pay', summary: '', context: '<Job>', questions: [rating], archived: false, enabled: true, created: 'x', edited: 'x' }));
+  insertPrompt.run(22, JSON.stringify({ id: 22, title: 'Archived', summary: '', context: '<Job>', questions: [noul], archived: true, enabled: true, created: 'x', edited: 'x' }));
+  insertPrompt.run(30, JSON.stringify({ id: 30, title: 'Final', summary: '', context: '<Outlet>', questions: [rating], archived: false, enabled: false, created: 'x', edited: 'x' }));
+  before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('descriptionCheckPromptId', '10');
+  before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('finalScorePromptId', '30');
+  before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, intake_check) VALUES ('https://example.com/a', '{\"description\":\"Existing\"}', 'x', 'x', 'passed')").run();
+  before.prepare("INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES ('https://example.com/a', 20, '{}', 'd', '{\"status\":\"Answered\",\"model\":\"m\",\"answers\":{}}', 'x')").run();
+  before.exec('COMMIT');
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    const row = db.prepare('SELECT yaml, bindings FROM pipeline_config WHERE id = 1').get() as { yaml: string; bindings: string };
+    expect(row.yaml).toContain('intake-check:');
+    expect(row.yaml).toContain('final-score:');
+    expect(JSON.parse(row.bindings)).toEqual({ descriptionCheck: 10, finalScore: 30, steps: { scoring: [20, 21] } });
+    expect(db.prepare("SELECT key FROM system_settings WHERE key IN ('descriptionCheckPromptId', 'finalScorePromptId')").all()).toEqual([]);
+    expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
+    expect(db.prepare("SELECT intake_check FROM jobs WHERE url = 'https://example.com/a'").get()).toEqual({ intake_check: 'passed' });
+  } finally { db.close(); }
+});
+
+it('019 leaves unavailable or ineligible selectors unbound so the Pipeline starts disabled', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '019').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('descriptionCheckPromptId', '999');
+  before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('finalScorePromptId', '888');
+  before.exec('COMMIT');
+  before.close();
+
+  const db = openDatabase(dataDir);
+  try {
+    const row = db.prepare('SELECT bindings FROM pipeline_config WHERE id = 1').get() as { bindings: string };
+    expect(JSON.parse(row.bindings)).toEqual({ descriptionCheck: null, finalScore: null, steps: { scoring: [] } });
   } finally { db.close(); }
 });

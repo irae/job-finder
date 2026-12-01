@@ -1,7 +1,7 @@
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { inject } from 'light-my-request';
 import t from 'tap';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const prompt = {
   id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true,
@@ -27,6 +27,7 @@ t.test('GET /api/runs records Starred Runs, Previews and Click-to-judge with tim
     if (label !== 'missing') seedJobPage(app, url(label), label === 'blank' ? ' ' : label);
   }
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
+  await setPipeline(app, { scoring: [1] });
 
   t.same(await get(), { totals: { runs: 0, previews: 0, singles: 0, calls: 0, failedCalls: 0, judgmentRows: 0, inputTokens: 0, outputTokens: 0 }, runs: [] });
   const before = Date.now();

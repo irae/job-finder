@@ -33,6 +33,7 @@ const picker = (wrapper: Wrapper) => wrapper.get('#jpx2-job').element as HTMLSel
 const counters = (wrapper: Wrapper) => wrapper.get('.jpx2-result-header dl').findAll('dt, dd').map(item => item.text());
 const handlers = (extra: Record<string, unknown> = {}) => ({
   '/api/prompts': [prompt(7, 'Remote'), prompt(8, 'Senior')],
+  '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null, inUsePromptIds: [7, 8] },
   '/api/judgment/preview-jobs': starred,
   '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   '/api/judgment/starred-batch/answer': { results: [] },

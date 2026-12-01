@@ -4,7 +4,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setCandidateDocument, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/preferences-${label}`;
 const prompt = (id: number, context: string): PromptDraft => ({ id, title: `Prompt ${id}`, summary: '', context, archived: false,
@@ -23,7 +23,15 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
   } });
   const request = (options: Parameters<typeof inject>[1]) => inject(app.handler, options);
   const post = (path: string, payload: object) => request({ method: 'POST', url: path, payload });
-  const save = (draft: PromptDraft) => request({ method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+  const scoring = new Set<number>();
+  const save = async (draft: PromptDraft) => {
+    const res = await request({ method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+    if (res.statusCode === 200 && draft.enabled) {
+      scoring.add(draft.id);
+      await setPipeline(app, { scoring: [...scoring] });
+    }
+    return res;
+  };
   const writePreferences = (markdown: string) => setCandidateDocument(app, 'preferences', markdown);
   const addJobs = async (...labels: string[]) => {
     await post('/api/intake', { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) });

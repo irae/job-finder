@@ -41,7 +41,7 @@ function parseCriteria(value: unknown): Criterion[] | null {
 
 export function parsePrompt(value: unknown): PromptDraft | null {
   if (!isObject(value)) return null;
-  const { id, title, summary = '', context, archived, enabled } = value;
+  const { id, title, summary = '', context, archived, enabled = false } = value;
   if (!isId(id) || typeof title !== 'string' || typeof summary !== 'string' || typeof context !== 'string' ||
       typeof archived !== 'boolean' || typeof enabled !== 'boolean' || !Array.isArray(value.questions)) return null;
   const questions: Question[] = [];
@@ -84,8 +84,9 @@ export function promptIssues(prompt: PromptDraft) {
 
 export function inboxIssues(prompt: PromptDraft) {
   return [
+    prompt.archived ? 'Restore the Prompt.' : '',
     !usesPill(prompt.context, '<Job>') ? 'Insert the Job pill.' : '',
-    usesPill(prompt.context, '<Outlet>') ? 'Remove the Outlet pill to use in Inbox.' : '',
+    usesPill(prompt.context, '<Outlet>') ? 'Remove the Outlet pill to use in the Pipeline.' : '',
     ...promptIssues(prompt),
   ].filter(Boolean);
 }
@@ -93,7 +94,6 @@ export function inboxIssues(prompt: PromptDraft) {
 export function finalScoreIssues(prompt: PromptDraft) {
   return [
     prompt.archived ? 'Restore the Prompt.' : '',
-    prompt.enabled ? 'Turn off Use in Inbox.' : '',
     !usesPill(prompt.context, '<Outlet>') ? 'Insert the Outlet pill.' : '',
     !prompt.questions.length ? 'Add a Rating question.' : '',
     prompt.questions.some(question => question.kind !== 'score') ? 'Use only Rating questions.' : '',
@@ -104,7 +104,6 @@ export function descriptionCheckIssues(prompt: PromptDraft) {
   const pills = pillsIn(prompt.context);
   return [
     prompt.archived ? 'Restore the Prompt.' : '',
-    prompt.enabled ? 'Turn off Use in Inbox.' : '',
     prompt.questions.length !== 1 || prompt.questions[0]!.kind !== 'noul' ? 'Use exactly one Yes / No question.' : '',
     !pills.has('<Job>') ? 'Insert the Job pill.' : '',
     [...pills].some(pill => pill !== '<Job>' && pill !== '<JobMetadata>') ? 'Use only the Job and Job Metadata pills.' : '',

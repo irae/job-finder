@@ -438,3 +438,8 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .pipeline-debug dt { color: var(--muted); }
 .pipeline-debug dd { margin: 0; }
 .pipeline-debug h3 { margin: 14px 0 6px; font-size: 13px; }
+.pipeline-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 16px; padding: 9px 12px; border: 1px solid #c9867d; border-left: 4px solid var(--red); background: var(--red-wash); color: var(--red); font-size: 12.5px; }
+.pipeline-banner-badge { font-weight: 700; letter-spacing: .02em; }
+.pipeline-banner-text { color: var(--ink); }
+.pipeline-banner-link { margin-left: auto; font-weight: 700; color: var(--red); text-decoration: underline; text-underline-offset: 2px; white-space: nowrap; }
+.pipeline-banner-link:hover { color: #6e1c13; }

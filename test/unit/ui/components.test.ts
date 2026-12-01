@@ -38,6 +38,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
 test('JudgmentPage lists the Prompt library and opens a Prompt in the editor', async () => {
   stubFetch({
     '/api/prompts': [prompt],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null, inUsePromptIds: [7] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [exampleJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null }] },
   });
@@ -127,9 +128,6 @@ test('JudgmentPage enables Save Prompt for a Question edit alone, also after an 
     expect(put).toBeGreaterThanOrEqual(0);
     expect(calls.slice(put + 1).map(call => call.url)).toEqual(expect.arrayContaining([expect.stringMatching(/^\/api\/jobs\/counts/), '/api/status']));
   };
-  await wrapper.find('input[role="switch"]').setValue(false);
-  await flushPromises();
-  expectSidebarRefresh();
   for (const instructions of ['Is it fully remote?', 'Is it remote worldwide?']) {
     expect((saveButton().element as HTMLButtonElement).disabled).toBe(true);
     if (wrapper.find('.jpx2-question-open').attributes('aria-expanded') !== 'true') await wrapper.find('.jpx2-question-open').trigger('click');
@@ -160,6 +158,7 @@ test('JudgmentPage Prompt library shows archived Prompts until Hide archived is 
 test('JudgmentPage opens the first Prompt in use rather than an archived one', async () => {
   stubFetch({
     '/api/prompts': [{ ...prompt, id: 8, title: 'Old check', archived: true, enabled: false }, { ...prompt, id: 9, title: 'Draft', enabled: false }, prompt],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null, inUsePromptIds: [7] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
@@ -217,20 +216,17 @@ const second = { ...prompt, id: 8, title: 'Seniority', questions: [
 ] };
 const third = { ...prompt, id: 9, title: 'Fresh', questions: [{ ...question, id: 5, instructions: 'Is it new?' }] };
 
-test('JudgmentPage shows why the server refused Use in Inbox and leaves the switch off', async () => {
-  const unused = { ...prompt, enabled: false, context: 'No pill' };
+test('JudgmentPage omits Use in Inbox and guards Prompts bound in the Pipeline', async () => {
   stubFetch({
-    '/api/prompts/7': new Response(JSON.stringify({ error: 'Fix these issues before using this Prompt in the Inbox: Insert the Job pill.' }), { status: 400 }),
-    '/api/prompts': [unused],
+    '/api/prompts': [prompt],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null, inUsePromptIds: [7] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
-  const toggle = wrapper.find('input[role="switch"]');
-  await toggle.setValue(true);
-  await flushPromises();
-  expect(wrapper.find('.jpx2-notice').text()).toBe('Fix these issues before using this Prompt in the Inbox: Insert the Job pill.');
-  expect((toggle.element as HTMLInputElement).checked).toBe(false);
-  expect(wrapper.text()).toContain('No Prompts in use in the Inbox');
+  expect(wrapper.find('input[role="switch"]').exists()).toBe(false);
+  expect(wrapper.text()).not.toContain('Use in Inbox');
+  expect(wrapper.get('.jpx2-in-use-help').text()).toContain('unbind it in Pipeline before archiving it');
+  expect(wrapper.get('#jpx2-archive').attributes('disabled')).toBeDefined();
 });
 
 test('JudgmentPage switches between a static Inbox row and Detailed Preview for the selected Prompts', async () => {
@@ -239,6 +235,7 @@ test('JudgmentPage switches between a static Inbox row and Detailed Preview for 
     state: 'Expanded Job description', questions: {}, evaluatedAt: '2026-01-02T00:00:00.000Z' };
   stubFetch({
     '/api/prompts': [prompt, other],
+    '/api/pipeline': { finalScorePromptId: null, descriptionCheckPromptId: null, inUsePromptIds: [7, 8] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'starred', jobs: [{
       url: 'https://example.com/a', title: 'Example Job', company: 'Example', locations: ['Toronto', 'Montreal'],
       remote: false, hybrid: true, salary: { min: 90000, max: 110000, currency: 'CAD', period: 'year', estimated: false },

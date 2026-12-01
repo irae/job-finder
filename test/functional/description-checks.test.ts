@@ -7,7 +7,7 @@ import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { testApp } from './helpers.ts';
+import { setPipeline, testApp } from './helpers.ts';
 
 const prompt: PromptDraft = {
   id: 1, title: 'Remote', summary: '', context: '<Job>', archived: false, enabled: true,
@@ -29,7 +29,10 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
     VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), status, url(name), description);
   const checks = (name: string, intakeCheck: string | null, pageCheck: string | null) =>
     db.prepare('UPDATE jobs SET intake_check = ?, page_check = ? WHERE url = ?').run(intakeCheck, pageCheck, url(name));
-  const save = async () => strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt })).statusCode, 200);
+  const save = async () => {
+    strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt })).statusCode, 200);
+    await setPipeline(app, { scoring: [1] });
+  };
   const judge = (name: string) => inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url(name))}/judge`, payload: {} });
   const detail = async (name: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}`)).json();
   return { app, db, inputs, intake, page, checks, save, judge, detail };
