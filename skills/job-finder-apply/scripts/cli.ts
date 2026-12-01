@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   candidateDir, ensurePrivateDir, ensureStateDirs, normalizeBaseUrl, parseCandidateList,
@@ -54,6 +55,7 @@ Use Authorization: Bearer <token> on every protected endpoint. JSON request bodi
 
 - POST /api/agent/pair — { pairingToken, name? } → { token, expiresAt } (pairing is public).
 - GET /api/agent/pending[?includeAcknowledged=1] → { jobs: JobDetail[], candidate: CandidateEntry[] }; default includes apply-clicked, option also includes agent-acknowledged.
+- WebSocket authentication prints one JSON line {"type":"connected","expiresAt":"…","url":"…"} before any apply lines.
 - POST /api/agent/jobs/:id/ack → { id, applied: agent-acknowledged }.
 - POST /api/agent/jobs/:id/blocker body { blocker, reason? } → archived Job with applyBlocker state. Values: job-not-found, job-unavailable, candidate-ineligible, other (other requires reason).
 - GET /api/agent/answers?limit=50&skip=0 → { answers, total, hasMore } (limit 1–200, skip ≥0).
@@ -63,6 +65,73 @@ Use Authorization: Bearer <token> on every protected endpoint. JSON request bodi
 - GET /api/agent/candidate-files/download?path=<name> → PDF download; never inspect its contents.
 - POST /api/jobs/:id/apply-proof body { submittedAt, url, fields: { [fieldName]: submittedValue }, ... } → { id, applied: agent-confirmed, appliedAt, proofPath }. Include every non-sensitive form field in fields; blank strings are valid.
 `;
+type SkillManifest = { name: string; version: string; files: { path: string; sha256: string; size: number }[] };
+
+function safeSkillPath(path: string) {
+  return path.length > 0 && !path.includes('\\') && !path.includes('\0')
+    && !path.split('/').some(part => !part || part === '.' || part === '..');
+}
+
+function existingFiles(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    const path = join(directory, entry.name);
+    return entry.isDirectory() ? existingFiles(path) : entry.isFile() ? [path] : [];
+  });
+}
+
+async function update() {
+  ensurePrivateDir(stateDir);
+  const statePath = join(stateDir, 'skill-update.json');
+  let previous: { lastCheckedAt?: string; version?: string; url?: string } = {};
+  try { previous = jsonFile(statePath) as typeof previous; } catch {}
+  const previousVersion = typeof previous.version === 'string' ? previous.version : null;
+  if (cli.includes('--if-stale') && previous.lastCheckedAt && Date.now() - Date.parse(previous.lastCheckedAt) < 24 * 60 * 60 * 1000) {
+    output({ updated: false, version: previousVersion, previousVersion });
+    return;
+  }
+  const url = normalizeBaseUrl(baseUrl);
+  const response = await fetch(`${url}/api/agent/skill`);
+  if (!response.ok) throw new Error(`Failed to fetch skill manifest (${response.status}): ${await response.text()}`);
+  const manifest = await response.json() as SkillManifest;
+  if (manifest.name !== 'job-finder-apply' || typeof manifest.version !== 'string' || !Array.isArray(manifest.files)) {
+    throw new Error('Job Finder returned an invalid skill manifest');
+  }
+  const listed = new Map<string, SkillManifest['files'][number]>();
+  for (const file of manifest.files) {
+    if (!file || !safeSkillPath(file.path) || !/^[a-f0-9]{64}$/.test(file.sha256) || !Number.isSafeInteger(file.size) || file.size < 0 || listed.has(file.path)) {
+      throw new Error('Job Finder returned an invalid skill manifest');
+    }
+    listed.set(file.path, file);
+  }
+  const installDir = dirname(scriptsDir);
+  let changed = false;
+  for (const file of listed.values()) {
+    const target = resolve(installDir, file.path);
+    if (!target.startsWith(`${resolve(installDir)}${sep}`)) throw new Error('Skill manifest contains an unsafe path');
+    let current: Buffer | undefined;
+    try { current = readFileSync(target); } catch {}
+    if (current && current.length === file.size && createHash('sha256').update(current).digest('hex') === file.sha256) continue;
+    const download = await fetch(`${url}/api/agent/skill/files/${file.path.split('/').map(encodeURIComponent).join('/')}`);
+    if (!download.ok) throw new Error(`Failed to download skill file ${file.path} (${download.status})`);
+    const content = Buffer.from(await download.arrayBuffer());
+    if (content.length !== file.size || createHash('sha256').update(content).digest('hex') !== file.sha256) {
+      throw new Error(`Downloaded skill file did not match its manifest: ${file.path}`);
+    }
+    writeFileAtomic(target, content, 0o600);
+    changed = true;
+  }
+  const wanted = new Set([...listed.keys()].map(path => resolve(installDir, path)));
+  for (const existing of existingFiles(installDir)) {
+    if (!wanted.has(resolve(existing))) { rmSync(existing); changed = true; }
+  }
+  for (const directory of [installDir, ...existingFiles(installDir).map(path => dirname(path))].sort((a, b) => b.length - a.length)) {
+    try { if (directory !== installDir && readdirSync(directory).length === 0) rmSync(directory); } catch {}
+  }
+  writeFileAtomic(statePath, `${JSON.stringify({ lastCheckedAt: new Date().toISOString(), version: manifest.version, url }, null, 2)}\n`, 0o600);
+  output({ updated: changed || previousVersion !== manifest.version, version: manifest.version, previousVersion });
+}
+
 async function sync() {
   ensureStateDirs(stateDir);
   const headers = { authorization: `Bearer ${token().token}` };
@@ -91,9 +160,13 @@ async function connectOnce(timeoutMs?: number): Promise<void> {
     if (timeoutMs && timeoutMs > 0) timer = setTimeout(() => finish(), timeoutMs);
     ws.addEventListener('open', () => ws.send(JSON.stringify({ type: 'auth', token: saved.token, name: valueAfter('--name') ?? process.env.JOB_FINDER_AGENT_NAME ?? saved.name ?? undefined })));
     ws.addEventListener('message', event => {
-      let message: { type?: string };
-      try { message = JSON.parse(String(event.data)) as { type?: string }; } catch { return; }
+      let message: { type?: string; expiresAt?: string };
+      try { message = JSON.parse(String(event.data)) as { type?: string; expiresAt?: string }; } catch { return; }
       if (message.type === 'auth:error') { finish(new Error('WebSocket authentication failed')); return; }
+      if (message.type === 'auth:ok') {
+        process.stdout.write(`${JSON.stringify({ type: 'connected', expiresAt: message.expiresAt, url: baseUrl })}\n`);
+        return;
+      }
       if (message.type === 'apply') {
         process.stdout.write(`${JSON.stringify(message)}\n`);
         if (command === 'wait') finish();
@@ -152,6 +225,7 @@ function run(program: string, args: string[]): Promise<string> {
 async function main() {
   switch (command) {
     case 'pair': await pair(cli[0] ?? ''); return;
+    case 'update': await update(); return;
     case 'rest': process.stdout.write(restReference); return;
     case 'pending': process.stdout.write(`${await request(`/api/agent/pending${cli.includes('--include-acknowledged') ? '?includeAcknowledged=1' : ''}`)}\n`); return;
     case 'ack': if (!cli[0]) throw new Error('Usage: ack <jobId>'); process.stdout.write(`${await request(`/api/agent/jobs/${encodeURIComponent(cli[0])}/ack`, { method: 'POST' })}\n`); return;
@@ -172,7 +246,7 @@ async function main() {
     case 'watch': await watch(); return;
     case 'wait': await connectOnce(Number(valueAfter('--timeout')) || undefined); return;
     case 'idle': await idle(); return;
-    default: throw new Error('Usage: node scripts/cli.ts <pair|rest|pending|ack|blocker|answers|sync|proof|watch|wait|idle>');
+    default: throw new Error('Usage: node scripts/cli.ts <update|pair|rest|pending|ack|blocker|answers|sync|proof|watch|wait|idle>');
   }
 }
 main().catch(error => { process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`); process.exit(1); });

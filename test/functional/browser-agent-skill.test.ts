@@ -1,7 +1,8 @@
 import t from 'tap';
+import { inject } from 'light-my-request';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,6 +11,70 @@ import { openSse, seedJobPage, setCandidateDocument, testApp } from './helpers.t
 
 const cliPath = resolve('skills/job-finder-apply/scripts/cli.ts');
 const skillPath = resolve('skills/job-finder-apply/SKILL.md');
+
+t.test('hosted skill manifest lists stable hashes and serves only listed files', async t => {
+  const app = testApp(t);
+  const first = await inject(app.handler, '/api/agent/skill');
+  const second = await inject(app.handler, '/api/agent/skill');
+  t.equal(first.statusCode, 200);
+  t.equal(first.headers['cache-control'], 'no-store');
+  const manifest = first.json() as { name: string; version: string; files: { path: string; sha256: string; size: number }[] };
+  t.equal(manifest.name, 'job-finder-apply');
+  t.equal(manifest.version, (second.json() as typeof manifest).version);
+  t.ok(manifest.files.some(file => file.path === 'SKILL.md'));
+  t.ok(manifest.files.some(file => file.path === 'pi-extension/index.ts'));
+  for (const file of manifest.files) {
+    t.match(file.sha256, /^[a-f0-9]{64}$/);
+    t.ok(file.size > 0);
+    const download = await inject(app.handler, `/api/agent/skill/files/${file.path}`);
+    t.equal(download.statusCode, 200, file.path);
+    t.equal(Number(download.headers['content-length']), file.size);
+    t.equal(download.headers['cache-control'], 'no-store');
+  }
+  for (const path of ['not-listed.txt', '../package.json', '%2e%2e/package.json', '%252e%252e/package.json']) {
+    const download = await inject(app.handler, `/api/agent/skill/files/${path}`);
+    t.equal(download.statusCode, 404, path);
+  }
+});
+
+t.test('CLI installs hosted skill files, skips fresh checks, and records private state', async t => {
+  const app = testApp(t);
+  const url = await listen(app, t);
+  const root = mkdtempSync(join(tmpdir(), 'jf-skill-update-'));
+  const installDir = join(root, 'job-finder-apply');
+  const stateDir = join(root, 'state');
+  cpSync(resolve('skills/job-finder-apply'), installDir, { recursive: true });
+  writeFileSync(join(installDir, 'SKILL.md'), 'outdated skill');
+  writeFileSync(join(installDir, 'obsolete.txt'), 'remove me');
+  t.teardown(() => rmSync(root, { recursive: true, force: true }));
+  const localCli = join(installDir, 'scripts/cli.ts');
+  const run = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolveResult, reject) => {
+    const child = spawn(process.execPath, [localCli, ...args], { env: { ...process.env, JOB_FINDER_APPLY_DIR: stateDir }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', chunk => { stdout += String(chunk); });
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    child.on('error', reject);
+    child.on('close', code => resolveResult({ code: code ?? 1, stdout, stderr }));
+  });
+  const first = await run(['update', '--url', url]);
+  t.equal(first.code, 0, first.stderr);
+  const result = JSON.parse(first.stdout) as { updated: boolean; version: string; previousVersion: string | null };
+  t.equal(result.updated, true);
+  t.equal(result.previousVersion, null);
+  t.notOk(existsSync(join(installDir, 'obsolete.txt')));
+  t.equal(readFileSync(join(installDir, 'SKILL.md'), 'utf8'), readFileSync(skillPath, 'utf8'));
+  const statePath = join(stateDir, 'skill-update.json');
+  const state = JSON.parse(readFileSync(statePath, 'utf8')) as { version: string; url: string; lastCheckedAt: string };
+  t.equal(state.version, result.version);
+  t.equal(state.url, url);
+  if (process.platform !== 'win32') t.equal(statSync(statePath).mode & 0o777, 0o600);
+  const current = await run(['update', '--url', url]);
+  t.equal(current.code, 0, current.stderr);
+  t.equal((JSON.parse(current.stdout) as { updated: boolean }).updated, false);
+  const staleSkip = await run(['update', '--if-stale', '--url', 'http://127.0.0.1:1']);
+  t.equal(staleSkip.code, 0, staleSkip.stderr);
+  t.equal((JSON.parse(staleSkip.stdout) as { updated: boolean }).updated, false);
+});
 
 t.test('Windows idle detection uses a parseable PowerShell here-string', async t => {
   const cli = readFileSync(cliPath, 'utf8');
@@ -104,6 +169,7 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   const rest = await runCli(['rest'], env);
   t.equal(rest.code, 0, rest.stderr);
   t.match(rest.stdout, /GET \/api\/agent\/pending/);
+  t.match(rest.stdout, /type.*connected/);
   t.match(rest.stdout, /candidate-documents/);
   t.match(rest.stdout, /\/api\/agent\/jobs\/:id\/blocker/);
 
@@ -194,7 +260,11 @@ t.test('watch and wait print Apply events from the direct WebSocket', async t =>
   t.equal(applied.status, 200);
   const event = await waiting.done;
   t.equal(event.code, 0, event.stderr);
-  t.equal((JSON.parse(event.stdout.trim()) as { type: string }).type, 'apply');
+  const waitLines = event.stdout.trim().split('\n').map(line => JSON.parse(line) as { type: string; expiresAt?: string; url?: string });
+  t.equal(waitLines[0]?.type, 'connected');
+  t.equal(waitLines[0]?.url, url);
+  t.ok(waitLines[0]?.expiresAt);
+  t.equal(waitLines[1]?.type, 'apply');
 
   const watcher = spawnCli(['watch'], env);
   children.push(watcher.child);
@@ -208,5 +278,7 @@ t.test('watch and wait print Apply events from the direct WebSocket', async t =>
   await new Promise(r => setTimeout(r, 150));
   watcher.child.kill('SIGTERM');
   const watchEvent = await watcher.done;
-  t.equal((JSON.parse(watchEvent.stdout.trim().split('\n')[0]!) as { type: string }).type, 'apply');
+  const watchLines = watchEvent.stdout.trim().split('\n').map(line => JSON.parse(line) as { type: string });
+  t.equal(watchLines[0]?.type, 'connected');
+  t.equal(watchLines[1]?.type, 'apply');
 });

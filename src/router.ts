@@ -22,6 +22,7 @@ import { candidateFileRoutes } from './routes/candidate-files.ts';
 import type { CandidateFiles } from './store/candidate-files.ts';
 import type { ApplyAnswersStore } from './store/apply-answers.ts';
 import { disconnectAgent, downloadAgentCandidateDocument, downloadAgentCandidateFile, getAgentAnswers, getAgentCandidateFiles, getAgentPending, postAgentAck, postAgentAnswers, postApply, postApplyBlocker, postApplyProof, postPair, postPairingToken, streamAgent } from './routes/agent.ts';
+import { getAgentSkill, getAgentSkillFile } from './routes/agent-skill.ts';
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
@@ -78,6 +79,8 @@ export function createRouter(
   router.on('POST', '/api/runs/start', startRun(runner));
   router.on('POST', '/api/runs/stop', stopRun(runner));
   router.on('GET', '/api/runs/stream', streamRuns(runner));
+  router.on('GET', '/api/agent/skill', getAgentSkill);
+  router.on('GET', '/api/agent/skill/files/*', getAgentSkillFile);
   router.on('GET', '/api/agent/stream', streamAgent(agent));
   router.on('POST', '/api/agent/pairing-token', postPairingToken(agent));
   router.on('POST', '/api/agent/pair', postPair(agent));
