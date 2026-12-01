@@ -32,15 +32,15 @@ test('reports each issue that blocks a run', () => {
   expect(inboxIssues(prompt)).toEqual(['Question 1 · Give each option a unique name.']);
 });
 
-test('Use in Inbox rejects Outlet even when the Prompt includes Job', () => {
-  expect(inboxIssues({ ...choice(['a']), context: '<Job> <Outlet>' })).toEqual(['Remove the Outlet pill to use in Inbox.']);
+test('ordinary Pipeline eligibility rejects Outlet even when the Prompt includes Job', () => {
+  expect(inboxIssues({ ...choice(['a']), context: '<Job> <Outlet>' })).toEqual(['Remove the Outlet pill to use in the Pipeline.']);
 });
 
-test('a Final Score Prompt is a non-archived, unused Outlet Prompt with only Rating questions', () => {
+test('a Final Score Prompt is a non-archived Outlet Prompt with only Rating questions', () => {
   const rating: Question = { ...base, kind: 'score', criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] };
   const final: PromptDraft = { ...choice([]), context: '<Outlet>', questions: [rating] };
   expect(finalScoreIssues(final)).toEqual([]);
   expect(finalScoreIssues({ ...final, archived: true, enabled: true, context: '<Job>', questions: [] }))
-    .toEqual(['Restore the Prompt.', 'Turn off Use in Inbox.', 'Insert the Outlet pill.', 'Add a Rating question.']);
+    .toEqual(['Restore the Prompt.', 'Insert the Outlet pill.', 'Add a Rating question.']);
   expect(finalScoreIssues({ ...final, questions: [rating, base] })).toEqual(['Use only Rating questions.']);
 });

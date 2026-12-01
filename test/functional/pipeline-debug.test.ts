@@ -6,7 +6,17 @@ import t from 'tap';
 import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { setJobFlags, testApp } from './helpers.ts';
+import { setJobFlags, setPipeline, testApp } from './helpers.ts';
+
+const scoringStub: PromptDraft = {
+  id: 90, title: 'Scoring stub', summary: '', context: '<Job>', archived: false, enabled: false,
+  questions: [{ id: 901, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const finalStub: PromptDraft = {
+  id: 91, title: 'Final stub', summary: '', context: '<Outlet>', archived: false, enabled: false,
+  questions: [{ id: 911, kind: 'score', instructions: 'Overall?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+    criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] }],
+};
 
 const check: PromptDraft = {
   id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -31,6 +41,11 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
     strictEqual(response.statusCode, 200, response.body);
     return response.json();
   };
+  const enablePipeline = async (descriptionCheck: number | null, finalScore = 91) => {
+    await put('/api/prompts/90', scoringStub);
+    if (finalScore === 91) await put('/api/prompts/91', finalStub);
+    return setPipeline(app, { descriptionCheck, scoring: [90], finalScore });
+  };
   const intake = async (jobs: object[]) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs } });
     strictEqual(response.statusCode, 200, response.body);
@@ -38,27 +53,27 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
   };
   const debug = async (name: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}`)).json().debug;
   const counts = async () => (await inject(app.handler, '/api/pipeline')).json().descriptionCounts;
-  return { app, put, intake, debug, counts };
+  return { app, put, enablePipeline, intake, debug, counts };
 }
 
 t.test('Debug shows a Description passed from Intake with its Judgment and no Job Page', async t => {
-  const { put, intake, debug } = setup(t);
+  const { put, enablePipeline, intake, debug } = setup(t);
   await put('/api/prompts/1', check);
-  await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+  await enablePipeline(1);
   await intake([{ url: url('intake'), description: 'Strong role' }]);
   t.match(await debug('intake'), {
     description: 'intake',
     intake: { result: 'passed', migrated: false, judgment: { prompt: { id: 1 }, state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
     page: { result: null, migrated: false, judgment: null },
     jobPage: null,
-    finalScore: null,
+    finalScore: { prompt: { id: 91 }, state: 'Not judged', finalScore: true },
   });
 });
 
 t.test('Debug shows a Description passed from the Job Page, both checks, and the Job Page fetch', async t => {
-  const { put, intake, debug } = setup(t);
+  const { put, enablePipeline, intake, debug } = setup(t);
   await put('/api/prompts/1', check);
-  await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+  await enablePipeline(1);
   await intake([{ url: url('page'), description: 'Weak' }]);
   const result = await debug('page');
   t.match(result, {
@@ -71,9 +86,9 @@ t.test('Debug shows a Description passed from the Job Page, both checks, and the
 });
 
 t.test('Debug shows an Invalid Job with an unusable Job Page', async t => {
-  const { put, intake, debug } = setup(t, { fetchPage: async () => page(404) });
+  const { put, enablePipeline, intake, debug } = setup(t, { fetchPage: async () => page(404) });
   await put('/api/prompts/1', check);
-  await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+  await enablePipeline(1);
   await intake([{ url: url('invalid'), description: 'Weak' }]);
   t.match(await debug('invalid'), {
     description: null,
@@ -89,23 +104,23 @@ t.test('Debug shows the Final Score Prompt Judgment', async t => {
     questions: [{ id: 20, kind: 'score', instructions: 'Overall?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
       criteria: [{ id: 1, name: 'Poor', description: '' }, { id: 2, name: 'Great', description: '' }] }],
   };
-  const { put, intake, debug } = setup(t);
+  const { put, enablePipeline, intake, debug } = setup(t);
   await put('/api/prompts/1', check);
   await put('/api/prompts/2', final);
-  await put('/api/pipeline', { descriptionCheckPromptId: 1, finalScorePromptId: 2 });
+  await enablePipeline(1, 2);
   await intake([{ url: url('scored'), description: 'Strong role' }]);
   t.match(await debug('scored'), { finalScore: { prompt: { id: 2 }, state: 'Not judged', finalScore: true } });
 });
 
 t.test('descriptionCounts follow the flow and include Archived and Applied Jobs', async t => {
-  const { app, put, intake, counts } = setup(t, {
+  const { app, put, enablePipeline, intake, counts } = setup(t, {
     fetchPage: async target => target === url('invalid') ? page(404) : page(),
   });
   t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
   await put('/api/prompts/1', check);
   await intake([{ url: url('waiting'), description: 'Strong role' }]);
   t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 1 });
-  const selected = await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+  const selected = await enablePipeline(1);
   t.ok('descriptionCounts' in selected, 'PUT returns the counts too');
   await app.pipeline.idle();
   await intake([

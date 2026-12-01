@@ -5,7 +5,7 @@ import t from 'tap';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { checkPages, testApp } from './helpers.ts';
+import { checkPages, setPipeline, testApp } from './helpers.ts';
 
 const jobUrl = 'https://example.com/synthetic';
 const prompt: PromptDraft = {
@@ -23,7 +23,11 @@ function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['je
     const response = await post(`/api/judgment/preview${lookup ? '/answer' : ''}`, { jobUrl: url, promptId });
     return { statusCode: response.statusCode, json: () => response.statusCode === 200 ? response.json().results[0].outcome : response.json() };
   };
-  const save = (draft = prompt) => inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+  const save = async (draft = prompt) => {
+    const res = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+    if (res.statusCode === 200) await setPipeline(app, { scoring: draft.enabled ? [draft.id] : [] });
+    return res;
+  };
   const intake = async (description = 'Synthetic evidence') => {
     await post('/api/intake', { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Intake text is never read' }] });
     db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(jobUrl, jobUrl, description); checkPages(db);

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { checkPages, setJobFlags, testApp } from './helpers.ts';
+import { checkPages, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const question = { id: 71, kind: 'noul' as const, instructions: 'Can this Job be remote?', yes: 'Yes', no: 'No', threshold: 0.7, dealBreaker: false, criteria: [] };
 const prompt = (id: number, context: string): PromptDraft => ({
@@ -18,7 +18,15 @@ function setup(t: Parameters<typeof testApp>[0], jev: Parameters<typeof testApp>
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   const run = (payload: unknown = { promptId: 'all' }) => inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: payload as object });
-  const save = (draft: PromptDraft) => inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+  const scoring = new Set<number>();
+  const save = async (draft: PromptDraft) => {
+    const res = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
+    if (res.statusCode === 200 && draft.enabled && !draft.archived) {
+      scoring.add(draft.id);
+      await setPipeline(app, { scoring: [...scoring] });
+    }
+    return res;
+  };
   const addJobs = async (labels: string[], pages: Record<string, number | null> = {}) => {
     await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: labels.map(label => ({ url: url(label) })) } });
     for (const label of labels) {

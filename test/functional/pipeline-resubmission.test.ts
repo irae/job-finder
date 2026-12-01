@@ -6,8 +6,14 @@ import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { testApp } from './helpers.ts';
+import { setPipeline, testApp } from './helpers.ts';
 import { createApp } from '../../src/app.ts';
+
+const finalStub: PromptDraft = {
+  id: 91, title: 'Final stub', summary: '', context: '<Outlet>', archived: false, enabled: false,
+  questions: [{ id: 911, kind: 'score', instructions: 'Overall?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+    criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] }],
+};
 
 const check: PromptDraft = {
   id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -41,9 +47,11 @@ function setup(t: Parameters<typeof testApp>[0], options: { gate?: Promise<void>
     const response = await inject(app.handler, { method: 'PUT', url: path, payload });
     strictEqual(response.statusCode, 200, response.body);
   };
-  const ready = async () => {
+  const ready = async (scoring: number[] = [2]) => {
     await put('/api/prompts/1', check);
-    await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+    await put('/api/prompts/2', fit);
+    await put('/api/prompts/91', finalStub);
+    await setPipeline(app, { descriptionCheck: 1, scoring, finalScore: 91 });
   };
   const intake = async (job: object) => {
     const response = await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [job] } });
@@ -78,7 +86,10 @@ t.test('a changed passing description becomes the Description and makes In use J
   const counts = async () => (await inject(app.handler, '/api/pipeline')).json().descriptionCounts;
   t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 0, unchecked: 0 });
   t.equal((await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('switch'))}/judge`, payload: {} })).statusCode, 200);
-  t.same((await detail('switch', '?view=inbox')).judgments.map((judgment: { state: string }) => judgment.state), ['Answered']);
+  const ordinaryStates = async () => (await detail('switch', '?view=inbox')).judgments
+    .filter((judgment: { finalScore?: boolean }) => !judgment.finalScore)
+    .map((judgment: { state: string }) => judgment.state);
+  t.same(await ordinaryStates(), ['Answered']);
   reset();
   await intake({ url: url('switch'), description: 'Strong new posting' });
   await app.pipeline.idle();
@@ -86,7 +97,7 @@ t.test('a changed passing description becomes the Description and makes In use J
   t.same(fetches, []);
   t.match(await detail('switch'), { job: { state: null, description: 'Strong new posting' } });
   t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
-  t.same((await detail('switch', '?view=inbox')).judgments.map((judgment: { state: string }) => judgment.state), ['Stale']);
+  t.same(await ordinaryStates(), ['Stale']);
 });
 
 for (const restart of [false, true]) {
@@ -95,7 +106,7 @@ for (const restart of [false, true]) {
     await ready();
     await intake({ url: url('recover') });
     await app.pipeline.idle();
-    await put('/api/pipeline', { descriptionCheckPromptId: null });
+    await setPipeline(app, { descriptionCheck: null, scoring: [2], finalScore: 91 });
     await intake({ url: url('recover'), description: 'Strong new' });
     t.match(await detail('recover'), { job: { description: pageText } });
     reset();
@@ -104,14 +115,14 @@ for (const restart of [false, true]) {
     if (restart) {
       await app.close();
       const first = createApp(app.dataDir, { pipelineQueue: { enqueue() {}, consume: () => undefined } });
-      await inject(first.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: 1 } });
+      await setPipeline(first, { descriptionCheck: 1, scoring: [2], finalScore: 91 });
       await first.close();
       resumed = { ...createApp(app.dataDir, {
         jev: async input => { checks.push(input.state); return { model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.9 } } }; },
         fetchPage: async target => { fetches.push(target); return page(); },
       }), dataDir: app.dataDir };
       t.teardown(() => resumed.close());
-    } else await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+    } else await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 91 });
 
     await resumed.pipeline.idle();
     t.same(checks, ['Strong new']);
@@ -174,7 +185,9 @@ t.test('a migrated Job follows the same resubmission rules', async t => {
       .run(url('migrated'));
   } finally { db.close(); }
   await put('/api/prompts/1', check);
-  await put('/api/pipeline', { descriptionCheckPromptId: 1 });
+  await put('/api/prompts/2', fit);
+  await put('/api/prompts/91', finalStub);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 91 });
   await app.pipeline.idle();
   t.same(checks, []);
   t.equal(await intake({ url: url('migrated'), description: 'Strong old ' }), 'updated');

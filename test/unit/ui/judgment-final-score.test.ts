@@ -23,15 +23,15 @@ function stub(finalScorePromptId: number | null) {
   });
 }
 
-test('JudgmentPage tags the Final Score Prompt and guards Archive, Use in Inbox, and non-Rating questions', async () => {
+test('JudgmentPage tags the Final Score Prompt and guards Archive and non-Rating questions', async () => {
   stub(10);
   const { wrapper } = await mountApp('/judgment');
   const records = wrapper.findAll('.jpx2-record');
   expect(records[0]!.get('.jpx2-record-tag').text()).toBe('Final Score');
   expect(records[1]!.find('.jpx2-record-tag').exists()).toBe(false);
   await records[0]!.trigger('click');
-  expect(wrapper.get('.jpx2-final-help').text()).toContain('deselect it in Pipeline');
-  expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(true);
+  expect(wrapper.get('.jpx2-final-help').text()).toContain('unbind it in Pipeline');
+  expect(wrapper.find('input[role="switch"]').exists()).toBe(false);
   expect(button(wrapper, 'Archive Prompt').attributes('disabled')).toBeDefined();
   const kinds = wrapper.get<HTMLSelectElement>('#jpx2-add-kind');
   expect(kinds.element.value).toBe('score');
@@ -54,23 +54,23 @@ test('JudgmentPage lets a Prompt without Job or Outlet be ready to try while not
   expect(wrapper.get('.jpx2-state').text()).toBe('Ready to try');
   expect(wrapper.text()).not.toContain('Insert the Job pill.');
   expect(wrapper.get('.jpx2-context-tools').text()).toContain('+ Outlet');
-  expect(wrapper.text()).toContain('Job is required to use a Prompt in the Inbox.');
-  expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(false);
+  expect(wrapper.text()).toContain('Job is required to use a Prompt in the Pipeline.');
   expect(button(wrapper, 'Archive Prompt').attributes('disabled')).toBeUndefined();
   await flushPromises();
 });
 
-test('JudgmentPage blocks Use in Inbox on a saved Prompt with Job and Outlet', async () => {
-  const calls = stubFetch({
+test('JudgmentPage blocks breaking edits on a saved Prompt bound in the Pipeline', async () => {
+  stubFetch({
     '/api/prompts/': (init?: RequestInit) => JSON.parse(init!.body as string),
-    '/api/prompts': [{ ...scratch, context: '<Job> <Outlet>' }],
-    '/api/pipeline': { finalScorePromptId: null },
+    '/api/prompts': [{ ...scratch, context: '<Job>' }],
+    '/api/pipeline': { finalScorePromptId: null, inUsePromptIds: [11] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [] },
   });
   const { wrapper } = await mountApp('/judgment');
-  expect(wrapper.get<HTMLInputElement>('input[role="switch"]').element.disabled).toBe(true);
-  expect(wrapper.text()).toContain('Remove the Outlet pill to use in Inbox.');
-  expect(calls.some(call => call.init?.method === 'PUT')).toBe(false);
+  await button(wrapper, 'Edit Markdown').trigger('click');
+  await wrapper.get('[aria-label="Context template Markdown"]').setValue('<Job> <Outlet>');
+  expect(wrapper.get('.jpx2-run-issues').text()).toContain('Remove the Outlet pill to use in the Pipeline.');
+  expect(button(wrapper, 'Save Prompt').attributes('disabled')).toBeDefined();
 });
 
 const previewJob = { url: 'https://example.com/e', title: 'E', company: 'Co', locations: [], remote: null, hybrid: null, salary: null, postedAt: null };
@@ -78,10 +78,10 @@ const score = (id: number, score: number) => ({ status: 'Answered', model: 'jev-
   evaluatedAt: '2026-01-02T00:00:00.000Z', answers: { [id]: { type: 'score', score, confidence: 1, legend: { 0: 'Poor', 1: 'Great' }, probabilities: { 0: 1 - score, 1: score } } } });
 
 test.each([10, null])('Preview all uses a Stale fallback without marking the Job Incomplete (Final Score Prompt: %s)', async finalScorePromptId => {
-  const source = { ...scratch, context: '<Job>', enabled: true };
+  const source = { ...scratch, context: '<Job>', enabled: false };
   stubFetch({
     '/api/prompts': [final, source],
-    '/api/pipeline': { finalScorePromptId },
+    '/api/pipeline': { finalScorePromptId, inUsePromptIds: [source.id] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [previewJob] },
     '/api/judgment/preview/answer': { results: [{ promptId: source.id, outcome: score(2, 1) }, { promptId: 10, outcome: null }] },
   });
@@ -95,11 +95,11 @@ test.each([10, null])('Preview all uses a Stale fallback without marking the Job
 });
 
 test('Preview all Prompts in use includes the Final Score Prompt: real Final Score in Inbox mode, first highlighted row in Detailed mode', async () => {
-  const upstream = { ...base, id: 12, title: 'Upstream', context: '<Job>', enabled: true, questions: [{ ...rating, id: 3, instructions: 'Pay?' }] };
+  const upstream = { ...base, id: 12, title: 'Upstream', context: '<Job>', enabled: false, questions: [{ ...rating, id: 3, instructions: 'Pay?' }] };
   const job = previewJob;
   const calls = stubFetch({
     '/api/prompts': [final, scratch, upstream],
-    '/api/pipeline': { finalScorePromptId: 10 },
+    '/api/pipeline': { finalScorePromptId: 10, inUsePromptIds: [12] },
     '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [job] },
     '/api/judgment/preview/answer': { results: [{ promptId: 12, outcome: null }, { promptId: 10, outcome: null }] },
     '/api/judgment/preview': { results: [{ promptId: 12, reused: false, outcome: score(3, 0) }, { promptId: 10, reused: false, outcome: score(1, 1) }] },

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp, type AppOptions } from '../../src/app.ts';
+import { DEFAULT_PIPELINE_YAML } from '../../src/pipeline/definition.ts';
 
 export function testApp(t: { teardown: (callback: () => void) => unknown }, options: AppOptions = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
@@ -47,6 +48,27 @@ export function checkPages(db: DatabaseSync) {
 export async function setJobFlags(app: Pick<ReturnType<typeof testApp>, 'handler'>, url: string, flags: object) {
   const response = await inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: flags });
   strictEqual(response.statusCode, 200, response.body);
+}
+
+export async function setPipeline(
+  app: Pick<ReturnType<typeof testApp>, 'handler'>,
+  bindings: { descriptionCheck?: number | null; finalScore?: number | null; scoring?: number[]; steps?: Record<string, number | number[] | null> },
+  yaml = DEFAULT_PIPELINE_YAML,
+) {
+  const response = await inject(app.handler, {
+    method: 'PUT',
+    url: '/api/pipeline',
+    payload: {
+      yaml,
+      bindings: {
+        descriptionCheck: bindings.descriptionCheck ?? null,
+        finalScore: bindings.finalScore ?? null,
+        steps: bindings.steps ?? { scoring: bindings.scoring ?? [] },
+      },
+    },
+  });
+  strictEqual(response.statusCode, 200, response.body);
+  return response.json();
 }
 
 export async function setCandidateDocument(app: Pick<ReturnType<typeof testApp>, 'handler'>, kind: 'profile' | 'preferences', markdown: string) {

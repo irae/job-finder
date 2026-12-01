@@ -3,7 +3,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const starredUrl = 'https://example.com/starred';
 const exampleUrl = 'https://example.com/example';
@@ -27,16 +27,25 @@ function setup(t: Parameters<typeof testApp>[0], fail: (input: JevInput) => bool
     },
   });
   const post = (url: string, payload: object) => inject(app.handler, { method: 'POST', url, payload });
+  const scoring = new Set<number>();
+  let finalScore: number | null = null;
   const save = async (draft: PromptDraft) => {
     const response = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
     strictEqual(response.statusCode, 200, response.body);
+    if (draft.enabled) scoring.add(draft.id);
+    else scoring.delete(draft.id);
+    await setPipeline(app, { scoring: [...scoring], finalScore });
+  };
+  const setFinal = async (id: number | null) => {
+    finalScore = id;
+    await setPipeline(app, { scoring: [...scoring], finalScore });
   };
   const star = async () => {
     await post('/api/intake', { source: 'synthetic', jobs: [{ url: starredUrl }] });
     seedJobPage(app, starredUrl, 'Starred description');
     await setJobFlags(app, starredUrl, { starred: true });
   };
-  return { app, states, post, save, star };
+  return { app, states, post, save, setFinal, star };
 }
 
 t.test('passive Preview and batch lookups for an Outlet Prompt need fresh Answered rows for every In use Prompt', async t => {
@@ -139,10 +148,10 @@ t.test('excluding a Question reuses its Judgment and changes only the Final Scor
 });
 
 t.test('Preview all Prompts in use runs the configured Final Score Prompt last', async t => {
-  const { states, post, save, app } = setup(t);
+  const { states, post, save, setFinal } = setup(t);
   await save(first);
   await save(outlet);
-  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { finalScorePromptId: 3 } })).statusCode, 200);
+  await setFinal(3);
   const response = await post('/api/judgment/preview', { jobUrl: exampleUrl, promptId: 'all' });
   t.match(response.json().results, [{ promptId: 1, outcome: { status: 'Answered' } }, { promptId: 3, outcome: { status: 'Answered' } }]);
   t.equal(states.length, 2);

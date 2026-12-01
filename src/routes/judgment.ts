@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage } from 'node:http';
 import type { Jev } from '../judgment/jev.ts';
-import { descriptionCheckIssues, finalScoreIssues, inboxIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
+import { ordinaryPromptIssues } from '../pipeline/definition.ts';
 import type { Job, PreviewJob } from '../jobs/job.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { CandidateDocuments, JobEvidence } from '../judgment/inputs.ts';
@@ -52,7 +53,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     const prompts = promptId === 'all' ? inUse.length && final && !final.archived ? [...inUse, final] : inUse
       : store.prompts().filter(prompt => prompt.id === promptId);
     if (!prompts.length) {
-      throw new RequestError(promptId === 'all' ? 400 : 404, promptId === 'all' ? 'No Prompts are in use. Turn on Use in Inbox for a saved Prompt.' : 'Prompt not found. Save it first.');
+      throw new RequestError(promptId === 'all' ? 400 : 404, promptId === 'all' ? 'No Prompts are in use. Bind an ordinary Prompt in Pipeline first.' : 'Prompt not found. Save it first.');
     }
     if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
     return prompts;
@@ -185,17 +186,17 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       if (!prompt || String(prompt.id) !== params.id || !prompt.title.trim()) {
         throw new RequestError(400, 'Expected a Prompt with a matching numeric ID and a title');
       }
-      if (store.finalScorePromptId() === prompt.id) {
+      const role = store.promptRole(prompt.id);
+      if (role?.role === 'final-score') {
         const issues = finalScoreIssues(prompt);
-        if (issues.length) throw new RequestError(400, `This Prompt is the Final Score Prompt. Deselect it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
-      }
-      if (store.descriptionCheckPromptId() === prompt.id) {
+        if (issues.length) throw new RequestError(400, `This Prompt is the Final Score Prompt. Unbind it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
+      } else if (role?.role === 'description-check') {
         const issues = descriptionCheckIssues(prompt);
-        if (issues.length) throw new RequestError(400, `This Prompt is the Description Check Prompt. Deselect it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
+        if (issues.length) throw new RequestError(400, `This Prompt is the Description Check Prompt. Unbind it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
+      } else if (role?.role === 'ordinary') {
+        const issues = ordinaryPromptIssues(prompt);
+        if (issues.length) throw new RequestError(400, `This Prompt is in use in the Pipeline (${role.stepId}). Unbind it in Pipeline first, or fix these issues: ${issues.join(' ')}`);
       }
-      const restoring = store.prompts().some(existing => existing.id === prompt.id && existing.archived);
-      const issues = prompt.enabled && !prompt.archived && !restoring ? inboxIssues(prompt) : [];
-      if (issues.length) throw new RequestError(400, `Fix these issues before using this Prompt in the Inbox: ${issues.join(' ')}`);
       const saved = store.savePrompt(prompt);
       if (!saved) throw new RequestError(409, 'Archived Prompts are read-only. Restore the Prompt to edit it.');
       return saved;

@@ -3,7 +3,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const jobUrl = 'https://example.com/synthetic';
 const prompt: PromptDraft = {
@@ -31,17 +31,23 @@ function setup(t: Parameters<typeof testApp>[0], options?: Parameters<typeof tes
   };
   const fetchPage = (description = 'Synthetic Job description') => seedJobPage(app, jobUrl, description);
   const get = async (url: string) => (await inject(app.handler, url)).json();
+  const scoring = new Set<number>();
+  let finalScore: number | null = null;
   const save = async (draft = prompt) => {
     const response = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft });
     strictEqual(response.statusCode, 200, response.body);
+    if (draft.enabled) {
+      scoring.add(draft.id);
+      await setPipeline(app, { scoring: [...scoring], finalScore });
+    }
   };
   const preview = async (promptId: number) => {
     await setJobFlags(app, jobUrl, { starred: true });
     return inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId } });
   };
   const selectFinal = async (finalScorePromptId: number) => {
-    const response = await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { finalScorePromptId } });
-    strictEqual(response.statusCode, 200, response.body);
+    finalScore = finalScorePromptId;
+    await setPipeline(app, { scoring: [...scoring], finalScore });
   };
   return { judge, intake, fetchPage, get, save, preview, selectFinal };
 }

@@ -152,3 +152,23 @@ test('the sidebar hides the Browser Agent widget when disconnected and shows gre
   await flushPromises();
   expect(calls.filter(call => call.url === '/api/agent/disconnect' && call.init?.method === 'POST')).toHaveLength(1);
 });
+
+test('AppLayout shows an app-wide banner linking to /pipeline when the Pipeline is disabled and hides it when enabled', async () => {
+  stubFetch({
+    '/api/jobs/counts': counts,
+    '/api/status': {
+      environment: 'local', promptsInUse: 0, profileInUse: null, totalJobs: 3,
+      pipelineEnabled: false, pipelineMissingBindings: ['Description Check Prompt', 'Final Score Prompt'],
+    },
+    '/api/jobs': { jobs: [] },
+  });
+  const { wrapper } = await mountApp('/inbox');
+  const banner = wrapper.get('.pipeline-banner');
+  expect(banner.text()).toContain('Pipeline disabled');
+  expect(banner.text()).toContain('Description Check Prompt, Final Score Prompt');
+  expect(banner.get('a').attributes('href')).toBe('/pipeline');
+
+  appStatus.value = { environment: 'local', promptsInUse: 1, profileInUse: null, totalJobs: 3, pipelineEnabled: true, pipelineMissingBindings: [] };
+  await flushPromises();
+  expect(wrapper.find('.pipeline-banner').exists()).toBe(false);
+});

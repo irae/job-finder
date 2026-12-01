@@ -72,7 +72,7 @@ export class RunRunner {
     const candidate = await this.judgments.candidate([prompt, ...upstream]);
     const issues = [
       ...!outlet && !usesPill(prompt.context, '<Job>') ? ['Insert the Job or Outlet pill.'] : [],
-      ...outlet && !upstream.length ? ['Put at least one Prompt In use (Use in Inbox) to run the Outlet pill.'] : [],
+      ...outlet && !upstream.length ? ['Bind at least one ordinary Prompt in Pipeline to run the Outlet pill.'] : [],
       ...readinessIssues(prompt, candidate),
     ];
     const promptDigest = uniquePromptDigest(prompt, candidate);

@@ -8,11 +8,14 @@ import type { Jev } from '../judgment/jev.ts';
 import { intakeDescription, jobDescriptionChecksReader, pendingIntakeWithPassedPageUrls, recordDescriptionCheck, uncheckedJobUrls } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
+import type { PipelineSnapshot, PipelineStore } from '../store/pipeline.ts';
 import { inProcessPipelineQueue, type PipelineQueue } from './queue.ts';
 
 export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: JudgmentStore, jev: Jev,
   queue: PipelineQueue = inProcessPipelineQueue(), fetchPage: PageFetcher = jobPageFetcher(),
+  configStore?: PipelineStore,
 ) {
+  const isEnabled = () => configStore ? configStore.isEnabled() : judgments.pipelineEnabled();
   const read = jobDescriptionChecksReader(db);
   let task: Promise<void> | undefined;
   let active: { jobId: string; stop: AbortController } | undefined;
@@ -32,7 +35,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   };
 
   const processJob = async (jobId: string, signal: AbortSignal) => {
-    if (judgments.descriptionCheckPromptId() === null) return;
+    if (!isEnabled()) return;
     const url = decodeJobId(jobId);
     const job = read(url);
     if (!job || job.intakeCheck === 'passed') return;
@@ -97,12 +100,12 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   };
 
   const enqueue = (jobId: string) => {
-    if (closed || judgments.descriptionCheckPromptId() === null) return;
+    if (closed || !isEnabled()) return;
     queue.enqueue(jobId);
     task ??= drain().catch(error => console.error('Pipeline queue failed:', error)).finally(() => { task = undefined; });
   };
   const enqueueUnfinished = () => {
-    if (judgments.descriptionCheckPromptId() !== null) {
+    if (isEnabled()) {
       for (const url of uncheckedJobUrls(db)) enqueue(encodeJobId(url));
       for (const url of pendingIntakeWithPassedPageUrls(db)) enqueue(encodeJobId(url));
     }
@@ -111,12 +114,22 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
 
   return {
     enqueue,
-    promptChanged(was: number | null, is: number | null) {
-      if (was === is) return;
-      active?.stop.abort();
-      if (is === null) clearDeferrals();
-      if (was === null) enqueueUnfinished();
-      else if (active) enqueue(active.jobId);
+    configChanged(previous: Pick<PipelineSnapshot, 'enabled' | 'descriptionCheckPromptId'>, next: Pick<PipelineSnapshot, 'enabled' | 'descriptionCheckPromptId'>) {
+      if (previous.enabled === next.enabled && previous.descriptionCheckPromptId === next.descriptionCheckPromptId) return;
+      const inFlight = active;
+      if (!next.enabled) {
+        inFlight?.stop.abort();
+        clearDeferrals();
+        return;
+      }
+      if (!previous.enabled) {
+        enqueueUnfinished();
+        return;
+      }
+      if (previous.descriptionCheckPromptId !== next.descriptionCheckPromptId) {
+        inFlight?.stop.abort();
+        if (inFlight) enqueue(inFlight.jobId);
+      }
     },
     async idle() { while (task) await task; },
     async close() {

@@ -8,7 +8,17 @@ import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { JobPageFetchError } from '../../src/jobpages/fetch.ts';
 import { JevError } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { testApp } from './helpers.ts';
+import { setPipeline, testApp } from './helpers.ts';
+
+const scoringStub: PromptDraft = {
+  id: 90, title: 'Scoring stub', summary: '', context: '<Job>', archived: false, enabled: false,
+  questions: [{ id: 901, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const finalStub: PromptDraft = {
+  id: 91, title: 'Final stub', summary: '', context: '<Outlet>', archived: false, enabled: false,
+  questions: [{ id: 911, kind: 'score', instructions: 'Overall?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+    criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] }],
+};
 
 const prompt: PromptDraft = {
   id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -20,8 +30,13 @@ const url = (name: string) => `https://example.com/${name}`;
 function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof testApp>[1] = {}) {
   const app = testApp(t, options);
   const select = async (id: number | null) => {
-    const response = await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { descriptionCheckPromptId: id } });
-    strictEqual(response.statusCode, 200, response.body);
+    if (id !== null) {
+      strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/90', payload: scoringStub })).statusCode, 200);
+      strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/91', payload: finalStub })).statusCode, 200);
+      await setPipeline(app, { descriptionCheck: id, scoring: [90], finalScore: 91 });
+    } else {
+      await setPipeline(app, { descriptionCheck: null, scoring: [], finalScore: null });
+    }
   };
   const save = async (draft = prompt) => {
     const response = await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: draft });

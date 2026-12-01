@@ -8,7 +8,8 @@ let returnState: ReturnState | null = null;
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { descriptionCheckIssues, finalScoreIssues, inboxIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, jevQuestions, promptIssues, questionIssue, type Criterion, type Prompt, type Question } from '../src/judgment/prompt.ts';
+import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { ListedJob, PreviewJob } from '../src/jobs/job.ts';
@@ -61,12 +62,16 @@ const finalScoreId = ref<number | null>(null);
 const isFinalScore = computed(() => saved.value !== undefined && saved.value.id === finalScoreId.value);
 const descriptionCheckId = ref<number | null>(null);
 const isDescriptionCheck = computed(() => saved.value !== undefined && saved.value.id === descriptionCheckId.value);
-const isGuarded = computed(() => isFinalScore.value || isDescriptionCheck.value);
+const inUseIds = ref<number[]>([]);
+const isInUse = computed(() => saved.value !== undefined && inUseIds.value.includes(saved.value.id));
+const isGuarded = computed(() => isFinalScore.value || isDescriptionCheck.value || isInUse.value);
 const guardBlocks = computed(() => isFinalScore.value ? finalScoreIssues(draft.value)
-  : isDescriptionCheck.value ? descriptionCheckIssues(draft.value) : []);
-const finalScoreHelp = 'This is the Final Score Prompt. Keep the Outlet pill and only Rating questions; deselect it in Pipeline before archiving it or using it in the Inbox.';
-const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly one Yes / No question and only the Job and Job Metadata pills; deselect it in Pipeline before archiving it or using it in the Inbox.';
-const promptsInUse = computed(() => prompts.value.filter(prompt => prompt.enabled && !prompt.archived));
+  : isDescriptionCheck.value ? descriptionCheckIssues(draft.value)
+  : isInUse.value ? ordinaryPromptIssues(draft.value) : []);
+const finalScoreHelp = 'This is the Final Score Prompt. Keep the Outlet pill and only Rating questions; unbind it in Pipeline before archiving it.';
+const descriptionCheckHelp = 'This is the Description Check Prompt. Keep exactly one Yes / No question and only the Job and Job Metadata pills; unbind it in Pipeline before archiving it.';
+const inUseHelp = 'This Prompt is in use in the Pipeline. Keep the Job pill, valid questions, and no Outlet pill; unbind it in Pipeline before archiving it.';
+const promptsInUse = computed(() => prompts.value.filter(prompt => inUseIds.value.includes(prompt.id) && !prompt.archived));
 const router = useRouter();
 const previewAll = ref(false);
 const allInGroup = ref(false);
@@ -98,8 +103,7 @@ const finalScorePrompt = computed(() => prompts.value.find(prompt => prompt.id =
 const previewPrompts = computed(() => previewAll.value
   ? promptsInUse.value.length && finalScorePrompt.value ? [...promptsInUse.value, finalScorePrompt.value] : promptsInUse.value
   : saved.value && !saved.value.archived ? [saved.value] : []);
-const inboxOutletBlocked = computed(() => saved.value && !saved.value.enabled && usesPill(saved.value.context, '<Outlet>'));
-const runIssues = computed(() => draft.value.enabled ? inboxIssues(draft.value) : promptIssues(draft.value));
+const runIssues = computed(() => isInUse.value ? ordinaryPromptIssues(draft.value) : promptIssues(draft.value));
 const previewIssues = computed(() => previewAll.value ? [] : previewPrompts.value.flatMap(prompt => promptIssues(prompt)));
 const previewDocuments = computed(() => PILLS.filter(pill => pill.scope === 'candidate' &&
   previewPrompts.value.some(prompt => usesPill(prompt.context, pill.token))).map(pill => pill.label));
@@ -146,7 +150,7 @@ async function loadPage() {
   const [library, picker, pipeline] = await Promise.allSettled([
     request<Prompt[]>('/api/prompts'),
     request<Picker>(restored ? pickerUrl() : '/api/judgment/preview-jobs'),
-    request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null }>('/api/pipeline'),
+    request<{ finalScorePromptId: number | null; descriptionCheckPromptId?: number | null; inUsePromptIds?: number[] }>('/api/pipeline'),
   ]);
   if (library.status !== 'fulfilled' || picker.status !== 'fulfilled' || pipeline.status !== 'fulfilled') {
     loadError.value = true;
@@ -156,12 +160,13 @@ async function loadPage() {
   if (pipeline.status === 'fulfilled') {
     finalScoreId.value = pipeline.value.finalScorePromptId;
     descriptionCheckId.value = pipeline.value.descriptionCheckPromptId ?? null;
+    inUseIds.value = pipeline.value.inUsePromptIds ?? [];
   }
   prompts.value = library.value;
   if (library.value.length) {
     drafts.value = {};
     const prior = restored ? library.value.find(prompt => prompt.id === restored.selectedId) : undefined;
-    openPrompt(prior ?? library.value.find(prompt => prompt.enabled && !prompt.archived)
+    openPrompt(prior ?? library.value.find(prompt => inUseIds.value.includes(prompt.id) && !prompt.archived)
       ?? library.value.find(prompt => !prompt.archived) ?? library.value[0]);
     if (restored) previewAll.value = restored.previewAll;
   }
@@ -227,7 +232,7 @@ async function toggleArchive() {
   const prompt = copy(saved.value);
   prompt.archived = !prompt.archived;
   if (prompt.archived) prompt.enabled = false;
-  await persist(prompt, prompt.archived ? 'Prompt archived.' : 'Prompt restored. Turn on Use in Inbox to include it.', copy(draft.value));
+  await persist(prompt, prompt.archived ? 'Prompt archived.' : 'Prompt restored. Bind it in Pipeline to include it.', copy(draft.value));
   await nextTick();
   document.getElementById('jpx2-archive')?.focus();
 }
@@ -283,16 +288,6 @@ async function removeQuestion(index: number) {
   const neighbor = draft.value.questions[index] ?? draft.value.questions[index - 1];
   if (neighbor) questionElements.get(neighbor.id)?.focus();
   else document.getElementById('jpx2-add-kind')?.focus();
-}
-
-async function setInboxEnabled(event: Event) {
-  const prompt = saved.value;
-  if (!prompt || prompt.archived || isGuarded.value) return;
-  const field = event.target as HTMLInputElement;
-  const enabled = field.checked;
-  if (enabled && inboxOutletBlocked.value) { field.checked = false; return; }
-  await persist({ ...copy(prompt), enabled }, enabled ? 'Prompt now in use in the Inbox.' : 'Prompt removed from the Inbox.', copy(draft.value));
-  field.checked = drafts.value[prompt.id]?.enabled ?? prompt.enabled;
 }
 
 function ruleLabel(question: Question) {
@@ -509,7 +504,7 @@ const jobNote = computed(() => !jobs.value.length
             <span v-else class="jpx2-meta">Unsaved draft</span>
             <span v-if="prompt.id === finalScoreId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Final Score</span>
             <span v-if="prompt.id === descriptionCheckId && prompt.created" class="jpx2-record-tag jpx2-final-tag">Description Check</span>
-            <span v-if="prompt.archived || prompt.enabled" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
+            <span v-if="prompt.archived || inUseIds.includes(prompt.id)" class="jpx2-record-tag" :class="{ 'is-archived': prompt.archived }">{{ prompt.archived ? 'Archived' : 'In use' }}</span>
           </button>
         </div>
       </section>
@@ -541,10 +536,6 @@ const jobNote = computed(() => !jobs.value.length
                 <button v-if="dirty" type="button" class="jpx2-btn jpx2-quiet-btn" :disabled="saving" @click="discard">Discard changes</button>
               </template>
               <div v-if="saved" class="jpx2-toolbar jpx2-edge jpx2-prompt-actions">
-                <label v-if="!draft.archived" class="jpx2-check">
-                  <input :checked="draft.enabled" :disabled="saving || isGuarded || inboxOutletBlocked"
-                    :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" class="jpx2-check-input" type="checkbox" role="switch" @change="setInboxEnabled"> Use in Inbox
-                </label>
                 <button id="jpx2-archive" type="button" class="jpx2-btn jpx2-quiet-btn"
                   :disabled="saving || dirty || isGuarded"
                   :aria-describedby="isGuarded ? 'jpx2-guard-help' : undefined" @click="toggleArchive">{{ draft.archived ? 'Restore Prompt' : 'Archive Prompt' }}</button>
@@ -552,7 +543,7 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <p v-if="isFinalScore" id="jpx2-guard-help" class="jpx2-help jpx2-final-help">{{ finalScoreHelp }}</p>
             <p v-else-if="isDescriptionCheck" id="jpx2-guard-help" class="jpx2-help jpx2-description-check-help">{{ descriptionCheckHelp }}</p>
-            <p v-else-if="!draft.archived && inboxOutletBlocked" class="jpx2-help">Remove the Outlet pill to use in Inbox.</p>
+            <p v-else-if="isInUse" id="jpx2-guard-help" class="jpx2-help jpx2-in-use-help">{{ inUseHelp }}</p>
             <div v-if="guardBlocks.length" class="jpx2-run-issues">
               <strong>Before you save</strong>
               <ul class="jpx2-issues-list"><li v-for="issue in guardBlocks" :key="issue">{{ issue }}</li></ul>
@@ -570,7 +561,7 @@ const jobNote = computed(() => !jobs.value.length
             <textarea v-show="editingMarkdown && !draft.archived" ref="markdown" v-model="draft.context"
               class="jpx2-input jpx2-markdown" rows="5" aria-label="Context template Markdown" spellcheck="false"></textarea>
             <pre v-if="!editingMarkdown || draft.archived" class="jpx2-source" aria-label="Context template"><template v-for="(part, index) in contextParts" :key="index"><span v-if="isPill(part)" class="jpx2-pill">{{ part }}</span><template v-else>{{ part }}</template></template><span v-if="!draft.context" class="jpx2-meta">Empty context template</span></pre>
-            <p class="jpx2-help">Job inserts the Job's Description, or the selected input in a Description Check Preview. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Inbox. All are saved as literal placeholders.</p>
+            <p class="jpx2-help">Job inserts the Job's Description, or the selected input in a Description Check Preview. Job Metadata inserts the details from its latest Intake submission. Outlet inserts the Judgments of the Prompts in use, for a Final Score Prompt. Profile and Candidate Preferences insert the corresponding Candidate documents. Job is required to use a Prompt in the Pipeline. All are saved as literal placeholders.</p>
           </section>
 
           <section class="jpx2-frame jpx2-questions" aria-labelledby="jpx2-questions-heading">
@@ -709,7 +700,7 @@ const jobNote = computed(() => !jobs.value.length
               <strong>Before you run</strong>
               <ul class="jpx2-issues-list"><li v-for="issue in previewIssues" :key="issue">{{ issue }}</li></ul>
             </div>
-            <p v-if="!previewPrompts.length" class="jpx2-help">{{ previewAll ? 'Turn on Use in Inbox for a saved Prompt.' : 'Restore this Prompt to run it again.' }}</p>
+            <p v-if="!previewPrompts.length" class="jpx2-help">{{ previewAll ? 'Bind an ordinary Prompt in Pipeline first.' : 'Restore this Prompt to run it again.' }}</p>
             <p v-if="previewError" class="jpx2-run-issues" role="alert">{{ previewError }}</p>
             <p v-for="problem in runProblems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
               <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}

@@ -26,10 +26,8 @@ test('JudgmentPage tags the Description Check Prompt and explains its disabled a
   await records[0]!.trigger('click');
   const help = wrapper.get('.jpx2-description-check-help').text();
   expect(help).toContain('This is the Description Check Prompt.');
-  expect(help).toContain('deselect it in Pipeline before archiving it or using it in the Inbox');
-  const toggle = wrapper.get<HTMLInputElement>('input[role="switch"]');
-  expect(toggle.element.disabled).toBe(true);
-  expect(toggle.attributes('aria-describedby')).toBe('jpx2-guard-help');
+  expect(help).toContain('unbind it in Pipeline before archiving it');
+  expect(wrapper.find('input[role="switch"]').exists()).toBe(false);
   const archive = button(wrapper, 'Archive Prompt');
   expect(archive.attributes('disabled')).toBeDefined();
   expect(archive.attributes('aria-describedby')).toBe('jpx2-guard-help');

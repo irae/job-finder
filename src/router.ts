@@ -41,12 +41,17 @@ export function createRouter(
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
-  router.on('GET', '/api/status', json(() => ({
-    environment: process.env.JOB_FINDER_ENV ?? 'local',
-    promptsInUse: judgments.inUse().length,
-    profileInUse: candidates.inUse('profile')?.title ?? null,
-    totalJobs: store.count(),
-  }), 'Could not load status'));
+  router.on('GET', '/api/status', json(() => {
+    const pipeline = judgments.pipelineConfig();
+    return {
+      environment: process.env.JOB_FINDER_ENV ?? 'local',
+      promptsInUse: judgments.inUse().length,
+      profileInUse: candidates.inUse('profile')?.title ?? null,
+      totalJobs: store.count(),
+      pipelineEnabled: pipeline.enabled,
+      pipelineMissingBindings: pipeline.missingBindings.map(item => item.label),
+    };
+  }, 'Could not load status'));
   router.on('POST', '/api/jobs/:id/judge', postJudgeJob(store, judgments, jev));
   router.on('POST', '/api/jobs/:id/apply', postApply(store, judgments, agent));
   router.on('POST', '/api/jobs/:id/apply-proof', postApplyProof(store, agent));
