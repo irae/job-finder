@@ -440,7 +440,9 @@ export class JudgmentStore {
       const dealBreaker = inUse.some(({ prompt, answer }) => answer && prompt.questions.some(question => isDealBreaker(question, answer.answers[question.id])));
       const final = finalPrompt ? projectJudgment(url, finalPrompt, { ...job, outlet: outlet.renderOutlet() }, candidate) : null;
       if (final) final.finalScore = true;
-      const ratings = !includeRatings ? [] : (final?.answer ? [final] : inUse).flatMap(judgment => judgment.prompt.questions.flatMap(question => {
+      const finalStepId = attempt?.requiredSteps.at(-1);
+      const finalProduced = !attempt || attempt.outcomes[finalStepId ?? '']?.status === 'finished';
+      const ratings = !includeRatings || !finalProduced ? [] : (final?.answer ? [final] : inUse).flatMap(judgment => judgment.prompt.questions.flatMap(question => {
         if (question.kind !== 'score') return [];
         const resolved = resolveJudgmentAnswer(judgment, question)?.result;
         return resolved?.kind === 'score' && resolved.normalized !== null ? [resolved.normalized] : [];

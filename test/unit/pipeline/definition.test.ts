@@ -39,6 +39,12 @@ const makePrompt = (id: number, overrides: Partial<Prompt> = {}): Prompt => ({
 });
 
 describe('parsePipelineYaml', () => {
+  test('returns validation errors for prototype-named dependencies and YAML conversion failures', () => {
+    const inheritedName = DEFAULT_PIPELINE_YAML.replace('requires:\n      - scoring', 'requires:\n      - constructor');
+    expect(parsePipelineYaml(inheritedName)).toMatchObject({ ok: false, errors: expect.arrayContaining([expect.stringContaining('unknown step "constructor"')]) });
+    expect(parsePipelineYaml('steps: [!<tag:yaml.org,2002:js/undefined> x]')).toMatchObject({ ok: false, errors: expect.any(Array) });
+  });
+
   test('parses the default YAML into a normalized graph with topological order', () => {
     const parsed = parsePipelineYaml(DEFAULT_PIPELINE_YAML);
     expect(parsed.ok).toBe(true);

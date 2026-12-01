@@ -97,6 +97,10 @@ export function finalScoreIssues(prompt: PromptDraft) {
     !usesPill(prompt.context, '<Outlet>') ? 'Insert the Outlet pill.' : '',
     !prompt.questions.length ? 'Add a Rating question.' : '',
     prompt.questions.some(question => question.kind !== 'score') ? 'Use only Rating questions.' : '',
+    ...prompt.questions.map((question, index) => {
+      const issue = questionIssue(question);
+      return issue ? `Question ${index + 1} · ${issue}` : '';
+    }),
   ].filter(Boolean);
 }
 
@@ -107,6 +111,7 @@ export function descriptionCheckIssues(prompt: PromptDraft) {
     prompt.questions.length !== 1 || prompt.questions[0]!.kind !== 'noul' ? 'Use exactly one Yes / No question.' : '',
     !pills.has('<Job>') ? 'Insert the Job pill.' : '',
     [...pills].some(pill => pill !== '<Job>' && pill !== '<JobMetadata>') ? 'Use only the Job and Job Metadata pills.' : '',
+    ...promptIssues(prompt),
   ].filter(Boolean);
 }
 

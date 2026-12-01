@@ -71,7 +71,7 @@ export function createRouter(
   router.on('DELETE', '/api/candidate/files/:name', candidateFiles.delete);
   router.on('GET', '/api/prompts', judgment.prompts);
   router.on('PUT', '/api/prompts/:id', judgment.save);
-  const pipeline = pipelineRoutes(judgments, worker, () => store.descriptionCounts());
+  const pipeline = pipelineRoutes(judgments, () => store.descriptionCounts());
   router.on('GET', '/api/pipeline', pipeline.get);
   router.on('PUT', '/api/pipeline', pipeline.put);
   router.on('GET', '/api/judgment/preview-jobs', judgment.previewJobs);

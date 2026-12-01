@@ -267,11 +267,15 @@ export function parsePipelineYaml(yaml: string): ParseResult {
   if (typeof yaml !== 'string' || !yaml.trim()) {
     return { ok: false, errors: ['Pipeline YAML must not be empty.'] };
   }
-  const doc = parseDocument(yaml, { uniqueKeys: true });
+  let doc;
+  try { doc = parseDocument(yaml, { uniqueKeys: true }); }
+  catch (error) { return { ok: false, errors: [`YAML syntax error: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`] }; }
   if (doc.errors.length) {
     return { ok: false, errors: doc.errors.map(error => `YAML syntax error: ${error.message.split('\n')[0]}`) };
   }
-  const root: unknown = doc.toJSON();
+  let root: unknown;
+  try { root = doc.toJSON(); }
+  catch (error) { return { ok: false, errors: [`YAML syntax error: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`] }; }
   if (!isObject(root)) {
     return { ok: false, errors: ['Pipeline YAML must be a mapping with a top-level "steps" key.'] };
   }
@@ -290,7 +294,7 @@ export function parsePipelineYaml(yaml: string): ParseResult {
   }
 
   const steps: PipelineStep[] = [];
-  const byId: Record<string, PipelineStep> = {};
+  const byId: Record<string, PipelineStep> = Object.create(null) as Record<string, PipelineStep>;
 
   for (const [id, rawStep] of entries) {
     if (!STEP_ID_PATTERN.test(id)) {

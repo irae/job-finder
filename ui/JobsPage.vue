@@ -53,10 +53,11 @@ async function filterPopupToggled(event: Event) {
   const current = ++questionListRequest;
   filterLoading.value = true;
   try {
-    const response = await fetch('/api/prompts');
-    if (!response.ok) return;
-    const prompts = await response.json() as Prompt[];
-    if (current === questionListRequest) filterPrompts.value = prompts.filter(prompt => prompt.enabled && !prompt.archived);
+    const [promptsResponse, pipelineResponse] = await Promise.all([fetch('/api/prompts'), fetch('/api/pipeline')]);
+    if (!promptsResponse.ok || !pipelineResponse.ok) return;
+    const [prompts, pipeline] = await Promise.all([promptsResponse.json() as Promise<Prompt[]>, pipelineResponse.json() as Promise<{ inUsePromptIds: number[] }>]);
+    const inUse = new Set(pipeline.inUsePromptIds);
+    if (current === questionListRequest) filterPrompts.value = prompts.filter(prompt => inUse.has(prompt.id) && !prompt.archived);
   } catch {} finally {
     if (loadRequest === filterLoadRequest) filterLoading.value = false;
   }

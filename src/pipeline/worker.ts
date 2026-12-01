@@ -12,7 +12,7 @@ import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck }
 import type { JobPageStore } from '../store/job-pages.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { intakeRevision, startPipelineAttempt, updatePipelineAttempt, type PipelineAttemptOutcomes, type PipelineStepOutcome } from '../store/pipeline-attempts.ts';
-import type { PipelineSnapshot, PipelineStore } from '../store/pipeline.ts';
+import type { PipelineStore } from '../store/pipeline.ts';
 import { inProcessPipelineQueue, type PipelineQueue } from './queue.ts';
 import type { DependencyRef, PipelineStep } from './definition.ts';
 
@@ -67,13 +67,19 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       return 'wait';
     };
     let runningStep: string | null = null;
+    const executionOrder: string[] = [];
+    const mark = (id: string, outcome: PipelineStepOutcome) => {
+      outcomes[id] = outcome;
+      if (!executionOrder.includes(id)) executionOrder.push(id);
+    };
     const logAttempt = (reason?: string) => {
-      const line = snapshot.definition.order.map(id => `${id}=${outcomes[id]?.status}`).join(' ');
+      const line = executionOrder.map(id => `${id}=${outcomes[id]?.status}`).join(' ');
       console.info(`[Pipeline] ${url}: ${line}${reason ? ` · ${reason}` : ''}`);
     };
     const terminalize = (status: 'error' | 'stopped', reason?: string) => {
       if (runningStep && outcomes[runningStep]?.status === 'queued') outcomes[runningStep] = { status, ...(reason ? { reason } : {}) };
       for (const id of snapshot.definition.order) if (outcomes[id]?.status === 'queued') outcomes[id] = { status: 'skipped' };
+      for (const id of snapshot.definition.order) if (outcomes[id]?.status !== 'queued' && !executionOrder.includes(id)) executionOrder.push(id);
       save(true);
       logAttempt(reason);
       return status;
@@ -125,6 +131,10 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       while (current()) {
         const queued = snapshot.definition.order.filter(id => outcomes[id]?.status === 'queued');
         if (!queued.length) { save(true, true); break; }
+        queued.sort((a, b) => {
+          const readyJoin = (id: string) => snapshot.definition.byId[id]!.requiresOneOf.length > 0 && readiness(snapshot.definition.byId[id]!) === 'ready';
+          return Number(readyJoin(b)) - Number(readyJoin(a));
+        });
         let progressed = false;
         for (const id of queued) {
           const step = snapshot.definition.byId[id]!;
@@ -133,6 +143,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
           progressed = true;
           if (state === 'skip') {
             outcomes[id] = { status: 'skipped' };
+            executionOrder.push(id);
             save();
             continue;
           }
@@ -203,6 +214,7 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
             outcomes[id] = { status: 'finished' };
           }
           runningStep = null;
+          if (!executionOrder.includes(id)) executionOrder.push(id);
           save();
         }
         if (!progressed) {
@@ -243,7 +255,6 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   };
   return {
     enqueue,
-    configChanged(_previous: Pick<PipelineSnapshot, 'enabled' | 'descriptionCheckPromptId'>, _next: Pick<PipelineSnapshot, 'enabled' | 'descriptionCheckPromptId'>) {},
     async runOne(jobId: string) {
       if (closed || !isEnabled()) return false;
       const alreadyActive = active?.jobId === jobId;

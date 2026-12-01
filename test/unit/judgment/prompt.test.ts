@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { finalScoreIssues, inboxIssues, isDealBreaker, jevQuestions, parsePrompt, promptIssues, resolveAnswer, type PromptDraft, type Question } from '../../../src/judgment/prompt.ts';
+import { descriptionCheckIssues, finalScoreIssues, inboxIssues, isDealBreaker, jevQuestions, parsePrompt, promptIssues, resolveAnswer, type PromptDraft, type Question } from '../../../src/judgment/prompt.ts';
 
 const base: Question = { id: 1, kind: 'noul', instructions: 'Q', yes: '', no: '', dealBreaker: true, threshold: 0.7, criteria: [] };
 const choice = (names: string[]): PromptDraft => ({
@@ -34,6 +34,17 @@ test('reports each issue that blocks a run', () => {
 
 test('ordinary Pipeline eligibility rejects Outlet even when the Prompt includes Job', () => {
   expect(inboxIssues({ ...choice(['a']), context: '<Job> <Outlet>' })).toEqual(['Remove the Outlet pill to use in the Pipeline.']);
+});
+
+test('Description Check and Final Score roles reject empty Questions', () => {
+  const invalidNoul: PromptDraft = { id: 2, title: 'Check', summary: '', context: '<Job>', archived: false, enabled: false,
+    questions: [{ ...base, instructions: '' }] };
+  const invalidRating: PromptDraft = { id: 3, title: 'Final', summary: '', context: '<Outlet>', archived: false, enabled: false,
+    questions: [{ ...base, kind: 'score', instructions: '', criteria: [{ id: 1, name: 'Low', description: '' }] }] };
+  const invalidCriteria = { ...invalidRating, questions: [{ ...invalidRating.questions[0]!, instructions: 'Score this.', criteria: [{ id: 1, name: '  ', description: '' }] }] };
+  expect(descriptionCheckIssues(invalidNoul)).toContain('Question 1 · Add instructions.');
+  expect(finalScoreIssues(invalidRating)).toContain('Question 1 · Add instructions.');
+  expect(finalScoreIssues(invalidCriteria)).toContain('Question 1 · Describe 1–10 levels.');
 });
 
 test('a Final Score Prompt is a non-archived Outlet Prompt with only Rating questions', () => {

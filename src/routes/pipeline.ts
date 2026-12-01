@@ -1,11 +1,10 @@
 import { isObject } from '../judgment/prompt.ts';
-import type { Pipeline } from '../pipeline/worker.ts';
 import type { DescriptionCounts } from '../store/description.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { PipelineValidationError } from '../store/pipeline.ts';
 import { json, readJson, RequestError } from './http.ts';
 
-export function pipelineRoutes(store: JudgmentStore, pipeline: Pick<Pipeline, 'configChanged'>, counts: () => DescriptionCounts) {
+export function pipelineRoutes(store: JudgmentStore, counts: () => DescriptionCounts) {
   const current = () => ({ ...store.pipelineConfig(), descriptionCounts: counts() });
   return {
     get: json(current, 'Could not load the Pipeline'),
@@ -16,8 +15,7 @@ export function pipelineRoutes(store: JudgmentStore, pipeline: Pick<Pipeline, 'c
         throw new RequestError(400, 'Expected { yaml, bindings } for the Pipeline configuration.');
       }
       try {
-        const { previous, current: saved } = store.savePipeline(body.yaml, body.bindings);
-        pipeline.configChanged(previous, saved);
+        const { current: saved } = store.savePipeline(body.yaml, body.bindings);
         return { ...saved, descriptionCounts: counts() };
       } catch (error) {
         if (error instanceof PipelineValidationError) {
