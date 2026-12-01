@@ -131,10 +131,10 @@ t.test('a Starred batch of an Outlet Prompt judges In use Prompts first and send
 });
 
 t.test('excluding a Question reuses its Judgment and changes only the Final Score input', async t => {
-  const { states, post, save, app } = setup(t);
+  const { states, post, save, setFinal } = setup(t);
   await save({ ...first, questions: [{ ...noul(10), instructions: 'Filter only', excludeFromFinalScore: false }] });
   await save(outlet);
-  await inject(app.handler, { method: 'PUT', url: '/api/pipeline', payload: { finalScorePromptId: 3 } });
+  await setFinal(3);
   const run = () => post('/api/judgment/preview', { jobUrl: exampleUrl, promptId: 'all' });
   t.equal((await run()).statusCode, 200);
   t.match(states[1], /## Filter only\n\nResult: yes/);
