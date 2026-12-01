@@ -1,8 +1,10 @@
 import t from 'tap';
+import { createHash } from 'node:crypto';
+import { createServer } from 'node:http';
 import { inject } from 'light-my-request';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -14,6 +16,9 @@ const skillPath = resolve('skills/job-finder-apply/SKILL.md');
 
 t.test('hosted skill manifest lists stable hashes and serves only listed files', async t => {
   const app = testApp(t);
+  const junkPath = resolve('skills/job-finder-apply/.editor.txt');
+  writeFileSync(junkPath, 'untracked editor data');
+  t.teardown(() => unlinkSync(junkPath));
   const first = await inject(app.handler, '/api/agent/skill');
   const second = await inject(app.handler, '/api/agent/skill');
   t.equal(first.statusCode, 200);
@@ -21,6 +26,7 @@ t.test('hosted skill manifest lists stable hashes and serves only listed files',
   const manifest = first.json() as { name: string; version: string; files: { path: string; sha256: string; size: number }[] };
   t.equal(manifest.name, 'job-finder-apply');
   t.equal(manifest.version, (second.json() as typeof manifest).version);
+  t.ok(manifest.files.every(file => /\.(md|ts)$/.test(file.path)));
   t.ok(manifest.files.some(file => file.path === 'SKILL.md'));
   t.ok(manifest.files.some(file => file.path === 'pi-extension/index.ts'));
   for (const file of manifest.files) {
@@ -46,6 +52,8 @@ t.test('CLI installs hosted skill files, skips fresh checks, and records private
   cpSync(resolve('skills/job-finder-apply'), installDir, { recursive: true });
   writeFileSync(join(installDir, 'SKILL.md'), 'outdated skill');
   writeFileSync(join(installDir, 'obsolete.txt'), 'remove me');
+  mkdirSync(join(installDir, 'obsolete/nested'), { recursive: true });
+  writeFileSync(join(installDir, 'obsolete/nested/old.md'), 'remove folder too');
   t.teardown(() => rmSync(root, { recursive: true, force: true }));
   const localCli = join(installDir, 'scripts/cli.ts');
   const run = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolveResult, reject) => {
@@ -62,6 +70,7 @@ t.test('CLI installs hosted skill files, skips fresh checks, and records private
   t.equal(result.updated, true);
   t.equal(result.previousVersion, null);
   t.notOk(existsSync(join(installDir, 'obsolete.txt')));
+  t.notOk(existsSync(join(installDir, 'obsolete')));
   t.equal(readFileSync(join(installDir, 'SKILL.md'), 'utf8'), readFileSync(skillPath, 'utf8'));
   const statePath = join(stateDir, 'skill-update.json');
   const state = JSON.parse(readFileSync(statePath, 'utf8')) as { version: string; url: string; lastCheckedAt: string };
@@ -71,9 +80,61 @@ t.test('CLI installs hosted skill files, skips fresh checks, and records private
   const current = await run(['update', '--url', url]);
   t.equal(current.code, 0, current.stderr);
   t.equal((JSON.parse(current.stdout) as { updated: boolean }).updated, false);
-  const staleSkip = await run(['update', '--if-stale', '--url', 'http://127.0.0.1:1']);
+  const staleSkip = await run(['update', '--if-stale', '--url', url]);
   t.equal(staleSkip.code, 0, staleSkip.stderr);
   t.equal((JSON.parse(staleSkip.stdout) as { updated: boolean }).updated, false);
+  const otherUrl = await run(['update', '--if-stale', '--url', 'http://127.0.0.1:1']);
+  t.notOk(otherUrl.code === 0);
+  const checkout = join(root, 'checkout');
+  cpSync(installDir, checkout, { recursive: true });
+  writeFileSync(join(checkout, '.git'), 'gitdir: elsewhere');
+  const checkoutCli = join(checkout, 'scripts/cli.ts');
+  const runCheckout = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolveResult, reject) => {
+    const child = spawn(process.execPath, [checkoutCli, ...args], { env: { ...process.env, JOB_FINDER_APPLY_DIR: join(root, 'checkout-state') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', chunk => { stdout += String(chunk); });
+    child.stderr.on('data', chunk => { stderr += String(chunk); });
+    child.on('error', reject);
+    child.on('close', code => resolveResult({ code: code ?? 1, stdout, stderr }));
+  });
+  const refused = await runCheckout(['update', '--url', url]);
+  t.ok(refused.code !== 0);
+  t.match(refused.stderr, /git checkout/i);
+  const quiet = await runCheckout(['update', '--if-stale', '--url', url]);
+  t.equal(quiet.code, 0, quiet.stderr);
+  t.same(JSON.parse(quiet.stdout), { updated: false, reason: 'git-checkout' });
+  t.ok(JSON.parse(readFileSync(join(root, 'checkout-state/skill-update.json'), 'utf8')).lastCheckedAt);
+  const forced = await runCheckout(['update', '--force', '--url', url]);
+  t.equal(forced.code, 0, forced.stderr);
+});
+
+t.test('CLI stages every hosted file before changing the install', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'jf-skill-atomic-'));
+  const installDir = join(root, 'skill');
+  const stateDir = join(root, 'state');
+  cpSync(resolve('skills/job-finder-apply'), installDir, { recursive: true });
+  writeFileSync(join(installDir, 'SKILL.md'), 'keep this version');
+  writeFileSync(join(installDir, 'obsolete.txt'), 'keep this too');
+  const files = [
+    { path: 'SKILL.md', content: Buffer.from('replacement skill') },
+    { path: 'scripts/cli.ts', content: Buffer.from('replacement cli') },
+  ];
+  const server = createServer((req, res) => {
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (path === '/api/agent/skill') {
+      res.end(JSON.stringify({ name: 'job-finder-apply', version: 'next', files: files.map(file => ({ path: file.path, sha256: createHash('sha256').update(file.content).digest('hex'), size: file.content.length })) }));
+    } else if (path.endsWith('/SKILL.md')) res.end(files[0]!.content);
+    else if (path.endsWith('/cli.ts')) { res.writeHead(503); res.end('offline'); }
+    else { res.writeHead(404); res.end(); }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.teardown(() => { rmSync(root, { recursive: true, force: true }); server.close(); });
+  const port = (server.address() as AddressInfo).port;
+  const failed = await runCli(['update', '--url', `http://127.0.0.1:${port}`], { JOB_FINDER_APPLY_DIR: stateDir });
+  t.notOk(failed.code === 0);
+  t.equal(readFileSync(join(installDir, 'SKILL.md'), 'utf8'), 'keep this version');
+  t.equal(readFileSync(join(installDir, 'obsolete.txt'), 'utf8'), 'keep this too');
 });
 
 t.test('Windows idle detection uses a parseable PowerShell here-string', async t => {
@@ -90,6 +151,9 @@ t.test('skill captures final answers only after the person finishes reviewing', 
   t.ok(handoff >= 0 && handoff < capture && capture < save);
   t.match(skill.slice(capture), /passwords, hidden inputs, and CSRF tokens/);
   t.match(skill.slice(save), /run before proof/);
+  t.ok(skill.includes('\n1. At session start, run `node scripts/cli.ts update --if-stale`'));
+  t.match(skill, /Finish when it is current, or after an update re-read this file/);
+  t.match(skill, /reload or restart Pi/);
 });
 
 t.test('skill checks for an Apply Blocker on opening the posting before filling', async t => {

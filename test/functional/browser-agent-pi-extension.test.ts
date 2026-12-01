@@ -68,6 +68,7 @@ t.test('Pi extension authenticates, forwards Apply messages, and disconnects on 
   const connected = messages[0] as { message: { customType: string; content: string }; options: Record<string, unknown> };
   t.equal(connected.message.customType, 'job-finder-apply');
   t.match(connected.message.content, /connected.*Browser Agent/i);
+  t.match(connected.message.content, url);
   t.notOk(connected.options.triggerTurn);
   t.notOk(connected.options.deliverAs);
   latestSocket?.close();

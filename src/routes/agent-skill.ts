@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { extname, join, relative, resolve, sep } from 'node:path';
+import { dirname, extname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { respond } from './http.ts';
 
-const skillRoot = resolve('skills/job-finder-apply');
+const skillRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../skills/job-finder-apply');
 const contentTypes: Record<string, string> = {
   '.md': 'text/markdown; charset=utf-8',
   '.ts': 'text/typescript; charset=utf-8',
@@ -14,7 +15,7 @@ function skillFiles(directory = skillRoot): { path: string; content: Buffer }[] 
   return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return skillFiles(path);
-    if (!entry.isFile()) return [];
+    if (!entry.isFile() || !contentTypes[extname(path)]) return [];
     return [{ path: relative(skillRoot, path).split(sep).join('/'), content: readFileSync(path) }];
   }).sort((a, b) => a.path.localeCompare(b.path));
 }

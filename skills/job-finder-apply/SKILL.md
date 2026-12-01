@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Job Finder Apply
 
-At session start, run `node scripts/cli.ts update --if-stale`. If it updates, re-read this file; in Pi, run `/reload` or restart Pi before continuing. Pair once, keep a foreground listener active, and prepare applications for the person to review. The Browser Agent never submits an application. Start by pairing if needed, synchronizing Candidate documents, and recovering pending Jobs; then follow the persistence mode for your harness.
+1. At session start, run `node scripts/cli.ts update --if-stale`. Finish when current, or after an update re-read this file and reload or restart Pi if applicable. Pair once, keep a foreground listener active, and prepare applications for review; the Browser Agent never submits. Pair if needed, sync Candidate documents, recover pending Jobs, then follow your harness's persistence mode.
 
 ## Guardrails
 
@@ -33,7 +33,7 @@ Choose exactly one listening mode:
 
 - **Claude Code:** Run `node scripts/cli.ts watch` inside `Monitor` (30-minute maximum) and create a 31-minute `CronCreate` check. On each check run `node scripts/cli.ts idle`. If idle for at least 30 minutes or locked, do not re-arm Monitor; close the browser window best-effort and tell the person listening paused due to inactivity. Otherwise re-arm Monitor immediately and run `pending` to fill any gap.
 - **Other harnesses:** Run `node scripts/cli.ts wait` in the foreground and re-arm it immediately after opening/handling each request. This prioritizes real-time tab opening, but blocks the chat while waiting. Use `--timeout <milliseconds>` only when a bounded wait is needed.
-- **Pi:** Load `pi-extension/index.ts` from this skill as a Pi extension. After installing or updating it, run `/reload` or restart Pi, then confirm the visible `job-finder-apply` message says it is connected and names the agent. The live connection is required for Apply clicks to reach Pi. It reconnects after a drop; run `/apply-pair <pairing-token> [job-finder-url]` to pair, `/apply-connect` to reconnect, and `/apply-disconnect` to stop listening. Use `/apply-pending`, `/apply-ack <jobId>`, `/apply-sync`, `/apply-answers get|save ...`, and `/apply-proof <jobId> <proof.json>` for REST actions. Apply events wake Pi as `job-finder-apply` messages; recover missed work with `/apply-pending` after reconnecting.
+- **Pi:** Load `pi-extension/index.ts` from this skill as a Pi extension. After installing or updating it, run `/reload` or restart Pi, then confirm the visible `job-finder-apply` message says it is connected to the Job Finder URL and names the agent. The live connection is required for Apply clicks to reach Pi. It reconnects after a drop; run `/apply-pair <pairing-token> [job-finder-url]` to pair, `/apply-connect` to reconnect, and `/apply-disconnect` to stop listening. Use `/apply-pending`, `/apply-ack <jobId>`, `/apply-sync`, `/apply-answers get|save ...`, and `/apply-proof <jobId> <proof.json>` for REST actions. Apply events wake Pi as `job-finder-apply` messages; recover missed work with `/apply-pending` after reconnecting.
 
 `watch` and `wait` connect directly to the one-way authenticated WebSocket. On authentication, each prints `{"type":"connected","expiresAt":"…","url":"…"}` before any Apply lines; `wait` exits only on its first Apply event. No local queue or detached process is used. Always recover with `pending` after reconnecting.
 
@@ -60,4 +60,4 @@ For every event or recovered Job:
 
 `JOB_FINDER_URL` sets the instance URL; `--url` overrides it. `JOB_FINDER_AGENT_NAME` or `--name` sets the agent label. `JOB_FINDER_AUTH_FILE` overrides the saved token file. `node scripts/cli.ts rest` prints the maintained authenticated REST reference.
 
-Available commands: `update [--if-stale] [--url <url>]`, `pair`, `rest`, `pending [--include-acknowledged]`, `ack`, `blocker <jobId> <value> [--reason "…"]`, `answers get [--limit N] [--skip M]`, `answers save`, `sync`, `proof`, `watch [--name <name>]`, `wait [--name <name>] [--timeout <ms>]`, and `idle`.
+Available commands: `update [--if-stale] [--force] [--url <url>]`, `pair`, `rest`, `pending [--include-acknowledged]`, `ack`, `blocker <jobId> <value> [--reason "…"]`, `answers get [--limit N] [--skip M]`, `answers save`, `sync`, `proof`, `watch [--name <name>]`, `wait [--name <name>] [--timeout <ms>]`, and `idle`.

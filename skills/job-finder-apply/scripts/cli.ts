@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -80,17 +80,54 @@ function existingFiles(directory: string): string[] {
   });
 }
 
+function hasGitAncestor(directory: string) {
+  for (let current = realpathSync(directory); ; current = dirname(current)) {
+    if (existsSync(join(current, '.git'))) return true;
+    const parent = dirname(current);
+    if (parent === current) return false;
+  }
+}
+
+function assertSafeInstallPath(installDir: string, target: string) {
+  const root = realpathSync(installDir);
+  const relative = target.slice(resolve(installDir).length + 1).split(sep);
+  let current = root;
+  for (const part of relative.slice(0, -1)) {
+    current = join(current, part);
+    if (!existsSync(current)) continue;
+    if (lstatSync(current).isSymbolicLink() || !realpathSync(current).startsWith(`${root}${sep}`)) {
+      throw new Error('Skill install path traverses a symlink');
+    }
+  }
+}
+
+function pruneEmptyDirectories(directory: string) {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (entry.isDirectory()) pruneEmptyDirectories(join(directory, entry.name));
+  }
+  if (directory !== dirname(scriptsDir) && readdirSync(directory).length === 0) rmdirSync(directory);
+}
+
 async function update() {
   ensurePrivateDir(stateDir);
   const statePath = join(stateDir, 'skill-update.json');
   let previous: { lastCheckedAt?: string; version?: string; url?: string } = {};
   try { previous = jsonFile(statePath) as typeof previous; } catch {}
   const previousVersion = typeof previous.version === 'string' ? previous.version : null;
-  if (cli.includes('--if-stale') && previous.lastCheckedAt && Date.now() - Date.parse(previous.lastCheckedAt) < 24 * 60 * 60 * 1000) {
+  const url = normalizeBaseUrl(baseUrl);
+  const installDir = dirname(scriptsDir);
+  if (!cli.includes('--force') && hasGitAncestor(installDir)) {
+    if (cli.includes('--if-stale')) {
+      writeFileAtomic(statePath, `${JSON.stringify({ ...previous, lastCheckedAt: new Date().toISOString(), url }, null, 2)}\n`, 0o600);
+      output({ updated: false, reason: 'git-checkout' });
+      return;
+    }
+    throw new Error(`Refusing to update a skill inside a git checkout (${realpathSync(installDir)}). Pass --force to override.`);
+  }
+  if (cli.includes('--if-stale') && previous.url === url && previous.lastCheckedAt && Date.now() - Date.parse(previous.lastCheckedAt) < 24 * 60 * 60 * 1000) {
     output({ updated: false, version: previousVersion, previousVersion });
     return;
   }
-  const url = normalizeBaseUrl(baseUrl);
   const response = await fetch(`${url}/api/agent/skill`);
   if (!response.ok) throw new Error(`Failed to fetch skill manifest (${response.status}): ${await response.text()}`);
   const manifest = await response.json() as SkillManifest;
@@ -104,11 +141,15 @@ async function update() {
     }
     listed.set(file.path, file);
   }
-  const installDir = dirname(scriptsDir);
+  if (!listed.has('SKILL.md') || !listed.has('scripts/cli.ts')) throw new Error('Job Finder returned an invalid skill manifest');
   let changed = false;
+  const stageDir = mkdtempSync(join(stateDir, 'skill-update-'));
+  const staged = new Map<string, string>();
+  try {
   for (const file of listed.values()) {
     const target = resolve(installDir, file.path);
     if (!target.startsWith(`${resolve(installDir)}${sep}`)) throw new Error('Skill manifest contains an unsafe path');
+    assertSafeInstallPath(installDir, target);
     let current: Buffer | undefined;
     try { current = readFileSync(target); } catch {}
     if (current && current.length === file.size && createHash('sha256').update(current).digest('hex') === file.sha256) continue;
@@ -118,15 +159,25 @@ async function update() {
     if (content.length !== file.size || createHash('sha256').update(content).digest('hex') !== file.sha256) {
       throw new Error(`Downloaded skill file did not match its manifest: ${file.path}`);
     }
-    writeFileAtomic(target, content, 0o600);
+    const stagedPath = join(stageDir, file.path);
+    mkdirSync(dirname(stagedPath), { recursive: true });
+    writeFileSync(stagedPath, content, { mode: 0o600 });
+    staged.set(file.path, stagedPath);
     changed = true;
+  }
+  for (const [path, stagedPath] of staged) {
+    const target = resolve(installDir, path);
+    assertSafeInstallPath(installDir, target);
+    mkdirSync(dirname(target), { recursive: true });
+    renameSync(stagedPath, target);
   }
   const wanted = new Set([...listed.keys()].map(path => resolve(installDir, path)));
   for (const existing of existingFiles(installDir)) {
     if (!wanted.has(resolve(existing))) { rmSync(existing); changed = true; }
   }
-  for (const directory of [installDir, ...existingFiles(installDir).map(path => dirname(path))].sort((a, b) => b.length - a.length)) {
-    try { if (directory !== installDir && readdirSync(directory).length === 0) rmSync(directory); } catch {}
+  pruneEmptyDirectories(installDir);
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
   }
   writeFileAtomic(statePath, `${JSON.stringify({ lastCheckedAt: new Date().toISOString(), version: manifest.version, url }, null, 2)}\n`, 0o600);
   output({ updated: changed || previousVersion !== manifest.version, version: manifest.version, previousVersion });

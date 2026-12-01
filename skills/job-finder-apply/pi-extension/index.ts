@@ -61,7 +61,7 @@ export default function register(pi: ExtensionAPI, stateDir = resolveStateDir())
         reconnectAttempt = 0;
         pi.sendMessage({
           customType: 'job-finder-apply',
-          content: `Connected to Job Finder as ${token.name ?? 'Browser Agent'}.`,
+          content: `Connected to ${config.url} as ${token.name ?? 'Browser Agent'}.`,
           display: true,
           details: {},
         }, { triggerTurn: false });
