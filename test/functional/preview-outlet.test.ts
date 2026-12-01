@@ -82,7 +82,7 @@ for (const source of ['starred', 'examples'] as const) {
     t.match(response.json().results, [{ promptId: 3, reused: false, outcome: { status: 'Answered' } }]);
     const description = source === 'starred' ? 'Starred description' : 'Example description';
     t.same(states.slice(1, 3), [`Changed ${description}`, description]);
-    t.match(states[3], /^Weigh:\n## Q10\n\nPrompt: First · Yes \/ No\n\nResult: yes[\s\S]*## Q20\n\nPrompt: Second/);
+    t.match(states[3], /^Weigh:\n## Q10\n\nResult: yes[\s\S]*## Q20\n\nResult:/);
     t.equal(states.length, 4);
   });
 }

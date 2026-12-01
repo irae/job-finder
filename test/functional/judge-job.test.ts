@@ -130,7 +130,7 @@ t.test('missing and stale modes run the Final Score Prompt against the newly jud
   t.match(missing.json(), { evaluated: 2, job: { finalScore: 100, finalScoreStale: false, incomplete: false }, judgments: [
     { promptId: 2, state: 'Answered' }, { promptId: 1, state: 'Answered', finalScore: true },
   ] });
-  t.same(states, ['Synthetic Job description', 'Synthesize:\n\n## Remote\n\nPrompt: Eligibility · Yes / No\n\nResult: yes\nDeal breaker: no\nProbability: 0.80\nThreshold: 0.50']);
+  t.same(states, ['Synthetic Job description', 'Synthesize:\n\n## Remote\n\nResult: yes\nDeal breaker: no\nProbability: 0.80\nThreshold: 0.50']);
 
   const raised = { ...question, threshold: 0.9 };
   for (const revised of [raised, { ...raised, dealBreaker: false }]) {
@@ -154,7 +154,7 @@ t.test('missing and stale modes run the Final Score Prompt against the newly jud
   const stale = await judge({ mode: 'stale' });
   t.equal(stale.statusCode, 200, stale.body);
   t.match(stale.json(), { evaluated: 2, job: { finalScoreStale: false }, judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
-  t.same(states.slice(4), ['Updated Synthetic Job description', 'Synthesize:\n\n## Remote\n\nPrompt: Eligibility · Yes / No\n\nResult: no\nProbability: 0.20\nThreshold: 0.90']);
+  t.same(states.slice(4), ['Updated Synthetic Job description', 'Synthesize:\n\n## Remote\n\nResult: no\nProbability: 0.20\nThreshold: 0.90']);
   t.match((await get('/api/runs')).runs[0], { kind: 'single', prompts: 2, answered: 2, calls: [{ promptId: 2 }, { promptId: 1 }] });
 });
 

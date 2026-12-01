@@ -29,8 +29,6 @@ test('renderOutlet renders every Question type in Prompt ID order without UI-onl
 
 Which stack?
 
-Prompt: Fit · Single choice
-
 Result: Vue
 Options:
 - 0.70 (chosen) Vue: Vue 3 front end
@@ -40,8 +38,6 @@ Confidence: 0.80
 ## Seniority
 
 Rate seniority fit
-
-Prompt: Fit · Rating
 
 Result: Senior
 Levels:
@@ -56,15 +52,11 @@ Confidence: 0.50
 
 Is the role fully remote?
 
-Prompt: Eligibility · Yes / No
-
 Result: yes
 Probability: 0.90
 Threshold: 0.50
 
 ## Visa offered?
-
-Prompt: Eligibility · Yes / No
 
 Result: no
 Deal breaker: yes
@@ -77,6 +69,15 @@ test('renderOutlet reflects Threshold and Deal breaker changes', () => {
   expect(renderOutlet([passed])).toContain('Result: yes\nDeal breaker: no\nProbability: 0.40\nThreshold: 0.30');
   const plain = judged(prompt(5, 'Eligibility', [{ ...visa, dealBreaker: false }]), { 2: { type: 'noul', noul: 0.4 } });
   expect(renderOutlet([plain])).not.toContain('Deal breaker');
+});
+
+test('renderOutlet preserves Question instructions that mention Prompt metadata', () => {
+  const withPromptText = { ...remote, instructions: 'Prompt: make no assumptions' };
+  const text = renderOutlet([judged(prompt(1, 'Eligibility', [withPromptText]), {
+    1: { type: 'noul', noul: 0.9 },
+  })]);
+  expect(text).toContain('Prompt: make no assumptions');
+  expect(text).not.toContain('Prompt: Eligibility · Yes / No');
 });
 
 test('renderOutlet omits stale marks, timestamps and models, and handles single-level Ratings', () => {
