@@ -306,6 +306,7 @@ type PipelinePreviewResponse = {
   job: ListedJob & { judgments: { promptId: number; state: string; answer: SavedAnswer | null; evaluatedAt: string | null }[] };
   pipelineAttempt: { outcomes: Record<string, { status: string; reason?: string; members?: { promptId: number; status: string; reason?: string }[] }> };
 };
+type PipelinePreviewReply = PipelinePreviewResponse | { pending: true } | { interrupted: true };
 
 function applyPicker(picker: Picker) {
   group.value = picker.group;
@@ -398,7 +399,11 @@ async function runPreview() {
   try {
     const outcomes: Record<string, StoredOutcome> = {};
     if (previewAll.value) {
-      const result = await request<PipelinePreviewResponse>('/api/judgment/preview-pipeline', 'POST', { group: group.value, jobUrl: url });
+      const result = await request<PipelinePreviewReply>('/api/judgment/preview-pipeline', 'POST', { group: group.value, jobUrl: url });
+      if ('pending' in result || 'interrupted' in result) {
+        showToast('check', 'pending' in result ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.' : 'Pipeline interrupted; no new outcome was published.');
+        return;
+      }
       pipelineResult.value = { key, job: result.job, attempt: result.pipelineAttempt };
       void refreshCounts();
       void refreshStatus();

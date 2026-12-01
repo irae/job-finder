@@ -90,13 +90,16 @@ t.test('Pipeline waits for every parallel member, keeps successful Judgments, an
     return answerFor(input);
   } });
   await configure(app);
+  const allBranchesYaml = yaml.replace('requires-one-of:\n      - branch-a\n      - branch-b', 'requires:\n      - branch-a\n      - branch-b');
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, allBranchesYaml);
   try {
     const response = await intake(app, 'array', 'A clear job posting');
     t.equal(response.statusCode, 200, 'Intake responds without waiting for worker completion');
-    while (started.size < 5) await new Promise(resolve => setTimeout(resolve, 0));
-    t.same([...started].sort((a, b) => a - b), [10, 20, 30, 40, 50], 'both scoring branches and both array members ran');
+    while (!started.has(50)) await new Promise(resolve => setTimeout(resolve, 0));
+    t.notOk(started.has(60), 'Final Score cannot start while an array member is still in flight');
   } finally { release(); }
   await app.pipeline.idle();
+  t.same([...started].sort((a, b) => a - b), [10, 20, 30, 40, 50], 'both scoring branches and both array members ran');
   const detail = await result(app, 'array');
   t.equal(detail.job.incomplete, true);
   t.match(detail.debug.pipelineAttempt, {
@@ -137,6 +140,82 @@ t.test('a flagged Prompt step stops on its own Deal breaker answer and remains h
   t.equal(flagged.job.archived, false);
   t.equal(flagged.job.starred, true);
   t.equal(flagged.job.applied, 'user-confirmed');
+});
+
+t.test('a published stop survives Intake changes while the Pipeline is disabled', async t => {
+  const dealBreaker = { ...prompt(2, 20), questions: [{ ...prompt(2, 20).questions[0]!, dealBreaker: true }] };
+  const app = testApp(t, { jev: async input => answerFor(input, Number(Object.keys(input.questions)[0]) === 20 ? 0.1 : 0.9) });
+  await configure(app, [dealBreaker]);
+  await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, yaml.replace('type: prompt\n    input: prompt', 'type: prompt\n    input: prompt\n    stop-if-deal-breakers: true'));
+  await intake(app, 'sticky-disabled', 'First revision');
+  await app.pipeline.idle();
+  const original = (await result(app, 'sticky-disabled')).debug.pipelineAttempt;
+  t.equal(original.stopped, true);
+
+  await setPipeline(app, { descriptionCheck: null, finalScore: null, steps: { 'branch-a': null, 'branch-b': null, fanout: [] } }, yaml);
+  await intake(app, 'sticky-disabled', 'Changed while disabled');
+  await app.pipeline.idle();
+  const changed = await result(app, 'sticky-disabled');
+  t.equal(changed.debug.pipelineAttempt.stopped, true);
+  t.equal(changed.debug.pipelineAttempt.intakeRevision, original.intakeRevision, 'Debug retains the last published revision');
+  t.same((await inject(app.handler, '/api/judgment/preview-jobs?group=stopped')).json().jobs.map((job: { url: string }) => job.url), [url('sticky-disabled')]);
+  t.equal((await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().total, 0);
+});
+
+t.test('any-of joins run as soon as a parent matches, before a still-runnable alternative; logs use execution order', async t => {
+  const parallelYaml = `steps:
+  intake-check:
+    type: description-check
+    source: intake
+    input: prompt
+  fetch-page:
+    type: fetch-page
+    requires: [{ step: intake-check, result: false }]
+  page-check:
+    type: description-check
+    source: job-page
+    input: prompt
+    requires: [{ step: fetch-page, result: true }]
+  fast:
+    type: prompt
+    input: prompt
+    requires-one-of: [{ step: intake-check, result: true }, { step: page-check, result: true }]
+  slow:
+    type: prompt
+    input: prompt
+    requires-one-of: [{ step: intake-check, result: true }, { step: page-check, result: true }]
+  join:
+    type: prompt
+    input: prompt
+    requires-one-of: [fast, slow]
+  final-score:
+    type: final-score
+    input: prompt
+    requires: [fast, slow, join]
+`;
+  const calls: number[] = [];
+  const logs: string[] = [];
+  const original = console.info;
+  console.info = (...args) => { logs.push(String(args[0])); };
+  const app = testApp(t, { jev: async input => {
+    const id = Number(Object.keys(input.questions)[0]);
+    calls.push(id);
+    if (id === 30) throw new Error('slow alternative failed');
+    return answerFor(input);
+  } });
+  try {
+    for (const draft of [check, prompt(2, 20), prompt(3, 30), prompt(4, 40), final, prompt(6, 50)]) {
+      strictEqual((await inject(app.handler, { method: 'PUT', url: `/api/prompts/${draft.id}`, payload: draft })).statusCode, 200);
+    }
+    await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { fast: 2, slow: 3, join: 4 } }, parallelYaml);
+    await intake(app, 'short-circuit', 'A clear posting');
+    await app.pipeline.idle();
+  } finally { console.info = original; }
+  t.same(calls, [10, 20, 40, 30], 'the ready join finishes before the unmatched runnable parent is attempted');
+  t.match((await result(app, 'short-circuit')).debug.pipelineAttempt, { finishedAt: String, outcomes: {
+    fast: { status: 'finished' }, join: { status: 'finished' }, slow: { status: 'error' }, 'final-score': { status: 'skipped' },
+  } });
+  t.match(logs.join('\n'), /fast=finished join=finished slow=error/);
 });
 
 t.test('a prior stop survives configuration edits and failed retries until a full non-stop completion', async t => {

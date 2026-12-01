@@ -221,7 +221,10 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       if (group === 'examples') throw new RequestError(400, 'Example Jobs do not enter the Pipeline.');
       const listed = await groupJobs(group);
       if (!listed.some(job => job.url === body.jobUrl)) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
-      if (!await pipeline.runOne(encodeJobId(body.jobUrl))) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+      const outcome = await pipeline.runOne(encodeJobId(body.jobUrl));
+      if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+      if (outcome === 'pending') return { pending: true };
+      if (outcome === 'interrupted') return { interrupted: true };
       const [stored] = jobs.list(body.jobUrl);
       const projection = (await store.triageProjections(true, body.jobUrl)).forJob(body.jobUrl, true);
       return { job: { ...stored, ...projection.triage, judgments: projection.judgments }, pipelineAttempt: jobs.pipelineAttempt(body.jobUrl) };

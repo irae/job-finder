@@ -424,24 +424,26 @@ export class JudgmentStore {
     const candidate = await this.candidate(prompts);
     const { projectJudgment, latestDates } = this.judgmentHistory(prompts, onlyUrl);
     const projectOutlet = this.outletProjector(upstream, candidate, projectJudgment);
-    const attemptRows = this.db.prepare(`SELECT attempts.url, attempts.required_steps AS requiredSteps, attempts.outcomes, attempts.stopped
-      FROM pipeline_attempts attempts JOIN jobs ON jobs.url = attempts.url AND jobs.intake_revision = attempts.intake_revision`).all() as { url: string; requiredSteps: string; outcomes: string; stopped: number }[];
+    const attemptRows = this.db.prepare(`SELECT attempts.url, attempts.intake_revision AS intakeRevision, jobs.intake_revision AS currentRevision,
+      attempts.required_steps AS requiredSteps, attempts.outcomes, attempts.stopped
+      FROM pipeline_attempts attempts JOIN jobs ON jobs.url = attempts.url`).all() as { url: string; intakeRevision: number; currentRevision: number; requiredSteps: string; outcomes: string; stopped: number }[];
     const attempts = new Map(attemptRows.map(row => [row.url, {
       requiredSteps: JSON.parse(row.requiredSteps) as string[],
       outcomes: JSON.parse(row.outcomes) as Record<string, { status: string }>,
       stopped: row.stopped === 1,
+      fresh: row.intakeRevision === row.currentRevision,
     }]));
     const project = (url: string, job: JobEvidence, includeAnswers: boolean) => {
       const outlet = projectOutlet(url, job);
       const { judgments: inUse } = outlet;
       const attempt = attempts.get(url);
-      const incomplete = inUse.some(item => !item.answer) || (job.description.state === null
-        && !!attempt?.requiredSteps.some(id => attempt.outcomes[id]?.status !== 'finished'));
+      const incomplete = inUse.some(item => !item.answer) || (job.description.state === null && !!attempt?.fresh
+        && attempt.requiredSteps.some(id => attempt.outcomes[id]?.status !== 'finished'));
       const dealBreaker = inUse.some(({ prompt, answer }) => answer && prompt.questions.some(question => isDealBreaker(question, answer.answers[question.id])));
       const final = finalPrompt ? projectJudgment(url, finalPrompt, { ...job, outlet: outlet.renderOutlet() }, candidate) : null;
       if (final) final.finalScore = true;
       const finalStepId = attempt?.requiredSteps.at(-1);
-      const finalProduced = !attempt || attempt.outcomes[finalStepId ?? '']?.status === 'finished';
+      const finalProduced = !attempt || (attempt.fresh && attempt.outcomes[finalStepId ?? '']?.status === 'finished');
       const ratings = !includeRatings || !finalProduced ? [] : (final?.answer ? [final] : inUse).flatMap(judgment => judgment.prompt.questions.flatMap(question => {
         if (question.kind !== 'score') return [];
         const resolved = resolveJudgmentAnswer(judgment, question)?.result;

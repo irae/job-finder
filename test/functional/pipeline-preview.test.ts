@@ -85,14 +85,16 @@ t.test('Preview Pipeline retries Incomplete and Stopped Jobs into the Inbox', as
   t.match(unstopped.json(), { job: { stopped: false, incomplete: false, finalScore: 100 } });
 });
 
-t.test('Not run includes an interrupted attempt that recorded no step outcome', async t => {
+t.test('Not run is based on published outcomes, not staged progress', async t => {
   const app = testApp(t, { jev: async input => answer(input) });
   await setup(app);
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'A clear job posting' }] } });
   await app.pipeline.idle();
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
-  db.prepare('UPDATE pipeline_attempts SET finished_at = NULL, outcomes = ? WHERE url = ?')
-    .run(JSON.stringify({ 'intake-check': { status: 'queued' }, 'fetch-page': { status: 'queued' }, 'page-check': { status: 'queued' },
+  db.prepare('DELETE FROM pipeline_attempts WHERE url = ?').run(jobUrl);
+  db.prepare(`INSERT INTO pipeline_progress (url, intake_revision, started_at, required_steps, outcomes)
+    SELECT url, intake_revision, '2026-01-01T00:00:00.000Z', ?, ? FROM jobs WHERE url = ?`)
+    .run(JSON.stringify(['scoring', 'final-score']), JSON.stringify({ 'intake-check': { status: 'queued' }, 'fetch-page': { status: 'queued' }, 'page-check': { status: 'queued' },
       scoring: { status: 'queued' }, 'final-score': { status: 'queued' } }), jobUrl);
   db.close();
   t.same(await urls(app, 'not-run'), [jobUrl]);

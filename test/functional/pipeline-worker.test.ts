@@ -62,7 +62,7 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
     method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs },
   });
   const detail = async (name: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}`)).json();
-  return { app, select, save, intake, detail };
+  return { app, dataDir: app.dataDir, select, save, intake, detail };
 }
 
 const pageText = 'Write reliable software and work with teammates to improve it. '.repeat(5).trim();
@@ -186,6 +186,86 @@ t.test('a Job Page 429 defers that Job, not the queue, and resumes from its fail
   t.same(steps.slice(0, 2), ['Weak', 'Strong']);
   t.ok(steps.includes(pageText));
   t.match(await detail('deferred'), { job: { state: null, description: pageText }, debug: { jobPage: { status: 200 } } });
+});
+
+t.test('a deferred Job resumes its saved Pipeline snapshot after config changes, without blocking other Jobs', async t => {
+  const inputQuestions: { state: string; ids: number[] }[] = [];
+  let fetches = 0;
+  let retried!: () => void;
+  const retry = new Promise<void>(resolve => { retried = resolve; });
+  const { app, save, select, intake, detail } = setup(t, {
+    jev: async input => {
+      inputQuestions.push({ state: input.state, ids: Object.keys(input.questions).map(Number) });
+      return answer(0.9);
+    },
+    fetchPage: async () => {
+      if (++fetches === 1) return { kind: 'rate-limited', status: 429, retryAfter: '2' };
+      retried();
+      return page();
+    },
+  });
+  await save();
+  await select(1);
+  const alternate = { ...scoringStub, id: 92, title: 'Alternate scoring', questions: [{ ...scoringStub.questions[0]!, id: 902 }] };
+  strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/92', payload: alternate })).statusCode, 200);
+  await intake([{ url: url('deferred-snapshot'), description: '' }, { url: url('unblocked'), description: 'A clear posting' }]);
+  await app.pipeline.idle();
+  t.match(await detail('unblocked'), { job: { state: null, description: 'A clear posting', incomplete: false } }, 'the unrelated Job completes while the first is deferred');
+  const id = encodeJobId(url('deferred-snapshot'));
+  const pending = await inject(app.handler, { method: 'POST', url: `/api/jobs/${id}/judge`, payload: { mode: 'missing' } });
+  t.same(pending.json(), { pending: true }, 'a manual retry reports pending instead of returning an older published attempt');
+
+  await setPipeline(app, { descriptionCheck: 1, scoring: [92], finalScore: 91 });
+  await setPipeline(app, { descriptionCheck: null, scoring: [], finalScore: null });
+  await retry;
+  await app.pipeline.idle();
+  t.ok(inputQuestions.some(call => call.ids.includes(901)), 'the resumed attempt uses the originally bound scoring Prompt');
+  t.notOk(inputQuestions.some(call => call.ids.includes(902)), 'the changed binding is not applied to the suspended attempt');
+  t.match(await detail('deferred-snapshot'), { job: { description: pageText, incomplete: false }, debug: { pipelineAttempt: { finishedAt: String } } });
+});
+
+t.test('an interrupted retry leaves the last published outcome visible through restart and is not replayed', async t => {
+  let fetched = 0;
+  const { app, dataDir, save, select, intake, detail } = setup(t, {
+    jev: async () => answer(0.9),
+    fetchPage: async () => {
+      fetched++;
+      return { kind: 'rate-limited', status: 429, retryAfter: '10' };
+    },
+  });
+  await save();
+  await select(1);
+  await intake([{ url: url('published'), description: 'First passing description' }]);
+  await app.pipeline.idle();
+  const published = (await detail('published')).debug.pipelineAttempt;
+  await intake([{ url: url('published'), description: '' }]);
+  await app.pipeline.idle();
+  t.same((await detail('published')).debug.pipelineAttempt, published, 'the in-flight retry is staged separately');
+  await app.close();
+
+  const restarted = createApp(dataDir, { jev: async () => answer(0.9), fetchPage: async () => { fetched++; return page(); } });
+  t.teardown(async () => { await restarted.close(); });
+  await restarted.pipeline.idle();
+  const afterRestart = (await inject(restarted.handler, `/api/jobs/${encodeJobId(url('published'))}`)).json();
+  t.same(afterRestart.debug.pipelineAttempt, published, 'restart does not replace the previous published attempt');
+  t.equal(fetched, 1, 'unfinished progress is discarded without automatic replay');
+});
+
+t.test('failed publication leaves the previous terminal outcome untouched', async t => {
+  const { app, dataDir, save, select, intake, detail } = setup(t, { jev: async () => answer(0.9) });
+  await save();
+  await select(1);
+  await intake([{ url: url('failed-publication'), description: 'First revision' }]);
+  await app.pipeline.idle();
+  const published = (await detail('failed-publication')).debug.pipelineAttempt;
+  const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  db.exec(`CREATE TRIGGER block_pipeline_publish BEFORE UPDATE ON pipeline_attempts
+    BEGIN SELECT RAISE(ABORT, 'publication blocked'); END`);
+  db.close();
+
+  await intake([{ url: url('failed-publication'), description: 'Second revision' }]);
+  await app.pipeline.idle();
+  t.same((await detail('failed-publication')).debug.pipelineAttempt, published);
 });
 
 t.test('a JEV 429 waits at least one second and retries the same check', async t => {

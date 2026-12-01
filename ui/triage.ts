@@ -102,13 +102,21 @@ export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale')
     const response = await fetch(`/api/jobs/${job.id}/judge`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
     });
-    const body = await response.json().catch(() => null) as { error?: string; pipelineAttempt?: { finishedAt: string | null; stopped: boolean } } | null;
+    const body = await response.json().catch(() => null) as { error?: string; pending?: boolean; interrupted?: boolean; pipelineAttempt?: { finishedAt: string | null; stopped: boolean } } | null;
     if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : fallback);
+    if (body?.pending) {
+      showToast('check', `Pipeline deferred for ${jobName(job)}; it will resume when the Job Page can be fetched`);
+      return { completed: false, pending: true };
+    }
+    if (body?.interrupted) {
+      showToast('check', `Pipeline interrupted for ${jobName(job)}; no new outcome was published`);
+      return { completed: false, pending: false };
+    }
     const completed = Boolean(body?.pipelineAttempt?.finishedAt);
     showToast(completed ? 'runs' : 'check', completed
       ? `Pipeline completed for ${jobName(job)}`
       : `Pipeline did not finish for ${jobName(job)}; see its Debug details`);
-    return { completed };
+    return { completed, pending: false };
   } catch (error) {
     showToast('x', `Couldn’t judge ${jobName(job)} · ${error instanceof Error ? error.message : fallback}`);
     return null;

@@ -15,7 +15,10 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, pipeline:
     const url = decodeJobId(id);
     const evidence = url ? judgments.evidence(url) : null;
     if (!evidence) throw new RequestError(404, 'Job not found');
-    if (!await pipeline.runOne(encodeJobId(url)!)) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+    const outcome = await pipeline.runOne(encodeJobId(url)!);
+    if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+    if (outcome === 'pending') return { pending: true };
+    if (outcome === 'interrupted') return { interrupted: true };
     const [stored] = jobs.list(url);
     const projection = (await judgments.triageProjections(true, url)).forJob(url, true);
     const job = { ...stored, ...projection.triage, judgments: projection.judgments };

@@ -156,6 +156,7 @@ export class JobStore {
         if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen,intake_revision) VALUES (?,?,?,?,?,?,1)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
         else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ? WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
         if (descriptionChanged) {
+          this.db.prepare('DELETE FROM pipeline_progress WHERE url = ?').run(job.url);
           this.db.prepare(`UPDATE jobs SET intake_revision = intake_revision + 1, intake_check = NULL, intake_check_migrated = 0,
             page_check = CASE page_check WHEN 'passed' THEN 'passed' END,
             page_check_migrated = CASE page_check WHEN 'passed' THEN page_check_migrated ELSE 0 END WHERE url = ?`).run(job.url);
