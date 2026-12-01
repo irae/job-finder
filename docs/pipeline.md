@@ -36,7 +36,7 @@ For a Description Check Prompt's individual Preview, the **Intake description**,
 
 ## Debug
 
-Debug is a development tool for inspecting how the Pipeline handled a Job. It ships in production but is not a triage surface. In Job detail, the judgment mode switch offers **Debug** next to Inbox-like and Detailed (Detailed shows In use Prompts only). Debug shows the latest attempt's step outcomes (`queued`, `finished`, `skipped`, `error` or `stopped`) and, for Prompt-array steps, each bound member's outcome. Its concise attempt log follows actual execution order. A Job Page 429 remains a deferral rather than a terminal step result; the recorded Job Page status and refresh time appear in the page-attempt diagnostics. It also shows:
+Debug is a development tool for inspecting how the Pipeline handled a Job. It ships in production but is not a triage surface. Job detail and Pipeline Preview both offer **Inbox-like** for a summary, **Detailed** for the In use Judgments, and **Debug** for Pipeline diagnostics followed by the same Detailed content. Switching views does not run the Pipeline. Debug shows the latest attempt's step outcomes (`queued`, `finished`, `skipped`, `error` or `stopped`) and, for Prompt-array steps, each bound member's outcome. Its concise attempt log follows actual execution order. A Job Page 429 remains a deferral rather than a terminal step result; the recorded Job Page status and refresh time appear in the page-attempt diagnostics. It also shows:
 
 - the result for each source (passed, failed or not checked), marked "migrated, not checked" when the migration set it without a Judgment
 - which source is the Description
