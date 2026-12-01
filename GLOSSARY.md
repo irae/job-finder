@@ -39,7 +39,7 @@ A Job that came in through Intake and is neither Invalid nor has a Description y
 _Avoid_: Not fetched, pending, new
 
 **Invalid**:
-A Job with no Description because neither source passed: the Intake description is missing or failed, and the Job Page failed the Description Check, answered with an error, or had no text. It is never judged, never Starred, and stays out of every list except Starred.
+A Job with no Description because neither source passed: the Intake description is missing or failed, and the Job Page failed the Description Check, answered with an error, or had no text. It is never judged or Starred, and stays out of every list except Starred and Archived when it has an Apply Blocker.
 _Avoid_: Skipped (it sounds like a choice), broken, failed
 
 ### Reviewing jobs

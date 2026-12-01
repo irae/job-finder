@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync,
 import { inject } from 'light-my-request';
 import { connect, type AddressInfo } from 'node:net';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import WebSocket, { WebSocketServer } from 'ws';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
@@ -740,17 +741,22 @@ t.test('malformed WebSocket frames are handled cleanly without crashing the serv
 t.test('Apply Blocker is authenticated, archives the Job, appears in payloads, and clears on apply transitions', async t => {
   const app = testApp(t);
   const { httpUrl, wsUrl } = await listen(app, t);
-  const urls = ['blocked', 'not-found', 'unavailable', 'ineligible', 'other'];
+  const urls = ['blocked', 'not-found', 'unavailable', 'ineligible', 'other', 'invalid', 'invalid-unblocked'];
   await fetch(`${httpUrl}/api/intake`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ source: 'test', jobs: urls.map(name => ({ url: `https://example.com/jobs/${name}`, title: name, company: 'Acme' })) }),
   });
-  for (const name of urls) seedJobPage(app, `https://example.com/jobs/${name}`, `Description for ${name}`);
+  for (const name of urls.slice(0, 5)) seedJobPage(app, `https://example.com/jobs/${name}`, `Description for ${name}`);
+  const invalidDb = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  try { invalidDb.prepare("UPDATE jobs SET page_check = 'failed' WHERE url IN (?, ?)").run(...['invalid', 'invalid-unblocked'].map(name => `https://example.com/jobs/${name}`)); }
+  finally { invalidDb.close(); }
   const ids = Object.fromEntries(urls.map(name => [name, encodeJobId(`https://example.com/jobs/${name}`)]));
   const { client, token } = await pairAgent(httpUrl, wsUrl);
   t.teardown(() => client.ws.close());
   const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
   const endpoint = `${httpUrl}/api/agent/jobs/${ids.blocked}/blocker`;
+  await fetch(`${httpUrl}/api/jobs/${ids.invalid}/flags`, { method: 'PUT', headers, body: JSON.stringify({ applied: 'apply-clicked' }) });
+  t.equal((await fetch(`${httpUrl}/api/agent/jobs/${ids.invalid}/blocker`, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 200);
   t.equal((await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify({ blocker: 'job-not-found' }) })).status, 200);
   const blocked = (await (await fetch(`${httpUrl}/api/jobs/${ids.blocked}`)).json() as { job: Record<string, unknown> }).job;
   t.match(blocked, { applied: null, archived: true, applyBlocker: 'job-not-found' });
@@ -758,6 +764,8 @@ t.test('Apply Blocker is authenticated, archives the Job, appears in payloads, a
   t.equal(((await (await fetch(`${httpUrl}/api/jobs?view=started&incomplete=true`)).json()) as { total: number }).total, 0);
   const archived = await (await fetch(`${httpUrl}/api/jobs?view=archived&incomplete=true`)).json() as { jobs: Record<string, unknown>[] };
   t.equal(archived.jobs.find(job => job.id === ids.blocked)?.applyBlocker, 'job-not-found');
+  t.equal(archived.jobs.find(job => job.id === ids.invalid)?.applyBlocker, 'job-not-found');
+  t.equal(archived.jobs.some(job => job.id === ids['invalid-unblocked']), false);
   for (const [name, blocker, reason] of [
     ['not-found', 'job-not-found', undefined], ['unavailable', 'job-unavailable', '  Applications are closed  '],
     ['ineligible', 'candidate-ineligible', 'Location not supported'], ['other', 'other', 'Site error'],
