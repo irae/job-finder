@@ -128,7 +128,7 @@ An Input the person writes: a context template and an ordered list of Questions.
 _Avoid_: Question text, template
 
 **Unique Prompt**:
-The identity of a saved Prompt together with its Job-independent Inputs: its JEV-facing definition, the Judge, and each Candidate document (Profile or Candidate Preferences) it uses. Runs match and resume automatically by Unique Prompt.
+The identity of a saved Prompt together with its Job-independent Inputs: its JEV-facing definition, the Judge, and each Candidate document (Profile or Candidate Preferences) it uses. A Pipeline Run's digest includes the Unique Prompt of every bound Prompt. Historical Prompt Runs still match by Unique Prompt.
 _Avoid_: Prompt hash, prompt version
 
 **Context template**:
@@ -173,10 +173,10 @@ _Avoid_: Config, settings
 A Judgment made against an Input version that is no longer current. Its answers still show, dimmed, and still count for the Final Score, deal breakers, and completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
 
 **Answered**:
-A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept as Judgments, current or Stale. A failed JEV call saves no Judgment. A later Preview or new Run can ask again, but resuming the same Run skips Jobs that already had a non-429 attempt.
+A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept as Judgments, current or Stale. A failed JEV call saves no Judgment; the last failure is diagnostic metadata for that input, not a Judgment. A later Preview or Pipeline Run can ask again. Resuming a Pipeline Run skips Jobs that already reached an outcome.
 
 **Not judged**:
-A Job that has a Description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed.
+A Job that has a Description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed. It is a Judgment state, not a Pipeline Run selection. A Pipeline Run selects Not run, Incomplete, Stale, Stopped, or Invalid Jobs.
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
@@ -196,7 +196,7 @@ Judging every Job in a selected Preview Job group with one saved Prompt, or ever
 _Avoid_: Starred Run, dry run, test run
 
 **Run**:
-Judging a chosen selection of eligible Inbox Jobs with one saved Prompt on the Runs screen, one at a time, reusing matching saved answers and resuming an unfinished Run automatically by Unique Prompt.
+Running the current Pipeline from step 1 over a chosen selection of active Jobs on Runs / Queue, with parallel workers, reusing matching saved answers. Archived, Started, and Applied Jobs stay out. An unfinished Run resumes when the Pipeline digest and the selection match. Intake keeps its own serial worker. Past single-Prompt Runs remain readable as Prompt Runs.
 _Avoid_: Bulk run, batch run, dry run, test run
 
 **Pipeline**:
