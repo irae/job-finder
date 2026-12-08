@@ -321,7 +321,14 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .run-monitor { padding: 12px; scroll-margin-top: 78px; }
 .run-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .run-form label { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.run-form select { min-width: 0; }
+.run-form select, .run-form input[type='number'] { min-width: 0; width: 4.5rem; }
+.run-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: 100%; margin: 0; padding: 0; border: 0; }
+.run-checks legend { flex: 1 0 100%; padding: 0; font-size: 12px; color: var(--quiet); }
+.run-checks label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.run-queue { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.run-queue .description-counts { padding: 0; }
+.run-inflight { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.run-inflight li { padding: 3px 0; }
 .run-note, .run-error { font-size: 12px; margin: 6px 0 0; }
 .run-note { color: var(--quiet); }
 .run-form .run-note, .runs-head .run-note { margin: 0; }

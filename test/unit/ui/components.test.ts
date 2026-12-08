@@ -31,7 +31,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
   const wrapper = mount(AppLayout, { slots: { default: '<p>Page body</p>' }, global: { plugins: [router] } });
   await flushPromises();
   expect(wrapper.text()).toContain('Page body');
-  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Started', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Pipeline', 'Runs']);
+  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Started', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Pipeline', 'Runs / Queue']);
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
 });
 

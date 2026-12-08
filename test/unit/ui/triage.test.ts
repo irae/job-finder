@@ -29,7 +29,7 @@ test('the sidebar groups Triage with a count per view and links to all Tuning pa
   const groups = wrapper.findAll('nav .nav-group');
   expect(groups.map(group => group.find('.nav-label').text())).toEqual(['Triage', 'Tuning']);
   expect(groups[0]!.findAll('a').map(link => link.text())).toEqual(['Inbox 7', 'Unread 5', 'Starred 2', 'Started 0', 'Applied 3', 'Archived 1']);
-  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Candidate', 'Judgment', 'Pipeline', 'Runs']);
+  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Candidate', 'Judgment', 'Pipeline', 'Runs / Queue']);
 });
 
 test('switching list views shows fresh sidebar counts without reloading the app', async () => {
