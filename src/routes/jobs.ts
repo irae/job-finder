@@ -120,8 +120,8 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
     const detailJudgments = target.judgments.map(({ promptId, ...judgment }, index) => ({ ...judgment, prompt: prompts[index]! }));
     const results = store.descriptionResults(url)!;
     const pipelineAttempt = store.pipelineAttempt(url);
-    const sourceDebug = ({ result, migrated, text }: typeof results.intakeResult) =>
-      ({ result, migrated, judgment: judgments.descriptionCheckJudgment(url, results.intake, text) });
+    const sourceDebug = ({ result, text }: typeof results.intakeResult) =>
+      ({ result, judgment: judgments.descriptionCheckJudgment(url, results.intake, text) });
     return {
       job: store.detail(target.job),
       judgments: detailJudgments,

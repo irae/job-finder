@@ -8,7 +8,7 @@
 2. If the Intake description is missing or fails, the worker uses the cached Job Page or fetches it if needed. It checks only a 2xx page with nonblank extracted Markdown. The raw response is saved on disk and the extraction in SQLite. HTTP 429 saves a deferral instead of a page.
 3. The Description is the Intake description if it passed, otherwise the Job Page description if it passed. If neither passes and the page check is finished or the page was unusable, the Job is Invalid. Until then it is Unchecked.
 
-SQLite holds the result of each source separately: passed, failed, or not checked. Reads use those results, not the current Threshold. Ordinary Judgments read the chosen Description in `<Job>`; Unchecked and Invalid Jobs cannot be scored in the Inbox or Runs. The migration marks existing Jobs with usable cached pages as Job Page passed and Intake failed without asking JEV or changing the Description used by downstream Judgments. Unusable cached pages make the Job Invalid. Jobs without a cached page, including deferred fetches, stay Unchecked.
+SQLite holds the result of each source separately: passed, failed, or not checked. Reads use those results, not the current Threshold. Ordinary Judgments read the chosen Description in `<Job>`; Unchecked and Invalid Jobs cannot be scored in the Inbox. Historical Description Check migration results remain ordinary per-source results; no runtime migration flag or special label is retained. Jobs without a cached page, including deferred fetches, stay Unchecked.
 
 For a check, `<Job>` is the text under check. The step reuses an Answered Judgment for the same Job, Prompt and input digest, applying the Prompt's current Threshold. A Threshold-only edit does not change the digest or re-run completed checks. See [JEV in Job Finder](jev.md#persistence-and-repeat-calls) for what goes into the digest.
 
@@ -38,7 +38,7 @@ For a Description Check Prompt's individual Preview, the **Intake description**,
 
 Debug is a development tool for inspecting how the Pipeline handled a Job. It ships in production but is not a triage surface. Job detail and Pipeline Preview both offer **Inbox-like** for a summary, **Detailed** for the In use Judgments, and **Debug** for Pipeline diagnostics followed by the same Detailed content. Switching views does not run the Pipeline. Debug shows the latest attempt's step outcomes (`queued`, `finished`, `skipped`, `error` or `stopped`) and, for Prompt-array steps, each bound member's outcome. Its concise attempt log follows actual execution order. A Job Page 429 remains a deferral rather than a terminal step result; the recorded Job Page status and refresh time appear in the page-attempt diagnostics. It also shows:
 
-- the result for each source (passed, failed or not checked), marked "migrated, not checked" when the migration set it without a Judgment
+- the result for each source (passed, failed or not checked)
 - which source is the Description
 - the latest recorded Job Page attempt's HTTP status and time, including a 429 deferral
 - the Description Check Prompt's saved Judgment for each source's current input digest, at the current Threshold
@@ -52,7 +52,7 @@ Debug is a development tool for inspecting how the Pipeline handled a Job. It sh
 
 `GET /api/job-pages/backfill` is an emergency and diagnosis tool, used mostly on dev. It is also how to process Jobs rejected after a Threshold change, since nothing re-checks them automatically. It is a diagnostic/manual backfill, not Pipeline replay. It streams plain-text progress and refuses a second run while one is going (HTTP 409).
 
-With a Description Check Prompt selected, it selects Jobs whose Job Page has not passed and that either have no Intake description or have a current-digest Intake check Judgment that resolves no at the current Threshold. Accepted intakes, Stale intake checks (no Judgment for the current input digest) and migrated Jobs whose Job Page passed are skipped; it never asks JEV about an Intake description. For each selected Job it fetches the Job Page when none is cached or its deferral is due, runs the Job Page check with hash reuse, and records the result. An Intake result that still says passed but now resolves no is recorded as failed, so the Description follows the current Threshold.
+With a Description Check Prompt selected, it selects Jobs whose Job Page has not passed and that either have no Intake description or have a current-digest Intake check Judgment that resolves no at the current Threshold. Accepted intakes and Stale intake checks (no Judgment for the current input digest) are skipped; it never asks JEV about an Intake description. For each selected Job it fetches the Job Page when none is cached or its deferral is due, runs the Job Page check with hash reuse, and records the result. An Intake result that still says passed but now resolves no is recorded as failed, so the Description follows the current Threshold.
 
 With **None**, it only fetches Job Pages for Unchecked Jobs and writes no results. In this mode it can also refresh a plain HTTP cache entry that now maps to a posting API. With a Prompt selected, it checks the cached page as-is unless a deferral is due.
 
