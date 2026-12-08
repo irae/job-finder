@@ -7,17 +7,17 @@ import { json, readJson, RequestError } from './http.ts';
 export const getRuns = (runs: RunStore) => json(() => runs.list(), 'Could not read Runs');
 
 export function estimateRun(runner: RunRunner) {
-  return json((_req, _params, _context, query: Record<string, unknown>) => {
-    const id = query.promptId;
-    return runner.estimate(typeof id === 'string' && /^-?\d+$/.test(id) ? Number(id) : null, query.selection);
-  }, 'Could not estimate Run');
+  return json((_req, _params, _context, query: Record<string, unknown>) => runner.estimate({
+    all: query.all === 'true' || query.all === '1',
+    selections: typeof query.selections === 'string' ? query.selections.split(',').filter(Boolean) : [],
+  }), 'Could not estimate Run');
 }
 
 export const startRun = (runner: RunRunner) => json(async req => {
   const body = await readJson(req);
-  const key = req.headers['x-run-start-key'];
-  return runner.start(isObject(body) ? body.promptId : null, isObject(body) ? body.selection : null,
-    typeof key === 'string' ? key : undefined);
+  if (!isObject(body)) throw new RequestError(400, 'Expected a Pipeline Run selection');
+  const selections = Array.isArray(body.selections) ? body.selections.filter((item): item is string => typeof item === 'string') : undefined;
+  return runner.start({ all: body.all === true, selections, workers: body.workers });
 }, 'Could not start Run', { status: 202 });
 
 export const stopRun = (runner: RunRunner) => json(async req => {
@@ -29,7 +29,4 @@ export const stopRun = (runner: RunRunner) => json(async req => {
   return runner.stop(body.runId, body.sessionsCount);
 }, 'Could not stop Run', { status: 202 });
 
-export const streamRuns = (runner: RunRunner) => (_req: IncomingMessage, res: ServerResponse,
-  _params: unknown, _context: unknown, query: Record<string, unknown>,
-) => runner.subscribe(res, { wait: query.wait === 'true',
-  startKey: query.wait === 'true' && typeof query.startKey === 'string' ? query.startKey : undefined });
+export const streamRuns = (runner: RunRunner) => (_req: IncomingMessage, res: ServerResponse) => runner.subscribe(res);

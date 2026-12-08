@@ -74,6 +74,41 @@ it('commits each attempt without counting rate limits as failures, then accumula
     .toEqual(['start', 'wait', 'err', 'reuse', 'stop', 'resume', 'ok', 'prog', 'done']);
 });
 
+it('resumes a matching Pipeline Run, abandons a different selection, and keeps pending Jobs across restart', () => {
+  const store = new RunStore(db);
+  const startedAt = '2026-01-01T00:00:00.000Z';
+  const start = { digest: 'pipeline', selection: 'not-run,incomplete,stale', snapshot: '{}', workers: 4, prompts: 3,
+    startedAt, jobs: [{ url: 'https://example.com/a' }, { url: 'https://example.com/b' }] };
+  const first = store.beginPipelineRun(start);
+  expect(first.resumed).toBe(false);
+  expect(() => store.beginPipelineRun(start)).toThrow(/already active/);
+  expect(store.completePipelineJob(first.sessionId, 'https://example.com/a', 'finished', '2026-01-01T00:00:01.000Z')).toBe(true);
+  expect(store.completePipelineJob(first.sessionId, 'https://example.com/a', 'error', '2026-01-01T00:00:01.000Z')).toBe(false);
+  store.finishSession(first.sessionId, '2026-01-01T00:00:02.000Z', 'user_stopped', 'Stopped by user.');
+  expect(store.findResumablePipeline('pipeline', 'not-run,incomplete,stale')).toMatchObject({ id: first.runId, workers: 4 });
+  const resumed = store.beginPipelineRun({ ...start, workers: 2, startedAt: '2026-01-01T00:10:00.000Z' });
+  expect(resumed).toMatchObject({ runId: first.runId, resumed: true, sessionNumber: 2 });
+  expect(store.pendingPipelineJobs(first.runId).map(job => job.url)).toEqual(['https://example.com/b']);
+  store.finishSession(resumed.sessionId, '2026-01-01T00:10:01.000Z', 'user_stopped');
+  const replaced = store.beginPipelineRun({ ...start, selection: 'all', startedAt: '2026-01-01T00:20:00.000Z' });
+  expect(replaced.resumed).toBe(false);
+  expect(db.prepare('SELECT status, stop_reason FROM runs WHERE id = ?').get(first.runId)).toEqual({ status: 'abandoned', stop_reason: 'abandoned' });
+  store.completePipelineJob(replaced.sessionId, 'https://example.com/a', 'error', '2026-01-01T00:20:01.000Z', 'boom');
+  store.finishSession(replaced.sessionId, '2026-01-01T00:20:02.000Z', 'completed');
+  expect(store.findResumablePipeline('pipeline', 'all')).toBeNull();
+  expect(store.list().runs.map(run => run.label)).toContain('Pipeline Run');
+
+  const running = store.beginPipelineRun({ ...start, startedAt: '2026-01-01T00:30:00.000Z' });
+  db.close();
+  db = openDatabase(dir);
+  const restarted = new RunStore(db, '2026-01-01T01:00:00.000Z');
+  expect(restarted.findResumablePipeline('pipeline', start.selection)).toMatchObject({
+    id: running.runId, status: 'stopped', stopReason: 'server_restarted',
+  });
+  expect(restarted.pendingPipelineJobs(running.runId)).toHaveLength(2);
+  expect(db.prepare(`SELECT status FROM run_jobs WHERE run_id = ? ORDER BY position`).all(running.runId)).toEqual([{ status: 'pending' }, { status: 'pending' }]);
+});
+
 it('rolls back the Judgment and paid call if its event cannot be persisted', async () => {
   const store = new RunStore(db);
   const judgments = new JudgmentStore(db, new CandidateStore(db), store);

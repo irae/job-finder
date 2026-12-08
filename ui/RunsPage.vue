@@ -1,15 +1,19 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import type { Prompt } from '../src/judgment/prompt.ts';
-import type { RunRunner } from '../src/runs/runner.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import { plural } from './format.ts';
 import { activeRun, lastRun, logs, startRunWithStream, stopRun, streamState, type ActiveRunSnapshot, type RunSelection } from './run-stream.ts';
 import { dismissToast, toast } from './triage.ts';
 
-type Estimate = Awaited<ReturnType<RunRunner['estimate']>>;
+type Estimate = {
+  promptId: number; promptTitle: string; selection: RunSelection; matchingJobs: number;
+  estimatedInputTokens: number; estimatedCostUsd: number; issues: string[];
+  resumableRun: { id: number } | null; skippedMissingInUse?: number;
+};
 const selections = { 'not-judged': 'Not judged', stale: 'Stale', all: 'All' } satisfies Record<RunSelection, string>;
+const selectionLabel = (selection: string) => selections[selection as RunSelection] ?? selection;
 const statuses = { running: 'Running', stopping: 'Stopping…', stopped: 'Stopped', completed: 'Completed', 'finalization-failed': 'Finalization failed' };
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const dollars = (usd: number) => `$${usd.toFixed(4)}`;
@@ -178,7 +182,7 @@ watch(logs, async () => {
 
       <section v-if="run" class="run-live" aria-labelledby="run-title">
         <div class="runs-head">
-          <h3 id="run-title">Run #{{ run.id }} · {{ run.promptTitle }} · {{ selections[run.selection] }}</h3>
+          <h3 id="run-title">Run #{{ run.id }} · {{ run.promptTitle }} · {{ selectionLabel(run.selection) }}</h3>
           <span class="run-note"><strong class="run-status" :class="run.status">{{ statuses[run.status] }}</strong> · {{ plural(run.sessionsCount, 'session') }}</span>
         </div>
         <p v-if="run.status === 'finalization-failed'" class="run-error" role="alert">Could not save the Run’s final status. Restart the server to recover the Run.</p>

@@ -59,8 +59,8 @@ t.test('<Job> renders the Description from whichever source passed, and Unchecke
   t.match((await judge('unchecked')).json(), { error: /Pipeline is disabled/ });
   t.match((await judge('invalid')).json(), { error: /Pipeline is disabled/ });
 
-  const estimate = (await inject(app.handler, '/api/runs/estimate?promptId=1&selection=all')).json();
-  t.match(estimate, { eligibleJobs: 2, unchecked: 1, invalid: 1 });
+  const estimate = (await inject(app.handler, '/api/runs/estimate?all=true')).json();
+  t.match(estimate, { counts: { 'not-run': 3, invalid: 1, all: 4 } });
 });
 
 t.test('Example Jobs preview with their text as the Description', async t => {

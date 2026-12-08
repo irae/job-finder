@@ -40,11 +40,11 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const pipelineStore = new PipelineStore(db);
   const judgments = new JudgmentStore(db, candidates, runs, pipelineStore, new JevCooldown(options.runTiming));
   const jev = options.jev ?? callJev;
-  const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
   const files = new CandidateFiles(dataDir);
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const pages = new JobPageStore(db, dataDir);
   const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
+  const runner = new RunRunner(db, runs, judgments, jev, pipeline, options.runTiming);
   const shutdown = new AbortController();
   const router = createRouter(
     new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,
@@ -69,11 +69,12 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
     }) : undefined;
     shutdown.abort();
     agent.close();
-    const results = await Promise.allSettled([drained, runner.close(), pipeline.close()]);
+    const stopped = await Promise.allSettled([drained, runner.close()]);
+    const pipelineClosed = await Promise.allSettled([pipeline.close()]);
     db.close();
-    for (const result of results) if (result.status === 'rejected') throw result.reason;
+    for (const result of [...stopped, ...pipelineClosed]) if (result.status === 'rejected') throw result.reason;
   };
-  return { handler, server, attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server), pipeline,
+  return { handler, server, attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server), pipeline, runner,
     close: () => closing ??= close(),
   };
 }

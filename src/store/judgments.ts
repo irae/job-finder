@@ -47,6 +47,7 @@ export class JudgmentStore {
   private pipeline: PipelineStore;
   private pending = new Map<string, { evaluation: Promise<Recorded>; consumers: Set<AbortSignal | undefined> }>();
   private descriptionCheckSelection = new AbortController();
+  private pipelineWatchers = new Set<() => void>();
   readonly jevCooldown: JevCooldown;
 
   constructor(db: DatabaseSync, candidates: CandidateStore, runs: RunStore, pipeline = new PipelineStore(db),
@@ -95,7 +96,13 @@ export class JudgmentStore {
       this.descriptionCheckSelection.abort();
       this.descriptionCheckSelection = new AbortController();
     }
+    for (const watcher of this.pipelineWatchers) watcher();
     return { previous, current };
+  }
+
+  onPipelineChange(listener: () => void) {
+    this.pipelineWatchers.add(listener);
+    return () => { this.pipelineWatchers.delete(listener); };
   }
 
   promptRole(id: number) { return this.pipeline.roleOf(id); }
