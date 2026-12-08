@@ -35,4 +35,7 @@ export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' :
 
 export const fmtDate = (iso: string | null) => iso ? dateFormat.format(new Date(iso)) : '';
 export const shortDate = (iso: string | null) => iso ? shortFormat.format(new Date(iso)) : '';
-export const fmtUtcTimestamp = (iso: string | null) => iso ? `${fmtDate(iso)} ${timeFormat.format(new Date(iso))} UTC` : '';
+export const fmtUtcClock = (iso: string) => timeFormat.format(new Date(iso));
+export const fmtUtcTimestamp = (iso: string | null) => iso ? `${fmtDate(iso)} ${fmtUtcClock(iso)} UTC` : '';
+export const rateLimitNotice = (retryAt: string, probing: boolean, verb: 'retry' | 'continuing') =>
+  probing ? 'checking JEV availability' : `rate limited, ${verb} at ${fmtUtcClock(retryAt)}`;

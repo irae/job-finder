@@ -6,7 +6,7 @@ import { prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgme
 import { prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
 import type { Jev } from '../judgment/jev.ts';
 import { isDealBreaker } from '../judgment/prompt.ts';
-import { jevRateLimitBackoff, waitForRetry } from '../judgment/retry.ts';
+import type { JevWait } from '../judgment/cooldown.ts';
 import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 import type { CommitCall, JudgmentStore } from '../store/judgments.ts';
@@ -34,7 +34,7 @@ export type PipelineAttemptOptions = {
 type SuspendedAttempt = { revision: number; snapshot: PipelineSnapshot; promptById: Map<number, Prompt>; candidate: CandidateDocuments;
   evidence: JobEvidence; outcomes: PipelineAttemptOutcomes; executionOrder: string[]; startedAt: string; requiredSteps: string[] };
 type Lease = { revision: number; url: string; origin: PipelineOrigin; step: string | null; backend: string | null;
-  superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; done: Promise<PipelineAttemptResult> };
+  superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; done: Promise<PipelineAttemptResult>; jevWaiters: number };
 type Deferral = { attempt: SuspendedAttempt; origin: PipelineOrigin; refreshAfter: string; timer?: NodeJS.Timeout };
 
 function observe(done: Promise<PipelineAttemptResult>, signal?: AbortSignal): Promise<PipelineAttemptResult> {
@@ -214,7 +214,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       if (!text?.trim()) return { passed: false, stopped: false };
       const prompt = promptFor(promptId);
       if (!prompt) throw new Error('Description Check Prompt is not bound.');
-      const { answer } = await runJudgment(prompt, prepareDescriptionCheckInput(prompt, evidence.intake, text), 'Description Check failed operationally.');
+      const { answer } = await runJudgment(prompt, prepareDescriptionCheckInput(prompt, evidence.intake, text));
       const question = prompt.questions[0]!;
       return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: isDealBreaker(question, answer.answers[question.id]) };
     };
@@ -240,17 +240,23 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       }
       return true;
     };
-    const runJudgment = async (prompt: Prompt, input: ReturnType<typeof prepareInput>, failureReason?: string) => {
-      if ('status' in input) throw new Error(failureReason ?? input.reason);
-      const retryDelay = jevRateLimitBackoff();
+    const runJudgment = async (prompt: Prompt, input: ReturnType<typeof prepareInput>) => {
+      if ('status' in input) throw new Error(input.reason);
       while (current()) {
-        const recorded = await judgments.record({ url, prompt }, input, jev, { stop: signal, discardOnAbort: lease.cancelled, commitCall: options.commitCall });
+        const recorded = await judgments.record({ url, prompt }, input, jev, {
+          stop: signal, discardOnAbort: lease.cancelled, commitCall: options.commitCall,
+          throttleScope: `${lease.origin === 'intake' ? 'Intake' : lease.origin === 'run' ? 'Deferred' : 'Preview'} Pipeline`,
+        });
         if (recorded.outcome.status === 'Answered') {
           if (recorded.reused && current()) options.onReuse?.(prompt.id);
           return { reused: recorded.reused, answer: recorded.outcome };
         }
-        if (recorded.retryAfterMs === undefined) throw new Error(failureReason ?? recorded.outcome.reason);
-        await waitForRetry(retryDelay(recorded.retryAfterMs), signal);
+        if (recorded.outcome.status !== 'Rate limited') throw new Error(recorded.outcome.reason);
+        if (!current()) break;
+        lease.jevWaiters++;
+        changed();
+        try { await judgments.jevCooldown.wait(signal); }
+        finally { lease.jevWaiters--; changed(); }
       }
       throw new Error('Pipeline attempt was interrupted.');
     };
@@ -409,7 +415,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
         if (lease.backend) release(lease);
         else changed();
       });
-    const lease: Lease = { revision, url, origin: pending?.origin ?? options.origin, step: null, backend: null, done, superseded, signal, cancelled };
+    const lease: Lease = { revision, url, origin: pending?.origin ?? options.origin, step: null, backend: null, done, superseded, signal, cancelled, jevWaiters: 0 };
     leases.set(jobId, lease);
     if (backend) reserve(lease, backend);
     changed();
@@ -420,6 +426,26 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     isEnabled,
     snapshotConfig: () => snapshotConfig(judgments.pipelineConfig(), true),
     runAttempt: (jobId: string, options: PipelineAttemptOptions) => acquire(jobId, options),
+    async preview(jobId: string): Promise<PipelineAttemptResult | { status: 'jev-wait'; wait: JevWait }> {
+      const url = decodeJobId(jobId);
+      const revision = url ? intakeRevision(db, url) : null;
+      const active = leases.get(jobId);
+      const done = active && revision !== null && active.revision === revision && !active.signal.aborted
+        ? active.done
+        : acquire(jobId, { origin: 'preview' });
+      let check!: () => void;
+      const delayed = new Promise<{ status: 'jev-wait'; wait: JevWait }>(resolve => {
+        check = () => {
+          const lease = leases.get(jobId);
+          const wait = judgments.jevCooldown.state();
+          if (wait && lease?.jevWaiters && !lease.signal.aborted) resolve({ status: 'jev-wait', wait });
+        };
+        listeners.add(check);
+        check();
+      });
+      try { return await Promise.race([done, delayed]); }
+      finally { listeners.delete(check); }
+    },
     supersede,
     pickNext,
     waitForChange,

@@ -1,7 +1,7 @@
 import type { ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
-import { jevRateLimitBackoff, waitForRetry } from '../judgment/retry.ts';
+import type { JevTiming } from '../judgment/cooldown.ts';
 import { inputDigest, prepareInput, readinessIssues, uniquePromptDigest, type CandidateDocuments } from '../judgment/inputs.ts';
 import { JEV_MODEL, type Jev } from '../judgment/jev.ts';
 import type { Prompt } from '../judgment/prompt.ts';
@@ -29,7 +29,7 @@ export type ActiveRunSnapshot = {
   waitingRetry: { retryAt: string } | null;
 };
 
-export type RunTiming = { now?: () => number; sleep?: (ms: number, signal: AbortSignal) => Promise<void> };
+export type RunTiming = JevTiming;
 type RunJob = ReturnType<typeof eligibleForJudgment>['jobs'][number];
 type Active = { run: ActiveRunSnapshot; sessionId: number; started: number; elapsedBefore: number; ended?: number; stop: AbortController };
 
@@ -43,7 +43,6 @@ export class RunRunner {
   private closed = false;
   private streams = new Map<ServerResponse, { timer: NodeJS.Timeout; startKey?: string } | undefined>();
   private now: () => number;
-  private sleep: NonNullable<RunTiming['sleep']>;
 
   private db: DatabaseSync;
   private runs: RunStore;
@@ -56,7 +55,6 @@ export class RunRunner {
     this.judgments = judgments;
     this.jev = jev;
     this.now = timing.now ?? Date.now;
-    this.sleep = timing.sleep ?? waitForRetry;
   }
 
   private async plan(promptId: unknown, selection: unknown) {
@@ -203,9 +201,7 @@ export class RunRunner {
           continue;
         }
         const input = prepareInput(prompt, projection ? { ...job, outlet: projection.renderOutlet() } : job, candidate);
-        const retryDelay = jevRateLimitBackoff();
-        for (;;) {
-          let delay: number | undefined;
+        while (!stop.signal.aborted) {
           const result = await this.judgments.record({ url, prompt }, input, this.jev, {
             stop: stop.signal,
             beforeCall: () => {
@@ -217,8 +213,8 @@ export class RunRunner {
               const at = new Date(now).toISOString();
               let event: RunEvent;
               if (call.httpStatus === 429) {
-                delay = retryDelay(call.retryAfterMs ?? null, now);
-                const retryAt = new Date(now + delay).toISOString();
+                const { retryAt } = this.judgments.jevCooldown.state()!;
+                const delay = Math.max(0, Date.parse(retryAt) - now);
                 event = { at, level: 'warn', kind: 'wait', url, message: `${label}: HTTP 429, retry in ${delay / 1000}s`,
                   meta: { delayMs: delay, retryAt, durationMs: call.durationMs } };
                 if (!stop.signal.aborted) run.waitingRetry = { retryAt };
@@ -239,21 +235,25 @@ export class RunRunner {
               this.log(active, event);
             },
           });
-          if (delay === undefined || stop.signal.aborted) {
+          if (result.outcome.status !== 'Rate limited' || stop.signal.aborted) {
             if (result.reused) {
               this.runs.recordReuse(sessionId, url, new Date(this.now()).toISOString());
               run.reused++;
               run.processed++;
               reusedBurst = true;
             }
-            if (delay === undefined && (result.reused || result.call) && run.processed % 25 === 0) {
+            if ((result.reused || result.call) && run.processed % 25 === 0) {
               this.progress(active);
               reusedBurst = false;
             }
             break;
           }
-          try { await this.sleep(delay, stop.signal); }
-          catch (error) { if (!stop.signal.aborted) throw error; }
+          run.waitingRetry = { retryAt: result.outcome.retryAt };
+          this.state();
+          await this.judgments.jevCooldown.wait(stop.signal, ({ retryAt }) => {
+            run.waitingRetry = { retryAt };
+            this.state();
+          });
           if (stop.signal.aborted) break;
           run.waitingRetry = null;
           this.state();

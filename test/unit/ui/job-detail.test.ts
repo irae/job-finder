@@ -244,6 +244,22 @@ test('Debug mode is available on Invalid Jobs without saved Description Check Ju
   expect(wrapper.find('table.debug').exists()).toBe(false);
 });
 
+test('Debug shows a Description Check failure and a Prompt row shows the last JEV failure', async () => {
+  const failure = { failedAt: '2026-01-04T10:00:00.000Z', errorKind: 'http', httpStatus: 500, reason: 'JEV returned HTTP 500.' };
+  stubFetch({ '/api/jobs/': detail({ finalScore: null }, [{ ...answered, state: 'Not judged', answer: null, evaluatedAt: null, lastFailure: failure }], { debug: debug({
+    description: null,
+    intake: { result: null, judgment: null, failure },
+    page: { result: 'failed', judgment: null },
+    finalScore: null,
+  }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  expect(wrapper.get('.pipeline-debug').text()).toContain('JEV returned HTTP 500.');
+  expect(wrapper.get('.pipeline-debug').text()).toContain('Jan 4, 2026 10:00:00 UTC');
+  expect(wrapper.get('.debug-meta').text()).toContain('JEV returned HTTP 500.');
+  expect(wrapper.get('.debug-meta').text()).toContain('Jan 4, 2026 10:00:00 UTC');
+});
+
 test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {
   stubFetch({ '/api/jobs/': detail({ finalScore: 84 }, [answered]) });
   const { wrapper } = await open();

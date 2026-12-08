@@ -13,9 +13,9 @@ import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { JobDetail, ListedJob, PreviewJob } from '../src/jobs/job.ts';
-import type { PromptJudgment } from '../src/store/judgments.ts';
+import type { JevFailure, PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, questionLabel } from './answers.ts';
-import { jobName } from './format.ts';
+import { fmtUtcTimestamp, jobName, rateLimitNotice } from './format.ts';
 import JobRow from './JobRow.vue';
 import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
@@ -295,16 +295,18 @@ function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : question.kind === 'score' ? 'Counts toward Final Score' : 'Informational';
 }
 
-type StoredOutcome = { outcome: Outcome; reused: boolean };
-type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean };
+type StoredOutcome = { outcome: Outcome | null; reused: boolean; lastFailure?: JevFailure };
+type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean; lastFailure?: JevFailure | null };
 type PreviewResults = { results: PreviewEntry[] };
 type BatchReport = {
   jobs: number; prompts: number; answered: number; reused: number; failed: number; skipped?: number; unchecked: number; invalid: number;
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
-  results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
+  results: { url: string; promptId: number; outcome: Outcome; reused: boolean; lastFailure?: JevFailure }[];
+  rateLimit?: { retryAt: string; probing: boolean }; unattempted?: number;
 };
 type PipelinePreviewDetail = { job: JobDetail; judgments: PromptJudgment[]; debug: PipelineDebug };
-type PipelinePreviewReply = { job: Pick<ListedJob, 'id'> } | { pending: true } | { interrupted: true };
+type PipelinePreviewReply = { job: Pick<ListedJob, 'id'>; pipelineError?: string | null }
+  | { pending: true; pendingReason?: string; retryAt?: string; probing?: boolean } | { interrupted: true };
 
 function applyPicker(picker: Picker) {
   group.value = picker.group;
@@ -358,7 +360,7 @@ const previewKey = computed(() => JSON.stringify([
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
 const pipelineResult = ref<{ detail: PipelinePreviewDetail }>();
-const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
+const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[]; rateLimit?: { retryAt: string; probing: boolean; unattempted: number } }>();
 const previewError = ref('');
 
 watch(previewKey, async (key, _, onCleanup) => {
@@ -378,7 +380,11 @@ watch(previewKey, async (key, _, onCleanup) => {
   const outcomes: Record<string, StoredOutcome> = {};
   for (const entry of results) {
     const entryUrl = batch ? entry.url : url;
-    if (entry.outcome && entryUrl !== undefined) outcomes[outcomeKey(entryUrl, entry.promptId)] = { outcome: entry.outcome, reused: true };
+    if (entryUrl !== undefined && (entry.outcome || entry.lastFailure)) {
+      outcomes[outcomeKey(entryUrl, entry.promptId)] = {
+        outcome: entry.outcome, reused: true, ...(entry.lastFailure ? { lastFailure: entry.lastFailure } : {}),
+      };
+    }
   }
   savedPreview.value = { key, outcomes };
 });
@@ -400,11 +406,17 @@ async function runPreview() {
     if (previewAll.value) {
       const result = await request<PipelinePreviewReply>('/api/judgment/preview-pipeline', 'POST', { group: group.value, jobUrl: url });
       if ('pending' in result || 'interrupted' in result) {
-        showToast('check', 'pending' in result ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.' : 'Pipeline interrupted; no new outcome was published.');
+        const paused = 'pending' in result && result.pendingReason === 'jev' && result.retryAt
+          ? rateLimitNotice(result.retryAt, result.probing === true, 'continuing')
+          : null;
+        showToast('check', paused ?? ('pending' in result
+          ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.'
+          : 'Pipeline interrupted; no new outcome was published.'));
         return;
       }
       const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=inbox&incomplete=true`);
       pipelineResult.value = { detail };
+      if (result.pipelineError) showToast('x', `Pipeline stopped · ${result.pipelineError}`);
       void refreshCounts();
       void refreshStatus();
       await reloadPicker();
@@ -412,12 +424,15 @@ async function runPreview() {
     }
     if (batch) {
       const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, urls: batchUrls, ...inputChoice() });
-      for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
-        outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
+      for (const { url: entryUrl, promptId: id, outcome, reused, lastFailure } of report.results) {
+        outcomes[outcomeKey(entryUrl, id)] = { outcome, reused, ...(lastFailure ? { lastFailure } : {}) };
       }
-      if (runScope.value === scope) lastRun.value = { key, outcomes, problems: report.problems };
+      const rateLimit = report.rateLimit ? { ...report.rateLimit, unattempted: report.unattempted ?? 0 } : undefined;
+      if (runScope.value === scope) lastRun.value = { key, outcomes, problems: report.problems, ...(rateLimit ? { rateLimit } : {}) };
       const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
-      if (report.failed || report.problems.length) {
+      if (rateLimit) {
+        showToast('x', `JEV batch stopped · ${rateLimitNotice(rateLimit.retryAt, rateLimit.probing, 'retry')} · ${rateLimit.unattempted} not attempted`);
+      } else if (report.failed || report.problems.length) {
         showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}${skipped}`);
       } else if (report.skipped && report.skipped === report.jobs) {
         showToast('runs', `JEV batch skipped all ${plural(report.skipped, 'Job')}`);
@@ -427,8 +442,8 @@ async function runPreview() {
       }
     } else {
       const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, group: group.value, ...inputChoice() });
-      for (const { promptId: id, outcome, reused } of results) {
-        if (outcome) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused) };
+      for (const { promptId: id, outcome, reused, lastFailure } of results) {
+        if (outcome || lastFailure) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused), ...(lastFailure ? { lastFailure } : {}) };
       }
       lastRun.value = { key, outcomes, problems: [] };
     }
@@ -452,14 +467,18 @@ const activeOutcomes = computed(() => {
   return {};
 });
 const runProblems = computed(() => lastRun.value?.key === previewKey.value ? lastRun.value.problems : []);
+const batchLimit = computed(() => lastRun.value?.key === previewKey.value ? lastRun.value.rateLimit : undefined);
+const judgmentState = (outcome: Outcome | null): PromptJudgment['state'] =>
+  !outcome || outcome.status === 'Failed' || outcome.status === 'Rate limited' ? 'Not judged' : outcome.status;
 const previewRows = computed(() => targetJobs.value.map(job => {
   const groups = previewPrompts.value.map(prompt => {
     const entry = activeOutcomes.value[outcomeKey(job.url, prompt.id)] ?? null;
     const outcome = entry?.outcome ?? null;
     const answer = outcome?.status === 'Answered' ? outcome : null;
     const judgment: PromptJudgment = {
-      prompt, state: !outcome || outcome.status === 'Failed' ? 'Not judged' : outcome.status,
+      prompt, state: judgmentState(outcome),
       answer, evaluatedAt: answer?.evaluatedAt ?? null,
+      ...(entry?.lastFailure ? { lastFailure: entry.lastFailure } : {}),
       ...previewAll.value && prompt.id === finalScoreId.value ? { finalScore: true as const } : {},
     };
     return { prompt, outcome, reused: entry?.reused ?? false, judgment };
@@ -478,7 +497,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   };
   return { job: listed, groups, lines };
 }));
-const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)) || runProblems.value.length > 0);
+const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome || group.judgment.lastFailure)) || runProblems.value.length > 0 || !!batchLimit.value);
 const previewCounts = computed(() => {
   const totals = { answered: 0, reused: 0, failed: 0, skipped: 0, unchecked: 0, invalid: 0 };
   for (const row of previewRows.value) {
@@ -734,6 +753,9 @@ const jobNote = computed(() => !jobs.value.length
             <p v-for="problem in runProblems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
               <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}
             </p>
+            <p v-if="batchLimit" class="jpx2-run-issues" role="alert">
+              <strong>{{ rateLimitNotice(batchLimit.retryAt, batchLimit.probing, 'retry') }}</strong> · {{ batchLimit.unattempted }} not attempted
+            </p>
             <div v-if="previewAll && pipelineResult" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header"><JudgmentModeSwitch debug /></div>
               <JobRow :job="pipelineResult.detail.job" :lines="judgmentLines(pipelineResult.detail.judgments)" view="judgment" static link />
@@ -762,8 +784,15 @@ const jobNote = computed(() => !jobs.value.length
               </div>
               <template v-for="row in previewRows" :key="row.job.url">
                 <template v-for="group in row.groups" :key="group.prompt.id">
-                  <p v-if="group.outcome?.status === 'Failed'" class="jpx2-run-issues" role="alert">
-                    <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
+                  <p v-if="group.outcome?.status === 'Rate limited'" class="jpx2-run-issues" role="alert">
+                    <strong>{{ rateLimitNotice(group.outcome.retryAt, group.outcome.probing, 'retry') }}</strong>
+                    <template v-if="previewRows.length > 1"> · {{ jobName(row.job) }}</template>
+                  </p>
+                  <p v-else-if="group.outcome?.status === 'Failed'" class="jpx2-run-issues" role="alert">
+                    <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} No Judgment was saved for this call.
+                  </p>
+                  <p v-else-if="group.judgment.lastFailure" class="jpx2-run-issues" role="alert">
+                    <strong>No Judgment was saved for this call.</strong> {{ group.judgment.lastFailure.reason }} · {{ fmtUtcTimestamp(group.judgment.lastFailure.failedAt) }}
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
                     <strong>{{ checkPreview && checkInput === 'auto' ? 'Auto Description Check stopped' : 'No JEV call was made' }}</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}

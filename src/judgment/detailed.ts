@@ -65,8 +65,8 @@ export function detailedJudgmentLines(judgments: PromptJudgment[]) {
     const text = result.kind === 'noul' ? (result.yes ? 'yes' : 'no') : result.kind === 'choice' ? result.option : result.label;
     return { ...base, result: text, dealBreaker: question.kind === 'noul' && question.dealBreaker ? dealBreaker : null, detail };
   }));
-  const meta = ordered.map(({ prompt, state, answer, evaluatedAt }) => ({
-    title: prompt.title, state, evaluatedAt, model: answer?.model ?? null,
+  const meta = ordered.map(({ prompt, state, answer, evaluatedAt, lastFailure }) => ({
+    title: prompt.title, state, evaluatedAt, model: answer?.model ?? null, ...(lastFailure ? { lastFailure } : {}),
   }));
   return { rows, meta };
 }

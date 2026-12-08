@@ -183,7 +183,10 @@ t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t
 
 t.test('Preview reports a JEV rate limit without retrying', async t => {
   let calls = 0;
-  const { app, save, select, intake, preview } = setup(t, { jev: async () => { calls++; throw new JevError('Rate limited', { httpStatus: 429, retryAfterMs: 0 }); } });
+  const { app, save, select, intake, preview, fetches } = setup(t, {
+    runTiming: { now: () => Date.parse('2026-12-07T12:00:00Z') },
+    jev: async () => { calls++; throw new JevError('Rate limited', { httpStatus: 429, retryAfterMs: 10_000 }); },
+  });
   await intake([{ url: url('limited'), description: 'Intake text' }]);
   await setJobFlags(app, url('limited'), { starred: true });
   await save(check);
@@ -193,10 +196,13 @@ t.test('Preview reports a JEV rate limit without retrying', async t => {
   await select();
   const response = await preview({ promptId: 1, jobUrl: url('limited'), group: 'starred', input: 'auto' });
   t.equal(calls, 1);
-  t.match(response.json(), { results: [{ outcome: { status: 'Failed', reason: /Rate limited/ } }] });
+  t.match(response.json(), { results: [{ outcome: { status: 'Rate limited', retryAt: '2026-12-07T12:00:10.000Z' } }] });
   const batch = await preview({ promptId: 1, group: 'starred', input: 'auto' }, '/api/judgment/starred-batch');
-  t.equal(calls, 2);
-  t.match(batch.json(), { failed: 1, results: [{ outcome: { status: 'Failed', reason: /Rate limited/ } }] });
+  t.equal(calls, 1);
+  t.same(fetches, [], 'Auto never falls back to a Job Page on a JEV 429');
+  t.match(batch.json(), { failed: 0, unattempted: 1, results: [], rateLimit: { retryAt: '2026-12-07T12:00:10.000Z' } });
+  const history = (await inject(app.handler, '/api/runs')).json();
+  t.match(history, { totals: { calls: 1, failedCalls: 0 }, runs: [{ calls: [] }, { failed: 0, calls: [{ httpStatus: 429, retryAfterMs: 10_000 }] }] });
 });
 
 t.test('passive lookups never fetch a missing Job Page', async t => {

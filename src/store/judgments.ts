@@ -2,10 +2,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { CandidateStore } from './candidate.ts';
 import type { RunCall, RunStore } from './runs.ts';
 import { descriptionColumns, jobEvidence, jobEvidenceReader } from './description.ts';
-import { evaluate, type Outcome, type SavedAnswer } from '../judgment/evaluate.ts';
+import { evaluate, type Outcome, type RateLimited, type SavedAnswer } from '../judgment/evaluate.ts';
+import { JevCooldown, type JevWait } from '../judgment/cooldown.ts';
 import { inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
-import { JEV_MODEL, type Jev, type JevInput } from '../judgment/jev.ts';
+import { JEV_MODEL, type Jev, type JevErrorKind, type JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
 import { renderOutlet } from '../judgment/outlet.ts';
@@ -20,14 +21,22 @@ export type PromptJudgment = {
   evaluatedAt: string | null;
   staleRatings?: Record<number, number | null>;
   finalScore?: true;
+  lastFailure?: JevFailure;
 };
+export type JevFailure = { failedAt: string; errorKind: JevErrorKind; httpStatus: number | null; reason: string };
 export type OutletProjection = { judgments: PromptJudgment[]; renderOutlet: () => string };
 type JudgmentRow = { outcome: string; evaluated_at: string; definition: string };
 type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
 type JudgmentTarget = { url: string; prompt: PromptDraft };
-type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
-export type Describe = (judge: (job: JobEvidence) => Promise<Recorded>) => Promise<Pick<Recorded, 'outcome' | 'reused'>>;
+type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; lastFailure?: JevFailure };
+export type Describe = (judge: (job: JobEvidence) => Promise<Recorded>) => Promise<Recorded>;
+const rateLimited = (wait: JevWait): RateLimited => ({ status: 'Rate limited', reason: 'JEV rate limited.', ...wait });
+const storedFailureReason = (reason: string) => {
+  const clean = reason.replace(/\s+/g, ' ').trim();
+  return clean.length > 0 && clean.length <= 200 && !/\b(bearer|api[_-]?key|authorization)\b/i.test(clean)
+    ? clean : 'JEV could not judge this input.';
+};
 export type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Bind an ordinary Prompt in Pipeline to build the Outlet.';
 
@@ -36,14 +45,18 @@ export class JudgmentStore {
   private candidates: CandidateStore;
   private runs: RunStore;
   private pipeline: PipelineStore;
-  private pending = new Map<string, { evaluation: Promise<{ outcome: Outcome; call: RunCall }>; consumers: Set<AbortSignal | undefined> }>();
+  private pending = new Map<string, { evaluation: Promise<Recorded>; consumers: Set<AbortSignal | undefined> }>();
   private descriptionCheckSelection = new AbortController();
+  readonly jevCooldown: JevCooldown;
 
-  constructor(db: DatabaseSync, candidates: CandidateStore, runs: RunStore, pipeline = new PipelineStore(db)) {
+  constructor(db: DatabaseSync, candidates: CandidateStore, runs: RunStore, pipeline = new PipelineStore(db),
+    jevCooldown = new JevCooldown(),
+  ) {
     this.db = db;
     this.candidates = candidates;
     this.runs = runs;
     this.pipeline = pipeline;
+    this.jevCooldown = jevCooldown;
   }
 
   prompts(): Prompt[] {
@@ -121,30 +134,32 @@ export class JudgmentStore {
       ORDER BY id DESC LIMIT 1`);
   }
 
-  async runPreview(target: JudgmentTarget, job: JobEvidence | Describe, candidate: CandidateDocuments, jev: Jev): Promise<{ outcome: Outcome; reused: boolean }> {
+  async runPreview(target: JudgmentTarget, job: JobEvidence | Describe, candidate: CandidateDocuments, jev: Jev) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const describe: Describe = typeof job === 'function' ? job : judge => judge(job);
-    const { outcome, reused } = await describe(async evidence => {
-      const recorded = await this.record(target, prepareInput(target.prompt, evidence, candidate), jev);
-      if (recorded.call) calls.push(recorded.call);
-      return recorded;
+    const recorded = await describe(async evidence => {
+      const result = await this.record(target, prepareInput(target.prompt, evidence, candidate), jev);
+      if (result.call) calls.push(result.call);
+      return result;
     });
+    const { outcome, reused } = recorded;
     this.runs.record({
       kind: 'preview', scope: 'One Job', startedAt, endedAt: new Date().toISOString(), jobs: 1, prompts: 1,
       promptId: target.prompt.id, promptTitle: target.prompt.title, model: calls.at(-1)?.model ?? undefined,
       answered: outcome.status === 'Answered' && !reused ? 1 : 0, reused: reused ? 1 : 0, failed: outcome.status === 'Failed' ? 1 : 0,
       unchecked: outcome.status === 'Unchecked' ? 1 : 0, invalid: outcome.status === 'Invalid' ? 1 : 0,
     }, calls);
-    return { outcome, reused };
+    return { outcome, reused, ...(recorded.lastFailure ? { lastFailure: recorded.lastFailure } : {}) };
   }
 
   async freshOutlet(url: string, job: JobEvidence, candidate: CandidateDocuments,
-    judge: (prompt: Prompt) => Promise<Outcome>): Promise<{ outlet: string } | Unanswered> {
+    judge: (prompt: Prompt) => Promise<Outcome>): Promise<{ outlet: string } | Unanswered | RateLimited> {
     const upstream = this.inUse();
     if (!upstream.length) return { status: 'Not judged', reason: noneInUse };
     for (const prompt of upstream) {
       const outcome = await judge(prompt);
+      if (outcome.status === 'Rate limited') return outcome;
       if (outcome.status !== 'Answered') {
         return { status: 'Not judged', reason: `In use Prompt "${prompt.title}" is ${outcome.status}: ${outcome.reason}` };
       }
@@ -177,6 +192,25 @@ export class JudgmentStore {
     return { prompt, state: 'Answered', answer: { status: 'Answered', model, answers }, evaluatedAt };
   }
 
+  descriptionCheckFailure(url: string, intake: JobEvidence['intake'], text: string | null): JevFailure | null {
+    const prompt = this.descriptionCheckPrompt();
+    if (!prompt || text === null) return null;
+    const input = prepareDescriptionCheckInput(prompt, intake, text);
+    return 'status' in input ? null : this.readFailure(url, prompt.id, inputDigest(prompt, input));
+  }
+
+  failureFor(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments): JevFailure | null {
+    const input = prepareInput(target.prompt, job, candidate);
+    return 'status' in input ? null : this.readFailure(target.url, target.prompt.id, inputDigest(target.prompt, input));
+  }
+
+  private readFailure(url: string, promptId: number, digest: string): JevFailure | null {
+    const row = this.db.prepare(`SELECT failed_at, error_kind, http_status, reason FROM jev_failures
+      WHERE url = ? AND prompt_id = ? AND input_digest = ?`).get(url, promptId, digest) as
+      { failed_at: string; error_kind: JevErrorKind; http_status: number | null; reason: string } | undefined;
+    return row ? { failedAt: row.failed_at, errorKind: row.error_kind, httpStatus: row.http_status, reason: row.reason } : null;
+  }
+
   private savedAnswer({ url, prompt }: JudgmentTarget, input: JevInput, digest: string): Outcome | null {
     const row = this.answeredStatement().get(url, prompt.id, digest) as JudgmentRow | undefined;
     return row ? { ...input, ...JSON.parse(row.outcome) as SavedAnswer, evaluatedAt: row.evaluated_at } : null;
@@ -190,8 +224,8 @@ export class JudgmentStore {
   }
 
   async record(target: JudgmentTarget, input: ReturnType<typeof prepareInput>, jev: Jev,
-    { commitCall, stop, beforeCall, discardOnAbort }: {
-      commitCall?: CommitCall; stop?: AbortSignal; beforeCall?: () => void; discardOnAbort?: AbortSignal;
+    { commitCall, stop, beforeCall, discardOnAbort, throttleScope }: {
+      commitCall?: CommitCall; stop?: AbortSignal; beforeCall?: () => void; discardOnAbort?: AbortSignal; throttleScope?: string;
     } = {},
   ): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
@@ -199,44 +233,77 @@ export class JudgmentStore {
     const cached = this.savedAnswer(target, input, digest);
     if (cached) return { outcome: cached, reused: true };
 
+    if (stop?.aborted || discardOnAbort?.aborted) return { outcome: { status: 'Not judged', reason: 'JEV call cancelled.' }, reused: false };
+
     const key = JSON.stringify([target.url, target.prompt.id, digest]);
     const pending = this.pending.get(key);
     if (pending) {
       pending.consumers.add(discardOnAbort);
-      const { outcome, call } = await pending.evaluation;
-      if (outcome.status === 'Answered') return { outcome, reused: true };
-      return commitCall && !stop?.aborted ? this.record(target, input, jev, { commitCall, stop, beforeCall, discardOnAbort })
-        : { outcome, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
+      const joined = await pending.evaluation;
+      if (joined.outcome.status === 'Answered') return { outcome: joined.outcome, reused: true };
+      return commitCall && joined.call && joined.outcome.status !== 'Rate limited' && !stop?.aborted
+        ? this.record(target, input, jev, { commitCall, stop, beforeCall, discardOnAbort, throttleScope })
+        : { outcome: joined.outcome, reused: false, ...(joined.lastFailure ? { lastFailure: joined.lastFailure } : {}) };
     }
+    const blocked = this.jevCooldown.blocked();
+    if (blocked) return { outcome: rateLimited(blocked), reused: false };
     beforeCall?.();
-    const started = Date.now();
+    if (stop?.aborted || discardOnAbort?.aborted) return { outcome: { status: 'Not judged', reason: 'JEV call cancelled.' }, reused: false };
+    const receipt = this.jevCooldown.admit();
+    if (typeof receipt !== 'function') return { outcome: rateLimited(receipt), reused: false };
+    const started = this.jevCooldown.now();
     const consumers = new Set([discardOnAbort]);
-    const evaluation = evaluate(jev, input).then((result): { outcome: Outcome; call: RunCall } => {
-      const evaluatedAt = new Date().toISOString();
+    const evaluation = evaluate(jev, input).then((result): Recorded => {
+      const ended = this.jevCooldown.now();
+      const evaluatedAt = new Date(ended).toISOString();
+      const answered = 'answer' in result;
+      const cancelled = !!stop?.aborted || ![...consumers].some(signal => !signal?.aborted);
+      const wait = receipt({ ...result, answered, cancelled });
       const call: RunCall = {
         url: target.url, promptId: target.prompt.id, promptTitle: target.prompt.title, evaluatedAt,
-        durationMs: Date.now() - started, model: 'answer' in result ? result.answer.model : JEV_MODEL, inputDigest: digest,
+        durationMs: Math.max(0, ended - started), model: answered ? result.answer.model : JEV_MODEL, inputDigest: digest,
         httpStatus: result.httpStatus, errorKind: result.errorKind, requestBytes: result.requestBytes, retryAfterMs: result.retryAfterMs,
         inputTokens: 'answer' in result ? result.inputTokens : null, outputTokens: 'answer' in result ? result.outputTokens : null,
         outcome: 'answer' in result ? 'Answered' : result.reason,
       };
       if (!('answer' in result)) {
-        if (result.httpStatus !== 429) {
-          console.error(`[JEV] Evaluation failed: ${result.errorKind ?? 'configuration'}${result.httpStatus === null ? '' : ` (HTTP ${result.httpStatus})`}`);
+        if (result.httpStatus === 429) {
+          if (commitCall) commitCall(call);
+          else if (throttleScope) this.runs.record({
+            kind: 'single', scope: throttleScope, startedAt: new Date(started).toISOString(), endedAt: evaluatedAt, jobs: 1, prompts: 1,
+            promptId: target.prompt.id, promptTitle: target.prompt.title, answered: 0, reused: 0, failed: 0, unchecked: 0, invalid: 0,
+          }, [call]);
+          return { outcome: rateLimited(wait!), call, reused: false };
+        }
+        console.error(`[JEV] Evaluation failed: ${result.errorKind ?? 'configuration'}${result.httpStatus === null ? '' : ` (HTTP ${result.httpStatus})`}`);
+        const reason = storedFailureReason(result.reason);
+        let lastFailure: JevFailure | undefined;
+        if (result.errorKind && !cancelled) {
+          lastFailure = { failedAt: evaluatedAt, errorKind: result.errorKind, httpStatus: result.httpStatus, reason };
+          this.db.prepare(`INSERT INTO jev_failures (url, prompt_id, input_digest, failed_at, error_kind, http_status, reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (url, prompt_id, input_digest) DO UPDATE SET
+            failed_at = excluded.failed_at, error_kind = excluded.error_kind, http_status = excluded.http_status, reason = excluded.reason`)
+            .run(target.url, target.prompt.id, digest, evaluatedAt, result.errorKind, result.httpStatus, reason);
         }
         commitCall?.(call);
-        return { outcome: { status: 'Failed', reason: result.reason }, call };
+        return { outcome: { status: 'Failed', reason }, call, reused: false, ...(lastFailure ? { lastFailure } : {}) };
       }
       const { answer, inputTokens, outputTokens } = result;
-      const save = () => this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
+      const save = () => {
+        this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
+        this.db.prepare('DELETE FROM jev_failures WHERE url = ? AND prompt_id = ? AND input_digest = ?').run(target.url, target.prompt.id, digest);
+      };
       const wanted = [...consumers].some(signal => !signal?.aborted);
       if (commitCall) commitCall(call, wanted ? save : undefined);
-      else if (wanted) save();
-      return { outcome: { ...input, ...answer, evaluatedAt }, call };
+      else if (wanted) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try { save(); this.db.exec('COMMIT'); }
+        catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      }
+      return { outcome: { ...input, ...answer, evaluatedAt }, call, reused: false };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, { evaluation, consumers });
-    const { outcome, call } = await evaluation;
-    return { outcome, call, reused: false, retryAfterMs: call.httpStatus === 429 ? (call.retryAfterMs ?? null) : undefined };
+    return evaluation;
   }
 
   async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, { scope = 'Starred', evidence: readEvidence = jobEvidenceReader(this.db), describe }: {
@@ -245,7 +312,7 @@ export class JudgmentStore {
   } = {}) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
-    const results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[] = [];
+    const results: { url: string; promptId: number; outcome: Outcome; reused: boolean; lastFailure?: JevFailure }[] = [];
     const upstream = this.inUse();
     const candidate = await this.candidate([...prompts, ...upstream]);
     const problems: { promptId: number; reason: string }[] = [];
@@ -256,18 +323,26 @@ export class JudgmentStore {
     });
     const report = { jobs: jobs.length, prompts: prompts.length, answered: 0, reused: 0, failed: 0, skipped: 0, unchecked: 0, invalid: 0,
       failures: [] as { url: string; promptId: number; reason: string }[], problems };
-    for (const url of jobs) {
+    let rateLimit: RateLimited | undefined;
+    const noteLimit = (url: string, promptId: number, outcome: RateLimited, callsBefore: number) => {
+      rateLimit = outcome;
+      if (calls.length > callsBefore && calls.at(-1)?.httpStatus === 429) results.push({ url, promptId, outcome, reused: false });
+    };
+    batch: for (const url of jobs) {
       if (!ready.length) break;
       const job = readEvidence(url);
       if (!job) throw new Error(`Batch Job not found: ${url}`);
       if (describe) {
         const prompt = ready[0]!;
-        const { outcome, reused } = await describe(url, job)(async evidence => {
-          const recorded = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev);
-          if (recorded.call) calls.push(recorded.call);
-          return recorded;
+        const callsBefore = calls.length;
+        const recorded = await describe(url, job)(async evidence => {
+          const result = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev);
+          if (result.call) calls.push(result.call);
+          return result;
         });
-        results.push({ url, promptId: prompt.id, outcome, reused });
+        const { outcome, reused } = recorded;
+        if (outcome.status === 'Rate limited') { noteLimit(url, prompt.id, outcome, callsBefore); break; }
+        results.push({ url, promptId: prompt.id, outcome, reused, ...(recorded.lastFailure ? { lastFailure: recorded.lastFailure } : {}) });
         if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
         else if (outcome.status === 'Not judged') report.skipped++;
         else {
@@ -286,10 +361,12 @@ export class JudgmentStore {
         return recorded;
       };
       for (const prompt of ready) {
+        const callsBefore = calls.length;
         let evidence = job;
         if (usesPill(prompt.context, '<Outlet>') && !job.description.state) {
           const fresh = await this.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome);
           if (!('outlet' in fresh)) {
+            if (fresh.status === 'Rate limited') { noteLimit(url, prompt.id, fresh, callsBefore); break batch; }
             results.push({ url, promptId: prompt.id, outcome: fresh, reused: false });
             report.failed++;
             report.failures.push({ url, promptId: prompt.id, reason: fresh.reason });
@@ -304,8 +381,10 @@ export class JudgmentStore {
           else if (input.status === 'Invalid') report.invalid++;
           continue;
         }
-        const { outcome, reused } = await judge(prompt, evidence);
-        results.push({ url, promptId: prompt.id, outcome, reused });
+        const recorded = await judge(prompt, evidence);
+        const { outcome, reused } = recorded;
+        if (outcome.status === 'Rate limited') { noteLimit(url, prompt.id, outcome, callsBefore); break batch; }
+        results.push({ url, promptId: prompt.id, outcome, reused, ...(recorded.lastFailure ? { lastFailure: recorded.lastFailure } : {}) });
         if (outcome.status === 'Answered') report[reused ? 'reused' : 'answered']++;
         else {
           report.failed++;
@@ -315,7 +394,7 @@ export class JudgmentStore {
     }
     const singlePrompt = prompts.length === 1 ? { promptId: prompts[0]!.id, promptTitle: prompts[0]!.title } : {};
     this.runs.record({ kind: 'batch', scope, startedAt, endedAt: new Date().toISOString(), ...singlePrompt, ...report }, calls);
-    return { ...report, results };
+    return { ...report, results, ...(rateLimit ? { rateLimit, unattempted: jobs.length * ready.length - results.length } : {}) };
   }
 
   async runSingle(url: string, job: JobEvidence, mode: 'missing' | 'stale', jev: Jev) {
@@ -366,11 +445,14 @@ export class JudgmentStore {
   private judgmentHistory(prompts: Prompt[], onlyUrl?: string) {
     const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
     const latestDates = new Map<string, string>();
+    const failures = new Map<string, JevFailure>();
     if (prompts.length) {
-      const rows = this.db.prepare(`SELECT url, prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${onlyUrl === undefined ? '' : 'AND url = ?'} ORDER BY id DESC`);
       const ids = JSON.stringify(prompts.map(prompt => prompt.id));
-      for (const row of rows.iterate(ids, ...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<HistoryRow>) {
+      const scope = onlyUrl === undefined ? '' : 'AND url = ?';
+      const params = onlyUrl === undefined ? [ids] : [ids, onlyUrl];
+      const rows = this.db.prepare(`SELECT url, prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope} ORDER BY id DESC`);
+      for (const row of rows.iterate(...params) as Iterable<HistoryRow>) {
         let byPrompt = history.get(row.url);
         if (!byPrompt) history.set(row.url, byPrompt = new Map());
         let byDigest = byPrompt.get(row.prompt_id);
@@ -379,15 +461,25 @@ export class JudgmentStore {
         const latestDate = latestDates.get(row.url);
         if (!latestDate || row.evaluated_at > latestDate) latestDates.set(row.url, row.evaluated_at);
       }
+      const failRows = this.db.prepare(`SELECT url, prompt_id, input_digest, failed_at, error_kind, http_status, reason FROM jev_failures
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope}`);
+      for (const row of failRows.iterate(...params) as Iterable<{ url: string; prompt_id: number; input_digest: string; failed_at: string; error_kind: JevErrorKind; http_status: number | null; reason: string }>) {
+        failures.set(`${row.url}\0${row.prompt_id}\0${row.input_digest}`, {
+          failedAt: row.failed_at, errorKind: row.error_kind, httpStatus: row.http_status, reason: row.reason,
+        });
+      }
     }
 
     const projectJudgment = (url: string, prompt: Prompt, job: JobEvidence, candidate: CandidateDocuments): PromptJudgment => {
+      const input = job.description.state ? null : prepareInput(prompt, job, candidate);
+      const digest = input && !('status' in input) ? inputDigest(prompt, input) : null;
+      const lastFailure = digest ? failures.get(`${url}\0${prompt.id}\0${digest}`) : undefined;
+      const withFailure = (judgment: PromptJudgment): PromptJudgment => lastFailure ? { ...judgment, lastFailure } : judgment;
       const versions = history.get(url)?.get(prompt.id);
       if (job.description.state || !versions) {
-        return { prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null };
+        return withFailure({ prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null });
       }
-      const input = prepareInput(prompt, job, candidate);
-      const current = 'status' in input ? undefined : versions.get(inputDigest(prompt, input));
+      const current = digest ? versions.get(digest) : undefined;
       const row = current ?? versions.values().next().value!;
       const answer = JSON.parse(row.outcome) as SavedAnswer;
       const judgment: PromptJudgment = { prompt, state: current ? 'Answered' : 'Stale', answer, evaluatedAt: row.evaluated_at };
@@ -401,7 +493,7 @@ export class JudgmentStore {
         }));
         if (Object.keys(staleRatings).length) judgment.staleRatings = staleRatings;
       }
-      return judgment;
+      return withFailure(judgment);
     };
     return { projectJudgment, latestDates };
   }

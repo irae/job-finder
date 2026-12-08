@@ -268,14 +268,18 @@ t.test('concurrent waiting feeds follow only the Run decided by their Start POST
 
 t.test('a stale zero-match Start leaves the stopped Run resumable in another Selection', async t => {
   let waiting = true;
+  let now = Date.parse('2026-11-22T01:00:00Z');
   const app = await setup(t, ['a'], {
     jev: async () => {
       if (waiting) throw new JevError('HTTP 429', { requestBytes: 123, errorKind: 'http', httpStatus: 429 });
       return answer;
     },
-    runTiming: { sleep: async (_ms, signal) => {
-      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-    } },
+    runTiming: {
+      now: () => now,
+      sleep: async (_ms, signal) => {
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      },
+    },
   });
   const stream = await listen(t, app);
   const feed = frames(await stream(true));
@@ -288,6 +292,7 @@ t.test('a stale zero-match Start leaves the stopped Run resumable in another Sel
   t.match((await estimate('not-judged')).json(), { matchingJobs: 1, resumableRun: { id: run.id } });
   await setJobFlags(app, url('a'), { starred: true });
   waiting = false;
+  now += 60_000;
   t.equal((await app.request({ method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url('a'), promptId: 1, group: 'starred' } })).statusCode, 200);
   t.equal((await app.start('not-judged')).statusCode, 400);
   t.match((await estimate('all')).json(), { matchingJobs: 1, resumableRun: { id: run.id, sessionsCount: 1 } });
@@ -350,15 +355,19 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
   t.capture(console, 'error');
   let shouldWait = true;
   const calls: string[] = [];
+  let now = Date.parse('2026-11-22T01:00:00Z');
   const app = await setup(t, ['a', 'b'], {
     jev: async input => {
       calls.push(input.state);
       if (shouldWait && input.state.startsWith('b')) throw new JevError('HTTP 429', { requestBytes: 123, errorKind: 'http', httpStatus: 429 });
       return answer;
     },
-    runTiming: { sleep: async (_ms, signal) => {
-      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-    } },
+    runTiming: {
+      now: () => now,
+      sleep: async (_ms, signal) => {
+        await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+      },
+    },
   });
   const ids: Record<string, number> = {};
   for (const title of ['First', 'Second']) {
@@ -386,6 +395,7 @@ t.test('Resume skips already counted reuse and records the inputs of each sessio
   t.match((await app.request('/api/runs/estimate?promptId=1&selection=all')).json(),
     { matchingJobs: 1, resumableRun: { id: run.id, processed: 1 } });
   shouldWait = false;
+  now += 60_000;
   const second = frames(await stream(true));
   t.match((await app.start()).json(), { resumed: true, run: { id: run.id, processed: 1, total: 2 } });
   const packets = await collect(second);

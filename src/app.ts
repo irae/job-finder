@@ -7,6 +7,7 @@ import { JobStore } from './store/jobs.ts';
 import { ApplyAnswersStore } from './store/apply-answers.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import { callJev, type Jev } from './judgment/jev.ts';
+import { JevCooldown } from './judgment/cooldown.ts';
 import type { ExampleJob } from './routes/judgment.ts';
 import { CandidateStore } from './store/candidate.ts';
 import { JudgmentStore } from './store/judgments.ts';
@@ -37,7 +38,7 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const answers = new ApplyAnswersStore(db);
   const runs = new RunStore(db);
   const pipelineStore = new PipelineStore(db);
-  const judgments = new JudgmentStore(db, candidates, runs, pipelineStore);
+  const judgments = new JudgmentStore(db, candidates, runs, pipelineStore, new JevCooldown(options.runTiming));
   const jev = options.jev ?? callJev;
   const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
   const files = new CandidateFiles(dataDir);

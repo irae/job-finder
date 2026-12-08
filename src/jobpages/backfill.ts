@@ -61,6 +61,12 @@ export async function backfillJobPages({ pages, judgments, jev, log, fetchPage =
   let attempted = 0;
   const counts = () => `saved ${saved.length}, http errors ${httpErrors.length}, deferred ${deferrals.length}, failed ${failures.length}`;
   let waitingJobs = 0;
+  let lastJevDeadline: string | undefined;
+  const logJevWait = ({ retryAt }: { retryAt: string }) => {
+    if (retryAt === lastJevDeadline) return;
+    lastJevDeadline = retryAt;
+    log(`JEV rate limited, continuing at ${retryAt}`);
+  };
   for (const { url } of jobs) {
     if (signal.aborted) break;
     const job = eligibleJob(pages, judgments, judgments.descriptionCheckPrompt(), url);
@@ -108,11 +114,15 @@ export async function backfillJobPages({ pages, judgments, jev, log, fetchPage =
         return latest && digest(latest) === originalDigest && cached?.rawFile === checkedPage.rawFile
           && cached.description === checkedPage.description && !pages.refreshAfter(url) ? latest : null;
       };
-      const answer = await checkDescription(judgments, jev, { url, prompt, intake: job.intake, text }, signal, () => currentPrompt() !== null);
+      const outcome = await checkDescription(judgments, jev, { url, prompt, intake: job.intake, text }, signal, () => currentPrompt() !== null, logJevWait);
       const latest = currentPrompt();
-      if (!latest) continue;
-      if (!answer) { tally.failed++; continue; }
-      result = resolveDescriptionCheck(latest, answer);
+      if (!latest || !outcome) continue;
+      if (outcome.status !== 'Answered') {
+        tally.failed++;
+        log(`${url}: Description Check could not run: ${outcome.reason}`);
+        continue;
+      }
+      result = resolveDescriptionCheck(latest, outcome);
     }
     if (job.intakeCheck === 'passed') pages.recordCheck(url, 'intake', 'failed');
     pages.recordCheck(url, 'page', result);

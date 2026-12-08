@@ -41,7 +41,7 @@ type CallRow = {
   id: number; run_id: number; url: string; prompt_id: number; prompt_title: string; evaluated_at: string; duration_ms: number;
   input_tokens: number | null; output_tokens: number | null; outcome: string;
   session_id: number | null; model: string | null; input_digest: string | null; http_status: number | null;
-  error_kind: JevErrorKind | null; request_bytes: number | null;
+  error_kind: JevErrorKind | null; request_bytes: number | null; retry_after_ms: number | null;
 };
 
 type Session = { id: number; run_id: number; started_at: string };
@@ -166,10 +166,10 @@ export class RunStore {
 
   private insertCall(runId: number, sessionId: number | null, call: RunCall) {
     this.db.prepare(`INSERT INTO run_calls (run_id, session_id, url, prompt_id, prompt_title, evaluated_at, duration_ms,
-      input_tokens, output_tokens, outcome, model, input_digest, http_status, error_kind, request_bytes)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, sessionId, call.url, call.promptId, call.promptTitle,
+      input_tokens, output_tokens, outcome, model, input_digest, http_status, error_kind, request_bytes, retry_after_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(runId, sessionId, call.url, call.promptId, call.promptTitle,
         call.evaluatedAt, call.durationMs, call.inputTokens, call.outputTokens, call.outcome, call.model ?? null,
-        call.inputDigest ?? null, call.httpStatus ?? null, call.errorKind ?? null, call.requestBytes ?? null);
+        call.inputDigest ?? null, call.httpStatus ?? null, call.errorKind ?? null, call.requestBytes ?? null, call.retryAfterMs ?? null);
   }
 
   private count(session: Session, delta: { answered: number; reused: number; failed: number; inputTokens: number; outputTokens: number }) {
@@ -247,7 +247,7 @@ export class RunStore {
         id: row.id, url: row.url, promptId: row.prompt_id, promptTitle: row.prompt_title, evaluatedAt: row.evaluated_at,
         durationMs: row.duration_ms, inputTokens: row.input_tokens, outputTokens: row.output_tokens, outcome: row.outcome,
         sessionId: row.session_id, model: row.model, inputDigest: row.input_digest, httpStatus: row.http_status,
-        errorKind: row.error_kind, requestBytes: row.request_bytes,
+        errorKind: row.error_kind, requestBytes: row.request_bytes, retryAfterMs: row.retry_after_ms,
       });
     }
     const runs = (this.db.prepare('SELECT * FROM runs ORDER BY id DESC').all() as RunRow[]).map((row): RecordedRun => ({
@@ -258,7 +258,7 @@ export class RunStore {
     const totals = {
       runs: runs.filter(run => run.kind === 'run').length, previews: runs.filter(run => run.kind === 'preview').length,
       singles: runs.filter(run => run.kind === 'single').length,
-      calls: allCalls.length, failedCalls: allCalls.filter(call => call.outcome !== 'Answered').length, judgmentRows: count,
+      calls: allCalls.length, failedCalls: allCalls.filter(call => call.outcome !== 'Answered' && call.httpStatus !== 429).length, judgmentRows: count,
       inputTokens: runs.reduce((total, run) => total + run.inputTokens, 0),
       outputTokens: runs.reduce((total, run) => total + run.outputTokens, 0),
     };

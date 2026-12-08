@@ -98,10 +98,29 @@ test('Run preview judges all Starred Jobs without a confirm, lists each Job, and
   expect(counters(wrapper)).toEqual(['answered', '1', 'reused', '0', 'failed', '1', 'Unchecked', '0', 'Invalid', '0']);
   expect(wrapper.findAll('.jpx2-result article.job-row').map(row => row.get('h3').text())).toEqual(['A', 'B']);
   const alerts = wrapper.findAll('#review [role="alert"]').map(alert => alert.text());
-  expect(alerts).toContain('JEV call failed · B · JEV timed out. Nothing was saved; run the preview again to retry.');
+  expect(alerts).toContain('JEV call failed · B · JEV timed out. No Judgment was saved for this call.');
   expect(alerts).toContain('Senior was not used in this JEV batch · Missing Profile content.');
   expect(wrapper.get('.toast .msg').text()).toContain('JEV batch finished with problems');
   expect(calls.slice(calls.indexOf(post) + 1).map(call => call.url)).toEqual(expect.arrayContaining([expect.stringMatching(/^\/api\/jobs\/counts/), '/api/status']));
+});
+
+test('a JEV batch reports the rate limit and the jobs it did not attempt', async () => {
+  stubFetch(handlers({
+    '/api/judgment/starred-batch': {
+      ...report, answered: 1, failed: 0, unattempted: 1, problems: [], failures: [],
+      rateLimit: { retryAt: '2026-12-07T12:00:10.000Z', probing: false },
+      results: [{ url: 'https://example.com/a', promptId: 7, reused: false, outcome: answered(0.9) }],
+    },
+  }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
+  await flushPromises();
+  await wrapper.get('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(wrapper.get('#review [role="alert"]').text()).toContain('rate limited, retry at 12:00:10');
+  expect(wrapper.get('#review [role="alert"]').text()).toContain('1 not attempted');
+  expect(wrapper.get('.toast .msg').text()).toContain('JEV batch stopped');
+  expect(wrapper.text()).not.toContain('Pipeline completed');
 });
 
 test('Preview Pipeline runs only the selected real Job and displays persisted step outcomes', async () => {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { PromptJudgment } from '../src/store/judgments.ts';
+import type { JevFailure, PromptJudgment } from '../src/store/judgments.ts';
 import type { PipelineAttemptOutcomes } from '../src/store/pipeline-attempts.ts';
 import { fmtUtcTimestamp } from './format.ts';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
 
-type SourceDebug = { result: 'passed' | 'failed' | null; migrated: boolean; judgment: PromptJudgment | null };
+type SourceDebug = { result: 'passed' | 'failed' | null; judgment: PromptJudgment | null; failure?: JevFailure | null };
 export type PipelineDebug = {
   description: 'intake' | 'page' | null;
   intake: SourceDebug;
@@ -15,7 +15,8 @@ export type PipelineDebug = {
 };
 
 const props = defineProps<{ debug: PipelineDebug; state: 'Unchecked' | 'Invalid' | null }>();
-const resultText = ({ result, migrated }: SourceDebug) => `${result ?? 'not checked'}${migrated ? ' · migrated, not checked' : ''}`;
+const resultText = ({ result, failure }: SourceDebug) =>
+  `${result ?? 'not checked'}${failure ? ` · ${failure.reason} · ${fmtUtcTimestamp(failure.failedAt)}` : ''}`;
 const sections = () => [
   { title: 'Intake description check', judgment: props.debug.intake.judgment },
   { title: 'Job Page check', judgment: props.debug.page.judgment },

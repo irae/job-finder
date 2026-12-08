@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { experienceFact, fmtDate, fmtUtcTimestamp, hostOf, jobName, plural, salaryFact, shortDate, whereText } from '../../../ui/format.ts';
+import { experienceFact, fmtDate, fmtUtcClock, fmtUtcTimestamp, hostOf, jobName, plural, rateLimitNotice, salaryFact, shortDate, whereText } from '../../../ui/format.ts';
 import { icons, type IconName } from '../../../ui/icons.ts';
 
 test('icons provides every approved icon as SVG markup', () => {
@@ -54,5 +54,9 @@ test('dates are formatted in UTC', () => {
   expect(shortDate('2026-01-05T00:30:00.000Z')).toBe('Jan 5');
   expect(shortDate(null)).toBe('');
   expect(fmtUtcTimestamp('2026-11-21T21:04:53.853Z')).toBe('Nov 21, 2026 21:04:53 UTC');
+  expect(fmtUtcClock('2026-12-07T12:00:10.000Z')).toBe('12:00:10');
+  expect(rateLimitNotice('2026-12-07T12:00:10.000Z', false, 'retry')).toBe('rate limited, retry at 12:00:10');
+  expect(rateLimitNotice('2026-12-07T12:00:10.000Z', false, 'continuing')).toBe('rate limited, continuing at 12:00:10');
+  expect(rateLimitNotice('2026-12-07T12:00:10.000Z', true, 'retry')).toBe('checking JEV availability');
   expect(fmtUtcTimestamp(null)).toBe('');
 });

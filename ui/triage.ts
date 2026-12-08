@@ -1,7 +1,7 @@
 import { ref } from 'vue';
 
 import { views, type Flags } from '../src/jobs/job.ts';
-import { jobName } from './format.ts';
+import { jobName, rateLimitNotice } from './format.ts';
 import { loadSetting, saveSetting } from './local-settings.ts';
 import type { IconName } from './icons.ts';
 
@@ -102,14 +102,23 @@ export async function requestJudgment(job: TriageJob, mode: 'missing' | 'stale')
     const response = await fetch(`/api/jobs/${job.id}/judge`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode }),
     });
-    const body = await response.json().catch(() => null) as { error?: string; pending?: boolean; interrupted?: boolean; pipelineAttempt?: { finishedAt: string | null; stopped: boolean } } | null;
+    const body = await response.json().catch(() => null) as {
+      error?: string; pending?: boolean; pendingReason?: string; retryAt?: string; probing?: boolean; interrupted?: boolean;
+      pipelineError?: string | null; pipelineAttempt?: { finishedAt: string | null; stopped: boolean };
+    } | null;
     if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : fallback);
     if (body?.pending) {
-      showToast('check', `Pipeline deferred for ${jobName(job)}; it will resume when the Job Page can be fetched`);
+      showToast('check', body.pendingReason === 'jev' && body.retryAt
+        ? `Pipeline paused for ${jobName(job)}; ${rateLimitNotice(body.retryAt, body.probing === true, 'continuing')}`
+        : `Pipeline deferred for ${jobName(job)}; it will resume when the Job Page can be fetched`);
       return { completed: false, pending: true };
     }
     if (body?.interrupted) {
       showToast('check', `Pipeline interrupted for ${jobName(job)}; no new outcome was published`);
+      return { completed: false, pending: false };
+    }
+    if (body?.pipelineError) {
+      showToast('x', `Pipeline stopped for ${jobName(job)} · ${body.pipelineError}`);
       return { completed: false, pending: false };
     }
     const completed = Boolean(body?.pipelineAttempt?.finishedAt);
