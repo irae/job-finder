@@ -28,7 +28,7 @@ export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: numbe
 type JudgmentTarget = { url: string; prompt: PromptDraft };
 type Recorded = { outcome: Outcome; reused: boolean; call?: RunCall; retryAfterMs?: number | null };
 export type Describe = (judge: (job: JobEvidence) => Promise<Recorded>) => Promise<Pick<Recorded, 'outcome' | 'reused'>>;
-type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
+export type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 const noneInUse = 'No Prompts are in use. Bind an ordinary Prompt in Pipeline to build the Outlet.';
 
 export class JudgmentStore {
@@ -106,11 +106,11 @@ export class JudgmentStore {
     return this.prompts().filter(prompt => ids.has(prompt.id) && !prompt.archived);
   }
 
-  candidate(prompts: PromptDraft[]) {
-    return loadCandidate(prompts, {
-      profile: async () => this.candidates.inUse('profile')?.markdown ?? '',
-      preferences: async () => this.candidates.inUse('preferences')?.markdown ?? '',
-    });
+  async candidate(prompts?: PromptDraft[]): Promise<CandidateDocuments> {
+    const profile = () => this.candidates.inUse('profile')?.markdown ?? '';
+    const preferences = () => this.candidates.inUse('preferences')?.markdown ?? '';
+    return prompts ? loadCandidate(prompts, { profile: async () => profile(), preferences: async () => preferences() })
+      : { profile: profile(), preferences: preferences() };
   }
 
   evidence(url: string) { return jobEvidenceReader(this.db)(url); }
@@ -229,8 +229,9 @@ export class JudgmentStore {
       }
       const { answer, inputTokens, outputTokens } = result;
       const save = () => this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
-      if (commitCall) commitCall(call, save);
-      else if ([...consumers].some(signal => !signal?.aborted)) save();
+      const wanted = [...consumers].some(signal => !signal?.aborted);
+      if (commitCall) commitCall(call, wanted ? save : undefined);
+      else if (wanted) save();
       return { outcome: { ...input, ...answer, evaluatedAt }, call };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, { evaluation, consumers });

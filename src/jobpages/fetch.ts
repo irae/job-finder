@@ -124,9 +124,13 @@ export function postingApi(jobUrl: string): { via: string; url: string } | null 
   return null;
 }
 
+export function resolvePostingApi(jobUrl: string, cachedFinalUrl?: string) {
+  return postingApi(jobUrl) ?? (cachedFinalUrl ? postingApi(cachedFinalUrl) : null);
+}
+
 export function jobPageFetcher(options: GetOptions = {}): PageFetcher {
   return async (jobUrl, signal, cachedFinalUrl) => {
-    let api = postingApi(jobUrl) ?? (cachedFinalUrl ? postingApi(cachedFinalUrl) : null);
+    let api = resolvePostingApi(jobUrl, cachedFinalUrl);
     let response = await safeGet(api?.url ?? jobUrl, { ...options, signal });
     const redirected = api ? null : postingApi(response.finalUrl);
     if (redirected && response.status < 400) {

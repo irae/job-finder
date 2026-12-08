@@ -1,0 +1,444 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { jobPageFetcher, resolvePostingApi, type PageFetcher } from '../jobpages/fetch.ts';
+import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
+import { decodeJobId } from '../jobs/job-id.ts';
+import { prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgment/description-check.ts';
+import { prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
+import type { Jev } from '../judgment/jev.ts';
+import { isDealBreaker } from '../judgment/prompt.ts';
+import { jevRateLimitBackoff, waitForRetry } from '../judgment/retry.ts';
+import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
+import type { JobPageStore } from '../store/job-pages.ts';
+import type { CommitCall, JudgmentStore } from '../store/judgments.ts';
+import { discardPipelineProgress, intakeRevision, startPipelineAttempt, updatePipelineAttempt, type PipelineAttemptOutcomes, type PipelineStepOutcome } from '../store/pipeline-attempts.ts';
+import type { PipelineSnapshot } from '../store/pipeline.ts';
+import type { Prompt } from '../judgment/prompt.ts';
+import type { DependencyRef, PipelineStep } from './definition.ts';
+
+export type PipelineOrigin = 'intake' | 'run' | 'preview';
+export type PipelineConfigSnapshot = { pipeline: PipelineSnapshot; prompts: Prompt[]; candidate: CandidateDocuments };
+export type PipelineAttemptResult =
+  | { status: 'finished' | 'stopped' | 'unavailable' | 'superseded' | 'interrupted' }
+  | { status: 'error'; reason?: string }
+  | { status: 'deferred'; refreshAfter: string };
+
+export type PipelineAttemptOptions = {
+  origin: PipelineOrigin;
+  signal?: AbortSignal;
+  snapshot?: PipelineConfigSnapshot;
+  commitCall?: CommitCall;
+  onReuse?: (promptId: number) => void;
+  onStep?: (stepId: string) => void;
+};
+
+type SuspendedAttempt = { revision: number; snapshot: PipelineSnapshot; promptById: Map<number, Prompt>; candidate: CandidateDocuments;
+  evidence: JobEvidence; outcomes: PipelineAttemptOutcomes; executionOrder: string[]; startedAt: string; requiredSteps: string[] };
+type Lease = { revision: number; url: string; origin: PipelineOrigin; step: string | null; backend: string | null;
+  superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; done: Promise<PipelineAttemptResult> };
+type Deferral = { attempt: SuspendedAttempt; origin: PipelineOrigin; refreshAfter: string; timer?: NodeJS.Timeout };
+
+function observe(done: Promise<PipelineAttemptResult>, signal?: AbortSignal): Promise<PipelineAttemptResult> {
+  if (!signal) return done;
+  if (signal.aborted) return Promise.resolve({ status: 'interrupted' });
+  let abort!: () => void;
+  const interrupted = new Promise<PipelineAttemptResult>(resolve => {
+    abort = () => resolve({ status: 'interrupted' });
+    signal.addEventListener('abort', abort, { once: true });
+  });
+  return Promise.race([done, interrupted]).finally(() => signal.removeEventListener('abort', abort));
+}
+
+export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judgments: JudgmentStore, jev: Jev,
+  fetchPage: PageFetcher = jobPageFetcher(), resumeIntake?: (jobId: string) => void,
+) {
+  const read = jobDescriptionChecksReader(db);
+  const leases = new Map<string, Lease>();
+  const deferred = new Map<string, Deferral>();
+  const listeners = new Set<() => void>();
+  const changed = () => { for (const listener of listeners) listener(); };
+  const shutdown = new AbortController();
+  const closed = () => shutdown.signal.aborted;
+  db.prepare('DELETE FROM pipeline_progress').run();
+
+  const intakeCheck = db.prepare('SELECT intake_check AS result FROM jobs WHERE url = ?');
+  const fetchTargetBackend = (url: string, cachedFinalUrl?: string) => new URL(resolvePostingApi(url, cachedFinalUrl)?.url ?? url).hostname;
+  const backendFor = (url: string) => {
+    const intake = intakeCheck.get(url) as { result: string | null } | undefined;
+    if (!intake || intake.result === 'passed') return null;
+    const page = pages.get(url);
+    if (page && !pages.refreshAfter(url)) return null;
+    return fetchTargetBackend(url, page?.finalUrl);
+  };
+  const occupied = new Map<string, number>();
+  const reserve = (lease: Lease, backend: string) => {
+    const count = occupied.get(backend) ?? 0;
+    if (count >= 3) return false;
+    occupied.set(backend, count + 1);
+    lease.backend = backend;
+    return true;
+  };
+  const release = (lease: Lease) => {
+    if (!lease.backend) return;
+    const count = occupied.get(lease.backend)!;
+    if (count === 1) occupied.delete(lease.backend);
+    else occupied.set(lease.backend, count - 1);
+    lease.backend = null;
+    changed();
+  };
+  const waitForChange = (signal?: AbortSignal) => new Promise<void>(resolve => {
+    if (closed() || signal?.aborted) { resolve(); return; }
+    const wake = () => {
+      listeners.delete(wake);
+      signal?.removeEventListener('abort', wake);
+      resolve();
+    };
+    listeners.add(wake);
+    signal?.addEventListener('abort', wake, { once: true });
+  });
+  const awaitSlot = async (lease: Lease, backend: string) => {
+    if (lease.backend === backend) return;
+    release(lease);
+    while (!lease.signal.aborted) {
+      if (reserve(lease, backend)) { changed(); return; }
+      await waitForChange(lease.signal);
+    }
+  };
+  const pickNext = (jobIds: Iterable<string>) => {
+    let pick: string | undefined;
+    let lowest = 3;
+    for (const jobId of jobIds) {
+      const active = leases.get(jobId);
+      if ((active && !active.signal.aborted) || deferred.has(jobId)) return jobId;
+      const url = decodeJobId(jobId);
+      const backend = url ? backendFor(url) : null;
+      const count = backend ? occupied.get(backend) ?? 0 : 0;
+      if (count === 0) return jobId;
+      if (count < lowest) { pick = jobId; lowest = count; }
+    }
+    return pick;
+  };
+
+  const isEnabled = () => judgments.pipelineEnabled();
+  const snapshotConfig = async (pipeline: PipelineSnapshot, allDocuments: boolean): Promise<PipelineConfigSnapshot> => {
+    const ids = new Set([pipeline.descriptionCheckPromptId, pipeline.finalScorePromptId, ...pipeline.inUsePromptIds]);
+    const prompts = judgments.prompts().filter(prompt => ids.has(prompt.id));
+    return { pipeline, prompts, candidate: await judgments.candidate(allDocuments ? undefined : prompts) };
+  };
+
+  const cancelDeferral = (jobId: string, url: string) => {
+    const pending = deferred.get(jobId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    deferred.delete(jobId);
+    discardPipelineProgress(db, url, pending.attempt.revision);
+    changed();
+  };
+  const supersede = (jobId: string) => {
+    const url = decodeJobId(jobId);
+    if (!url) return;
+    const revision = intakeRevision(db, url);
+    const lease = leases.get(jobId);
+    if (lease && lease.revision !== revision) lease.superseded.abort();
+    const pending = deferred.get(jobId);
+    if (pending && pending.attempt.revision !== revision) cancelDeferral(jobId, url);
+  };
+  const suspend = (jobId: string, origin: PipelineOrigin, refreshAfter: string, attempt: SuspendedAttempt) => {
+    const pending: Deferral = { attempt, origin, refreshAfter };
+    deferred.set(jobId, pending);
+    const arm = () => {
+      pending.timer = setTimeout(() => {
+        if (closed() || deferred.get(jobId) !== pending) return;
+        if (Date.parse(refreshAfter) > Date.now()) { arm(); return; }
+        pending.timer = undefined;
+        if (origin === 'intake' && resumeIntake) resumeIntake(jobId);
+        else void acquire(jobId, { origin }, true);
+      }, Math.max(0, Math.min(Date.parse(refreshAfter) - Date.now(), 2_147_483_647)));
+    };
+    arm();
+  };
+
+  const execute = async (jobId: string, lease: Lease, options: PipelineAttemptOptions, backend: string | null,
+    prior?: SuspendedAttempt): Promise<PipelineAttemptResult> => {
+    const { url, revision, signal } = lease;
+    const current = () => !signal.aborted && intakeRevision(db, url) === revision;
+    const interruption = (): PipelineAttemptResult => ({ status: intakeRevision(db, url) === revision ? 'interrupted' : 'superseded' });
+    if (!current()) return interruption();
+    if (backend && lease.backend !== backend) await awaitSlot(lease, backend);
+    if (!current()) return interruption();
+    const initial = prior ? null : read(url);
+    if (!prior && !initial) return { status: 'unavailable' };
+    const snapshot = prior?.snapshot ?? options.snapshot?.pipeline ?? judgments.pipelineConfig();
+    if (!snapshot.enabled) return { status: 'unavailable' };
+    const config = prior ? undefined : options.snapshot ?? await snapshotConfig(snapshot, false);
+    const promptById = prior?.promptById ?? new Map(config!.prompts.map(prompt => [prompt.id, prompt]));
+    const candidate = prior?.candidate ?? config!.candidate;
+    if (!current()) return interruption();
+    const started = prior ? null : startPipelineAttempt(db, url, revision, snapshot.definition.order,
+      [...snapshot.definition.scoringStepIds, snapshot.definition.finalScoreId]);
+    let evidence: JobEvidence = prior?.evidence ?? { description: initial!.description, intake: initial!.intake };
+    const outcomes = prior?.outcomes ?? started!.outcomes;
+    const startedAt = prior?.startedAt ?? started!.startedAt;
+    const requiredSteps = prior?.requiredSteps ?? [...snapshot.definition.scoringStepIds, snapshot.definition.finalScoreId];
+    const save = (terminal = false, completed = false) => { if (current()) updatePipelineAttempt(db, url, revision, outcomes, terminal, completed, startedAt, requiredSteps); };
+    const executionOrder = prior?.executionOrder ?? [];
+
+    const promptFor = (id: number | null) => id === null ? null : promptById.get(id) ?? null;
+    const dependenciesMatch = (ref: DependencyRef, outcome: PipelineStepOutcome | undefined) => outcome?.status === 'finished'
+      && (ref.result === undefined || outcome.result === ref.result);
+    const readiness = (step: PipelineStep): 'ready' | 'wait' | 'skip' => {
+      const refs = [...step.requires, ...step.requiresOneOf];
+      if (refs.some(ref => outcomes[ref.step]?.status === 'error' || outcomes[ref.step]?.status === 'stopped')) return 'skip';
+      const allDone = step.requires.every(ref => outcomes[ref.step]?.status !== 'queued');
+      const allMatch = step.requires.every(ref => dependenciesMatch(ref, outcomes[ref.step]));
+      const anyReady = !step.requiresOneOf.length || step.requiresOneOf.some(ref => dependenciesMatch(ref, outcomes[ref.step]));
+      const anyDone = step.requiresOneOf.every(ref => outcomes[ref.step]?.status !== 'queued');
+      if (allDone && !allMatch) return 'skip';
+      if (anyDone && !anyReady) return 'skip';
+      if (allMatch && anyReady) return 'ready';
+      return 'wait';
+    };
+    let runningStep: string | null = null;
+    const logAttempt = (reason?: string) => {
+      const line = executionOrder.map(id => `${id}=${outcomes[id]?.status}`).join(' ');
+      console.info(`[Pipeline] ${url}: ${line}${reason ? ` · ${reason}` : ''}`);
+    };
+    const terminalize = (status: 'error' | 'stopped', reason?: string) => {
+      if (runningStep && outcomes[runningStep]?.status === 'queued') outcomes[runningStep] = { status, ...(reason ? { reason } : {}) };
+      for (const id of snapshot.definition.order) if (outcomes[id]?.status === 'queued') outcomes[id] = { status: 'skipped' };
+      for (const id of snapshot.definition.order) if (outcomes[id]?.status !== 'queued' && !executionOrder.includes(id)) executionOrder.push(id);
+      save(true);
+      logAttempt(reason);
+      return reason ? { status, reason } : { status };
+    };
+    const check = async (promptId: number | null, text: string | null): Promise<{ passed: boolean; stopped: boolean }> => {
+      if (!text?.trim()) return { passed: false, stopped: false };
+      const prompt = promptFor(promptId);
+      if (!prompt) throw new Error('Description Check Prompt is not bound.');
+      const { answer } = await runJudgment(prompt, prepareDescriptionCheckInput(prompt, evidence.intake, text), 'Description Check failed operationally.');
+      const question = prompt.questions[0]!;
+      return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: isDealBreaker(question, answer.answers[question.id]) };
+    };
+    const fetch = async () => {
+      let retryAt = pages.refreshAfter(url);
+      if (retryAt && Date.parse(retryAt) > Date.now()) return { deferred: retryAt } as const;
+      let cached = pages.get(url);
+      if (retryAt || !cached) {
+        await awaitSlot(lease, fetchTargetBackend(url, cached?.finalUrl));
+        if (!current()) return false;
+        retryAt = pages.refreshAfter(url);
+        if (retryAt && Date.parse(retryAt) > Date.now()) return { deferred: retryAt } as const;
+        cached = pages.get(url);
+      }
+      const pageResult = (retryAt ? null : cached) ?? await fetchAndSaveJobPage(pages, fetchPage, url, signal, undefined, current);
+      if (!current()) return false;
+      if (!pageResult) return false;
+      if ('kind' in pageResult && pageResult.kind === 'deferred') return { deferred: pageResult.refreshAfter } as const;
+      const page = pages.get(url);
+      if (!page || page.status < 200 || page.status >= 300) {
+        recordDescriptionCheck(db, url, 'page', 'failed');
+        return false;
+      }
+      return true;
+    };
+    const runJudgment = async (prompt: Prompt, input: ReturnType<typeof prepareInput>, failureReason?: string) => {
+      if ('status' in input) throw new Error(failureReason ?? input.reason);
+      const retryDelay = jevRateLimitBackoff();
+      while (current()) {
+        const recorded = await judgments.record({ url, prompt }, input, jev, { stop: signal, discardOnAbort: lease.cancelled, commitCall: options.commitCall });
+        if (recorded.outcome.status === 'Answered') {
+          if (recorded.reused && current()) options.onReuse?.(prompt.id);
+          return { reused: recorded.reused, answer: recorded.outcome };
+        }
+        if (recorded.retryAfterMs === undefined) throw new Error(failureReason ?? recorded.outcome.reason);
+        await waitForRetry(retryDelay(recorded.retryAfterMs), signal);
+      }
+      throw new Error('Pipeline attempt was interrupted.');
+    };
+
+    try {
+      while (current()) {
+        const queued = snapshot.definition.order.filter(id => outcomes[id]?.status === 'queued');
+        if (!queued.length) { save(true, true); logAttempt(); return { status: 'finished' }; }
+        const ready = queued.filter(id => readiness(snapshot.definition.byId[id]!) !== 'wait');
+        if (!ready.length) return terminalize('error', 'no ready step');
+        ready.sort((a, b) => {
+          const readyJoin = (id: string) => {
+            const step = snapshot.definition.byId[id]!;
+            return step.requiresOneOf.length > 0 && readiness(step) === 'ready'
+              && step.requiresOneOf.some(ref => outcomes[ref.step]?.status === 'queued'
+                && readiness(snapshot.definition.byId[ref.step]!) === 'ready')
+              && step.requiresOneOf.some(ref => dependenciesMatch(ref, outcomes[ref.step]));
+          };
+          return Number(readyJoin(b)) - Number(readyJoin(a));
+        });
+        const id = ready[0]!;
+        const step = snapshot.definition.byId[id]!;
+        const state = readiness(step);
+        if (state === 'skip') {
+          if (step.type === 'fetch-page') release(lease);
+          outcomes[id] = { status: 'skipped' };
+          executionOrder.push(id);
+          save();
+          continue;
+        }
+        if (!current()) break;
+        runningStep = id;
+        lease.step = id;
+        changed();
+        options.onStep?.(id);
+        if (step.type === 'fetch-page') {
+          const fetched = await fetch().finally(() => release(lease));
+          if (!current()) return interruption();
+          if (typeof fetched === 'object') {
+            save();
+            suspend(jobId, lease.origin, fetched.deferred, { revision, snapshot, promptById, candidate, evidence, outcomes, executionOrder, startedAt, requiredSteps });
+            return { status: 'deferred', refreshAfter: fetched.deferred };
+          }
+          outcomes[id] = { status: 'finished', result: fetched };
+        } else if (step.type === 'description-check') {
+          if (step.source === 'intake') {
+            const text = intakeDescription(evidence.intake);
+            const checked = await check(snapshot.descriptionCheckPromptId, text);
+            if (!current()) break;
+            recordDescriptionCheck(db, url, 'intake', checked.passed ? 'passed' : 'failed');
+            outcomes[id] = { status: checked.stopped && step.stopIfDealBreakers ? 'stopped' : 'finished', result: checked.passed };
+            if (text && !checked.passed) evidence = { ...evidence, description: { state: 'Unchecked', text: null } };
+            if (checked.passed && text) evidence = { ...evidence, description: { state: null, text } };
+            if (checked.stopped && step.stopIfDealBreakers) return terminalize('stopped');
+          } else {
+            const page = pages.get(url);
+            const text = page ? usablePageDescription(page) : null;
+            const checked = await check(snapshot.descriptionCheckPromptId, text);
+            if (!current()) break;
+            if (page && !text) recordDescriptionCheck(db, url, 'page', 'failed');
+            else if (text) recordDescriptionCheck(db, url, 'page', checked.passed ? 'passed' : 'failed');
+            outcomes[id] = { status: checked.stopped && step.stopIfDealBreakers ? 'stopped' : 'finished', result: checked.passed };
+            if (checked.passed && text) evidence = { ...evidence, description: { state: null, text } };
+            else if (!checked.passed) evidence = { ...evidence, description: { state: 'Invalid', text: null } };
+            if (checked.stopped && step.stopIfDealBreakers) return terminalize('stopped');
+          }
+        } else if (step.type === 'prompt' || step.type === 'prompt-array') {
+          const raw = snapshot.bindings.steps[id];
+          const ids = step.type === 'prompt' ? (typeof raw === 'number' ? [raw] : []) : (Array.isArray(raw) ? raw : []);
+          const settled = await Promise.all(ids.map(async promptId => {
+            const prompt = promptFor(promptId);
+            if (!prompt) return { promptId, status: 'error' as const, reason: 'Bound Prompt is unavailable.' };
+            try {
+              const { reused, answer } = await runJudgment(prompt, prepareInput(prompt, evidence, candidate));
+              return { promptId, status: 'finished' as const, reused, answer };
+            } catch (error) { return { promptId, status: 'error' as const, reason: error instanceof Error ? error.message : String(error) }; }
+          }));
+          if (!current()) break;
+          const failed = settled.filter(item => item.status === 'error');
+          const stopped = step.stopIfDealBreakers && settled.some(item => item.status === 'finished' && item.answer
+            && item.answer.answers && promptFor(item.promptId)?.questions.some(question => isDealBreaker(question, item.answer!.answers[question.id])));
+          outcomes[id] = { status: stopped ? 'stopped' : failed.length ? 'error' : 'finished', members: settled.map(item => item.status === 'finished'
+            ? { promptId: item.promptId, status: 'finished', reused: item.reused,
+              result: !!item.answer && !!promptFor(item.promptId)?.questions.some(question => isDealBreaker(question, item.answer!.answers[question.id])) }
+            : { promptId: item.promptId, status: 'error', reason: item.reason }), ...(failed.length ? { reason: failed.map(item => item.reason).join('; ') } : {}) };
+          save();
+          if (stopped) return terminalize('stopped');
+          if (failed.length) return terminalize('error', outcomes[id].reason);
+        } else {
+          const finalPrompt = promptFor(snapshot.finalScorePromptId);
+          if (!finalPrompt) throw new Error('Final Score Prompt is not bound.');
+          const scoring = snapshot.definition.scoringStepIds.flatMap(stepId => {
+            const value = snapshot.bindings.steps[stepId];
+            const ids = typeof value === 'number' ? [value] : Array.isArray(value) ? value : [];
+            return ids.map(promptFor).filter((prompt): prompt is NonNullable<typeof prompt> => !!prompt);
+          }).sort((a, b) => a.id - b.id);
+          const projection = judgments.outletProjections(scoring, candidate, url)(url, evidence);
+          if (projection.judgments.some(item => item.state !== 'Answered')) throw new Error('Required scoring Judgments are not available for Final Score.');
+          const finalEvidence = { ...evidence, outlet: projection.renderOutlet() };
+          await runJudgment(finalPrompt, prepareInput(finalPrompt, finalEvidence, candidate));
+          if (!current()) break;
+          outcomes[id] = { status: 'finished' };
+        }
+        runningStep = null;
+        if (!executionOrder.includes(id)) executionOrder.push(id);
+        save();
+      }
+      return interruption();
+    } catch (error) {
+      if (!current()) return interruption();
+      const reason = error instanceof Error ? error.message : String(error);
+      return terminalize('error', reason);
+    }
+  };
+
+  async function acquire(jobId: string, options: PipelineAttemptOptions, resume = false): Promise<PipelineAttemptResult> {
+    if (closed() || options.signal?.aborted) return { status: 'interrupted' };
+    const url = decodeJobId(jobId);
+    const revision = url ? intakeRevision(db, url) : null;
+    if (!url || revision === null) return { status: 'unavailable' };
+    supersede(jobId);
+    const active = leases.get(jobId);
+    if (active) {
+      if (active.revision === revision && !active.signal.aborted) return observe(active.done, options.signal);
+      await observe(active.done, options.signal);
+      if (closed() || options.signal?.aborted) return { status: 'interrupted' };
+      if (intakeRevision(db, url) !== revision) return { status: 'superseded' };
+      return acquire(jobId, options, resume);
+    }
+    const pending = deferred.get(jobId);
+    if (pending && (pending.timer !== undefined || (!resume && options.origin !== 'intake'))) {
+      return { status: 'deferred', refreshAfter: pending.refreshAfter };
+    }
+    if (!pending && !(options.snapshot?.pipeline.enabled ?? isEnabled())) return { status: 'unavailable' };
+    deferred.delete(jobId);
+    const superseded = new AbortController();
+    const cancelled = options.signal ? AbortSignal.any([shutdown.signal, options.signal]) : shutdown.signal;
+    const signal = AbortSignal.any([superseded.signal, cancelled]);
+    const backend = backendFor(url);
+    const done: Promise<PipelineAttemptResult> = Promise.resolve()
+      .then(async () => {
+        let result: PipelineAttemptResult | undefined;
+        try {
+          result = await execute(jobId, lease, options, backend, pending?.attempt);
+          return result;
+        } finally {
+          if (result?.status !== 'deferred') discardPipelineProgress(db, url, revision);
+        }
+      }).catch(error => {
+        if (intakeRevision(db, url) !== revision) return { status: 'superseded' } as const;
+        if (signal.aborted) return { status: 'interrupted' } as const;
+        console.error('Pipeline failed:', error);
+        return { status: 'error', reason: error instanceof Error ? error.message : String(error) } as const;
+      }).finally(() => {
+        leases.delete(jobId);
+        if (lease.backend) release(lease);
+        else changed();
+      });
+    const lease: Lease = { revision, url, origin: pending?.origin ?? options.origin, step: null, backend: null, done, superseded, signal, cancelled };
+    leases.set(jobId, lease);
+    if (backend) reserve(lease, backend);
+    changed();
+    return observe(done, options.signal);
+  }
+
+  return {
+    isEnabled,
+    snapshotConfig: () => snapshotConfig(judgments.pipelineConfig(), true),
+    runAttempt: (jobId: string, options: PipelineAttemptOptions) => acquire(jobId, options),
+    supersede,
+    pickNext,
+    waitForChange,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    inspect() {
+      const title = db.prepare('SELECT title FROM jobs WHERE url = ?');
+      return {
+        inFlight: [...leases].map(([jobId, { url, origin, step }]) => ({ jobId, url, origin, step,
+          title: (title.get(url) as { title: string | null } | undefined)?.title ?? null })),
+        deferred: [...deferred].map(([jobId, { origin, refreshAfter }]) => ({ jobId, origin, refreshAfter })),
+      };
+    },
+    async close() {
+      shutdown.abort();
+      for (const [jobId] of deferred) cancelDeferral(jobId, decodeJobId(jobId)!);
+      changed();
+      await Promise.all([...leases.values()].map(lease => lease.done));
+    },
+  };
+}
+
+export type PipelineEngine = ReturnType<typeof createPipelineEngine>;

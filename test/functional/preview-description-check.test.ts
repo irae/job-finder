@@ -142,7 +142,7 @@ t.test('Auto on a real Job fetches its Job Page even when the URL matches an Exa
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul: input.state.includes('Weak intake') ? 0.1 : 0.9 } } };
     },
     exampleJobs: () => [{ url: url('overlap'), title: 'Example', company: 'Co', page: 'Example text must not be used' }],
-    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+    pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   await intake([{ url: url('overlap'), description: 'Weak intake' }]);
   await setJobFlags(app, url('overlap'), { starred: true });
@@ -159,7 +159,7 @@ t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t
   const { app, save, select, intake, preview } = setup(t, {
     jev: async () => ({ model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.1 } } }),
     fetchPage: async () => { throw new Error('network timeout'); },
-    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+    pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   await intake([{ url: url('preview-fetch-error'), description: 'Intake text' }, { url: url('batch-fetch-error'), description: 'Intake text' }]);
   await setJobFlags(app, url('preview-fetch-error'), { starred: true });
@@ -319,7 +319,7 @@ t.test('an Auto batch resolves Intake with the Prompt it is judging when the Pip
       if (!deselected) { deselected = true; await deselect(); }
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul: input.state.includes('Weak') ? 0.1 : 0.9 } } };
     },
-    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+    pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   deselect = async () => { await setPipeline(app, { descriptionCheck: null }); };
   await intake([{ url: url('first'), description: 'Weak intake' }, { url: url('second'), description: 'Good intake' }]);

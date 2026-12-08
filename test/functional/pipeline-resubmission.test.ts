@@ -118,7 +118,7 @@ for (const restart of [false, true]) {
     let resumed = app;
     if (restart) {
       await app.close();
-      const first = createApp(app.dataDir, { pipelineQueue: { enqueue() {}, consume: () => undefined } });
+      const first = createApp(app.dataDir, { pipelineQueue: { enqueue() {}, consume: async () => undefined, depth: () => 0 } });
       await setPipeline(first, { descriptionCheck: 1, scoring: [2], finalScore: 91 });
       await first.close();
       resumed = { ...createApp(app.dataDir, {
@@ -185,7 +185,7 @@ t.test('a migrated Job follows the same resubmission rules', async t => {
   try {
     db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
       .run(url('migrated'), url('migrated'), pageText);
-    db.prepare(`UPDATE jobs SET intake_check = 'failed', intake_check_migrated = 1, page_check = 'passed', page_check_migrated = 1 WHERE url = ?`)
+    db.prepare(`UPDATE jobs SET intake_check = 'failed', page_check = 'passed' WHERE url = ?`)
       .run(url('migrated'));
   } finally { db.close(); }
   await put('/api/prompts/1', check);

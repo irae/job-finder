@@ -105,7 +105,7 @@ t.test('selects empty and rejected Intake descriptions, skipping accepted, Stale
     { url: url('migrated'), description: 'Weak migrated' },
   ]);
   sql(`UPDATE judgments SET input_digest = 'older' WHERE url = ?`, url('stale'));
-  sql(`UPDATE jobs SET intake_check = 'failed', intake_check_migrated = 1, page_check = 'passed', page_check_migrated = 1 WHERE url = ?`, url('migrated'));
+  sql(`UPDATE jobs SET intake_check = 'failed', page_check = 'passed' WHERE url = ?`, url('migrated'));
   const calls = requests.length;
 
   const log = await backfill();

@@ -1,13 +1,15 @@
 export interface PipelineQueue {
   enqueue(jobId: string): void;
-  consume(): string | undefined;
+  consume(): Promise<string | undefined>;
+  depth(): number;
 }
 
 export function inProcessPipelineQueue(): PipelineQueue {
   const ids = new Set<string>();
   return {
     enqueue: id => { ids.add(id); },
-    consume: () => {
+    depth: () => ids.size,
+    consume: async () => {
       const id = ids.values().next().value;
       if (id !== undefined) ids.delete(id);
       return id;

@@ -113,7 +113,7 @@ test('Preview Pipeline runs only the selected real Job and displays persisted st
     '/api/jobs/id-a?view=inbox&incomplete=true': {
       job: { ...pipelineJob, description: 'Detailed description' }, previous: null, next: null, hidden: true, position: null, total: 1,
       judgments: [{ prompt: prompt(7, 'Remote'), state: 'Answered', answer: answered(0.9), evaluatedAt: '2026-01-02T00:00:00.000Z' }],
-      debug: { description: 'intake', intake: { result: 'passed', migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z', stopped: false, outcomes: { 'final-score': { status: 'finished' } } } },
+      debug: { description: 'intake', intake: { result: 'passed', judgment: null }, page: { result: null, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: '2026-01-01T00:01:00.000Z', stopped: false, outcomes: { 'final-score': { status: 'finished' } } } },
     },
   }));
   const { wrapper } = await mountApp('/judgment');
@@ -182,7 +182,7 @@ test('a Starred Job opens under /judgment, steps through all Starred Jobs, and t
       finalScore: 100, finalScoreStale: false, lastJudged: null, judgments: [] }, pipelineAttempt: { outcomes: {} } },
     '/api/jobs/id-a?view=inbox&incomplete=true': {
       ...detail,
-      debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: null, stopped: false, outcomes: {} } },
+      debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, finalScore: null, pipelineAttempt: { startedAt: '2026-01-01T00:00:00.000Z', finishedAt: null, stopped: false, outcomes: {} } },
     },
     '/api/jobs/id-a?': detail,
   }));

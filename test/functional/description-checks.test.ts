@@ -80,8 +80,8 @@ t.test('the migration keeps existing Descriptions and Judgments current', async 
   t.equal((await judge('kept')).statusCode, 409);
   await app.close();
 
-  db.exec(`ALTER TABLE jobs DROP COLUMN intake_check; ALTER TABLE jobs DROP COLUMN intake_check_migrated;
-    ALTER TABLE jobs DROP COLUMN page_check; ALTER TABLE jobs DROP COLUMN page_check_migrated;
+  db.exec(`ALTER TABLE jobs DROP COLUMN intake_check;
+    ALTER TABLE jobs DROP COLUMN page_check;
     ALTER TABLE jobs ADD COLUMN fetch_required INTEGER NOT NULL DEFAULT 1; ALTER TABLE jobs ADD COLUMN judgment_required INTEGER NOT NULL DEFAULT 1;
     DELETE FROM migrations WHERE name = '015_description_checks.ts'`);
   const migrated = createApp(app.dataDir, {
