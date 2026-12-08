@@ -792,7 +792,7 @@ const jobNote = computed(() => !jobs.value.length
                     <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} No Judgment was saved for this call.
                   </p>
                   <p v-else-if="group.judgment.lastFailure" class="jpx2-run-issues" role="alert">
-                    <strong>No Judgment was saved for this call.</strong> {{ group.judgment.lastFailure.reason }} · {{ fmtUtcTimestamp(group.judgment.lastFailure.failedAt) }}
+                    <strong>No Judgment was saved for this call.</strong> <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.judgment.lastFailure.reason }} · {{ fmtUtcTimestamp(group.judgment.lastFailure.failedAt) }}
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
                     <strong>{{ checkPreview && checkInput === 'auto' ? 'Auto Description Check stopped' : 'No JEV call was made' }}</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}

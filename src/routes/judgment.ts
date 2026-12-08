@@ -148,14 +148,11 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   };
   async function savedAnswers(url: string, job: JobEvidence, prompts: Prompt[], input: DescriptionInput | null, group: JobGroup, candidate: CandidateDocuments) {
     if (!input) return prompts.map(prompt => ({
-      url, promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, job, candidate),
-      lastFailure: store.failureFor({ url, prompt }, job, candidate),
+      url, promptId: prompt.id, ...store.previewAnswer({ url, prompt }, job, candidate),
     }));
     const prompt = prompts[0]!;
-    const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false, async evidence => {
-      const outcome = store.previewAnswer({ url, prompt }, evidence, candidate);
-      return { outcome, lastFailure: store.failureFor({ url, prompt }, evidence, candidate) };
-    });
+    const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false,
+      async evidence => store.previewAnswer({ url, prompt }, evidence, candidate));
     return [{
       url, promptId: prompt.id,
       outcome: found && 'outcome' in found ? found.outcome : null,

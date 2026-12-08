@@ -21,7 +21,7 @@ export interface BackfillOptions {
 function intakeCheckNow(judgments: JudgmentStore, prompt: PromptDraft, url: string, intake: JobEvidence['intake']) {
   const text = intakeDescription(intake);
   if (!text) return null;
-  const saved = judgments.previewAnswer({ url, prompt }, descriptionCheckEvidence(intake, text), { profile: '', preferences: '' });
+  const { outcome: saved } = judgments.previewAnswer({ url, prompt }, descriptionCheckEvidence(intake, text), { profile: '', preferences: '' });
   return saved?.status === 'Answered' ? resolveDescriptionCheck(prompt, saved) : 'stale';
 }
 

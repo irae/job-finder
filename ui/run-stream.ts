@@ -2,18 +2,21 @@ import { shallowRef } from 'vue';
 import { refreshCounts, showToast } from './triage.ts';
 
 import type { ActiveRunSnapshot, QueueSnapshot } from '../src/runs/runner.ts';
+import type { SelectionBucket } from '../src/runs/selection.ts';
 
 export type { ActiveRunSnapshot, QueueSnapshot };
 
 export type PipelineRunStart = { all: true; workers: number } | { selections: string[]; workers: number };
 
-const selectionLabels: Record<string, string> = {
-  'not-run': 'Not run', incomplete: 'Incomplete', stale: 'Stale', stopped: 'Stopped', invalid: 'Invalid', all: 'All',
+export const selectionLabels: Record<SelectionBucket, string> = {
+  'not-run': 'Not run', incomplete: 'Incomplete', stale: 'Stale', stopped: 'Stopped', invalid: 'Invalid',
 };
+export const selectionBuckets = Object.keys(selectionLabels) as SelectionBucket[];
 
 export function selectionSummary(selection: string) {
   if (selection === 'all') return 'All';
-  return selection.split(',').filter(Boolean).map(part => selectionLabels[part] ?? part).join(', ');
+  return selection.split(',').filter(Boolean)
+    .map(part => Object.hasOwn(selectionLabels, part) ? selectionLabels[part as SelectionBucket] : part).join(', ');
 }
 
 export const activeRun = shallowRef<ActiveRunSnapshot | null>(null);

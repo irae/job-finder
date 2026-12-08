@@ -23,7 +23,7 @@ class RunFeed extends EventTarget {
 }
 
 const running: ActiveRunSnapshot = {
-  id: 7, promptId: 0, promptTitle: 'Pipeline', selection: 'not-run,incomplete,stale', status: 'running', sessionsCount: 2,
+  id: 7, selection: 'not-run,incomplete,stale', status: 'running', sessionsCount: 2,
   processed: 2, total: 5, answered: 1, reused: 1, failed: 0, inputTokens: 3000, outputTokens: 18,
   elapsedMs: 4000, waitingRetry: null, workers: 4,
   jobsFinished: 2, jobsStopped: 0, jobsError: 0, jobsDeferred: 1, jobsSuperseded: 0, stopReason: null,

@@ -21,7 +21,7 @@ export type StoredRun = Omit<RunSummary, 'endedAt' | 'promptId' | 'promptTitle' 
   profilePath: string | null; model: string | null; inputTokens: number; outputTokens: number;
   pipelineDigest: string | null; workers: number | null;
   jobsFinished: number; jobsStopped: number; jobsError: number; jobsDeferred: number; jobsSuperseded: number;
-  label: 'Pipeline Run' | 'Prompt Run' | null;
+  label: 'Pipeline Run' | 'Prompt Run' | 'JEV batch' | null;
 };
 export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[] };
 export type RunSelection = 'not-judged' | 'stale' | 'all';
@@ -61,7 +61,7 @@ function readRun(row: RunRow): StoredRun {
     model: row.model, pipelineDigest: row.pipeline_digest, workers: row.workers,
     jobsFinished: row.jobs_finished, jobsStopped: row.jobs_stopped, jobsError: row.jobs_error,
     jobsDeferred: row.jobs_deferred, jobsSuperseded: row.jobs_superseded,
-    label: row.kind === 'pipeline' ? 'Pipeline Run' : row.kind === 'run' || row.kind === 'batch' ? 'Prompt Run' : null,
+    label: row.kind === 'pipeline' ? 'Pipeline Run' : row.kind === 'run' ? 'Prompt Run' : row.kind === 'batch' ? 'JEV batch' : null,
   };
 }
 
@@ -336,7 +336,7 @@ export class RunStore {
     const allCalls = runs.flatMap(run => run.calls);
     const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM judgments').get() as { count: number };
     const totals = {
-      runs: runs.filter(run => run.kind === 'run').length, previews: runs.filter(run => run.kind === 'preview').length,
+      runs: runs.filter(run => run.kind === 'run' || run.kind === 'pipeline').length, previews: runs.filter(run => run.kind === 'preview').length,
       singles: runs.filter(run => run.kind === 'single').length,
       calls: allCalls.length, failedCalls: allCalls.filter(call => call.outcome !== 'Answered' && call.httpStatus !== 429).length, judgmentRows: count,
       inputTokens: runs.reduce((total, run) => total + run.inputTokens, 0),

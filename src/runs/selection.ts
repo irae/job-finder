@@ -1,14 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
 import { prepareDescriptionCheckInput } from '../judgment/description-check.ts';
-import { inputDigest, prepareInput, type CandidateDocuments } from '../judgment/inputs.ts';
-import type { SavedAnswer } from '../judgment/evaluate.ts';
+import { inputDigest } from '../judgment/inputs.ts';
 import { renderOutlet } from '../judgment/outlet.ts';
 import type { Prompt } from '../judgment/prompt.ts';
-import { resolveAnswer } from '../judgment/prompt.ts';
 import type { PipelineConfigSnapshot } from '../pipeline/engine.ts';
 import { intakeDescription, jobEvidence } from '../store/description.ts';
-import type { JudgmentStore, PromptJudgment } from '../store/judgments.ts';
+import type { JudgmentStore } from '../store/judgments.ts';
 import { pipelineDigest } from './digest.ts';
 
 export const selectionBuckets = ['not-run', 'incomplete', 'stale', 'stopped', 'invalid'] as const;
@@ -41,7 +39,6 @@ export type RunProjection = {
 };
 
 type Attempt = { stopped: boolean; requiredSteps: string[]; outcomes: Record<string, { status?: string }> };
-type Version = { digest: string; answer: SavedAnswer; definition: Prompt };
 type JobRow = {
   url: string; title: string | null; company: string | null; data: string;
   intakeCheck: 'passed' | 'failed' | null; pageCheck: 'passed' | 'failed' | null; pageDescription: string | null;
@@ -53,31 +50,6 @@ const DEFAULT_INPUT_TOKENS = 3000;
 
 function chosenBuckets(canonical: string) {
   return canonical === 'all' ? null : new Set(canonical.split(','));
-}
-
-function projectPrompt(url: string, prompt: Prompt, evidence: ReturnType<typeof jobEvidence>, candidate: CandidateDocuments,
-  versions: Map<string, Map<number, Map<string, Version>>>, newest: Map<string, Map<number, Version>>,
-): PromptJudgment {
-  const input = evidence.description.state ? null : prepareInput(prompt, evidence, candidate);
-  const digest = input && !('status' in input) ? inputDigest(prompt, input) : null;
-  const available = versions.get(url)?.get(prompt.id);
-  if (evidence.description.state || !available?.size || !digest) {
-    return { prompt, state: evidence.description.state ?? 'Not judged', answer: null, evaluatedAt: null };
-  }
-  const current = available.get(digest);
-  const row = current ?? newest.get(url)?.get(prompt.id);
-  if (!row) return { prompt, state: 'Not judged', answer: null, evaluatedAt: null };
-  const judgment: PromptJudgment = { prompt, state: current ? 'Answered' : 'Stale', answer: row.answer, evaluatedAt: null };
-  if (!current) {
-    const staleRatings = Object.fromEntries(row.definition.questions.flatMap(question => {
-      const raw = row.answer.answers[question.id];
-      if (raw?.type !== 'score' || question.kind !== 'score') return [];
-      const result = resolveAnswer(raw, question);
-      return result.kind === 'score' ? [[question.id, result.normalized]] : [];
-    }));
-    if (Object.keys(staleRatings).length) judgment.staleRatings = staleRatings;
-  }
-  return judgment;
 }
 
 export async function projectSelection(db: DatabaseSync, judgments: JudgmentStore, canonical: string, chunkSize = 200): Promise<RunProjection> {
@@ -99,26 +71,7 @@ export async function projectSelection(db: DatabaseSync, judgments: JudgmentStor
       return prompt ? [prompt] : [];
     }), candidate,
   };
-  const versions = new Map<string, Map<number, Map<string, Version>>>();
-  const newest = new Map<string, Map<number, Version>>();
-  if (boundIds.length) {
-    const rows = db.prepare(`SELECT url, prompt_id, input_digest, outcome, definition FROM judgments
-      WHERE prompt_id IN (SELECT value FROM json_each(?)) AND json_extract(outcome, '$.status') = 'Answered'
-      ORDER BY id DESC`).all(JSON.stringify(boundIds)) as { url: string; prompt_id: number; input_digest: string; outcome: string; definition: string }[];
-    for (const row of rows) {
-      let byPrompt = versions.get(row.url);
-      if (!byPrompt) versions.set(row.url, byPrompt = new Map());
-      let byDigest = byPrompt.get(row.prompt_id);
-      if (!byDigest) byPrompt.set(row.prompt_id, byDigest = new Map());
-      if (!byDigest.has(row.input_digest)) {
-        const version = { digest: row.input_digest, answer: JSON.parse(row.outcome) as SavedAnswer, definition: JSON.parse(row.definition) as Prompt };
-        byDigest.set(row.input_digest, version);
-        let first = newest.get(row.url);
-        if (!first) newest.set(row.url, first = new Map());
-        if (!first.has(row.prompt_id)) first.set(row.prompt_id, version);
-      }
-    }
-  }
+  const history = judgments.judgmentHistory(snapshot.prompts);
   const averages = new Map<number, number>();
   if (boundIds.length) {
     const rows = db.prepare(`SELECT prompt_id, AVG(input_tokens) AS avg FROM judgments
@@ -152,18 +105,19 @@ export async function projectSelection(db: DatabaseSync, judgments: JudgmentStor
     const stopped = attempt?.stopped ?? false;
     const untouched = !attempt || Object.values(attempt.outcomes).every(outcome => outcome.status === 'queued');
     const described = evidence.description.state === null;
-    const judgments = described ? scoring.map(prompt => projectPrompt(row.url, prompt, evidence, candidate, versions, newest)) : [];
-    const missingScore = described && judgments.some(item => item.answer === null);
-    const outlet = described && finalPrompt ? renderOutlet(judgments) : '';
-    const finalJudgment = described && finalPrompt
-      ? projectPrompt(row.url, finalPrompt, { ...evidence, outlet }, candidate, versions, newest) : null;
-    const missingFinal = described && !!finalPrompt && finalJudgment?.answer === null;
+    const scores = described ? scoring.map(prompt => history.project(row.url, prompt, evidence, candidate)) : [];
+    const missingScore = scores.some(({ judgment }) => judgment.answer === null);
+    const final = described && finalPrompt ? history.project(row.url, finalPrompt, {
+      ...evidence, outlet: renderOutlet(scores.map(({ judgment }) => judgment)),
+    }, candidate) : null;
+    const missingFinal = final?.judgment.answer === null;
+    const stale = (final ? [...scores, final] : scores).some(({ judgment, newerVersion }) => judgment.state === 'Stale' || newerVersion);
     const requiredError = !!attempt && attempt.requiredSteps.some(id => attempt.outcomes[id]?.status === 'error');
     const failedUnchecked = evidence.description.state === 'Unchecked' && !!attempt && !untouched;
     const buckets: SelectionBucket[] = [];
     if (!invalid && !stopped && untouched) buckets.push('not-run');
     if (!invalid && !stopped && (missingScore || missingFinal || requiredError || failedUnchecked)) buckets.push('incomplete');
-    if (!invalid && !stopped && (judgments.some(item => item.state === 'Stale') || finalJudgment?.state === 'Stale')) buckets.push('stale');
+    if (!invalid && !stopped && stale) buckets.push('stale');
     if (stopped) buckets.push('stopped');
     if (invalid) buckets.push('invalid');
     for (const bucket of buckets) counts[bucket]++;
@@ -175,14 +129,14 @@ export async function projectSelection(db: DatabaseSync, judgments: JudgmentStor
       calls++;
       tokens += averages.get(prompt.id) ?? DEFAULT_INPUT_TOKENS;
     };
-    add(descriptionPrompt, descriptionMissing(row.url, descriptionPrompt, evidence, versions));
+    add(descriptionPrompt, descriptionMissing(row.url, descriptionPrompt, evidence, history.hasAnswer));
     let scoringCall = false;
-    for (const prompt of scoring) {
-      const missing = !described || judgments.find(item => item.prompt.id === prompt.id)?.state !== 'Answered';
+    for (const [index, prompt] of scoring.entries()) {
+      const missing = scores[index]?.judgment.state !== 'Answered';
       if (missing) scoringCall = true;
       add(prompt, missing);
     }
-    add(finalPrompt, scoringCall || !described || finalJudgment?.state !== 'Answered');
+    add(finalPrompt, scoringCall || final?.judgment.state !== 'Answered');
   }
   return {
     canonical, digest: pipelineDigest(pipeline, prompts, candidate), pipelineEnabled: pipeline.enabled,
@@ -192,13 +146,13 @@ export async function projectSelection(db: DatabaseSync, judgments: JudgmentStor
 }
 
 function descriptionMissing(url: string, prompt: Prompt | null, evidence: ReturnType<typeof jobEvidence>,
-  versions: Map<string, Map<number, Map<string, Version>>>,
+  hasAnswer: (url: string, promptId: number, digest: string) => boolean,
 ) {
   if (!prompt) return false;
   const text = evidence.description.state === null ? evidence.description.text : intakeDescription(evidence.intake);
   if (!text) return true;
   const input = prepareDescriptionCheckInput(prompt, evidence.intake, text);
   if ('status' in input) return true;
-  return !versions.get(url)?.get(prompt.id)?.has(inputDigest(prompt, input));
+  return !hasAnswer(url, prompt.id, inputDigest(prompt, input));
 }
 

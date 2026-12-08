@@ -1,26 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, shallowRef, watch } from 'vue';
 import type { RunEstimate } from '../src/runs/runner.ts';
+import type { SelectionBucket } from '../src/runs/selection.ts';
 import AppLayout from './AppLayout.vue';
 import PageHeader from './PageHeader.vue';
 import { fmtUtcTimestamp, plural } from './format.ts';
 import { setJudgmentMode } from './judgment-mode.ts';
 import {
-  activeRun, lastRun, logs, queue, selectionSummary, startRunWithStream, stopRun, streamState,
+  activeRun, lastRun, logs, queue, selectionBuckets as buckets, selectionLabels, selectionSummary, startRunWithStream, stopRun, streamState,
   type ActiveRunSnapshot,
 } from './run-stream.ts';
 import { dismissToast, toast } from './triage.ts';
 
-const buckets = ['not-run', 'incomplete', 'stale', 'stopped', 'invalid'] as const;
-type Bucket = typeof buckets[number];
-const labels: Record<Bucket, string> = {
-  'not-run': 'Not run', incomplete: 'Incomplete', stale: 'Stale', stopped: 'Stopped', invalid: 'Invalid',
-};
 const origins: Record<string, string> = { intake: 'Intake', run: 'Run', preview: 'Preview' };
 const statuses = { running: 'Running', stopping: 'Stopping…', stopped: 'Stopped', completed: 'Completed', 'finalization-failed': 'Finalization failed' };
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
 const dollars = (usd: number) => `$${usd.toFixed(4)}`;
-const checked = reactive<Record<Bucket, boolean>>({
+const checked = reactive<Record<SelectionBucket, boolean>>({
   'not-run': true, incomplete: true, stale: true, stopped: false, invalid: false,
 });
 const all = ref(false);
@@ -168,7 +164,7 @@ watch(logs, async () => {
           <legend>Selection</legend>
           <label v-for="bucket in buckets" :key="bucket">
             <input v-model="checked[bucket]" type="checkbox" :name="bucket" :disabled="locked || all">
-            {{ labels[bucket] }}
+            {{ selectionLabels[bucket] }}
             <span class="num">{{ estimate ? number.format(estimate.counts[bucket]) : '—' }}</span>
           </label>
           <label>

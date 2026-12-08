@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { DatabaseSync } from 'node:sqlite';
+import { setImmediate } from 'node:timers/promises';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { JevError, type JevInput } from '../../src/judgment/jev.ts';
@@ -143,6 +144,31 @@ t.test('selection counts exclude archived, started, and applied jobs and estimat
   t.equal((await estimate('selections=not-run')).counts['not-run'], 2);
 });
 
+t.test('Stale selection includes a Job with a newer Judgment even when the original inputs return', async t => {
+  let calls = 0;
+  const app = testApp(t, { jev: async input => { calls++; return answerFor(input); } });
+  const jobUrl = url('reverted');
+  const detailUrl = `/api/jobs/${encodeJobId(jobUrl)}`;
+  await prompts(app);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await intake(app, [{ url: jobUrl, description: 'A clear role' }]);
+  await app.pipeline.idle();
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
+  const edited = await inject(app.handler, { method: 'POST', url: `${detailUrl}/judge`, payload: { mode: 'stale' } });
+  t.match(edited.json(), { pipelineError: null });
+  t.equal(calls, 4, 'both versions of the ordinary Prompt were answered');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fit });
+
+  const detail = (await inject(app.handler, detailUrl)).json();
+  t.match(detail.judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
+  const estimate = await inject(app.handler, '/api/runs/estimate?selections=stale');
+  t.match(estimate.json(), { counts: { stale: 1 }, matchingJobs: 1, estimatedCalls: 0 });
+  const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } });
+  t.equal(started.statusCode, 202, started.body);
+  await app.runner.idle();
+  t.equal(calls, 4, 'the Run reused the original Judgment without calling JEV');
+});
+
 t.test('runs N workers, resumes by digest and selection, and abandons a different selection', async t => {
   let open = 0;
   let maxOpen = 0;
@@ -200,6 +226,7 @@ t.test('runs N workers, resumes by digest and selection, and abandons a differen
   t.equal(replaced.json().resumed, false);
   await app.runner.idle();
   const listed = (await inject(app.handler, '/api/runs')).json();
+  t.equal(listed.totals.runs, 3, 'Pipeline Runs are counted once each, including resumed Runs');
   t.equal(listed.runs.find((run: { id: number }) => run.id === body.run.id).label, 'Pipeline Run');
   t.equal(listed.runs.find((run: { id: number }) => run.id === unfinished.json().run.id).status, 'abandoned');
 });
@@ -263,6 +290,44 @@ t.test('a Run joins an Intake attempt and detaches on Stop without aborting it',
   const detail = (await inject(app.handler, `/api/jobs/${encodeJobId(url('shared'))}`)).json();
   t.equal(detail.job.stopped, false);
   t.equal(detail.job.state, null);
+});
+
+t.test('stopping a Run preserves an in-flight Judgment shared with Prompt Preview', async t => {
+  const dispatched = gate();
+  const hold = gate();
+  let editedCalls = 0;
+  const app = testApp(t, { jev: async input => {
+    if (input.state.startsWith('Edited')) {
+      editedCalls++;
+      dispatched.resolve();
+      await hold.promise;
+    }
+    return answerFor(input);
+  } });
+  const jobUrl = url('shared-prompt');
+  await prompts(app);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await intake(app, [{ url: jobUrl, description: 'A clear role' }]);
+  await app.pipeline.idle();
+  await inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(jobUrl)}/flags`, payload: { starred: true } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
+  const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'], workers: 1 } });
+  t.equal(started.statusCode, 202, started.body);
+  const { id: runId, sessionsCount } = started.json().run;
+  await dispatched.promise;
+
+  const payload = { jobUrl, group: 'starred', promptId: 2 };
+  const preview = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload });
+  try {
+    await setImmediate();
+    const stopped = await inject(app.handler, { method: 'POST', url: '/api/runs/stop', payload: { runId, sessionsCount } });
+    t.equal(stopped.statusCode, 202, stopped.body);
+    await app.runner.idle();
+  } finally { hold.resolve(); }
+  t.match((await preview).json(), { results: [{ reused: true, outcome: { status: 'Answered' } }] });
+  const saved = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload });
+  t.match(saved.json(), { results: [{ outcome: { status: 'Answered' } }] });
+  t.equal(editedCalls, 1, 'the Run and Prompt Preview shared one outbound call');
 });
 
 t.test('an Intake revision supersedes the Run attempt and a Job Page 429 defers it', async t => {

@@ -81,6 +81,22 @@ test('checking Judge all Starred Jobs shows saved answers for every Starred Job 
   expect(counters(wrapper)).toEqual(['answered', '0', 'reused', '1', 'failed', '0', 'Unchecked', '0', 'Invalid', '0']);
 });
 
+test('a saved batch failure identifies the Job without running JEV', async () => {
+  const calls = stubFetch(handlers({
+    '/api/judgment/starred-batch/answer': { results: [
+      { url: 'https://example.com/a', promptId: 7, outcome: answered(0.9) },
+      { url: 'https://example.com/b', promptId: 7, outcome: null, lastFailure: {
+        reason: 'JEV timed out.', failedAt: '2026-01-02T00:00:00.000Z', errorKind: 'timeout', httpStatus: null,
+      } },
+    ] },
+  }));
+  const { wrapper } = await mountApp('/judgment');
+  await allStarred(wrapper).setValue(true);
+  await flushPromises();
+  expect(wrapper.get('.jpx2-result [role="alert"]').text()).toContain('No Judgment was saved for this call. B · JEV timed out.');
+  expect(calls.some(call => call.url === '/api/judgment/starred-batch')).toBe(false);
+});
+
 test('Run preview judges all Starred Jobs without a confirm, lists each Job, and reports counters, failures and Prompt problems', async () => {
   const confirm = vi.fn(() => false);
   vi.stubGlobal('confirm', confirm);

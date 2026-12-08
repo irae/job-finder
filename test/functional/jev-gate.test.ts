@@ -198,6 +198,32 @@ t.test('a non-429 failure is kept as diagnostics, shown for Description Check, a
   t.ok(fetches.length > 0);
 });
 
+t.test('passive Judgment reads show the Final Score failure only with fresh Outlet inputs', async t => {
+  const jobUrl = url('failed-final');
+  let calls = 0;
+  const app = testApp(t, { jev: async input => {
+    calls++;
+    if (input.questions[30]) throw new JevError('JEV returned HTTP 500.', { httpStatus: 500, errorKind: 'http' });
+    return answer(input);
+  } });
+  await save(app, check);
+  await save(app, scoring);
+  await save(app, outlet);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'A clear job posting' }] } });
+  await app.pipeline.idle();
+  await setJobFlags(app, jobUrl, { starred: true });
+  const preview = () => inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload: { jobUrl, group: 'starred', promptId: 3 } });
+  const failed = { promptId: 3, outcome: null, lastFailure: { reason: 'JEV returned HTTP 500.', httpStatus: 500, failedAt: String } };
+  t.match((await preview()).json(), { results: [failed] });
+  const batch = await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch/answer', payload: { urls: [jobUrl], group: 'starred', promptId: 3 } });
+  t.match(batch.json(), { results: [{ url: jobUrl, ...failed }] });
+
+  await save(app, { ...scoring, context: 'Edited <Job>' });
+  t.same((await preview()).json(), { results: [{ promptId: 3, outcome: null }] });
+  t.equal(calls, 3, 'looking up saved failures did not call JEV');
+});
+
 t.test('a terminal Pipeline step error is reported separately from completion', async t => {
   const app = testApp(t, { jev: async input => {
     if (Number(Object.keys(input.questions)[0]) === 20) throw new Error('scoring unavailable');

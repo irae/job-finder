@@ -19,7 +19,7 @@ class FakeEventSource extends EventTarget {
 }
 
 const run = {
-  id: 7, promptId: 0, promptTitle: 'Pipeline', selection: 'not-run,incomplete', status: 'running',
+  id: 7, selection: 'not-run,incomplete', status: 'running',
   sessionsCount: 1, processed: 0, total: 1500, answered: 0, reused: 0, failed: 0,
   inputTokens: 0, outputTokens: 0, elapsedMs: 0, waitingRetry: null, workers: 4,
   jobsFinished: 0, jobsStopped: 0, jobsError: 0, jobsDeferred: 0, jobsSuperseded: 0, stopReason: null,

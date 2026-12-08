@@ -44,7 +44,7 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const pages = new JobPageStore(db, dataDir);
   const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
-  const runner = new RunRunner(db, runs, judgments, jev, pipeline, options.runTiming);
+  const runner = new RunRunner(db, runs, judgments, pipeline, options.runTiming);
   const shutdown = new AbortController();
   const router = createRouter(
     new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,

@@ -1,7 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import type { JevTiming } from '../judgment/cooldown.ts';
-import type { Jev } from '../judgment/jev.ts';
 import { encodeJobId } from '../jobs/job-id.ts';
 import type { PipelineAttemptResult, PipelineConfigSnapshot } from '../pipeline/engine.ts';
 import type { Pipeline } from '../pipeline/worker.ts';
@@ -14,8 +13,6 @@ import { canonicalSelection, projectSelection, selectionBuckets, type SelectionC
 
 export type ActiveRunSnapshot = {
   id: number;
-  promptId: number;
-  promptTitle: string;
   selection: string;
   status: 'running' | 'stopping' | 'stopped' | 'completed' | 'finalization-failed';
   sessionsCount: number;
@@ -99,16 +96,14 @@ export class RunRunner {
   private db: DatabaseSync;
   private runs: RunStore;
   private judgments: JudgmentStore;
-  private jev: Jev;
   private engine: Pipeline['engine'];
   private pipeline: Pipeline;
   private unsubscribe: () => void;
 
-  constructor(db: DatabaseSync, runs: RunStore, judgments: JudgmentStore, jev: Jev, pipeline: Pipeline, timing: RunTiming = {}) {
+  constructor(db: DatabaseSync, runs: RunStore, judgments: JudgmentStore, pipeline: Pipeline, timing: RunTiming = {}) {
     this.db = db;
     this.runs = runs;
     this.judgments = judgments;
-    this.jev = jev;
     this.pipeline = pipeline;
     this.engine = pipeline.engine;
     this.now = timing.now ?? Date.now;
@@ -195,7 +190,7 @@ export class RunRunner {
     const pending = this.runs.pendingPipelineJobs(begun.runId).map(job => ({ ...job, jobId: encodeJobId(job.url) }));
     const previous = begun.run;
     const run: ActiveRunSnapshot = {
-      id: begun.runId, promptId: 0, promptTitle: 'Pipeline', selection: canonical, status: 'running',
+      id: begun.runId, selection: canonical, status: 'running',
       sessionsCount: begun.sessionNumber, processed: previous.jobsFinished + previous.jobsStopped + previous.jobsError + previous.jobsDeferred + previous.jobsSuperseded,
       total: previous.jobs, answered: previous.answered, reused: previous.reused, failed: previous.failed,
       inputTokens: previous.inputTokens, outputTokens: previous.outputTokens, elapsedMs: previous.elapsedMs,
@@ -255,13 +250,9 @@ export class RunRunner {
           await this.engine.waitForChange(active.stop.signal);
           continue;
         }
-        const child = new AbortController();
-        const abortChild = () => child.abort();
-        if (active.stop.signal.aborted) child.abort();
-        else active.stop.signal.addEventListener('abort', abortChild, { once: true });
         try {
           const result = await this.engine.runAttempt(job.jobId, {
-            origin: 'run', signal: child.signal, snapshot: active.snapshot,
+            origin: 'run', signal: active.stop.signal, snapshot: active.snapshot,
             commitCall: (call, save) => this.onCall(active, job, call, save),
             onReuse: () => this.onReuse(active, job),
           });
@@ -270,8 +261,6 @@ export class RunRunner {
           if (!active.stop.signal.aborted) {
             this.finishJob(active, job, { status: 'error', reason: error instanceof Error ? error.message : String(error) });
           } else active.claimed.delete(job.url);
-        } finally {
-          active.stop.signal.removeEventListener('abort', abortChild);
         }
       }
     };
@@ -315,6 +304,14 @@ export class RunRunner {
   }
 
   private onCall(active: Active, job: TrackedJob, call: RunCall, saveAnswer?: () => void) {
+    if (active.ended !== undefined) {
+      if (saveAnswer) {
+        this.db.exec('BEGIN IMMEDIATE');
+        try { saveAnswer(); this.db.exec('COMMIT'); }
+        catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      }
+      return;
+    }
     const at = new Date(this.now()).toISOString();
     const label = this.label(job);
     let event: RunEvent;
