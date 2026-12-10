@@ -75,4 +75,3 @@ For local testing, prefer a private production copy in an isolated data director
 
 - Tracker issues (private Forgejo): #01 and #13 for API research, #17 for the smoke test, #08 for Judgment behavior, #25 for description extraction and input guards, #26 for saving and reusing answers, #29 for triage views and answers-only persistence. The November 21 grouping experiment's private evidence is not tracked.
 - Code: [`src/judgment/jev.ts`](../src/judgment/jev.ts) sends and parses calls; [`src/judgment/inputs.ts`](../src/judgment/inputs.ts) prepares and hashes inputs from the pills in [`src/judgment/pills.ts`](../src/judgment/pills.ts), with Job Metadata rendered by [`src/judgment/job-metadata.ts`](../src/judgment/job-metadata.ts); [`src/judgment/evaluate.ts`](../src/judgment/evaluate.ts) asks JEV; [`src/store/judgments.ts`](../src/store/judgments.ts) stores and reads outcomes; [`src/store/description.ts`](../src/store/description.ts) selects the description.
-ption.
