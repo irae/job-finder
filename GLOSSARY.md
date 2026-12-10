@@ -180,7 +180,7 @@ A Job that has a Description but no Answered or Stale Judgment for a Prompt in u
 _Avoid_: Missing, unjudged, pending
 
 **Preview**:
-Running one saved **Prompt** or the current **Pipeline** on a single **Job** from the Judgment screen to inspect the result. A Preview never reads Stale data, and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
+Running one saved **Prompt** on a **Job**, or the current **Pipeline** on one **Job** or every **Job** in the selected Preview Job group, from the Judgment screen to inspect the result. A Preview never reads Stale data, and its Judgments are kept and count in the Inbox like a Run's. A Prompt must be saved before it can be previewed.
 _Avoid_: Dry Run, test run
 
 **Example Job**:
