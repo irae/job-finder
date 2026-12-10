@@ -53,13 +53,19 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
       if (engine.isEnabled()) dispatch(jobId);
       else changed();
     },
-    async runOne(jobId: string) {
+    async runOne(jobId: string): Promise<
+      | false
+      | { pending: true; pendingReason: 'jev'; retryAt: string; probing: boolean }
+      | { pending: true }
+      | { interrupted: true }
+      | { pipelineError: string | null }
+    > {
       const result = await engine.preview(jobId);
       switch (result.status) {
-        case 'unavailable': return false as const;
-        case 'deferred': return { pending: true } as const;
-        case 'jev-wait': return { pending: true, pendingReason: 'jev', ...result.wait } as const;
-        case 'interrupted': case 'superseded': return { interrupted: true } as const;
+        case 'unavailable': return false;
+        case 'deferred': return { pending: true };
+        case 'jev-wait': return { pending: true, pendingReason: 'jev', retryAt: result.wait.retryAt, probing: result.wait.probing };
+        case 'interrupted': case 'superseded': return { interrupted: true };
         default: return { pipelineError: result.status === 'error' ? result.reason ?? 'A Pipeline step failed.' : null };
       }
     },
