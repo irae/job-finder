@@ -50,7 +50,7 @@ export async function callJev(input: JevInput, onHttpStatus?: (status: number) =
     httpStatus = response.status;
     onHttpStatus?.(httpStatus);
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
+      void response.body?.cancel().catch(() => {});
       const hint = httpStatus === 413 ? ' Request too large.'
         : httpStatus === 400 || httpStatus === 422 ? ' JEV rejected the request.' : '';
       throw new JevError(`JEV returned HTTP ${httpStatus}.${hint}`, { requestBytes, errorKind: 'http', httpStatus,

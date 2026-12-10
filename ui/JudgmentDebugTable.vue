@@ -34,6 +34,6 @@ const detailed = computed(() => detailedJudgmentLines(props.judgments));
     </table>
   </div>
   <div class="debug-meta">
-    <span v-for="item in detailed.meta" :key="item.title">{{ item.title }} · {{ item.state }}<template v-if="item.evaluatedAt"> · evaluated {{ fmtUtcTimestamp(item.evaluatedAt) }}</template><template v-if="item.model"> · {{ item.model }}</template></span>
+    <span v-for="item in detailed.meta" :key="item.title">{{ item.title }} · {{ item.state }}<template v-if="item.evaluatedAt"> · evaluated {{ fmtUtcTimestamp(item.evaluatedAt) }}</template><template v-if="item.model"> · {{ item.model }}</template><template v-if="item.lastFailure"> · {{ item.lastFailure.reason }} · {{ fmtUtcTimestamp(item.lastFailure.failedAt) }}</template></span>
   </div>
 </template>

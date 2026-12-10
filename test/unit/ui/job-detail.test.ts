@@ -36,7 +36,7 @@ const detail = (job: object, judgments: object[], extra: object = {}) => ({
     finalScore: null, finalScoreStale: false, ...job,
   },
   previous: null, next: null, hidden: false, position: 1, total: 1, judgments,
-  debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null },
+  debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, finalScore: null },
   ...extra,
 });
 
@@ -161,8 +161,8 @@ const checkPrompt = { ...prompt, id: 9, title: 'Usable posting', enabled: false,
 const check = (noul: number) => ({ prompt: checkPrompt, state: 'Answered', answer: { status: 'Answered', model: 'jev-test', answers: { 31: { type: 'noul', noul } } }, evaluatedAt: '2026-01-03T00:00:00.000Z' });
 const debug = (extra: object = {}) => ({
   description: 'page',
-  intake: { result: 'failed', migrated: false, judgment: check(0.2) },
-  page: { result: 'passed', migrated: false, judgment: check(0.8) },
+  intake: { result: 'failed', judgment: check(0.2) },
+  page: { result: 'passed', judgment: check(0.8) },
   jobPage: { status: 200, fetchedAt: '2026-01-04T10:00:00.000Z' },
   finalScore: synthesis,
   ...extra,
@@ -223,11 +223,11 @@ test('Debug renders saved Pipeline step and array-member outcomes directly', asy
   expect(panel.text()).toContain('Stopped by a Deal breaker; remains excluded until a complete non-stop attempt.');
 });
 
-test('Debug mode is available on Invalid Jobs and marks migrated results', async () => {
+test('Debug mode is available on Invalid Jobs without saved Description Check Judgments', async () => {
   stubFetch({ '/api/jobs/': detail({ state: 'Invalid', description: null }, [], { debug: debug({
     description: null,
-    intake: { result: 'failed', migrated: true, judgment: null },
-    page: { result: 'failed', migrated: true, judgment: null },
+    intake: { result: 'failed', judgment: null },
+    page: { result: 'failed', judgment: null },
     jobPage: { status: 404, fetchedAt: '2026-01-04T10:00:00.000Z' },
     finalScore: null,
   }) }) });
@@ -235,12 +235,29 @@ test('Debug mode is available on Invalid Jobs and marks migrated results', async
   await wrapper.get('.seg [data-mode=debug]').trigger('click');
   const facts = wrapper.get('.pipeline-debug dl').text();
   expect(facts).toContain('DescriptionInvalid');
-  expect(facts).toContain('Intake descriptionfailed · migrated, not checked');
+  expect(facts).toContain('Intake descriptionfailed');
+  expect(facts).not.toContain('migrated, not checked');
   expect(facts).toContain('HTTP 404');
   expect(wrapper.findAll('.pipeline-debug section h3').map(heading => heading.text())).toEqual([]);
   expect(wrapper.get('.pipeline-debug').text()).toContain('No Description Check Judgments');
   expect(wrapper.find('.judgment-unusable').text()).toContain('Invalid ·');
   expect(wrapper.find('table.debug').exists()).toBe(false);
+});
+
+test('Debug shows a Description Check failure and a Prompt row shows the last JEV failure', async () => {
+  const failure = { failedAt: '2026-01-04T10:00:00.000Z', errorKind: 'http', httpStatus: 500, reason: 'JEV returned HTTP 500.' };
+  stubFetch({ '/api/jobs/': detail({ finalScore: null }, [{ ...answered, state: 'Not judged', answer: null, evaluatedAt: null, lastFailure: failure }], { debug: debug({
+    description: null,
+    intake: { result: null, judgment: null, failure },
+    page: { result: 'failed', judgment: null },
+    finalScore: null,
+  }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  expect(wrapper.get('.pipeline-debug').text()).toContain('JEV returned HTTP 500.');
+  expect(wrapper.get('.pipeline-debug').text()).toContain('Jan 4, 2026 10:00:00 UTC');
+  expect(wrapper.get('.debug-meta').text()).toContain('JEV returned HTTP 500.');
+  expect(wrapper.get('.debug-meta').text()).toContain('Jan 4, 2026 10:00:00 UTC');
 });
 
 test('JobDetailPage Detailed mode shows the debug table and is remembered', async () => {

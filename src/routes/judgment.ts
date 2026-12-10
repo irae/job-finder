@@ -43,7 +43,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   examples: () => ExampleJob[] = readExampleJobs, logJudgmentAction?: (message: string) => void,
   fetchPage: PageFetcher = jobPageFetcher(), pipeline?: Pipeline,
 ) {
-  let running = false;
+  let running: false | 'batch' | 'pipeline' = false;
   function summarize(action: 'Preview' | 'Starred batch', counts: {
     answered: number; reused: number; failed: number; unchecked: number; invalid: number; skipped?: number;
   }, blocked: number) {
@@ -120,7 +120,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     const text = usablePageDescription(page);
     return text ? { text } : { issue: 'The Job Page has no usable description.' };
   }
-  async function checkDescriptionInput<R extends { outcome: Outcome }>(url: string, intake: JobEvidence['intake'], input: DescriptionInput,
+  async function checkDescriptionInput<R extends { outcome: Outcome | null }>(url: string, intake: JobEvidence['intake'], input: DescriptionInput,
     prompt: Prompt, example: boolean, fetch: boolean, judge: (job: JobEvidence) => Promise<R | null>): Promise<R | { issue: string } | null> {
     const evidence = (text: string) => descriptionCheckEvidence(intake, text);
     const intakeText = intakeDescription(intake);
@@ -133,7 +133,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     await checkInPipelineOrder({ intakeText, intakeCheck: null, pageCheck: null }, {
       intake: async text => {
         const judged = result = await judge(evidence(text));
-        return judged?.outcome.status === 'Answered' ? resolveDescriptionCheck(prompt, judged.outcome) : null;
+        return judged?.outcome?.status === 'Answered' ? resolveDescriptionCheck(prompt, judged.outcome) : null;
       },
       page: async () => {
         const checked = await checkedText(url, intake, 'page', fetch);
@@ -147,13 +147,17 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     return result && 'outcome' in result ? result : { outcome: { status: 'Not judged', reason: result?.issue ?? 'The Job Page could not be loaded.' }, reused: false };
   };
   async function savedAnswers(url: string, job: JobEvidence, prompts: Prompt[], input: DescriptionInput | null, group: JobGroup, candidate: CandidateDocuments) {
-    if (!input) return prompts.map(prompt => ({ url, promptId: prompt.id, outcome: store.previewAnswer({ url, prompt }, job, candidate) }));
+    if (!input) return prompts.map(prompt => ({
+      url, promptId: prompt.id, ...store.previewAnswer({ url, prompt }, job, candidate),
+    }));
     const prompt = prompts[0]!;
-    const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false, async evidence => {
-      const outcome = store.previewAnswer({ url, prompt }, evidence, candidate);
-      return outcome && { outcome };
-    });
-    return [{ url, promptId: prompt.id, outcome: found && 'outcome' in found ? found.outcome : null }];
+    const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false,
+      async evidence => store.previewAnswer({ url, prompt }, evidence, candidate));
+    return [{
+      url, promptId: prompt.id,
+      outcome: found && 'outcome' in found ? found.outcome : null,
+      lastFailure: found && 'lastFailure' in found ? found.lastFailure : null,
+    }];
   }
   async function previewInput(req: IncomingMessage) {
     const body = await readJson(req);
@@ -214,20 +218,69 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     previewPipeline: json(async req => {
       if (!pipeline) throw new RequestError(409, 'Pipeline retry is unavailable.');
       const body = await readJson(req);
-      if (!isObject(body) || typeof body.jobUrl !== 'string' || Object.keys(body).some(key => key !== 'jobUrl' && key !== 'group')) {
+      if (!isObject(body)) throw new RequestError(400, 'Choose a real Job to Preview Pipeline.');
+      const keys = Object.keys(body);
+      const groupRun = 'urls' in body;
+      if (groupRun) {
+        if (keys.some(key => key !== 'urls' && key !== 'group') || !Array.isArray(body.urls) || body.urls.some(url => typeof url !== 'string')) {
+          throw new RequestError(400, 'Choose a real Job to Preview Pipeline.');
+        }
+      } else if (typeof body.jobUrl !== 'string' || keys.some(key => key !== 'jobUrl' && key !== 'group')) {
         throw new RequestError(400, 'Choose a real Job to Preview Pipeline.');
       }
       const group = groupOf(body.group);
       if (group === 'examples') throw new RequestError(400, 'Example Jobs do not enter the Pipeline.');
       const listed = await groupJobs(group);
-      if (!listed.some(job => job.url === body.jobUrl)) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
-      const outcome = await pipeline.runOne(encodeJobId(body.jobUrl));
-      if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
-      if (outcome === 'pending') return { pending: true };
-      if (outcome === 'interrupted') return { interrupted: true };
-      const [stored] = jobs.list(body.jobUrl);
-      const projection = (await store.triageProjections(true, body.jobUrl)).forJob(body.jobUrl, true);
-      return { job: { ...stored, ...projection.triage, judgments: projection.judgments }, pipelineAttempt: jobs.pipelineAttempt(body.jobUrl) };
+      const urls = groupRun ? [...new Set(body.urls as string[])] : [body.jobUrl as string];
+      if (!urls.length) throw new RequestError(400, group === 'starred' ? 'Nothing is Starred. Star Jobs or choose another group.' : 'This Job group is empty. Choose another group.');
+      if (urls.some(url => !listed.some(job => job.url === url))) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
+      const present = async (url: string, outcome: { pipelineError: string | null }) => {
+        const [stored] = jobs.list(url);
+        const projection = (await store.triageProjections(true, url)).forJob(url, true);
+        return { url, ...outcome, job: { ...stored, ...projection.triage, judgments: projection.judgments }, pipelineAttempt: jobs.pipelineAttempt(url) };
+      };
+      const run = async (url: string) => {
+        const outcome = await pipeline.runOne(encodeJobId(url));
+        if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+        return outcome;
+      };
+      if (!groupRun) {
+        const outcome = await run(urls[0]!);
+        if (!('pipelineError' in outcome)) return outcome;
+        const { url: _url, ...presented } = await present(urls[0]!, outcome);
+        return presented;
+      }
+      if (running) throw new RequestError(409, running === 'batch' ? 'A JEV batch is already in progress' : 'A Pipeline preview is already in progress');
+      running = 'pipeline';
+      try {
+        const results = [];
+        let rateLimit: { retryAt: string; probing: boolean } | undefined;
+        let index = 0;
+        for (; index < urls.length; index++) {
+          const blocked = store.jevCooldown.blocked();
+          if (blocked) {
+            rateLimit = { retryAt: blocked.retryAt, probing: blocked.probing };
+            break;
+          }
+          const outcome = await run(urls[index]!);
+          if ('pending' in outcome) {
+            if ('pendingReason' in outcome) {
+              rateLimit = { retryAt: outcome.retryAt, probing: outcome.probing };
+              results.push({ url: urls[index], pending: true, pendingReason: 'jev' as const, retryAt: outcome.retryAt, probing: outcome.probing });
+              index++;
+              break;
+            }
+            results.push({ url: urls[index], pending: true });
+            continue;
+          }
+          if ('interrupted' in outcome) {
+            results.push({ url: urls[index], interrupted: true });
+            continue;
+          }
+          results.push(await present(urls[index]!, outcome));
+        }
+        return { results, ...(rateLimit ? { rateLimit, unattempted: urls.length - index } : {}) };
+      } finally { running = false; }
     }),
     previewJobs: json(async req => {
       const group = groupOf(new URL(req.url ?? '', 'http://localhost').searchParams.get('group') ?? undefined);
@@ -250,6 +303,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
         const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
           ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '' };
         results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet }) : { outcome: fresh, reused: false } });
+        if (results.at(-1)?.outcome.status === 'Rate limited') break;
       }
       const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, unchecked: 0, invalid: 0 };
       for (const { outcome, reused } of results) {
@@ -267,12 +321,12 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     previewAnswer: json(async req => {
       const { url, prompts, job, input, group } = await previewInput(req);
       const candidate = await store.candidate([...prompts, ...store.inUse()]);
-      return { results: (await savedAnswers(url, job, prompts, input, group, candidate)).map(({ promptId, outcome }) => ({ promptId, outcome })) };
+      return { results: (await savedAnswers(url, job, prompts, input, group, candidate)).map(({ promptId, outcome, lastFailure }) => ({ promptId, outcome, ...(lastFailure ? { lastFailure } : {}) })) };
     }),
     starredBatch: json(async req => {
       const { prompts, urls, input, group } = await batchInput(req);
-      if (running) throw new RequestError(409, 'A JEV batch is already in progress');
-      running = true;
+      if (running) throw new RequestError(409, running === 'pipeline' ? 'A Pipeline preview is already in progress' : 'A JEV batch is already in progress');
+      running = 'batch';
       try {
         const report = await store.starredBatch(urls, prompts, jev, {
           scope: groupScopes[group], evidence: evidenceFor(group),

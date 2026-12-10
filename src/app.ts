@@ -7,6 +7,7 @@ import { JobStore } from './store/jobs.ts';
 import { ApplyAnswersStore } from './store/apply-answers.ts';
 import type { PageFetcher } from './jobpages/fetch.ts';
 import { callJev, type Jev } from './judgment/jev.ts';
+import { JevCooldown } from './judgment/cooldown.ts';
 import type { ExampleJob } from './routes/judgment.ts';
 import { CandidateStore } from './store/candidate.ts';
 import { JudgmentStore } from './store/judgments.ts';
@@ -37,13 +38,13 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const answers = new ApplyAnswersStore(db);
   const runs = new RunStore(db);
   const pipelineStore = new PipelineStore(db);
-  const judgments = new JudgmentStore(db, candidates, runs, pipelineStore);
+  const judgments = new JudgmentStore(db, candidates, runs, pipelineStore, new JevCooldown(options.runTiming));
   const jev = options.jev ?? callJev;
-  const runner = new RunRunner(db, runs, judgments, jev, options.runTiming);
   const files = new CandidateFiles(dataDir);
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const pages = new JobPageStore(db, dataDir);
-  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage, pipelineStore);
+  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
+  const runner = new RunRunner(db, runs, judgments, pipeline, options.runTiming);
   const shutdown = new AbortController();
   const router = createRouter(
     new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,
@@ -68,11 +69,12 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
     }) : undefined;
     shutdown.abort();
     agent.close();
-    const results = await Promise.allSettled([drained, runner.close(), pipeline.close()]);
+    const stopped = await Promise.allSettled([drained, runner.close()]);
+    const pipelineClosed = await Promise.allSettled([pipeline.close()]);
     db.close();
-    for (const result of results) if (result.status === 'rejected') throw result.reason;
+    for (const result of [...stopped, ...pipelineClosed]) if (result.status === 'rejected') throw result.reason;
   };
-  return { handler, server, attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server), pipeline,
+  return { handler, server, attachWebSocket: (server: UpgradeServer) => agent.attachWebSocket(server), pipeline, runner,
     close: () => closing ??= close(),
   };
 }

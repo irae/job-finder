@@ -13,9 +13,9 @@ import { ordinaryPromptIssues } from '../src/pipeline/definition.ts';
 import type { Outcome } from '../src/judgment/evaluate.ts';
 import { contextParts as splitContext, isPill, PILLS, usesPill, type PillToken } from '../src/judgment/pills.ts';
 import type { JobDetail, ListedJob, PreviewJob } from '../src/jobs/job.ts';
-import type { PromptJudgment } from '../src/store/judgments.ts';
+import type { JevFailure, PromptJudgment } from '../src/store/judgments.ts';
 import { judgmentLines, questionLabel } from './answers.ts';
-import { jobName } from './format.ts';
+import { fmtUtcTimestamp, jobName, rateLimitNotice } from './format.ts';
 import JobRow from './JobRow.vue';
 import JobPipelineDebug, { type PipelineDebug } from './JobPipelineDebug.vue';
 import JudgmentDebugTable from './JudgmentDebugTable.vue';
@@ -295,16 +295,27 @@ function ruleLabel(question: Question) {
   return question.kind === 'noul' ? (question.dealBreaker ? 'No is a deal breaker' : '') : question.kind === 'score' ? 'Counts toward Final Score' : 'Informational';
 }
 
-type StoredOutcome = { outcome: Outcome; reused: boolean };
-type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean };
+type StoredOutcome = { outcome: Outcome | null; reused: boolean; lastFailure?: JevFailure };
+type PreviewEntry = { url?: string; promptId: number; outcome: Outcome | null; reused?: boolean; lastFailure?: JevFailure | null };
 type PreviewResults = { results: PreviewEntry[] };
 type BatchReport = {
   jobs: number; prompts: number; answered: number; reused: number; failed: number; skipped?: number; unchecked: number; invalid: number;
   failures: { url: string; promptId: number; reason: string }[]; problems: { promptId: number; reason: string }[];
-  results: { url: string; promptId: number; outcome: Outcome; reused: boolean }[];
+  results: { url: string; promptId: number; outcome: Outcome; reused: boolean; lastFailure?: JevFailure }[];
+  rateLimit?: { retryAt: string; probing: boolean }; unattempted?: number;
 };
 type PipelinePreviewDetail = { job: JobDetail; judgments: PromptJudgment[]; debug: PipelineDebug };
-type PipelinePreviewReply = { job: Pick<ListedJob, 'id'> } | { pending: true } | { interrupted: true };
+type PipelinePreviewReply = { job: Pick<ListedJob, 'id'>; pipelineError?: string | null }
+  | { pending: true; pendingReason?: string; retryAt?: string; probing?: boolean } | { interrupted: true };
+type GroupPipelineEntry =
+  | { url: string; pending: true; pendingReason?: 'jev'; retryAt?: string; probing?: boolean }
+  | { url: string; interrupted: true }
+  | { url: string; pipelineError: string | null; job: { id: string } };
+type GroupPipelineReply = { results: GroupPipelineEntry[]; rateLimit?: { retryAt: string; probing: boolean }; unattempted?: number };
+type ShownPipelineEntry = {
+  url: string; name: string; detail?: PipelinePreviewDetail; pipelineError?: string | null;
+  pending?: { pendingReason?: 'jev'; retryAt?: string; probing?: boolean }; interrupted?: boolean;
+};
 
 function applyPicker(picker: Picker) {
   group.value = picker.group;
@@ -315,13 +326,13 @@ function applyPicker(picker: Picker) {
 }
 function changeGroup() {
   pipelineResult.value = undefined;
+  pipelineGroup.value = undefined;
   allInGroup.value = false;
   if (group.value === 'examples') previewAll.value = false;
   void reloadPicker();
 }
 watch([previewAll, isDescriptionCheck], () => {
   if (previewAll.value || !isDescriptionCheck.value) checkInput.value = 'auto';
-  if (previewAll.value) allInGroup.value = false;
 });
 
 async function reloadPicker() {
@@ -337,10 +348,6 @@ async function reloadPicker() {
 
 const outcomeKey = (url: string, promptId: number) => `${url}\0${promptId}`;
 const targetJobs = computed(() => {
-  if (previewAll.value) {
-    const selected = jobs.value.find(job => job.url === jobUrl.value);
-    return selected ? [selected] : [];
-  }
   if (allInGroup.value) return jobs.value;
   const selected = jobs.value.find(job => job.url === jobUrl.value);
   return selected ? [selected] : [];
@@ -358,7 +365,11 @@ const previewKey = computed(() => JSON.stringify([
 ]));
 const savedPreview = ref<{ key: string; outcomes: Record<string, StoredOutcome> }>();
 const pipelineResult = ref<{ detail: PipelinePreviewDetail }>();
-const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[] }>();
+const pipelineGroup = ref<{
+  entries: ShownPipelineEntry[];
+  rateLimit?: { retryAt: string; probing: boolean; unattempted: number; continuing: boolean };
+}>();
+const lastRun = ref<{ key: string; outcomes: Record<string, StoredOutcome>; problems: { promptId: number; reason: string }[]; rateLimit?: { retryAt: string; probing: boolean; unattempted: number } }>();
 const previewError = ref('');
 
 watch(previewKey, async (key, _, onCleanup) => {
@@ -378,15 +389,51 @@ watch(previewKey, async (key, _, onCleanup) => {
   const outcomes: Record<string, StoredOutcome> = {};
   for (const entry of results) {
     const entryUrl = batch ? entry.url : url;
-    if (entry.outcome && entryUrl !== undefined) outcomes[outcomeKey(entryUrl, entry.promptId)] = { outcome: entry.outcome, reused: true };
+    if (entryUrl !== undefined && (entry.outcome || entry.lastFailure)) {
+      outcomes[outcomeKey(entryUrl, entry.promptId)] = {
+        outcome: entry.outcome, reused: true, ...(entry.lastFailure ? { lastFailure: entry.lastFailure } : {}),
+      };
+    }
   }
   savedPreview.value = { key, outcomes };
 });
+
+async function showGroupPipeline(report: GroupPipelineReply, names: Map<string, string>) {
+  const entries: ShownPipelineEntry[] = [];
+  for (const result of report.results) {
+    const name = names.get(result.url) ?? result.url;
+    if ('job' in result) {
+      const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=inbox&incomplete=true`);
+      entries.push({ url: result.url, name, detail, pipelineError: result.pipelineError });
+    } else if ('pending' in result) {
+      entries.push({ url: result.url, name, pending: {
+        ...(result.pendingReason ? { pendingReason: result.pendingReason } : {}),
+        ...(result.retryAt ? { retryAt: result.retryAt } : {}),
+        ...(result.probing !== undefined ? { probing: result.probing } : {}),
+      } });
+    } else entries.push({ url: result.url, name, interrupted: true });
+  }
+  const continuing = entries.some(entry => entry.pending?.pendingReason === 'jev');
+  const rateLimit = report.rateLimit ? { ...report.rateLimit, unattempted: report.unattempted ?? 0, continuing } : undefined;
+  pipelineGroup.value = { entries, ...(rateLimit ? { rateLimit } : {}) };
+  const failed = entries.filter(entry => entry.pipelineError).length;
+  const deferred = entries.filter(entry => entry.pending && entry.pending.pendingReason !== 'jev').length;
+  const finished = entries.filter(entry => entry.detail).length;
+  if (rateLimit) {
+    showToast('x', `Pipeline preview stopped · ${rateLimitNotice(rateLimit.retryAt, rateLimit.probing, rateLimit.continuing ? 'continuing' : 'retry')} · ${rateLimit.unattempted} not attempted`);
+  } else if (failed) showToast('x', `Pipeline preview finished with problems · ${plural(failed, 'Job')}`);
+  else if (entries.some(entry => entry.interrupted)) showToast('x', 'Pipeline preview finished with interruptions');
+  else {
+    const extra = deferred ? ` · ${plural(deferred, 'Job')} deferred` : '';
+    showToast('runs', `Pipeline preview complete · ${plural(finished, 'Job')}${extra}`);
+  }
+}
 
 async function runPreview() {
   const batch = allInGroup.value;
   const url = jobUrl.value;
   const batchUrls = targetJobs.value.map(job => job.url);
+  const names = new Map(targetJobs.value.map(job => [job.url, jobName(job)]));
   const promptId = previewAll.value ? 'all' : previewPrompts.value[0]?.id;
   if (running.value || pickerLoading.value || promptId === undefined || !targetJobs.value.length) return;
   running.value = true;
@@ -395,16 +442,31 @@ async function runPreview() {
   const key = previewKey.value;
   lastRun.value = undefined;
   pipelineResult.value = undefined;
+  pipelineGroup.value = undefined;
   try {
     const outcomes: Record<string, StoredOutcome> = {};
+    if (previewAll.value && batch) {
+      const report = await request<GroupPipelineReply>('/api/judgment/preview-pipeline', 'POST', { group: group.value, urls: batchUrls });
+      await showGroupPipeline(report, names);
+      void refreshCounts();
+      void refreshStatus();
+      await reloadPicker();
+      return;
+    }
     if (previewAll.value) {
       const result = await request<PipelinePreviewReply>('/api/judgment/preview-pipeline', 'POST', { group: group.value, jobUrl: url });
       if ('pending' in result || 'interrupted' in result) {
-        showToast('check', 'pending' in result ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.' : 'Pipeline interrupted; no new outcome was published.');
+        const paused = 'pending' in result && result.pendingReason === 'jev' && result.retryAt
+          ? rateLimitNotice(result.retryAt, result.probing === true, 'continuing')
+          : null;
+        showToast('check', paused ?? ('pending' in result
+          ? 'Pipeline deferred; this Job will resume when its Job Page can be fetched.'
+          : 'Pipeline interrupted; no new outcome was published.'));
         return;
       }
       const detail = await request<PipelinePreviewDetail>(`/api/jobs/${result.job.id}?view=inbox&incomplete=true`);
       pipelineResult.value = { detail };
+      if (result.pipelineError) showToast('x', `Pipeline stopped · ${result.pipelineError}`);
       void refreshCounts();
       void refreshStatus();
       await reloadPicker();
@@ -412,12 +474,15 @@ async function runPreview() {
     }
     if (batch) {
       const report = await request<BatchReport>('/api/judgment/starred-batch', 'POST', { promptId, group: group.value, urls: batchUrls, ...inputChoice() });
-      for (const { url: entryUrl, promptId: id, outcome, reused } of report.results) {
-        outcomes[outcomeKey(entryUrl, id)] = { outcome, reused };
+      for (const { url: entryUrl, promptId: id, outcome, reused, lastFailure } of report.results) {
+        outcomes[outcomeKey(entryUrl, id)] = { outcome, reused, ...(lastFailure ? { lastFailure } : {}) };
       }
-      if (runScope.value === scope) lastRun.value = { key, outcomes, problems: report.problems };
+      const rateLimit = report.rateLimit ? { ...report.rateLimit, unattempted: report.unattempted ?? 0 } : undefined;
+      if (runScope.value === scope) lastRun.value = { key, outcomes, problems: report.problems, ...(rateLimit ? { rateLimit } : {}) };
       const skipped = report.skipped ? ` · ${report.skipped} skipped` : '';
-      if (report.failed || report.problems.length) {
+      if (rateLimit) {
+        showToast('x', `JEV batch stopped · ${rateLimitNotice(rateLimit.retryAt, rateLimit.probing, 'retry')} · ${rateLimit.unattempted} not attempted`);
+      } else if (report.failed || report.problems.length) {
         showToast('x', `JEV batch finished with problems · ${report.failed} failed · ${plural(report.problems.length, 'Prompt problem')}${skipped}`);
       } else if (report.skipped && report.skipped === report.jobs) {
         showToast('runs', `JEV batch skipped all ${plural(report.skipped, 'Job')}`);
@@ -427,8 +492,8 @@ async function runPreview() {
       }
     } else {
       const { results } = await request<PreviewResults>('/api/judgment/preview', 'POST', { promptId, jobUrl: url, group: group.value, ...inputChoice() });
-      for (const { promptId: id, outcome, reused } of results) {
-        if (outcome) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused) };
+      for (const { promptId: id, outcome, reused, lastFailure } of results) {
+        if (outcome || lastFailure) outcomes[outcomeKey(url!, id)] = { outcome, reused: Boolean(reused), ...(lastFailure ? { lastFailure } : {}) };
       }
       lastRun.value = { key, outcomes, problems: [] };
     }
@@ -438,9 +503,12 @@ async function runPreview() {
     previewError.value = error instanceof Error ? error.message : 'Could not run preview.';
     if (batch && previewError.value.includes('group changed')) {
       await reloadPicker();
-      previewError.value = 'The Preview Job group changed. Review the refreshed list and run the batch again.';
+      previewError.value = previewAll.value
+        ? 'The Preview Job group changed. Review the refreshed list and run the Pipeline again.'
+        : 'The Preview Job group changed. Review the refreshed list and run the batch again.';
     }
-    if (batch) showToast('x', `JEV batch could not complete · ${previewError.value}`);
+    if (previewAll.value && batch) showToast('x', `Pipeline preview could not complete · ${previewError.value}`);
+    else if (batch) showToast('x', `JEV batch could not complete · ${previewError.value}`);
   } finally {
     running.value = false;
   }
@@ -452,14 +520,18 @@ const activeOutcomes = computed(() => {
   return {};
 });
 const runProblems = computed(() => lastRun.value?.key === previewKey.value ? lastRun.value.problems : []);
+const batchLimit = computed(() => lastRun.value?.key === previewKey.value ? lastRun.value.rateLimit : undefined);
+const judgmentState = (outcome: Outcome | null): PromptJudgment['state'] =>
+  !outcome || outcome.status === 'Failed' || outcome.status === 'Rate limited' ? 'Not judged' : outcome.status;
 const previewRows = computed(() => targetJobs.value.map(job => {
   const groups = previewPrompts.value.map(prompt => {
     const entry = activeOutcomes.value[outcomeKey(job.url, prompt.id)] ?? null;
     const outcome = entry?.outcome ?? null;
     const answer = outcome?.status === 'Answered' ? outcome : null;
     const judgment: PromptJudgment = {
-      prompt, state: !outcome || outcome.status === 'Failed' ? 'Not judged' : outcome.status,
+      prompt, state: judgmentState(outcome),
       answer, evaluatedAt: answer?.evaluatedAt ?? null,
+      ...(entry?.lastFailure ? { lastFailure: entry.lastFailure } : {}),
       ...previewAll.value && prompt.id === finalScoreId.value ? { finalScore: true as const } : {},
     };
     return { prompt, outcome, reused: entry?.reused ?? false, judgment };
@@ -478,7 +550,7 @@ const previewRows = computed(() => targetJobs.value.map(job => {
   };
   return { job: listed, groups, lines };
 }));
-const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome)) || runProblems.value.length > 0);
+const hasPreviewResults = computed(() => previewRows.value.some(row => row.groups.some(group => group.outcome || group.judgment.lastFailure)) || runProblems.value.length > 0 || !!batchLimit.value);
 const previewCounts = computed(() => {
   const totals = { answered: 0, reused: 0, failed: 0, skipped: 0, unchecked: 0, invalid: 0 };
   for (const row of previewRows.value) {
@@ -496,8 +568,28 @@ const previewCounts = computed(() => {
 const jobNote = computed(() => !jobs.value.length
   ? 'No preview Jobs available.'
   : allInGroup.value
-    ? `Running on all ${plural(jobs.value.length, 'Job')} in ${groupLabels[group.value]}.`
+    ? `${previewAll.value ? 'Previewing the Pipeline on' : 'Running on'} all ${plural(jobs.value.length, 'Job')} in ${groupLabels[group.value]}.`
     : `Previewing ${groupLabels[group.value] ?? 'Jobs'}.`);
+const runLabel = computed(() => running.value
+  ? previewAll.value && allInGroup.value ? 'Running Pipeline on every Job…'
+    : previewAll.value ? 'Running Pipeline…'
+    : allInGroup.value ? 'Running on every Job…'
+    : 'Running preview…'
+  : previewAll.value && allInGroup.value ? 'Run Pipeline on every Job'
+    : previewAll.value ? 'Run Pipeline'
+    : 'Run preview');
+const pipelineSummary = computed(() => {
+  const entries = pipelineGroup.value?.entries ?? [];
+  const finished = entries.filter(entry => entry.detail).length;
+  const deferred = entries.filter(entry => entry.pending && entry.pending.pendingReason !== 'jev').length;
+  const stillRunning = entries.filter(entry => entry.pending?.pendingReason === 'jev').length;
+  const interrupted = entries.filter(entry => entry.interrupted).length;
+  const parts = [`${plural(finished, 'Job')} previewed`];
+  if (deferred) parts.push(`${plural(deferred, 'Job')} deferred`);
+  if (stillRunning) parts.push(`${plural(stillRunning, 'Job')} still running`);
+  if (interrupted) parts.push(`${plural(interrupted, 'Job')} interrupted`);
+  return parts.join(' · ');
+});
 
 </script>
 
@@ -702,7 +794,7 @@ const jobNote = computed(() => !jobs.value.length
               <div class="jpx2-field">
                 <label for="jpx2-job" class="jpx2-label">Preview Job</label>
                 <select id="jpx2-job" v-model="jobUrl" class="jpx2-input" :disabled="allInGroup || running" aria-describedby="jpx2-job-note"
-                  @change="pipelineResult = undefined">
+                  @change="pipelineResult = undefined; pipelineGroup = undefined">
                   <option v-for="job in jobs" :key="job.url" :value="job.url">{{ job.company?.trim() || 'Company not given' }} - {{ job.title?.trim() || job.url }}</option>
                 </select>
                 <p id="jpx2-job-note" class="jpx2-picker-note">{{ jobNote }}</p>
@@ -713,7 +805,7 @@ const jobNote = computed(() => !jobs.value.length
                 <input v-model="previewAll" class="jpx2-check-input" type="checkbox" :disabled="group === 'examples'"> Preview Pipeline
               </label>
               <label class="jpx2-check">
-                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length || previewAll"> Run on every Job in this group
+                <input v-model="allInGroup" class="jpx2-check-input" type="checkbox" :disabled="!jobs.length"> Run on every Job in this group
               </label>
               <fieldset class="seg" :disabled="!checkPreview || running" aria-label="Description Check input">
                 <label><input v-model="checkInput" type="radio" name="jpx2-description-input" value="intake"> Intake description</label>
@@ -723,7 +815,7 @@ const jobNote = computed(() => !jobs.value.length
             </div>
             <p v-if="previewDocuments.length" class="jpx2-help">Running this preview sends your {{ previewDocuments.join(' and ') }} to JEV for Prompts that use them.</p>
             <button type="button" class="jpx2-btn jpx2-primary jpx2-run" :disabled="running || pickerLoading || dirty || !targetJobs.length || !previewPrompts.length || !!previewIssues.length"
-              @click="runPreview">{{ running ? (previewAll ? 'Running Pipeline…' : allInGroup ? 'Running on every Job…' : 'Running preview…') : previewAll ? 'Run Pipeline' : 'Run preview' }}</button>
+              @click="runPreview">{{ runLabel }}</button>
             <p v-if="dirty" class="jpx2-help jpx2-save-note">Save before previewing</p>
             <div v-if="previewIssues.length" class="jpx2-run-issues">
               <strong>Before you run</strong>
@@ -734,7 +826,37 @@ const jobNote = computed(() => !jobs.value.length
             <p v-for="problem in runProblems" :key="problem.promptId" class="jpx2-run-issues" role="alert">
               <strong>{{ promptTitle(problem.promptId) }} was not used in this JEV batch</strong> · {{ problem.reason }}
             </p>
-            <div v-if="previewAll && pipelineResult" class="jpx2-result" aria-live="polite">
+            <p v-if="batchLimit" class="jpx2-run-issues" role="alert">
+              <strong>{{ rateLimitNotice(batchLimit.retryAt, batchLimit.probing, 'retry') }}</strong> · {{ batchLimit.unattempted }} not attempted
+            </p>
+            <div v-if="previewAll && pipelineGroup" class="jpx2-result" aria-live="polite">
+              <div class="jpx2-result-header"><JudgmentModeSwitch debug /></div>
+              <p v-if="pipelineGroup.rateLimit" class="jpx2-run-issues" role="alert">
+                <strong>{{ rateLimitNotice(pipelineGroup.rateLimit.retryAt, pipelineGroup.rateLimit.probing, pipelineGroup.rateLimit.continuing ? 'continuing' : 'retry') }}</strong>
+                · {{ pipelineGroup.rateLimit.unattempted }} not attempted
+              </p>
+              <p class="jpx2-help">{{ pipelineSummary }}</p>
+              <template v-for="entry in pipelineGroup.entries" :key="entry.url">
+                <p v-if="entry.pending?.pendingReason === 'jev' && entry.pending.retryAt" class="jpx2-run-issues" role="alert">
+                  <strong>{{ entry.name }}</strong> · {{ rateLimitNotice(entry.pending.retryAt, entry.pending.probing === true, 'continuing') }}
+                </p>
+                <p v-else-if="entry.pending" class="jpx2-help">{{ entry.name }} · Pipeline deferred; this Job will resume when its Job Page can be fetched.</p>
+                <p v-else-if="entry.interrupted" class="jpx2-run-issues" role="alert">{{ entry.name }} · Pipeline interrupted; no new outcome was published.</p>
+                <template v-else-if="entry.detail">
+                  <p v-if="entry.pipelineError" class="jpx2-run-issues" role="alert"><strong>{{ entry.name }}</strong> · Pipeline stopped · {{ entry.pipelineError }}</p>
+                  <JobRow :job="entry.detail.job" :lines="judgmentLines(entry.detail.judgments)" view="judgment" static link />
+                  <template v-if="judgmentMode !== 'inbox'">
+                    <JobPipelineDebug v-if="judgmentMode === 'debug'" :debug="entry.detail.debug" :state="entry.detail.job.state" />
+                    <p v-if="entry.detail.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
+                    <p v-else-if="entry.detail.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
+                    <p v-else-if="!entry.detail.judgments.length" class="judgment-unusable missing">No Prompts are in use. Bind an ordinary Prompt on the Pipeline screen.</p>
+                    <JudgmentDebugTable v-else :judgments="entry.detail.judgments.filter(judgment => !judgment.finalScore)" />
+                  </template>
+                </template>
+              </template>
+              <p v-if="judgmentMode === 'inbox' && pipelineGroup.entries.some(entry => entry.detail)" class="jpx2-help">How these Jobs read in the Inbox.</p>
+            </div>
+            <div v-else-if="previewAll && pipelineResult" class="jpx2-result" aria-live="polite">
               <div class="jpx2-result-header"><JudgmentModeSwitch debug /></div>
               <JobRow :job="pipelineResult.detail.job" :lines="judgmentLines(pipelineResult.detail.judgments)" view="judgment" static link />
               <template v-if="judgmentMode === 'inbox'">
@@ -762,8 +884,15 @@ const jobNote = computed(() => !jobs.value.length
               </div>
               <template v-for="row in previewRows" :key="row.job.url">
                 <template v-for="group in row.groups" :key="group.prompt.id">
-                  <p v-if="group.outcome?.status === 'Failed'" class="jpx2-run-issues" role="alert">
-                    <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} Nothing was saved; run the preview again to retry.
+                  <p v-if="group.outcome?.status === 'Rate limited'" class="jpx2-run-issues" role="alert">
+                    <strong>{{ rateLimitNotice(group.outcome.retryAt, group.outcome.probing, 'retry') }}</strong>
+                    <template v-if="previewRows.length > 1"> · {{ jobName(row.job) }}</template>
+                  </p>
+                  <p v-else-if="group.outcome?.status === 'Failed'" class="jpx2-run-issues" role="alert">
+                    <strong>JEV call failed</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }} No Judgment was saved for this call.
+                  </p>
+                  <p v-else-if="group.judgment.lastFailure" class="jpx2-run-issues" role="alert">
+                    <strong>No Judgment was saved for this call.</strong> <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.judgment.lastFailure.reason }} · {{ fmtUtcTimestamp(group.judgment.lastFailure.failedAt) }}
                   </p>
                   <p v-else-if="group.outcome?.status === 'Not judged'" class="jpx2-run-issues" role="alert">
                     <strong>{{ checkPreview && checkInput === 'auto' ? 'Auto Description Check stopped' : 'No JEV call was made' }}</strong> · <template v-if="previewRows.length > 1">{{ jobName(row.job) }} · </template><template v-if="row.groups.length > 1">{{ group.prompt.title }} · </template>{{ group.outcome.reason }}

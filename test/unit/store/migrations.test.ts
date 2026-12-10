@@ -188,9 +188,10 @@ it('011 preserves legacy telemetry and enables file-backed WAL', () => {
     expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 });
     expect(db.prepare('SELECT * FROM runs').get()).toEqual({ ...oldRun, status: 'completed', stop_reason: 'completed',
       sessions_count: 1, elapsed_ms: 1150, prompt_id: null, prompt_title: null, prompt_digest: null, prompt_snapshot: null,
-      profile_path: null, model: null });
+      profile_path: null, model: null, pipeline_digest: null, pipeline_snapshot: null, workers: null,
+      jobs_finished: 0, jobs_stopped: 0, jobs_error: 0, jobs_deferred: 0, jobs_superseded: 0 });
     expect(db.prepare('SELECT * FROM run_calls').get()).toEqual({ ...oldCall, session_id: null, model: null, input_digest: null,
-      http_status: null, error_kind: null, request_bytes: null });
+      http_status: null, error_kind: null, request_bytes: null, retry_after_ms: null });
     db.exec(`UPDATE runs SET ended_at = NULL WHERE id = 8;
       INSERT INTO run_sessions (id, run_id, session_number, selection, started_at) VALUES (4, 8, 1, 'all', 'x');
       INSERT INTO run_events (run_id, session_id, at, level, kind, message) VALUES (8, 4, 'x', 'info', 'start', 'Start');
@@ -198,7 +199,7 @@ it('011 preserves legacy telemetry and enables file-backed WAL', () => {
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
     expect(() => db.exec('UPDATE run_calls SET run_id = 999')).toThrow(/FOREIGN KEY/);
     expect(db.prepare(`SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE 'run%' ORDER BY name`).all())
-      .toEqual(['run_calls_run', 'run_calls_run_url', 'run_events_run', 'run_sessions_run', 'runs_unfinished_unique_prompt'].map(name => ({ name })));
+      .toEqual(['run_calls_run', 'run_calls_run_url', 'run_events_run', 'run_jobs_run_status_position', 'run_sessions_run', 'runs_unfinished_unique_prompt'].map(name => ({ name })));
   } finally { db.close(); }
 });
 
@@ -324,12 +325,12 @@ it('015 maps Job Pages to per-source Description Check results, creates no Judgm
 
   const db = openDatabase(dataDir);
   try {
-    expect(db.prepare('SELECT url, intake_check, intake_check_migrated, page_check, page_check_migrated FROM jobs ORDER BY url').all()).toEqual([
-      { url: 'https://example.com/blank', intake_check: 'failed', intake_check_migrated: 1, page_check: 'failed', page_check_migrated: 1 },
-      { url: 'https://example.com/deferred', intake_check: null, intake_check_migrated: 0, page_check: null, page_check_migrated: 0 },
-      { url: 'https://example.com/error', intake_check: 'failed', intake_check_migrated: 1, page_check: 'failed', page_check_migrated: 1 },
-      { url: 'https://example.com/good', intake_check: 'failed', intake_check_migrated: 1, page_check: 'passed', page_check_migrated: 1 },
-      { url: 'https://example.com/never', intake_check: null, intake_check_migrated: 0, page_check: null, page_check_migrated: 0 },
+    expect(db.prepare('SELECT url, intake_check, page_check FROM jobs ORDER BY url').all()).toEqual([
+      { url: 'https://example.com/blank', intake_check: 'failed', page_check: 'failed' },
+      { url: 'https://example.com/deferred', intake_check: null, page_check: null },
+      { url: 'https://example.com/error', intake_check: 'failed', page_check: 'failed' },
+      { url: 'https://example.com/good', intake_check: 'failed', page_check: 'passed' },
+      { url: 'https://example.com/never', intake_check: null, page_check: null },
     ]);
     const columns = (db.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map(column => column.name);
     expect(columns).not.toContain('fetch_required');

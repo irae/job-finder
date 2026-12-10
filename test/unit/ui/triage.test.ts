@@ -29,7 +29,7 @@ test('the sidebar groups Triage with a count per view and links to all Tuning pa
   const groups = wrapper.findAll('nav .nav-group');
   expect(groups.map(group => group.find('.nav-label').text())).toEqual(['Triage', 'Tuning']);
   expect(groups[0]!.findAll('a').map(link => link.text())).toEqual(['Inbox 7', 'Unread 5', 'Starred 2', 'Started 0', 'Applied 3', 'Archived 1']);
-  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Candidate', 'Judgment', 'Pipeline', 'Runs']);
+  expect(groups[1]!.findAll('a').map(link => link.text())).toEqual(['Candidate', 'Judgment', 'Pipeline', 'Runs / Queue']);
 });
 
 test('switching list views shows fresh sidebar counts without reloading the app', async () => {
@@ -312,4 +312,27 @@ test('a failed judge keeps the row unchanged, restores Not judged, and shows an 
   expect(wrapper.find('.toast').text()).toContain('Couldn’t judge Job 2 · JEV could not answer any qualifying Prompts.');
   expect(calls.filter(call => call.url.startsWith('/api/jobs?'))).toHaveLength(1);
   expect(before[1]!.judgments).toEqual(notJudged);
+});
+
+test('a JEV rate limit says it will continue, and a terminal step error does not say the Pipeline completed', async () => {
+  const limited = judgeFixture(
+    () => ({ pending: true, pendingReason: 'jev', retryAt: '2026-12-07T12:00:10.000Z', probing: false }),
+    () => [],
+  );
+  const waiting = await mountApp('/inbox');
+  await waiting.wrapper.find('button.tag-judge').trigger('click');
+  await flushPromises();
+  expect(waiting.wrapper.find('.toast').text()).toContain('rate limited, continuing at 12:00:10');
+  expect(waiting.wrapper.find('.toast').text()).not.toContain('Pipeline completed');
+  expect(limited.calls.filter(call => call.init?.method === 'POST')).toHaveLength(1);
+
+  judgeFixture(
+    () => ({ pipelineError: 'JEV returned HTTP 500.', job: {}, judgments: [], pipelineAttempt: { finishedAt: '2026-01-02T00:00:00.000Z', stopped: false } }),
+    () => [],
+  );
+  const failed = await mountApp('/inbox');
+  await failed.wrapper.find('button.tag-judge').trigger('click');
+  await flushPromises();
+  expect(failed.wrapper.find('.toast').text()).toContain('Pipeline stopped for Job 2 · JEV returned HTTP 500.');
+  expect(failed.wrapper.find('.toast').text()).not.toContain('Pipeline completed');
 });

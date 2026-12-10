@@ -10,7 +10,7 @@ const prompt = {
 const url = (label: string) => `https://example.com/${label}`;
 const answer = { model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.9 } }, usage: { input_tokens: 100, output_tokens: 7 } };
 
-t.test('GET /api/runs records Starred Runs and Previews, but not disabled Pipeline retries', async t => {
+t.test('GET /api/runs records JEV batches and Previews, but not disabled Pipeline retries', async t => {
   let fail = false;
   const app = testApp(t, { jev: async () => {
     await new Promise(resolve => setTimeout(resolve, 15));
@@ -33,7 +33,7 @@ t.test('GET /api/runs records Starred Runs and Previews, but not disabled Pipeli
   const before = Date.now();
   t.equal((await run()).statusCode, 200);
   const first = (await get()).runs[0];
-  t.match(first, { kind: 'run', scope: 'Starred', jobs: 4, prompts: 1, answered: 2, reused: 0, failed: 0, unchecked: 1, invalid: 1, inputTokens: 200, outputTokens: 14 });
+  t.match(first, { kind: 'run', label: 'JEV batch', scope: 'Starred', jobs: 4, prompts: 1, answered: 2, reused: 0, failed: 0, unchecked: 1, invalid: 1, inputTokens: 200, outputTokens: 14 });
   t.ok(Date.parse(first.startedAt) >= before && first.startedAt.endsWith('Z') && /\.\d{3}Z$/.test(first.startedAt));
   t.ok(first.endedAt >= first.startedAt);
   t.equal(first.calls.length, 2);

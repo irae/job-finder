@@ -77,10 +77,9 @@ t.test('with no Candidate Preferences in use, only the Prompts that need them ar
 
   await addJobs('batch');
   t.match((await batch()).json(), { answered: 2, reused: 1, failed: 0, problems: [{ promptId: 1, reason }] });
-  t.match((await request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 0, issues: [reason] });
-  const start = await post('/api/runs/start', { promptId: 1, selection: 'all' });
+  const start = await post('/api/runs/start', { all: true });
   t.equal(start.statusCode, 400);
-  t.match(start.json(), { error: reason });
+  t.match(start.json(), { error: /Pipeline is disabled/ });
   t.same(states, ['Job:\nPage preview', 'Job:\nPage judge', 'Job:\nPage batch']);
   await post('/api/judgment/preview/answer', { jobUrl: url('preview'), promptId: 'all' });
   await post('/api/judgment/starred-batch/answer', { promptId: 'all' });
@@ -196,6 +195,7 @@ t.test('a pre-feature Judgment and unfinished Run still match a Prompt using onl
   await writePreferences('An unrelated new document');
   t.match(await detail('A'), { judgments: [{ state: 'Answered' }] });
   t.match(await preview('A', 1), [{ outcome: { status: 'Answered', state: 'Page A\n\nCandidate:\nResume' }, reused: true }]);
-  t.match((await request('/api/runs/estimate?promptId=1&selection=all')).json(), { matchingJobs: 1, resumableRun: { id: 91 } });
+  t.match((await request('/api/runs')).json().runs.find((run: { id: number }) => run.id === 91), { kind: 'run', label: 'Prompt Run' });
+  t.equal((await request('/api/runs/estimate?all=true')).json().resumableRun, null);
   t.same(states, []);
 });

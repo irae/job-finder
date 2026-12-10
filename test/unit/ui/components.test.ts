@@ -31,7 +31,7 @@ test('AppLayout shows navigation, the page content, and the count on each view',
   const wrapper = mount(AppLayout, { slots: { default: '<p>Page body</p>' }, global: { plugins: [router] } });
   await flushPromises();
   expect(wrapper.text()).toContain('Page body');
-  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Started', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Pipeline', 'Runs']);
+  expect(wrapper.findAll('nav a').map(link => link.text().replace(/\s*\d+$/, ''))).toEqual(['Inbox', 'Unread', 'Starred', 'Started', 'Applied', 'Archived', 'Candidate', 'Judgment', 'Pipeline', 'Runs / Queue']);
   expect(wrapper.find('nav a[aria-current="page"]').text()).toContain('4');
 });
 
@@ -300,7 +300,29 @@ test('JudgmentPage shows a failed JEV call loudly', async () => {
   const { wrapper } = await mountApp('/judgment');
   await wrapper.find('button.jpx2-run').trigger('click');
   await flushPromises();
-  expect(wrapper.find('.jpx2-result [role="alert"]').text()).toBe('JEV call failed · JEV timed out. Nothing was saved; run the preview again to retry.');
+  expect(wrapper.find('.jpx2-result [role="alert"]').text()).toBe('JEV call failed · JEV timed out. No Judgment was saved for this call.');
+});
+
+test('JudgmentPage shows a JEV rate limit without offering an automatic retry', async () => {
+  stubFetch({
+    '/api/prompts': [prompt],
+    '/api/judgment/preview-jobs': { starredUrls: [], group: 'examples', jobs: [exampleJob] },
+    '/api/judgment/preview/answer': { results: [{ promptId: 7, outcome: null, lastFailure: {
+      failedAt: '2026-01-04T10:00:00.000Z', errorKind: 'http', httpStatus: 500, reason: 'JEV returned HTTP 500.',
+    } }] },
+    '/api/judgment/preview': { results: [{ promptId: 7, outcome: {
+      status: 'Rate limited', reason: 'JEV rate limited.', retryAt: '2026-12-07T12:00:10.000Z', probing: false,
+    }, reused: false }] },
+  });
+  const { wrapper } = await mountApp('/judgment');
+  expect(wrapper.text()).toContain('No Judgment was saved for this call.');
+  expect(wrapper.text()).toContain('JEV returned HTTP 500.');
+  expect(wrapper.text()).toContain('Jan 4, 2026 10:00:00 UTC');
+  await wrapper.find('button.jpx2-run').trigger('click');
+  await flushPromises();
+  expect(wrapper.find('.jpx2-result [role="alert"]').text()).toContain('rate limited, retry at 12:00:10');
+  expect(wrapper.text()).not.toContain('Pipeline completed');
+  expect(wrapper.text()).not.toContain('run the preview again');
 });
 
 test('JudgmentPage previews a saved Prompt by id and waits for Save when the draft has changes', async () => {

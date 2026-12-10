@@ -43,7 +43,7 @@ test('every sidebar item has an icon, Triage items a tabular count, and Runs lin
   for (const item of items) expect(item.find('svg.ico').exists()).toBe(true);
   expect(wrapper.findAll('nav .nav-count.num').map(count => count.text())).toEqual(['7', '5', '2', '0', '3', '1']);
   const runs = items.at(-1)!;
-  expect(runs.text()).toBe('Runs');
+  expect(runs.text()).toBe('Runs / Queue');
   expect(runs.attributes('href')).toBe('/runs');
   expect(runs.attributes('aria-disabled')).toBeUndefined();
 });

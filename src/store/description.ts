@@ -27,7 +27,7 @@ export function jobEvidence({ data, ...checks }: DescriptionRow): JobEvidence {
 
 export function recordDescriptionCheck(db: DatabaseSync, url: string, source: DescriptionSource, result: DescriptionCheck | null) {
   const column = source === 'intake' ? 'intake_check' : 'page_check';
-  db.prepare(`UPDATE jobs SET ${column} = ?, ${column}_migrated = 0 WHERE url = ?`).run(result, url);
+  db.prepare(`UPDATE jobs SET ${column} = ? WHERE url = ?`).run(result, url);
 }
 
 export function* uncheckedJobUrls(db: DatabaseSync) {
@@ -94,21 +94,21 @@ export function descriptionCounts(db: DatabaseSync): DescriptionCounts {
 }
 
 export function descriptionResultsReader(db: DatabaseSync) {
-  const query = db.prepare(`SELECT ${descriptionColumns}, jobs.intake_check_migrated AS intakeMigrated, jobs.page_check_migrated AS pageMigrated,
+  const query = db.prepare(`SELECT ${descriptionColumns},
     coalesce(job_page_deferrals.status, job_pages.status) AS pageStatus,
     coalesce(job_page_deferrals.deferred_at, job_pages.fetched_at) AS fetchedAt
     FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
     LEFT JOIN job_page_deferrals ON job_page_deferrals.url = jobs.url WHERE jobs.url = ?`);
   return (url: string) => {
-    const row = query.get(url) as (DescriptionRow & { intakeMigrated: number; pageMigrated: number; pageStatus: number | null; fetchedAt: string | null }) | undefined;
+    const row = query.get(url) as (DescriptionRow & { pageStatus: number | null; fetchedAt: string | null }) | undefined;
     if (!row) return null;
     const { intake, description } = jobEvidence(row);
     const intakeText = intakeDescription(intake);
     const source: DescriptionSource | null = description.state !== null ? null : row.intakeCheck === 'passed' && intakeText ? 'intake' : 'page';
     return {
       intake, source,
-      intakeResult: { result: row.intakeCheck, migrated: !!row.intakeMigrated, text: intakeText },
-      pageResult: { result: row.pageCheck, migrated: !!row.pageMigrated, text: row.pageDescription?.trim() ? row.pageDescription : null },
+      intakeResult: { result: row.intakeCheck, text: intakeText },
+      pageResult: { result: row.pageCheck, text: row.pageDescription?.trim() ? row.pageDescription : null },
       jobPage: row.pageStatus === null ? null : { status: row.pageStatus, fetchedAt: row.fetchedAt! },
     };
   };

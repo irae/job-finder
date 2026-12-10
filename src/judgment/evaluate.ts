@@ -1,9 +1,11 @@
 import type { Unanswered } from './inputs.ts';
+import type { JevWait } from './cooldown.ts';
 import { JevError, isJevTimeout, jevRequestBody, readJevResponse, type Jev, type JevErrorKind, type JevInput } from './jev.ts';
 import type { Answer } from './prompt.ts';
 
 export type SavedAnswer = { status: 'Answered'; answers: Record<number, Answer>; model: string };
-export type Outcome = Unanswered | (SavedAnswer & JevInput & { evaluatedAt: string });
+export type RateLimited = JevWait & { status: 'Rate limited'; reason: string };
+export type Outcome = Unanswered | RateLimited | (SavedAnswer & JevInput & { evaluatedAt: string });
 
 type Evaluation = { httpStatus: number | null; retryAfterMs: number | null; requestBytes: number } & (
   { status: 'Failed'; reason: string; errorKind: JevErrorKind | null }
@@ -20,8 +22,10 @@ export async function evaluate(jev: Jev, input: JevInput): Promise<Evaluation> {
     return { ...metadata, answer: { status: 'Answered', model, answers }, inputTokens, outputTokens, errorKind: null };
   } catch (error) {
     if (error instanceof JevError) {
-      return { status: 'Failed', reason: error.message, errorKind: error.errorKind, httpStatus: error.httpStatus,
-        retryAfterMs: error.retryAfterMs, requestBytes: error.requestBytes || metadata.requestBytes };
+      const httpStatus = error.httpStatus ?? metadata.httpStatus;
+      const errorKind = error.errorKind ?? (httpStatus !== null ? 'http' : null);
+      return { status: 'Failed', reason: error.message, errorKind, httpStatus, retryAfterMs: error.retryAfterMs,
+        requestBytes: error.requestBytes || metadata.requestBytes };
     }
     return isJevTimeout(error)
       ? { ...metadata, status: 'Failed', reason: 'JEV timed out.', errorKind: 'timeout' }

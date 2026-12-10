@@ -78,7 +78,7 @@ const score = (id: number, score: number) => ({ status: 'Answered', model: 'jev-
   evaluatedAt: '2026-01-02T00:00:00.000Z', answers: { [id]: { type: 'score', score, confidence: 1, legend: { 0: 'Poor', 1: 'Great' }, probabilities: { 0: 1 - score, 1: score } } } });
 const detail = (job: object, outcomes: Record<string, { status: string }>) => ({
   job: { ...job, description: null, minYearsExp: null, maxYearsExp: null }, previous: null, next: null, hidden: false, position: 1, total: 1, judgments: [],
-  debug: { description: null, intake: { result: null, migrated: false, judgment: null }, page: { result: null, migrated: false, judgment: null }, jobPage: null, finalScore: null,
+  debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, finalScore: null,
     pipelineAttempt: { startedAt: '2026-01-02T00:00:00.000Z', finishedAt: '2026-01-02T00:01:00.000Z', stopped: false, outcomes } },
 });
 

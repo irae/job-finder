@@ -67,8 +67,8 @@ t.test('Debug shows a Description passed from Intake with its Judgment and no Jo
   await intake([{ url: url('intake'), description: 'Strong role' }]);
   t.match(await debug('intake'), {
     description: 'intake',
-    intake: { result: 'passed', migrated: false, judgment: { prompt: { id: 1 }, state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
-    page: { result: null, migrated: false, judgment: null },
+    intake: { result: 'passed', judgment: { prompt: { id: 1 }, state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
+    page: { result: null, judgment: null },
     jobPage: null,
     finalScore: { prompt: { id: 91 }, state: 'Answered', finalScore: true },
   });
@@ -82,8 +82,8 @@ t.test('Debug shows a Description passed from the Job Page, both checks, and the
   const result = await debug('page');
   t.match(result, {
     description: 'page',
-    intake: { result: 'failed', migrated: false, judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
-    page: { result: 'passed', migrated: false, judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
+    intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
+    page: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
     jobPage: { status: 200, fetchedAt: String },
   });
   t.ok(!Number.isNaN(Date.parse(result.jobPage.fetchedAt)));
@@ -137,7 +137,7 @@ t.test('descriptionCounts follow the flow and include Archived and Applied Jobs'
   t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 1, invalid: 1, unchecked: 1 }, 'enabling Pipeline does not catch up the earlier Job');
 });
 
-t.test('Debug and descriptionCounts after the migration mark results as migrated', async t => {
+t.test('Debug and descriptionCounts after the migration keep results without migration flags', async t => {
   const { app } = setup(t);
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
@@ -149,8 +149,8 @@ t.test('Debug and descriptionCounts after the migration mark results as migrated
   insertPage.run(url('kept'), 200, url('kept'), 'Kept page');
   insertPage.run(url('broken'), 500, url('broken'), '');
   await app.close();
-  db.exec(`ALTER TABLE jobs DROP COLUMN intake_check; ALTER TABLE jobs DROP COLUMN intake_check_migrated;
-    ALTER TABLE jobs DROP COLUMN page_check; ALTER TABLE jobs DROP COLUMN page_check_migrated;
+  db.exec(`ALTER TABLE jobs DROP COLUMN intake_check;
+    ALTER TABLE jobs DROP COLUMN page_check;
     ALTER TABLE jobs ADD COLUMN fetch_required INTEGER NOT NULL DEFAULT 1; ALTER TABLE jobs ADD COLUMN judgment_required INTEGER NOT NULL DEFAULT 1;
     DELETE FROM migrations WHERE name = '015_description_checks.ts'`);
   const migrated = createApp(app.dataDir, {
@@ -159,13 +159,15 @@ t.test('Debug and descriptionCounts after the migration mark results as migrated
   });
   t.teardown(() => migrated.close());
   const debug = async (name: string) => (await inject(migrated.handler, `/api/jobs/${encodeJobId(url(name))}`)).json().debug;
-  t.match(await debug('kept'), {
+  const kept = await debug('kept');
+  t.match(kept, {
     description: 'page',
-    intake: { result: 'failed', migrated: true, judgment: null },
-    page: { result: 'passed', migrated: true, judgment: null },
+    intake: { result: 'failed', judgment: null },
+    page: { result: 'passed', judgment: null },
     jobPage: { status: 200, fetchedAt: '2026-01-01T00:00:00.000Z' },
   });
-  t.match(await debug('never'), { description: null, intake: { result: null, migrated: false }, page: { result: null, migrated: false }, jobPage: null });
+  t.notOk('migrated' in kept.intake || 'migrated' in kept.page);
+  t.match(await debug('never'), { description: null, intake: { result: null }, page: { result: null }, jobPage: null });
   t.same((await inject(migrated.handler, '/api/pipeline')).json().descriptionCounts,
     { passedFromIntake: 0, passedFromJobPage: 1, invalid: 1, unchecked: 1 });
 });

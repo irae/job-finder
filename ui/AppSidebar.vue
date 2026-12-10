@@ -6,7 +6,7 @@ import { plural } from './format.ts';
 import { agentStatus, connectAgentStream, disconnectAgent } from './agent-stream.ts';
 import AppIcon from './AppIcon.vue';
 import type { IconName } from './icons.ts';
-import { connectIfRunning, sidebarRun } from './run-stream.ts';
+import { connectIfRunning, selectionSummary, sidebarRun } from './run-stream.ts';
 import { appStatus, counts, refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 const route = useRoute();
@@ -57,14 +57,14 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
         <RouterLink class="nav-item" to="/judgment" :aria-current="route.meta.view === 'judgment' ? 'page' : undefined"><AppIcon name="judgment" />Judgment</RouterLink>
         <RouterLink class="nav-item" to="/pipeline" :aria-current="route.meta.view === 'pipeline' ? 'page' : undefined"><AppIcon name="pipeline" />Pipeline</RouterLink>
         <RouterLink class="nav-item" to="/runs" :class="{ 'nav-run-active': sidebarRun }"
-          :aria-current="route.meta.view === 'runs' ? 'page' : undefined"><AppIcon name="runs" />Runs</RouterLink>
+          :aria-current="route.meta.view === 'runs' ? 'page' : undefined"><AppIcon name="runs" />Runs / Queue</RouterLink>
       </div>
     </nav>
     <RouterLink v-if="sidebarRun" to="/runs" class="sidebar-run">
-      <strong>{{ sidebarRun.status === 'finalization-failed' ? 'Finalization failed' : sidebarRun.status === 'stopping' ? 'Stopping…' : sidebarRun.waitingRetry ? '429 wait' : 'Running' }}</strong>
+      <strong>{{ sidebarRun.status === 'finalization-failed' ? 'Finalization failed' : sidebarRun.status === 'stopping' ? 'Stopping…' : sidebarRun.waitingRetry?.probing ? 'checking JEV availability' : sidebarRun.waitingRetry ? '429 wait' : 'Running' }}</strong>
       · {{ sidebarRun.processed.toLocaleString() }} / {{ sidebarRun.total.toLocaleString() }}
       ({{ sidebarRun.total ? Math.round(sidebarRun.processed / sidebarRun.total * 100) : 0 }}%)
-      <br>{{ sidebarRun.promptTitle }}<template v-if="sidebarRun.failed"> · {{ plural(sidebarRun.failed, 'error') }}</template>
+      <br>{{ selectionSummary(sidebarRun.selection) }} · {{ plural(sidebarRun.workers, 'worker') }}<template v-if="sidebarRun.jobsError"> · {{ plural(sidebarRun.jobsError, 'error') }}</template>
     </RouterLink>
     <div v-if="agentStatus.status === 'connected'" class="sidebar-agent is-connected" role="status">
       <div class="sidebar-agent-head">

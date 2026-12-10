@@ -142,7 +142,7 @@ t.test('Auto on a real Job fetches its Job Page even when the URL matches an Exa
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul: input.state.includes('Weak intake') ? 0.1 : 0.9 } } };
     },
     exampleJobs: () => [{ url: url('overlap'), title: 'Example', company: 'Co', page: 'Example text must not be used' }],
-    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+    pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   await intake([{ url: url('overlap'), description: 'Weak intake' }]);
   await setJobFlags(app, url('overlap'), { starred: true });
@@ -159,7 +159,7 @@ t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t
   const { app, save, select, intake, preview } = setup(t, {
     jev: async () => ({ model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.1 } } }),
     fetchPage: async () => { throw new Error('network timeout'); },
-    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+    pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   await intake([{ url: url('preview-fetch-error'), description: 'Intake text' }, { url: url('batch-fetch-error'), description: 'Intake text' }]);
   await setJobFlags(app, url('preview-fetch-error'), { starred: true });
@@ -183,7 +183,10 @@ t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t
 
 t.test('Preview reports a JEV rate limit without retrying', async t => {
   let calls = 0;
-  const { app, save, select, intake, preview } = setup(t, { jev: async () => { calls++; throw new JevError('Rate limited', { httpStatus: 429, retryAfterMs: 0 }); } });
+  const { app, save, select, intake, preview, fetches } = setup(t, {
+    runTiming: { now: () => Date.parse('2026-12-07T12:00:00Z') },
+    jev: async () => { calls++; throw new JevError('Rate limited', { httpStatus: 429, retryAfterMs: 10_000 }); },
+  });
   await intake([{ url: url('limited'), description: 'Intake text' }]);
   await setJobFlags(app, url('limited'), { starred: true });
   await save(check);
@@ -193,10 +196,13 @@ t.test('Preview reports a JEV rate limit without retrying', async t => {
   await select();
   const response = await preview({ promptId: 1, jobUrl: url('limited'), group: 'starred', input: 'auto' });
   t.equal(calls, 1);
-  t.match(response.json(), { results: [{ outcome: { status: 'Failed', reason: /Rate limited/ } }] });
+  t.match(response.json(), { results: [{ outcome: { status: 'Rate limited', retryAt: '2026-12-07T12:00:10.000Z' } }] });
   const batch = await preview({ promptId: 1, group: 'starred', input: 'auto' }, '/api/judgment/starred-batch');
-  t.equal(calls, 2);
-  t.match(batch.json(), { failed: 1, results: [{ outcome: { status: 'Failed', reason: /Rate limited/ } }] });
+  t.equal(calls, 1);
+  t.same(fetches, [], 'Auto never falls back to a Job Page on a JEV 429');
+  t.match(batch.json(), { failed: 0, unattempted: 1, results: [], rateLimit: { retryAt: '2026-12-07T12:00:10.000Z' } });
+  const history = (await inject(app.handler, '/api/runs')).json();
+  t.match(history, { totals: { calls: 1, failedCalls: 0 }, runs: [{ calls: [] }, { failed: 0, calls: [{ httpStatus: 429, retryAfterMs: 10_000 }] }] });
 });
 
 t.test('passive lookups never fetch a missing Job Page', async t => {
@@ -319,7 +325,7 @@ t.test('an Auto batch resolves Intake with the Prompt it is judging when the Pip
       if (!deselected) { deselected = true; await deselect(); }
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul: input.state.includes('Weak') ? 0.1 : 0.9 } } };
     },
-    pipelineQueue: { enqueue: () => {}, consume: () => undefined },
+    pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   deselect = async () => { await setPipeline(app, { descriptionCheck: null }); };
   await intake([{ url: url('first'), description: 'Weak intake' }, { url: url('second'), description: 'Good intake' }]);

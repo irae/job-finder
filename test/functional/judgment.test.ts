@@ -145,7 +145,7 @@ t.test('previews saved mixed questions using sample evidence and the configured 
   t.same((await preview()).json(), response.json());
   await save({ ...draft, title: 'Mixed', context: `Changed ${draft.context}` });
   t.same((await preview()).json(), { status: 'Failed', reason: 'JEV returned invalid or incomplete answers.' });
-  t.same((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview/answer')).json().results, [{ promptId: draft.id, outcome: null }]);
+  t.match((await post({ jobUrl: sample, promptId: draft.id }, '/api/judgment/preview/answer')).json().results, [{ promptId: draft.id, outcome: null, lastFailure: { errorKind: 'invalid_response', httpStatus: null, reason: 'JEV returned invalid or incomplete answers.' } }]);
   t.same(errors().map(call => call.args.join(' ')), ['[JEV] Evaluation failed: invalid_response']);
   t.equal(calls.length, 2);
   await setPipeline(app, { scoring: [] });
