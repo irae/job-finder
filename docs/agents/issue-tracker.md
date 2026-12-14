@@ -29,8 +29,8 @@ Each issue uses one dedicated app worktree on `<type>-<id>/<mnemonic>` from `mai
 
 Push only issue, ticket and throwaway (`prototype/`, `research/`) branches to `origin`. Never push agent checkpoints or other refs: everything pushed is public. Throwaway branches stay unmerged and are linked from the issue.
 
-1. **Open PR for review**: push with `git push -u origin <branch>` and run `gh pr create --base main --head <branch> --title "…" --body-file <file>` using the `/pr` template with `Refs #NN` (unless the request explicitly asks to close an issue). During `/implement-spec`, open a normal PR once tickets and review fixes are on `<type>-<id>/<mnemonic>`, never a draft (see `docs/agents/workflow-adjustments.md`). Check GitHub Actions on the current head before handoff. Review with `gh pr view <n>` and `gh pr diff <n>`; comment with `gh pr comment <n> --body-file <file>`. The maintainer merges every PR with a merge commit, the only enabled method.
-2. **After merge**: pull `main`. Issues referenced with `Refs` stay open until their remaining work is complete.
+1. **Open PR for review**: push with `git push -u origin <branch>` and run `gh pr create --base main --head <branch> --title "…" --body-file <file>` using the `/pr` template with `Closes #NN`; use `Refs #NN` instead when the issue has work left after the PR. During `/implement-spec`, open a normal PR once tickets and review fixes are on `<type>-<id>/<mnemonic>`, never a draft (see `docs/agents/workflow-adjustments.md`). Check GitHub Actions on the current head before handoff. Review with `gh pr view <n>` and `gh pr diff <n>`; comment with `gh pr comment <n> --body-file <file>`. The maintainer merges every PR with a merge commit, the only enabled method.
+2. **After merge**: pull `main`. GitHub closes the `Closes` issues; issues referenced with `Refs` stay open until their remaining work is complete.
 
 ## Commit hooks
 

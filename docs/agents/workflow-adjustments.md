@@ -52,4 +52,4 @@ This repo follows Matt Pocock's skills as written, with the tweaks below. Each t
 
 ## pr
 
-- PR bodies use the `/pr` template with `Refs #NN`. Commit messages are plain English.
+- PR bodies use the `/pr` template with `Closes #NN` (`Refs #NN` when the issue has work left). Commit messages are plain English.
