@@ -1,22 +1,22 @@
 # Job Finder
 
-**A self-hosted job-triage workbench powered by calibrated System 1 scoring and an interactive AI browser agent—built end-to-end by orchestrating AI agents with real software engineering discipline.**
+**Job Finder uses AI to rank job openings against your criteria and shows you what drove each score.**
 
-Job Finder takes raw job postings from whatever external collectors you prefer, deterministically extracts clean descriptions from ATS APIs and web pages, scores every opening against your profile and preferences using **JEV** (a System 1 decision model by [TypeSafe](https://typesafe.ai/)), lets you triage roles like an email Inbox, and hands off shortlisted roles to a human-in-the-loop AI browser agent that fills application forms for your review.
+I built it for my own job search. When a promising role ranks low, I can trace the score back to a single answer, adjust the rule and see which other openings I might have missed.
 
-> **Built by Irae Carvalho** — available for hire starting **December 2026**. See [About the author](#about-the-author) for contact links, or jump straight to [Built end-to-end with AI agents](#built-end-to-end-with-ai-agents) to inspect how this codebase was engineered.
+Today you can [self-host Job Finder](INSTALL.md). I’m considering turning it into a small product for people who’d like the same help sorting through job postings without running their own server.
+
+The scoring pipeline uses **JEV**, a System 1 decision model from [TypeSafe](https://typesafe.ai/). You write the questions, set the pass thresholds and decide which answers are deal-breakers. When you pick a role, an optional browser agent fills out the application and **stops before submission** for your review.
+
+> **Built by [Irae Carvalho](#about-the-author)** · Available for hire as of **December 2026** · [How I built it with AI agents](#built-end-to-end-with-ai-agents)
 
 ---
 
 ## Why this project is worth a look
 
-Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold:
-
-- **First System 1 scoring project:** Calls JEV (`jev-1.14.0`) for calibrated probabilities, ratings, and categories—not LLM prose—with instant local threshold and deal-breaker re-ranking.
-- **Lean runtime stack:** Node 26 native TypeScript, built-in `node:http` and `node:sqlite` (WAL), Vue 3, 9 runtime dependencies, Dockerized.
-- **Hard architectural boundaries:** External collectors behind `POST /api/intake`, zero-token deterministic extraction, and an out-of-process WebSocket browser agent (short-lived token pairing, never auto-submits).
-- **Adversarial multi-model UI design:** Competing offline HTML prototypes across Claude (`frontend-design`), Codex, and a design-taste critique pass before writing Vue.
-- **Multi-agent delivery & CI/CD:** Coordinated agent workflow with 40+ test suites, Docker smoke tests, and automated deploy on a private Forgejo (the project's main tracker is a private Forgejo, treated as public, not GitHub).
+- **One scoring engine, three ways to use it.** Job Finder scores new postings as they arrive. Preview the [YAML pipeline](docs/pipeline.md) on a single opening, then run the same steps across a backlog with up to eight workers. You can see the estimated cost before starting and resume an interrupted run.
+- **A trade-off I tested.** This is my first System 1 project. In a [20-call comparison](docs/jev.md#why-we-dont-group-jobs-in-production), grouping three postings with a shared profile saved **37.3% of input tokens**. But some answers shifted more than they did on repeated calls for a single posting. I kept one posting per request and cut repeat calls by reusing saved answers.
+- **A stack I can run myself.** Node.js 26 runs TypeScript directly, SQLite stores scores and run history, and Vue 3 serves as the UI. CI builds and smoke-tests the Docker image before deployment.
 
 ---
 
@@ -32,98 +32,79 @@ Job Finder is a real daily-use product, not a prompt wrapper or weekend scaffold
 
 ## How it works
 
-Job Finder separates job discovery from job triage so the core stays clean, private, and reusable:
-
-```text
-External job sources (your scripts, crawlers, search agents, or manual links)
-        │
-        ▼  POST /api/intake  (exact-URL dedupe + per-source JSON backup)
-┌─────────────────────────────────────────────────────────────────────────┐
-│ Job Finder Core (Node 26 + SQLite WAL + Vue 3)                          │
-│                                                                         │
-│  1. Background description check                                        │
-│     Check submitted text first; fetch and extract the page if needed    │
-│     → checked description for scoring                                   │
-│                                                                         │
-│  2. System 1 Scoring with JEV (jev-1.14.0)                              │
-│     User-authored rubrics + your profile & preferences                  │
-│     → SHA-256 content-addressed reuse + resumable batch runs            │
-│     → local pass thresholds & deal-breaker evaluation                   │
-│                                                                         │
-│  3. Mailbox-Style Inbox Triage                                          │
-│     Unread / Read / Starred / Started / Applied / Archived              │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │  WebSocket (/api/agent/ws) + one-time token
-                                ▼
-External Browser Agent (skills/job-finder-apply/, zero npm dependencies)
-  → fills forms in a visible browser → stops before Submit → posts receipt
+```mermaid
+flowchart TD
+    Postings["External job sources"] -->|Job ingestion API| Scoring["Job Finder scores openings with JEV"]
+    Criteria["Your profile and scoring rules"] --> Scoring
+    Scoring --> Inbox["Ranked Inbox"]
+    Inbox -->|Skip| Archive["Archive"]
+    Inbox -->|Apply| Agent["Browser agent fills the form"]
+    Agent --> Review["You review and submit"]
+    Review -->|Confirm submission| Applied["Job Finder records the application"]
 ```
 
-### 1. Job sources live outside the app
+### 1. Check the job description
 
-Finding job postings—whether through custom crawlers, search APIs, manual browsing, or private scripts—is intentionally outside Job Finder. The app knows nothing about any specific job board or search strategy. Any external collector simply submits batches of posting URLs (and optional structured metadata like title, company, salary, or locations) to `POST /api/intake`.
+Job sources stay outside the app. The [job ingestion API](INSTALL.md#submit-jobs-via-the-ingestion-api) accepts posting URLs, descriptions and optional metadata. A background worker checks the submitted text first. If it’s missing or fails your scoring rubric, the worker looks for a cached job posting or fetches the page. It extracts the description without a model, then checks that text against the same rubric.
 
-Resubmissions with unchanged description text skip the background description check. If the submitted text changes, the app checks it again. Stored scores become stale when the inputs to their rubric change.
+### 2. Decide what’s worth scoring
 
-### 2. Deterministic description extraction
+Define the steps and their dependencies in YAML, connect them to saved scoring rubrics in the UI, and inspect the resulting flowchart. A step can wait for all prerequisites or proceed when any one of them is met.
 
-Choose a yes/no scoring rubric to check whether submitted text describes a usable job posting. The check runs in the background. If the submission has no usable text, Job Finder fetches the page over plain HTTP or a public ATS API and extracts the description without a model, using `JobPosting` JSON-LD or guarded DOM extraction when needed. The same rubric checks the extracted text. Postings without a passing description are kept out of regular scoring.
+For example, you might require a role to include hands-on engineering. A failed check can stop the pipeline before it spends another model call on that opening. If it’s a preference rather than a requirement, keep scoring and filter the result in the Inbox instead.
 
-### 3. Calibrated System 1 scoring with JEV
+Each rubric pairs Markdown context with questions about the posting, your profile and your job preferences. **JEV (`jev-1.14.0`)** returns calibrated yes/no probabilities, ratings on levels you define, or a choice among named options. A final rubric uses the answers you choose to include to produce a **0–100 score**.
 
-You define your own scoring rubrics—a Markdown context template (using `<Job>`, `<JobMetadata>`, `<Profile>`, and `<CandidatePreferences>` placeholders) paired with an ordered list of typed questions:
+![Pipeline editor with a flowchart above the scoring rubric selectors and YAML definition](docs/screenshots/pipeline.png)
+*The editor shows two paths to scoring: use the submitted description if it passes, or fetch and check the posting first.*
 
-- **Yes / No (`noul`):** Returns a calibrated probability from `0` to `1`. You set a pass threshold locally (default `0.70`) and optionally mark a `No` as a **deal-breaker**. Adjusting thresholds or deal-breaker flags re-evaluates saved answers instantaneously with no API call.
-- **Rating (`score`):** Scores a posting along ordered levels you write (for example, role fit or compensation alignment) and rolls into each job's overall ranking score.
-- **Single choice (`choice`):** Classifies a posting into named categories (for example, primary stack or role focus) with per-option probabilities.
+### 3. Preview one opening or rescore a backlog
 
-Deterministic hashing caches scores accurately across previews, single clicks, and resumable SSE batch runs.
+Use a live preview to see which steps ran, which were skipped and where a posting stopped. A preview on a real opening saves its results, just like automatic scoring. Editing the pipeline alone never starts a batch.
 
-### 4. Mailbox-style Inbox triage
+In **Runs / Queue**, select postings with missing, incomplete or stale scores, retry stopped or invalid postings, or run the full pipeline on all eligible openings. Before you start, Job Finder shows the number of matches, an upper bound on JEV calls and an estimated cost.
 
-Every active job lands in the **Inbox**, ranked by overall score. Triage works like an email client:
+- **Watch the work.** Track progress, model calls, estimated spend and rate-limit waits while new postings continue to arrive.
+- **Resume without starting over.** With the same pipeline configuration and selection, an unfinished run picks up its original list and skips postings that already reached an outcome. You can change the worker count when you resume.
+- **Reuse saved answers.** Job Finder checks the exact inputs for each posting and rubric before calling JEV. Change one rubric and unrelated steps can still reuse their results.
 
-- **Unread / Read** tracking that only changes when you inspect or mark a job.
-- **Starred** roles double as your tuning set when iterating on scoring rubrics.
-- **Hide deal-breakers** toggles visibility without archiving or mutating data.
-- **Compact vs. Detailed inspection** switches between scannable row tags and per-question probabilities and ratings. A separate Debug view shows which description passed and how the overall score was judged.
-- **One-click Archive** removes noise from the Inbox without ever hard-deleting records.
+![Runs and Queue showing four workers processing postings in parallel as the counters and event log update](docs/screenshots/parallel-workers.gif)
+*Four workers running the full pipeline. The counters distinguish new JEV answers from saved answers used again.*
 
-### 5. Human-in-the-loop Browser Agent apply flow
+### 4. Inspect the ranking
 
-When you are ready to apply, Job Finder pairs with an external AI browser agent using the bundled portable skill in [`skills/job-finder-apply/`](skills/job-finder-apply/SKILL.md):
+Scan the **Inbox** by score, star promising roles and archive the rest. Open any score to see the individual probabilities and ratings. Starred roles double as a test set when you tune a rubric.
 
-1. In the inline Apply panel, copy a one-time pairing token and give it to the agent. The agent exchanges it over REST for a persisted 12-hour Bearer token, then connects over WebSocket.
-2. It syncs your resume PDFs and your profile and job preferences documents to local files, deleting any you removed; PDFs are used strictly as upload file paths (with a guardrail never to read or parse PDF contents).
-3. Clicking **Apply** marks the job **Started**. If an agent is connected, the app sends stripped posting details and your current files and documents over WebSocket; if offline, the inline panel offers pairing and the Started job can be recovered later.
-4. The agent opens the posting in a visible shared browser session, fills multi-step forms and drafts tailored answers grounded in your profile, **stops before the final Submit button** for your review, and—once you confirm submission—posts a JSON application receipt back to mark the job **Applied**.
+Suppose a yes/no answer came back at **0.68** and your pass threshold was **0.70**. Lowering it to **0.65** changes how the app interprets that answer locally, without asking JEV again. If the old rule stopped the pipeline early, rerun the stopped postings to finish the remaining steps.
 
----
+### 5. Review the application before submitting
 
-## Engineered with affordances to become a product
+Pair the [browser agent](skills/job-finder-apply/SKILL.md) with a one-time token and click **Apply**. The agent works in a visible browser, fills multi-step forms and drafts answers from your profile and job preferences. It treats résumé PDFs as files to upload, not as source material for answers.
 
-Job Finder is built for a single operator today, but its boundaries are shaped so it could evolve into a multi-user product without a rewrite:
-
-- **Single-user storage pragmatism:** Keeping everything in one SQLite database (WAL mode, numbered migrations) is a deliberate trade-off—right now the value is in the software, not the infrastructure. A production multi-user deployment would move to a dedicated database server.
-- **Multi-rubric data separation & multi-level caching:** Running multiple scoring rubrics side by side lets job-only scoring stay separate from candidate-specific fit. Although not enforced by the system today, a job posting is identical for every candidate, so job-level scores can be computed once and shared across users while only candidate-fit rubrics run per user.
-- **Closed internal Scoring UI:** In a multi-user product, the Scoring editor and the detailed probability debug view shown above would stay closed as an internal product-tuning console rather than an end-user screen.
+**You review and submit the application.** Once you confirm submission, the agent sends an application receipt back to Job Finder and the role moves to **Applied**.
 
 ---
 
 ## Engineering & architecture decisions
 
-### Tooling decisions
+### What happens when two workers pick up the same job?
 
-Every dependency and runtime choice was weighed for operational simplicity, fast feedback loops, and low maintenance surface:
+Job Finder runs as a single app instance for one person, but several things can happen at once. A new posting can arrive while a batch is running, and you can open a live preview before either finishes.
+
+I built [one pipeline engine](src/pipeline/engine.ts) for all three paths. If two requests target the same revision of a posting, they share the work. Stopping a batch doesn’t cancel an evaluation another caller still needs. If a corrected description arrives mid-flight, the old result can’t overwrite the new one.
+
+SQLite keeps the original list of postings, the pipeline configuration and each outcome. The queue carries IDs rather than another copy of that state. See the [design decision](docs/adr/0004-pipeline-runs-and-shared-engine.md) and [tests for interruption, concurrency and recovery](test/functional/pipeline-runs.test.ts).
+
+### Tooling decisions
 
 | Area | Choice | Why |
 | --- | --- | --- |
 | Runtime | **Node >=26** (`node src/main.ts`) | Native TypeScript execution and built-in `node:sqlite` + `node:http` eliminate transpilers, ORMs, and server bundlers. |
-| Storage | **Single SQLite DB (WAL mode)** + numbered migrations | Atomic transactions across jobs, scores, and run telemetry with zero operational overhead ([ADR 0001](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md)). |
-| HTTP & realtime | **`find-my-way`**, **`ws`**, native SSE | Minimal routing, WebSocket agent bridge, and server-sent events for live runs with zero framework bloat. |
+| Storage | **Single SQLite DB (WAL mode)** + numbered migrations | Stores postings, scores and run history together without a separate database server ([ADR 0001](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md)). |
+| HTTP & realtime | **`find-my-way`**, **`ws`**, native SSE | HTTP routing, a WebSocket connection to the browser agent and server-sent events for live progress. |
 | HTML extraction | **`linkedom`** + **`turndown`** | Benchmarked against Cheerio, unified/rehype, and `node-html-markdown` in [`research/html-parsing-and-markdown.md`](research/html-parsing-and-markdown.md); single DOM parse, no script execution, safe under deeply nested hostile markup. |
 | Scoring engine | **TypeSafe JEV (`jev-1.14.0`)** | Pinned System 1 model for reproducible thresholds; per-job calls chosen over grouped calls after controlled experiments showed cross-job context shifted probabilities ([`docs/jev.md`](docs/jev.md)). |
-| Frontend | **Vue 3** + **Vite** | Clean reactive UI compiled to static assets served directly by Node in production; 9 total runtime packages across server + client. |
+| Frontend | **Vue 3** + **Vite** | Vite compiles the UI to static assets that Node serves directly in production. |
 | Testing | **Vitest** + **`tap`** + **`light-my-request`** | Fast unit/UI tests plus in-process HTTP functional tests with throwing JEV stubs so tests never hit paid endpoints ([`docs/functional-tests.md`](docs/functional-tests.md)). |
 | Browser agent skill | **Zero-dependency Node 24+ scripts** | Works across AI harnesses and OSes with no `npm install`; prefers native shared browser tools, falling back to `playwright-cli` or `vercel-labs/agent-browser`. |
 | Production packaging | **Multi-stage `Dockerfile`** (`node:26-trixie-slim`) | Builds UI, prunes devDependencies, runs as non-root `node` user with `/data` volume. |
@@ -132,13 +113,13 @@ Every dependency and runtime choice was weighed for operational simplicity, fast
 
 - **Core vs. external job sources:** Zero imports, submodules, or board-specific scrapers in the core repo. The HTTP ingestion contract is the sole coupling point.
 - **Deterministic extraction vs. System 1 scoring:** Extraction is tested with synthetic ATS fixtures and runs without a model. Regular scoring consumes checked posting descriptions and optional structured metadata, not raw HTML.
-- **Local policy vs. model inference:** JEV returns raw probabilities and scores; pass thresholds, deal-breaker filtering, and final ranking are pure local reads over stored answers.
+- **Local rules vs. model inference:** JEV evaluates the questions. Job Finder applies pass thresholds and deal-breaker filters locally. If a changed answer becomes input to a later step, that step may need a new evaluation.
 - **Untrusted external content:** Fetched job pages and employer application pages are treated as untrusted input—parsed without script execution, rendered safely, and explicitly defended against prompt injection in the browser-agent skill.
 - **Privacy by default:** Personal data, job sources, and secrets stay outside Git (`.env`, `data/`, `private-sources/`), enforced locally by a git pre-commit denylist hook installed during worktree setup.
 
 ### CI/CD & verification
 
-Every pull request and `main` push runs automated verification on a self-hosted Forgejo runner (the project's main tracker is a private Forgejo, treated as public, not GitHub):
+Every pull request and push to `main` runs on a self-hosted Forgejo runner:
 
 - **Verify pipeline ([`.forgejo/workflows/verify.yml`](.forgejo/workflows/verify.yml)):** Installs dependencies with `npm ci`, runs shell tests for worktree setup and tracker helpers, runs the Vitest unit & Vue UI suites, runs the `tap` + `light-my-request` HTTP functional suite, runs `vue-tsc` typechecking, runs the Vite production build, then **builds the real Docker image, starts a live container, and asserts HTTP 200 + Content-Types on the served app and static assets**.
 - **Deploy pipeline ([`.forgejo/workflows/verify-and-deploy.yml`](.forgejo/workflows/verify-and-deploy.yml)):** On `main`, chains directly off `verify` and triggers production deployment of the exact tested commit SHA.
@@ -147,15 +128,11 @@ Every pull request and `main` push runs automated verification on a self-hosted 
 
 ## Built end-to-end with AI agents
 
-This repository is also a public artifact of how I design, direct, and verify AI-agent software development from first idea to deployed production code.
+I followed [Matt Pocock’s agent skills framework](https://github.com/mattpocock/skills) as closely as I could, with [adaptations for this project](docs/agents/workflow-adjustments.md). Here’s how I used it:
 
-### Methodology & credit
-
-I followed **Matt Pocock's** agent skills framework as closely as I could—see [https://github.com/mattpocock/skills](https://github.com/mattpocock/skills)—and adapted it where needed for a self-hosted private Forgejo workflow (the project's main tracker is a private Forgejo, treated as public, not GitHub) and multi-agent git worktrees. All repo-specific adjustments to that framework are collected in [`docs/agents/workflow-adjustments.md`](docs/agents/workflow-adjustments.md).
-
-### How work moves from idea to `main`
-
-Day-to-day delivery follows Matt Pocock's skills framework plus the repo-specific rules in [`docs/agents/workflow-adjustments.md`](docs/agents/workflow-adjustments.md). On top of that baseline, the UI was shaped through **adversarial multi-model design rounds** using offline, self-contained HTML prototypes: **Claude** (kept minimal with Anthropic's `frontend-design` skill), **OpenAI Codex** (similarly minimal), and a dedicated **design-taste agent profile** that critiqued earlier winners, stripped exaggerated UI, and produced `now` and `full` prototypes before Vue implementation began.
+1. **Challenge the design before writing code.** I used grilling sessions to surface assumptions, modeled the domain in a shared glossary and checked technical choices against primary sources and small experiments.
+2. **Compare working designs.** Claude, using Anthropic’s `frontend-design` skill, and OpenAI Codex built competing offline HTML prototypes. A separate design-taste critique pass challenged the strongest options before I committed to a Vue implementation.
+3. **Split the work and review it from two angles.** Agents worked on independent tickets in parallel Git worktrees. Reviews covered two separate questions: did the change meet the spec, and did it meet the project’s engineering standards? I reviewed the work before merging, then CI verified the build and triggered deployment.
 
 ### Where to inspect the engineering artifacts
 
@@ -163,7 +140,7 @@ Day-to-day delivery follows Matt Pocock's skills framework plus the repo-specifi
 - [`docs/agents/workflow-adjustments.md`](docs/agents/workflow-adjustments.md) — Every repo tweak to Matt Pocock's skills framework
 - [`docs/agents/readme-writing.md`](docs/agents/readme-writing.md) — Rules keeping this README plain-English and separate from internal jargon
 - [`GLOSSARY.md`](GLOSSARY.md) & [`docs/adr/0001-runs-single-db-and-unique-prompt-resume.md`](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md) — Domain vocabulary and architecture decisions
-- [`docs/jev.md`](docs/jev.md) & [`docs/pipeline.md`](docs/pipeline.md) — JEV System 1 contract, cost/accuracy experiments, and background description checks
+- [`docs/jev.md`](docs/jev.md) & [`docs/pipeline.md`](docs/pipeline.md) — JEV scoring, the grouping experiment, pipeline configuration and resumable batch scoring runs
 - [`research/`](research/) — Primary-source ATS, HTML parser, and extraction benchmarks
 - [`skills/job-finder-apply/SKILL.md`](skills/job-finder-apply/SKILL.md) — Portable WebSocket Browser Agent skill
 
@@ -177,15 +154,13 @@ See [`INSTALL.md`](INSTALL.md) for prerequisites, configuration (`~/.config/job-
 
 ## Development & GitHub snapshots
 
-Active development happens on a self-hosted private Forgejo instance (the project's main tracker is a private Forgejo, treated as public, not GitHub). For now, **GitHub receives snapshots of `main` only**, and GitHub issues and pull requests are not monitored.
+Active development happens on a private Forgejo instance. For now, **GitHub receives snapshots of `main` only**. GitHub issues and pull requests are not monitored.
 
 ---
 
 ## About the author
 
-Built by **Irae Carvalho** — available for hire starting **December 2026**.
-
-If you are looking for an engineer who can take products from ambiguous problem statements to clean, tested production systems—and lead AI agent workflows end-to-end with real rigor—let's talk:
+I’m **Irae Carvalho**, a staff full-stack engineer available for hire as of **December 2026**. If you’re building a product and want someone who can lead the technical decisions, coach engineers and still get into the code, I’d love to talk.
 
 - **Email:** [irae@irae.pro.br](mailto:irae@irae.pro.br)
 - **GitHub:** [github.com/irae](https://github.com/irae)
