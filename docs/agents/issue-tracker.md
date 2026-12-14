@@ -6,7 +6,7 @@ Use GitHub issues and pull requests in `irae/job-finder`, through `gh`. Everythi
 
 - **Create**: `gh issue create --title "…" --body-file <file> --label <label> --milestone <group>`.
 - **Read**: `gh issue view <n>`; **list/filter**: `gh issue list` with `--state`, `--label`, `--milestone`, `--assignee`, or `--search`.
-- **Frontier**: `gh issue list --search "milestone:<group> no:assignee -is:blocked"`.
+- **Frontier** (open, unblocked, unclaimed tickets): `gh issue list --search "milestone:<group> no:assignee -is:blocked -label:wayfinder:map -label:findings"`.
 - **Blockers**: `gh api repos/irae/job-finder/issues/<n>/dependencies/blocked_by`.
 - **Group**: This workflow does not use GitHub sub-issues; group related issues under a milestone and put `Part of #<parent>` at the top of a child body.
 - **Claim**: `gh issue edit <n> --add-assignee @me`.
@@ -15,7 +15,7 @@ Use GitHub issues and pull requests in `irae/job-finder`, through `gh`. Everythi
 - **Close**: `gh issue close <n>`; for an unplanned issue use `gh issue close <n> --reason "not planned"`. **Reopen**: `gh issue reopen <n>`.
 - **References**: use title + ID (`Judgment design (#8)`) in prose and chat; `#NN` in commit messages.
 
-Before any `gh` command that posts an issue or PR body or comment, write the text to a file and run this one-liner, replacing `body.md` with that file: `denylist=$(git config --get tracker.denylist) && test -f "$denylist" && test -r "$denylist" && printf 'body\t%s\n' "$(<body.md)" | "$(git rev-parse --git-path hooks)/denylist-check" "$denylist"`. Post only if the check succeeds, then pass the same file with `--body-file`.
+Before any `gh` command that posts an issue or PR body or comment, write the text to a file and run this one-liner, replacing `body.md` with that file: `denylist=$(git config --get tracker.denylist) && test -f "$denylist" && test -r "$denylist" && printf 'body\t%s\n' "$(<body.md)" | "$(git rev-parse --path-format=absolute --git-path hooks)/denylist-check" "$denylist"`. Post only if the check succeeds, then pass the same file with `--body-file`.
 
 Outside issues are welcome and get `needs-triage`. Outside PRs are not a triage surface.
 
@@ -53,6 +53,5 @@ Used by `/wayfinder`. A **map** is an issue in the effort's milestone; its **tic
 - **Map**: create a `wayfinder:map` issue with `Destination`, `Notes`, `Decisions so far`, `Not yet specified`, and `Out of scope`.
 - **Child ticket**: create a `wayfinder:<type>` (`research`, `prototype`, `grilling`, `task`) issue in that milestone.
 - **Blocking**: use the GitHub issue dependencies API once IDs exist.
-- **Frontier**: `gh issue list --search "milestone:<group> no:assignee -is:blocked"` (open, unblocked, unclaimed tickets).
-- **Claim**: `gh issue edit <n> --add-assignee @me`.
+- **Frontier** and **Claim**: as under Issues; claim as the session's first write.
 - **Resolve**: close the ticket with a comment, then append `- [<title>](#<n>): <gist>` under the map's `## Decisions so far`. Close out-of-scope tickets with `--reason "not planned"` and add a line under `## Out of scope`.

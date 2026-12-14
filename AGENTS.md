@@ -37,7 +37,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implement-spec, code-review and the rest). Its tweaks to them are in `docs/agents/workflow-adjustments.md`; read it before running any of those skills. Before editing `README.md`, read `docs/agents/readme-writing.md`. Machine-specific harness setup, if any, is in the gitignored `AGENTS.local.md` at the main checkout; read it when it exists.
 
-- **Issue tracker**: GitHub issues and PRs on `irae/job-finder`, through `gh`, for wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches. Use `gh` for tracker work as described in `docs/agents/issue-tracker.md`; don't use `fj`.
+- **Issue tracker**: GitHub issues and PRs on `irae/job-finder`, through `gh`, for wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches. See `docs/agents/issue-tracker.md`.
 - **Triage labels**: GitHub label mapping for `/triage` categories and states; the labels moved over unchanged. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
