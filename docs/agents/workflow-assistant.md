@@ -40,7 +40,7 @@ You own one change, from the brief to a green PR. The assistant hears from you o
 
    Fix what blocks, then re-review with fresh reviewers. Repeat until both reviewers pass, for at most three rounds. If the third round still has blocking findings, fix everything you can and continue to the PR without another review; your report names the fixes that went unreviewed.
 4. **Open the PR** per `docs/agents/issue-tracker.md`.
-5. **Get CI green.** Wait for Forgejo CI on the current head. If it fails, fix, push and wait again until it passes.
+5. **Get CI green.** Wait for GitHub Actions on the current head. If it fails, fix, push and wait again until it passes.
 6. **Clean up.** Stop your servers and delete any data copies.
 7. **Report** in at most three lines, including any unreviewed fixes, ending with `PR <full URL>, head <SHA>, checks green`.
 

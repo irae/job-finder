@@ -1,87 +1,57 @@
-# Issue tracker: Forgejo
+# Issue tracker: GitHub
 
-Use the maintainer's Forgejo instance for issues and pull requests; everything filed there must be publishable. GitHub issues and pull requests are not monitored (see "Publishing to GitHub" below). The tools infer the repository from `git remote -v`. Use `scripts/fj` for multi-step or JSON operations (handles API auth via `fj`'s configured token) and `fj` for single-step commands.
+Use GitHub issues and pull requests in `irae/job-finder`, through `gh`. Everything filed or pushed is public. Check the target with `gh repo view` before the first write of a session.
 
-If `scripts/fj` errors, recover with `fj` or `scripts/fj api` and report the script error to the user so they can decide whether to fix it.
+## Issues
 
-## Conventions
+- **Create**: `gh issue create --title "…" --body-file <file> --label <label> --milestone <group>`.
+- **Read**: `gh issue view <n>`; **list/filter**: `gh issue list` with `--state`, `--label`, `--milestone`, `--assignee`, or `--search`.
+- **Frontier** (open, unblocked, unclaimed tickets): `gh issue list --search "milestone:<group> no:assignee -is:blocked -label:wayfinder:map -label:findings"`.
+- **Blockers**: `gh api repos/irae/job-finder/issues/<n>/dependencies/blocked_by`.
+- **Group**: This workflow does not use GitHub sub-issues; group related issues under a milestone and put `Part of #<parent>` at the top of a child body.
+- **Claim**: `gh issue edit <n> --add-assignee @me`.
+- **Edit**: `gh issue edit <n> --body-file <file>` (or `--title`, `--add-label`, `--remove-label`, `--milestone`).
+- **Comment**: `gh issue comment <n> --body-file <file>`.
+- **Close**: `gh issue close <n>`; for an unplanned issue use `gh issue close <n> --reason "not planned"`. **Reopen**: `gh issue reopen <n>`.
+- **References**: use title + ID (`Judgment design (#8)`) in prose and chat; `#NN` in commit messages.
 
-- **Create**: `scripts/fj create "<title>" [--body "..." | --body-file <file>] [--label <label>]... [--milestone <group>] [--blocked-by <id>]...` — returns JSON with `number` and `url` in one call.
-- **Read**: `scripts/fj view <n>` — returns full JSON (metadata, blockers, body, comments).
-- **List / filter**: `scripts/fj list [--state open|closed|all] [--label <l>] [--milestone <m>] [--unlabeled]` — returns paginated JSON. For text search: `fj --style minimal issue search "<query>"`.
-- **Group (parent/child)**: Forgejo has no native sub-issues; group related issues (a wayfinder map or backlog) under a **milestone** (`--milestone <group>` or `fj issue edit <n> milestone <group>`) and put `Part of #<parent>` at the top of a child body.
-- **Block**: native Forgejo dependencies via `--blocked-by <id>` on create, or `fj issue depend add|remove <child> <blocker>`. A ticket is unblocked when every blocker is closed.
-- **Count open blockers**: `scripts/fj blockers <n>` (`open_blockers: 0` means startable).
-- **Claim / assign**: `scripts/fj claim <n>` assigns to the authenticated Forgejo user; unassign with `fj issue unassign <n> <user>`.
-- **Comment**: `fj issue comment <n> "..."` (or `--body-file <file>`).
-- **Labels**: `fj issue edit <n> labels -a <label>` / `-r <label>` (list existing labels with `fj repo labels view`).
-- **Edit**: `fj issue edit <n> body "..."` / `fj issue edit <n> title "..."`.
-- **Close**: `scripts/fj close <n> [--not-planned] [--comment "..."]` — posts the comment first, adds `wontfix` on `--not-planned` (Forgejo has no native `not_planned` reason), and closes.
-- **Reopen**: `scripts/fj reopen <n>`.
-- **Raw API**: `scripts/fj api <METHOD> <repo-relative-path> [json-body]`.
-- **References**: title + ID (`Judgment design (#08)`) in prose and chat; `#NN` in commit messages.
+Before any `gh` command that posts an issue or PR body or comment, write the text to a file and run this one-liner, replacing `body.md` with that file: `denylist=$(git config --get tracker.denylist) && test -f "$denylist" && test -r "$denylist" && printf 'body\t%s\n' "$(<body.md)" | "$(git rev-parse --path-format=absolute --git-path hooks)/denylist-check" "$denylist"`. Post only if the check succeeds, then pass the same file with `--body-file`.
 
-File issues only into the user's own repo, never into the upstream skills repo. Confirm the target with `fj repo view` before the first write of a session.
+Outside issues are welcome and get `needs-triage`. Outside PRs are not a triage surface.
 
 ## Labels
 
-| Label | Meaning |
-| --- | --- |
-| `wayfinder:map` | wayfinder map issue |
-| `wayfinder:research`, `wayfinder:prototype`, `wayfinder:grilling`, `wayfinder:task` | wayfinder decision ticket type (one per ticket) |
-| `findings` | historical research findings issues, closed as archived references |
-
-Triage category and state labels live in `docs/agents/triage-labels.md`.
+Category and state labels are listed in [triage-labels.md](triage-labels.md).
 
 ## Pull requests and branches
 
 Each issue uses one dedicated app worktree on `<type>-<id>/<mnemonic>` from `main` (e.g. `feat-42/job-intake`, `doc-42/intake-guide`, `chore-42/setup`, `bug-42/dedupe`). Additional worktrees for parallel work require maintainer approval.
 
-1. **Open PR for review**: push (`git push -u origin <branch>`) and run `fj pr create --base main --head <branch> "<title>" --body-file <file>` using the `/pr` template with `Closes #NN`. During `/implement-spec`, open a normal PR once tickets and review fixes are on `<type>-<id>/<mnemonic>`, never a draft (see `docs/agents/workflow-adjustments.md`). Draft PRs (`WIP: ` title prefix via `fj pr create`, marked ready with `fj pr edit <n> title "<title>"`) remain fine outside `/implement-spec`. Check Forgejo CI (`scripts/fj api GET /commits/<sha>/status`) before handing off for review. Review via `fj pr view <n> [diff|comments]` and `fj pr comment <n>`. Wait for maintainer approval before merging.
-2. **Merge**: the maintainer merges every PR into `main` personally, with a merge commit. Agents hand off the green PR; they never merge into `main`, even when asked.
-3. **After merge**: close any unclosed linked issues with `scripts/fj close <id>` and pull `main`. The PR is complete once merged and its linked issues are closed.
+Push only issue, ticket and throwaway (`prototype/`, `research/`) branches to `origin`. Never push agent checkpoints or other refs: everything pushed is public. Throwaway branches stay unmerged and are linked from the issue.
+
+1. **Open PR for review**: push with `git push -u origin <branch>` and run `gh pr create --base main --head <branch> --title "…" --body-file <file>` using the `/pr` template with `Closes #NN`; use `Refs #NN` instead when the issue has work left after the PR. During `/implement-spec`, open a normal PR once tickets and review fixes are on `<type>-<id>/<mnemonic>`, never a draft (see `docs/agents/workflow-adjustments.md`). Check GitHub Actions on the current head before handoff. Review with `gh pr view <n>` and `gh pr diff <n>`; comment with `gh pr comment <n> --body-file <file>`. The maintainer merges every PR with a merge commit, the only enabled method.
+2. **After merge**: pull `main`. GitHub closes the `Closes` issues; issues referenced with `Refs` stay open until their remaining work is complete.
 
 ## Commit hooks
 
-`npm install` runs `scripts/install-hooks.sh` through the `prepare` script, which installs two repo-wide hooks shared by every worktree (it does nothing outside a git checkout, such as the Docker build). When `~/.config/job-finder/denylist` exists, it also sets `git config tracker.denylist` to it, and the hooks check against that private denylist:
+`npm install` runs `scripts/install-hooks.sh` through the `prepare` script, which installs repo-wide hooks shared by every worktree. When `~/.config/job-finder/denylist` exists, it configures `git config tracker.denylist` to it; the hooks reject staged added lines and commit metadata that match the private denylist. The pre-commit hook also checks paired Detailed view / `<Outlet>` renderer files. Fix any rejected line or identity before committing.
 
-- **pre-commit** rejects a commit that stages one file of a paired Detailed view / `<Outlet>` renderer without its twin (the pairs are listed in `scripts/check-paired-files.sh`), and rejects staged added lines that match the denylist.
-- **commit-msg** rejects a commit whose message, author identity or committer identity matches. The only accepted identity is the maintainer's public one.
+## When a skill says “publish to the issue tracker”
 
-When a hook rejects a commit, fix the line, message or identity and commit again.
+- **Decisions, bugs, requests, specs (`/to-spec`)**: create a GitHub issue (label specs `ready-for-agent`).
+- **Build tickets (`/to-tickets`)**: write to gitignored `.workflow/YYYY-MM-DD-mnemonic/` (`plan.mdc`, `tasks/NN-slug.mdc` with YAML front matter `labels`, `blocked_by`, `created` using sibling task numbers) by default for autonomous sub-agent execution. Publish tickets as GitHub issues only when the maintainer explicitly asks; never offer tickets-as-issues unprompted.
 
-Forgejo's merge commit template keeps only the closing-issues line, with no `Reviewed-on:` or `Reviewed-by:` trailers.
+## When a skill says “fetch the relevant ticket”
 
-## Publishing to GitHub
-
-Publishing to GitHub is prohibited for agents; it is an owner-only action. Push every branch to `origin`.
-
-Throwaway branches (`prototype/<name>`, `research/<name>`): push to `origin` without opening a PR, leave unmerged, and link the branch from the issue.
-
-## Pull requests as a triage surface
-
-**PRs as a request surface: no.** _(Flip to `yes` if external PRs should enter `/triage`.)_
-
-When `yes`, triage PRs with `fj pr` and `scripts/fj api /pulls`. Forgejo PRs omit `author_association`: treat the repo owner (from `origin`) as the sole collaborator and query `scripts/fj api GET /collaborators` only for other logins.
-
-## When a skill says "publish to the issue tracker"
-
-- **Decisions, bugs, requests, specs (`/to-spec`)**: create a Forgejo issue (label specs `ready-for-agent`).
-- **Build tickets (`/to-tickets`)**: write to gitignored `.workflow/YYYY-MM-DD-mnemonic/` (`plan.mdc`, `tasks/NN-slug.mdc` with YAML front matter `labels`, `blocked_by`, `created` using sibling task numbers) by default for autonomous sub-agent execution. Publish tickets as Forgejo issues (`scripts/fj create --label ready-for-agent --blocked-by ...`) only when the maintainer explicitly asks; never offer tickets-as-issues unprompted.
-
-## When a skill says "fetch the relevant ticket"
-
-- `#NN` → `scripts/fj view <NN>`.
+- `#NN` → `gh issue view <NN>`.
 - `.workflow/...` → read the file path.
 
 ## Wayfinding operations
 
-Used by `/wayfinder`. The **map** is a `wayfinder:map` issue in the effort's milestone; its **tickets** are issues in that milestone.
+Used by `/wayfinder`. A **map** is an issue in the effort's milestone; its **tickets** share the milestone and start with `Part of #<map>`.
 
-- **Map**: ensure the milestone exists (`fj milestone create --state open "<group>" --description "..."`), then create a `wayfinder:map` issue in `<group>` with `Destination`, `Notes`, `Decisions so far`, `Not yet specified`, and `Out of scope`.
-- **Child ticket**: create a `wayfinder:<type>` (`research`, `prototype`, `grilling`, `task`) issue in `<group>` with `Part of #<map>` at the top of the body.
-- **Blocking**: wire native dependencies in a second pass once IDs exist.
-- **Frontier**: `scripts/fj frontier <group>` (open, unblocked, unclaimed tickets, lowest ID first).
-- **Claim**: `scripts/fj claim <n>` as the session's first write (concurrency lock for parallel sessions).
-- **Resolve**: `scripts/fj close <n> --comment "<answer>"`, then append `- [<title>](#<n>): <gist>` under the map's `## Decisions so far` (`fj issue edit <map> body ...`). Rule out of scope with `scripts/fj close <n> --not-planned --comment "<why>"` and add a line under `## Out of scope`.
-- **Research findings**: push on a throwaway `research/<name>` branch (see Throwaway branches above).
+- **Map**: create a `wayfinder:map` issue with `Destination`, `Notes`, `Decisions so far`, `Not yet specified`, and `Out of scope`.
+- **Child ticket**: create a `wayfinder:<type>` (`research`, `prototype`, `grilling`, `task`) issue in that milestone.
+- **Blocking**: use the GitHub issue dependencies API once IDs exist.
+- **Frontier** and **Claim**: as under Issues; claim as the session's first write.
+- **Resolve**: close the ticket with a comment, then append `- [<title>](#<n>): <gist>` under the map's `## Decisions so far`. Close out-of-scope tickets with `--reason "not planned"` and add a line under `## Out of scope`.

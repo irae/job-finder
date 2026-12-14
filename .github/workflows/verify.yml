@@ -2,12 +2,13 @@ name: Verify
 
 on:
   pull_request:
-  workflow_call:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
-concurrency:
-  group: job-finder-verify-${{ forgejo.ref }}
-  cancel-in-progress: false
+permissions:
+  contents: read
 
 env:
   CI: "true"
@@ -15,37 +16,22 @@ env:
 jobs:
   verify:
     name: Verify
-    runs-on: generic
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: https://data.forgejo.org/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Check generic runner toolchain
-        run: |
-          node --version
-          npm --version
-          python --version
-          git --version
-          jq --version
-          docker version
-          docker compose version
-          playwright-cli --version
-          test ! -S /var/run/docker.sock
-
-      - name: Restore npm cache
-        uses: https://data.forgejo.org/actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ hashFiles('package.json', 'package-lock.json') }}
+          node-version: 26
+          cache: npm
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
       - name: Test worktree setup
         run: npm run test:setup
-
-      - name: Test Forgejo helper
-        run: npm run test:fj
 
       - name: Unit tests
         run: npm run test:unit
@@ -62,8 +48,8 @@ jobs:
       - name: Verify Docker image serves public icons
         run: |
           set -eu
-          image=job-finder-verify:${{ forgejo.sha }}
-          container=job-finder-verify-${{ forgejo.run_number }}
+          image=job-finder-verify:${{ github.sha }}
+          container=job-finder-verify-${{ github.run_number }}
           port=3187
           docker build -t "$image" .
           cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; docker image rm "$image" >/dev/null 2>&1 || true; }
