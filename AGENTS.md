@@ -37,8 +37,8 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implement-spec, code-review and the rest). Its tweaks to them are in `docs/agents/workflow-adjustments.md`; read it before running any of those skills. Before editing `README.md`, read `docs/agents/readme-writing.md`. Machine-specific harness setup, if any, is in the gitignored `AGENTS.local.md` at the main checkout; read it when it exists.
 
-- **Issue tracker**: Forgejo issues, PRs, wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches (`scripts/fj`, `fj`). See `docs/agents/issue-tracker.md`.
-- **Triage labels**: Forgejo label mapping for `/triage` categories and states. See `docs/agents/triage-labels.md`.
+- **Issue tracker**: GitHub issues and PRs on the `origin` repository, through `gh`, for wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches. `docs/agents/issue-tracker.md` still describes Forgejo and `fj` until it is rewritten; follow its workflow with `gh` instead, and don't use `scripts/fj` or `fj`.
+- **Triage labels**: GitHub label mapping for `/triage` categories and states; the labels moved over unchanged. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
 - **JEV**: read [docs/jev.md](docs/jev.md) only when planning or carrying out JEV-related work.
@@ -46,9 +46,9 @@ This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implemen
 
 ## App principles
 
-**Public by default.** The main tracker is a private Forgejo; GitHub gets snapshots of `main`. Everything tracked in this repo, and everything filed in Forgejo, is publishable. Personal data, the person's own ways of finding jobs, and the maintainer's providers, keys and proxy names stay in the gitignored places below. A private denylist outside the repo (`tracker.denylist` in git config) guards it through commit hooks; see "Commit hooks" in `docs/agents/issue-tracker.md`.
+**Public by default.** The repository and its tracker are public on GitHub. Everything tracked in this repo, and everything filed on GitHub, is public. Personal data, the person's own ways of finding jobs, and the maintainer's providers, keys and proxy names stay in the gitignored places below. A private denylist outside the repo (`tracker.denylist` in git config) guards it through commit hooks; see "Commit hooks" in `docs/agents/issue-tracker.md`.
 
-**Only the owner publishes to GitHub.** Agents must never push to GitHub or the `github` remote; every push goes to `origin`. Forgejo is the source of truth (ADR 0002).
+**GitHub is the source of truth.** `origin` is the GitHub repository and the only remote. Push branches to `origin` and open PRs with `gh`. Never push to `main` or force-push a branch someone else uses; only the maintainer merges into `main`. Forgejo is retired: never push or file anything there. ADR 0002 (Forgejo as the source of truth) is superseded; its replacement ADR is pending.
 
 **Sources are outside the app.** Finding job postings (crawling, manual search, paid plans, country-specific boards) is each user's own business. The app documents Intake and nothing about any particular Source.
 
@@ -85,5 +85,5 @@ Once the maintainer approves the tickets, the coordinator launches a spec-manage
 - The spec-manager merges each finished parallel ticket branch unsquashed into `<type>-<id>/<mnemonic>`. Do **not** open a draft PR during `/implement-spec`.
 - After the last ticket: run `/code-review` over `main...<integration branch>`, recycling idle ticket worktrees (or using the integration worktree if none exist) so reviewers can inspect or run commands/servers in isolation without colliding.
 - One fresh fixer fixes the review findings in the integration worktree, committing unsquashed onto `<type>-<id>/<mnemonic>` so the full ticket and fix history lives on one branch (and the same fixer can be resumed in place for CI or follow-up feedback).
-- Push `<type>-<id>/<mnemonic>`, open a normal PR per `docs/agents/issue-tracker.md`, and verify Forgejo CI passes. Hand off the open PR to the maintainer, who must merge it into `main` personally. Spec-managers merge only into integration branches; they never merge a PR into `main`, even if asked.
+- Push `<type>-<id>/<mnemonic>`, open a normal PR per `docs/agents/issue-tracker.md`, and verify GitHub Actions CI passes once the workflows are ported from `.forgejo/workflows`. Hand off the open PR to the maintainer, who must merge it into `main` personally. Spec-managers merge only into integration branches; they never merge a PR into `main`, even if asked.
 - Questions go to the coordinator thread first; the coordinator escalates to the maintainer when needed.
