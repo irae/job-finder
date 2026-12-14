@@ -30,12 +30,12 @@ Use the right-hand product terms in `README.md` (and on the public website) whil
 - **Audience:** Hiring managers, engineering leaders, and engineers evaluating both the product and the maintainer's ability to ship real software and lead AI agent workflows end-to-end.
 - **Tone:** Sharp, confident, engineering-first, and grounded in concrete facts verifiable in the repo. Lead with strong technical highlights at the top without hype or arrogance, then organize the deeper explanations cleanly underneath.
 - **JEV & System 1:** Highlight **JEV** (`jev-1.14.0`) and **System 1** scoring accurately—this is the maintainer's first System 1 project. Link once to TypeSafe's homepage in `README.md`.
-- **Adversarial design & workflow:** Describe the real multi-stage engineering workflow (grilling, domain modeling, primary-source research, competing offline HTML prototypes across Claude with Anthropic's `frontend-design` skill, OpenAI Codex, and a design-taste critique pass, parallel worktree execution, two-axis Spec + Standards review, and build verification) grounded in actual repo evidence.
+- **Adversarial design & workflow:** Describe the real multi-stage engineering workflow (grilling, domain modeling, primary-source research, competing offline HTML prototypes across Claude with Anthropic's `frontend-design` skill, OpenAI Codex, and a design-taste critique pass, parallel worktree execution, two-axis Spec + Standards review, and CI/CD with GitHub Actions) grounded in actual repo evidence.
 
 ## Required links, credits & notices
 
 - **Matt Pocock credit:** Explicitly credit Matt Pocock for the skills framework the maintainer followed as closely as possible. Keep the link to Matt Pocock's skills repository in `README.md` **only**—never place that URL in other tracked docs, so agents are not redirected there unnecessarily.
-- **Project home:** GitHub is the primary repository. Don’t describe it as a mirror or infer current CI, deployment or issue handling from historical workflows.
+- **Project home:** GitHub is the primary repository. Link to the project’s Actions tab when describing verification and deployment.
 - **Author & hiring block:** State that the maintainer, Irae Carvalho, is available for hire as of December 2026 and include only the approved contact links: `irae@irae.pro.br`, `https://github.com/irae`, and `https://www.linkedin.com/in/iraee/`.
 - **Screenshots:** Reference `docs/screenshots/inbox.png` and `docs/screenshots/job-detail.png` with descriptive alt text and captions.
 

@@ -16,7 +16,7 @@ The scoring pipeline uses **JEV**, a System 1 decision model from [TypeSafe](htt
 
 - **One scoring engine, three ways to use it.** Job Finder scores new postings as they arrive. Preview the [YAML pipeline](docs/pipeline.md) on a single opening, then run the same steps across a backlog with up to eight workers. You can see the estimated cost before starting and resume an interrupted run.
 - **A trade-off I tested.** This is my first System 1 project. In a [20-call comparison](docs/jev.md#why-we-dont-group-jobs-in-production), grouping three postings with a shared profile saved **37.3% of input tokens**. But some answers shifted more than they did on repeated calls for a single posting. I kept one posting per request and cut repeat calls by reusing saved answers.
-- **A stack I can run myself.** Node.js 26 runs TypeScript directly, SQLite stores scores and run history, and Vue 3 serves as the UI. The [Docker image](Dockerfile) packages the server and UI together.
+- **A stack I can run myself.** Node.js 26 runs TypeScript directly, SQLite stores scores and run history, and Vue 3 serves as the UI. GitHub Actions builds and smoke-tests the [Docker image](Dockerfile) before deployment.
 
 ---
 
@@ -117,9 +117,13 @@ SQLite keeps the original list of postings, the pipeline configuration and each 
 - **Untrusted external content:** Fetched job pages and employer application pages are treated as untrusted input—parsed without script execution, rendered safely, and explicitly defended against prompt injection in the browser-agent skill.
 - **Privacy by default:** Personal data, job sources, and secrets stay outside Git (`.env`, `data/`, `private-sources/`), enforced locally by a git pre-commit denylist hook installed during worktree setup.
 
-### How to verify the build
+### CI/CD with GitHub Actions
 
-After [setup](INSTALL.md), run `npm test`, `npm run typecheck` and `npm run build`. The [functional tests](docs/functional-tests.md) exercise the HTTP API without paid JEV calls. They cover cases like [resuming an interrupted batch](test/functional/pipeline-runs.test.ts) and [coordinating workers when JEV rate-limits requests](test/functional/jev-gate.test.ts).
+[GitHub Actions](https://github.com/irae/job-finder/actions) runs unit, Vue and HTTP tests on pull requests and pushes to `main`, then type-checks the code and builds the production UI.
+
+The last check starts a container from the production image and verifies that the app and its static assets return HTTP 200 with the expected content types. On `main`, the deployment step uses the exact commit that passed those checks.
+
+The [functional tests](docs/functional-tests.md) exercise the HTTP API without paid JEV calls. They cover [resuming an interrupted batch](test/functional/pipeline-runs.test.ts) and [coordinating workers when JEV rate-limits requests](test/functional/jev-gate.test.ts).
 
 ---
 
