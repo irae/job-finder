@@ -1,6 +1,6 @@
 # Workflow adjustments to Matt Pocock's skills
 
-This repo follows Matt Pocock's skills as written, with the tweaks below. Each tweak names the skill it changes and points to where the detail lives. The issue tracker throughout is Forgejo (`docs/agents/issue-tracker.md`).
+This repo follows Matt Pocock's skills as written, with the tweaks below. Each tweak names the skill it changes and points to where the detail lives. The issue tracker throughout is GitHub (`docs/agents/issue-tracker.md`).
 
 ## All skills
 
@@ -13,7 +13,7 @@ This repo follows Matt Pocock's skills as written, with the tweaks below. Each t
 
 ## to-spec
 
-- A spec is a Forgejo issue labelled `ready-for-agent` (`docs/agents/issue-tracker.md`).
+- A spec is a GitHub issue labelled `ready-for-agent` (`docs/agents/issue-tracker.md`).
 
 ## to-tickets
 
@@ -36,7 +36,7 @@ This repo follows Matt Pocock's skills as written, with the tweaks below. Each t
 
 ## wayfinder
 
-- Forgejo has no sub-issues, so a map and its tickets share a milestone, and `scripts/fj frontier` lists startable tickets (`docs/agents/issue-tracker.md`).
+- Maps and tickets share a milestone, and GitHub issue search lists startable tickets (`docs/agents/issue-tracker.md`).
 
 ## tdd
 
@@ -52,4 +52,4 @@ This repo follows Matt Pocock's skills as written, with the tweaks below. Each t
 
 ## pr
 
-- PR bodies use the `/pr` template with `Closes #NN`. Commit messages are plain English.
+- PR bodies use the `/pr` template with `Refs #NN`. Commit messages are plain English.

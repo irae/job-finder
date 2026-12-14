@@ -37,7 +37,7 @@ Open-source core that triages job openings: it takes Jobs in through Intake and 
 
 This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implement-spec, code-review and the rest). Its tweaks to them are in `docs/agents/workflow-adjustments.md`; read it before running any of those skills. Before editing `README.md`, read `docs/agents/readme-writing.md`. Machine-specific harness setup, if any, is in the gitignored `AGENTS.local.md` at the main checkout; read it when it exists.
 
-- **Issue tracker**: GitHub issues and PRs on `irae/job-finder`, through `gh`, for wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches. `docs/agents/issue-tracker.md` still describes Forgejo and `fj` until it is rewritten; follow its workflow with `gh` instead, and don't use `scripts/fj` or `fj`.
+- **Issue tracker**: GitHub issues and PRs on `irae/job-finder`, through `gh`, for wayfinding, `/to-spec`, `/to-tickets`, and throwaway branches. Use `gh` for tracker work as described in `docs/agents/issue-tracker.md`; don't use `fj`.
 - **Triage labels**: GitHub label mapping for `/triage` categories and states; the labels moved over unchanged. See `docs/agents/triage-labels.md`.
 - **Domain docs**: single-context, `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
 - **Functional tests**: when writing or running endpoint tests, see `docs/functional-tests.md`.
@@ -48,7 +48,7 @@ This repo requires Matt Pocock's skills (grilling, to-spec, to-tickets, implemen
 
 **Public by default.** The repository and its tracker are public on GitHub (`irae/job-finder`). Everything tracked in this repo, and everything filed on GitHub, is public. Personal data, the person's own ways of finding jobs, and the maintainer's providers, keys and proxy names stay in the gitignored places below. A private denylist outside the repo (`tracker.denylist` in git config) guards it through commit hooks; see "Commit hooks" in `docs/agents/issue-tracker.md`.
 
-**GitHub is the source of truth.** `origin` is `git@github.com:irae/job-finder.git` and the only remote. Push branches to `origin` and open PRs with `gh`. Never push to `main` or force-push a branch someone else uses; only the maintainer merges into `main`. Forgejo is retired: never push or file anything there. ADR 0002 (Forgejo as the source of truth) is superseded; its replacement ADR is pending.
+**GitHub is the source of truth.** `origin` is `git@github.com:irae/job-finder.git` and the only remote. Push branches to `origin` and open PRs with `gh`. Never push to `main` or force-push a branch someone else uses; only the maintainer merges into `main`. Forgejo is retired: never push or file anything there. ADR 0002 (Forgejo as the source of truth) is [superseded by ADR 0005](docs/adr/0005-github-source-of-truth.md).
 
 **Sources are outside the app.** Finding job postings (crawling, manual search, paid plans, country-specific boards) is each user's own business. The app documents Intake and nothing about any particular Source.
 
