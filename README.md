@@ -16,7 +16,7 @@ The scoring pipeline uses **JEV**, a System 1 decision model from [TypeSafe](htt
 
 - **One scoring engine, three ways to use it.** Job Finder scores new postings as they arrive. Preview the [YAML pipeline](docs/pipeline.md) on a single opening, then run the same steps across a backlog with up to eight workers. You can see the estimated cost before starting and resume an interrupted run.
 - **A trade-off I tested.** This is my first System 1 project. In a [20-call comparison](docs/jev.md#why-we-dont-group-jobs-in-production), grouping three postings with a shared profile saved **37.3% of input tokens**. But some answers shifted more than they did on repeated calls for a single posting. I kept one posting per request and cut repeat calls by reusing saved answers.
-- **A stack I can run myself.** Node.js 26 runs TypeScript directly, SQLite stores scores and run history, and Vue 3 serves as the UI. CI builds and smoke-tests the Docker image before deployment.
+- **A stack I can run myself.** Node.js 26 runs TypeScript directly, SQLite stores scores and run history, and Vue 3 serves as the UI. The [Docker image](Dockerfile) packages the server and UI together.
 
 ---
 
@@ -117,12 +117,9 @@ SQLite keeps the original list of postings, the pipeline configuration and each 
 - **Untrusted external content:** Fetched job pages and employer application pages are treated as untrusted input—parsed without script execution, rendered safely, and explicitly defended against prompt injection in the browser-agent skill.
 - **Privacy by default:** Personal data, job sources, and secrets stay outside Git (`.env`, `data/`, `private-sources/`), enforced locally by a git pre-commit denylist hook installed during worktree setup.
 
-### CI/CD & verification
+### How to verify the build
 
-Every pull request and push to `main` runs on a self-hosted Forgejo runner:
-
-- **Verify pipeline ([`.forgejo/workflows/verify.yml`](.forgejo/workflows/verify.yml)):** Installs dependencies with `npm ci`, runs shell tests for worktree setup and tracker helpers, runs the Vitest unit & Vue UI suites, runs the `tap` + `light-my-request` HTTP functional suite, runs `vue-tsc` typechecking, runs the Vite production build, then **builds the real Docker image, starts a live container, and asserts HTTP 200 + Content-Types on the served app and static assets**.
-- **Deploy pipeline ([`.forgejo/workflows/verify-and-deploy.yml`](.forgejo/workflows/verify-and-deploy.yml)):** On `main`, chains directly off `verify` and triggers production deployment of the exact tested commit SHA.
+After [setup](INSTALL.md), run `npm test`, `npm run typecheck` and `npm run build`. The [functional tests](docs/functional-tests.md) exercise the HTTP API without paid JEV calls. They cover cases like [resuming an interrupted batch](test/functional/pipeline-runs.test.ts) and [coordinating workers when JEV rate-limits requests](test/functional/jev-gate.test.ts).
 
 ---
 
@@ -132,7 +129,7 @@ I followed [Matt Pocock’s agent skills framework](https://github.com/mattpococ
 
 1. **Challenge the design before writing code.** I used grilling sessions to surface assumptions, modeled the domain in a shared glossary and checked technical choices against primary sources and small experiments.
 2. **Compare working designs.** Claude, using Anthropic’s `frontend-design` skill, and OpenAI Codex built competing offline HTML prototypes. A separate design-taste critique pass challenged the strongest options before I committed to a Vue implementation.
-3. **Split the work and review it from two angles.** Agents worked on independent tickets in parallel Git worktrees. Reviews covered two separate questions: did the change meet the spec, and did it meet the project’s engineering standards? I reviewed the work before merging, then CI verified the build and triggered deployment.
+3. **Split the work and review it from two angles.** Agents worked on independent tickets in parallel Git worktrees. Reviews covered two separate questions: did the change meet the spec, and did it meet the project’s engineering standards? I reviewed the work before merging.
 
 ### Where to inspect the engineering artifacts
 
@@ -149,12 +146,6 @@ I followed [Matt Pocock’s agent skills framework](https://github.com/mattpococ
 ## Running it
 
 See [`INSTALL.md`](INSTALL.md) for prerequisites, configuration (`~/.config/job-finder/config.json`, environment variables, and `TYPESAFE_API_KEY`), running locally with Node >=26 or Docker, submitting jobs to `POST /api/intake`, pairing the optional browser agent, and running the test suite.
-
----
-
-## Development & GitHub snapshots
-
-Active development happens on a private Forgejo instance. For now, **GitHub receives snapshots of `main` only**. GitHub issues and pull requests are not monitored.
 
 ---
 
