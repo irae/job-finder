@@ -15,7 +15,7 @@ Use GitHub issues and pull requests in `irae/job-finder`, through `gh`. Everythi
 - **Close**: `gh issue close <n>`; for an unplanned issue use `gh issue close <n> --reason "not planned"`. **Reopen**: `gh issue reopen <n>`.
 - **References**: use title + ID (`Judgment design (#8)`) in prose and chat; `#NN` in commit messages.
 
-Before any `gh` command that posts an issue or PR body or comment, write the text to a file and run this one-liner, replacing `body.md` with that file: `denylist=$(git config --get tracker.denylist) && test -r "$denylist" && printf 'body\t%s\n' "$(<body.md)" | "$(git rev-parse --git-path hooks)/denylist-check" "$denylist"`. Then pass the same file with `--body-file`.
+Before any `gh` command that posts an issue or PR body or comment, write the text to a file and run this one-liner, replacing `body.md` with that file: `denylist=$(git config --get tracker.denylist) && test -f "$denylist" && test -r "$denylist" && printf 'body\t%s\n' "$(<body.md)" | "$(git rev-parse --git-path hooks)/denylist-check" "$denylist"`. Post only if the check succeeds, then pass the same file with `--body-file`.
 
 Outside issues are welcome and get `needs-triage`. Outside PRs are not a triage surface.
 
