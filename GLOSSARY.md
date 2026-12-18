@@ -1,6 +1,6 @@
 # Job Finder
 
-Finds job openings a person can actually be hired for from where they live, judges how well each fits their Profile, and keeps every result so it can be re-judged without fetching again.
+Finds job openings a person can actually be hired for from where they live, judges how well each fits their Profile, and keeps the evidence needed to judge them again without another fetch.
 
 ## Language
 
@@ -162,7 +162,7 @@ An ordinary scoring **Prompt** included in the current **Pipeline**, or the **Pr
 _Avoid_: Active, enabled
 
 **Judgment**:
-The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. A Job accumulates many Judgments over time. For each Prompt in use a Job is Unchecked, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
+The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. For each ordinary scoring **Prompt** and the **Final Score Prompt**, a **Job** keeps at most one **Judgment**. Only a successful evaluation that still applies can replace it, even when it is **Stale**. For each Prompt in use a Job is Unchecked, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
 _Avoid_: Score, evaluation, rating
 
 **Input**:
