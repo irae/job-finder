@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto';
 import { expect, it } from 'vitest';
-import { inputDigest, loadCandidate, prepareInput, readinessIssues, uniquePromptDigest } from '../../../src/judgment/inputs.ts';
+import { answerSortFacts, captureInputIdentities, inputDigest, loadCandidate, prepareInput, readinessIssues, uniquePromptDigest } from '../../../src/judgment/inputs.ts';
 import type { PromptDraft } from '../../../src/judgment/prompt.ts';
 
 const question = { id: 1, kind: 'noul' as const, instructions: 'Can this Job be remote?', yes: 'Yes', no: 'No',
@@ -114,4 +115,74 @@ it('expands Outlet from caller-supplied text, defaulting to empty, and accepts P
     .toMatchObject({ state: 'Upstream:\n## Remote check' });
   expect(prepareInput(prompt('Upstream:<Outlet>'), job, blank)).toMatchObject({ state: 'Upstream:' });
   expect(prepareInput(prompt('No pills'), job, blank)).toMatchObject({ state: 'No pills' });
+});
+
+it('captures only the Job evidence identities the template reads, matching SHA-256 of expanded evidence, and ignores Threshold and Deal breaker edits', () => {
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const submitted = { ...job, intake: { title: 'Engineer', remote: true }, outlet: '## Fit\n\nResult: yes' };
+  const jobOnly = prompt('Job:\n<Job>');
+  expect(captureInputIdentities(jobOnly, submitted, candidate)).toEqual({
+    uniquePromptDigest: uniquePromptDigest(jobOnly, candidate),
+    descriptionDigest: sha(job.description.text),
+    jobMetadataDigest: null,
+    outletDigest: null,
+  });
+
+  const withMetadataAndProfile = prompt('<Job>\n<JobMetadata>\n<Profile>');
+  const original = captureInputIdentities(withMetadataAndProfile, submitted, candidate);
+  expect(original).toEqual({
+    uniquePromptDigest: uniquePromptDigest(withMetadataAndProfile, candidate),
+    descriptionDigest: sha(job.description.text),
+    jobMetadataDigest: sha('Job title: Engineer\nWork arrangement: Remote'),
+    outletDigest: null,
+  });
+  const localRuleEdit = {
+    ...withMetadataAndProfile,
+    title: 'Renamed',
+    questions: [{ ...question, threshold: 0.9, dealBreaker: true, excludeFromFinalScore: true, displayName: 'Remote' }],
+  };
+  expect(captureInputIdentities(localRuleEdit, submitted, candidate)).toEqual(original);
+
+  const outletOnly = prompt('Weigh:\n<Outlet>');
+  expect(captureInputIdentities(outletOnly, submitted, candidate)).toEqual({
+    uniquePromptDigest: uniquePromptDigest(outletOnly, candidate),
+    descriptionDigest: null,
+    jobMetadataDigest: null,
+    outletDigest: sha('## Fit\n\nResult: yes'),
+  });
+});
+
+it('extracts raw noul probabilities and Ratings normalized against the answer scale', () => {
+  const mixed: PromptDraft = {
+    ...prompt('<Job>'),
+    questions: [
+      { ...question, id: 1, threshold: 0.9, dealBreaker: true },
+      { id: 2, kind: 'score', instructions: 'Fit?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+        criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'Mid', description: '' }, { id: 3, name: 'High', description: '' }, { id: 4, name: 'Top', description: '' }, { id: 5, name: 'Best', description: '' }] },
+      { id: 3, kind: 'score', instructions: 'One level', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+        criteria: [{ id: 1, name: 'Only', description: '' }] },
+      { id: 4, kind: 'choice', instructions: 'Track?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+        criteria: [{ id: 1, name: 'IC', description: '' }, { id: 2, name: 'Lead', description: '' }] },
+    ],
+  };
+  expect(answerSortFacts(mixed, {
+    status: 'Answered',
+    model: 'jev-test',
+    answers: {
+      1: { type: 'noul', noul: 0.68 },
+      2: { type: 'score', score: 3, legend: { 0: 'Low', 1: 'Mid', 2: 'High', 3: 'Top', 4: 'Best' }, probabilities: { 3: 1 }, confidence: 1 },
+      3: { type: 'score', score: 0, legend: { 0: 'Only' }, probabilities: { 0: 1 }, confidence: 1 },
+      4: { type: 'choice', choice: 'IC', probabilities: { IC: 1, Lead: 0 }, confidence: 1 },
+    },
+  })).toEqual({
+    noulProbabilities: { 1: 0.68 },
+    normalizedRatings: { 2: 0.75 },
+  });
+
+  const choiceOnly: PromptDraft = { ...prompt('<Job>'), questions: [mixed.questions[3]!] };
+  expect(answerSortFacts(choiceOnly, {
+    status: 'Answered',
+    model: 'jev-test',
+    answers: { 4: { type: 'choice', choice: 'IC', probabilities: { IC: 1, Lead: 0 }, confidence: 1 } },
+  })).toEqual({ noulProbabilities: null, normalizedRatings: null });
 });

@@ -1,13 +1,26 @@
 import { createHash } from 'node:crypto';
+import type { SavedAnswer } from './evaluate.ts';
 import { JEV_MODEL, type JevInput } from './jev.ts';
+import { renderJobMetadata } from './job-metadata.ts';
 import { contextParts, isPill, PILLS, pillsIn, type CandidateDocuments, type JobEvidence, type Pill } from './pills.ts';
-import { jevQuestions, promptIssues, type PromptDraft } from './prompt.ts';
+import { jevQuestions, promptIssues, resolveAnswer, type PromptDraft } from './prompt.ts';
 
 export type { CandidateDocuments, JobEvidence } from './pills.ts';
 export type Unanswered = { status: 'Unchecked' | 'Invalid' | 'Not judged' | 'Failed'; reason: string };
+export type CapturedInputIdentities = {
+  uniquePromptDigest: string;
+  descriptionDigest: string | null;
+  jobMetadataDigest: string | null;
+  outletDigest: string | null;
+};
+export type AnswerSortFacts = {
+  noulProbabilities: Record<number, number> | null;
+  normalizedRatings: Record<number, number> | null;
+};
 
 const candidatePills = PILLS.filter(pill => pill.scope === 'candidate');
-const digest = (material: unknown[]) => createHash('sha256').update(JSON.stringify(material)).digest('hex');
+export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const digest = (material: unknown[]) => sha256(JSON.stringify(material));
 
 export async function loadCandidate(prompts: PromptDraft[], load: { [K in keyof CandidateDocuments]: () => Promise<CandidateDocuments[K]> }) {
   const used = new Set(prompts.flatMap(prompt => [...pillsIn(prompt.context)]));
@@ -48,4 +61,32 @@ export function uniquePromptDigest(prompt: PromptDraft, candidate: CandidateDocu
   const otherDocuments = candidatePills.filter(pill => pill.token !== '<Profile>' && used.has(pill.token))
     .map(pill => candidate[pill.document]);
   return digest([JEV_MODEL, prompt.context, jevQuestions(prompt), used.has('<Profile>') ? candidate.profile : '', ...otherDocuments]);
+}
+
+export function captureInputIdentities(prompt: PromptDraft, job: JobEvidence, candidate: CandidateDocuments): CapturedInputIdentities {
+  const used = pillsIn(prompt.context);
+  return {
+    uniquePromptDigest: uniquePromptDigest(prompt, candidate),
+    descriptionDigest: used.has('<Job>') && job.description.text !== null ? sha256(job.description.text) : null,
+    jobMetadataDigest: used.has('<JobMetadata>') ? sha256(renderJobMetadata(job.intake)) : null,
+    outletDigest: used.has('<Outlet>') ? sha256(job.outlet ?? '') : null,
+  };
+}
+
+export function answerSortFacts(prompt: PromptDraft, answer: SavedAnswer): AnswerSortFacts {
+  const noulProbabilities: Record<number, number> = {};
+  const normalizedRatings: Record<number, number> = {};
+  for (const question of prompt.questions) {
+    const raw = answer.answers[question.id];
+    if (!raw || raw.type !== question.kind) continue;
+    if (raw.type === 'noul') noulProbabilities[question.id] = raw.noul;
+    else if (raw.type === 'score') {
+      const resolved = resolveAnswer(raw, question);
+      if (resolved.kind === 'score' && resolved.normalized !== null) normalizedRatings[question.id] = resolved.normalized;
+    }
+  }
+  return {
+    noulProbabilities: Object.keys(noulProbabilities).length ? noulProbabilities : null,
+    normalizedRatings: Object.keys(normalizedRatings).length ? normalizedRatings : null,
+  };
 }

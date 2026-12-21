@@ -10,6 +10,7 @@ import { up as jobPageFiles } from '../../../migrations/005_job_page_files.ts';
 import { up as descriptionChecks } from '../../../migrations/015_description_checks.ts';
 import { up as appliedLifecycle } from '../../../migrations/016_applied_lifecycle.ts';
 import { up as yamlPipeline } from '../../../migrations/019_yaml_pipeline.ts';
+import { up as jobEvidenceDigests } from '../../../migrations/024_job_evidence_digests.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -448,6 +449,40 @@ it('024 backfills Description and Job Metadata identities for every Job, and a s
       expect(db.prepare(`SELECT count(*) AS n FROM jobs WHERE url LIKE '%/bulk/%' AND job_metadata_digest IS NULL`).get()).toEqual({ n: 0 });
       expect(db.prepare(`SELECT job_metadata_digest AS metadata FROM jobs WHERE url = 'https://example.com/bulk/1099'`).get())
         .toEqual({ metadata: sha('Job title: Bulk 1099') });
+    } finally { db.close(); }
+  }
+});
+
+it('025 creates judgment_facts keyed by Job and Prompt without touching existing judgments, and is idempotent', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '025').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    else if (name === '019_yaml_pipeline.ts') yamlPipeline(before);
+    else if (name === '024_job_evidence_digests.ts') jobEvidenceDigests(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  before.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at)
+    VALUES ('https://example.com/a', 2, '{}', 'd1', '{"status":"Answered","model":"m","answers":{}}', '2026-01-01T00:00:00.000Z')`).run();
+  before.exec('COMMIT');
+  before.close();
+
+  for (let startup = 0; startup < 2; startup++) {
+    const db = openDatabase(dataDir);
+    try {
+      const columns = (db.prepare(`PRAGMA table_info(judgment_facts)`).all() as { name: string }[]).map(col => col.name);
+      expect(columns).toEqual([
+        'url', 'prompt_id', 'judgment_id', 'input_digest', 'unique_prompt_digest',
+        'description_digest', 'job_metadata_digest', 'outlet_digest', 'evaluated_at',
+        'noul_probabilities', 'normalized_ratings',
+      ]);
+      expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
     } finally { db.close(); }
   }
 });
