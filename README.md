@@ -66,7 +66,7 @@ In **Runs / Queue**, select postings with missing, incomplete or stale scores, r
 
 - **Watch the work.** Track progress, model calls, estimated spend and rate-limit waits while new postings continue to arrive.
 - **Resume without starting over.** With the same pipeline configuration and selection, an unfinished run picks up its original list and skips postings that already reached an outcome. You can change the worker count when you resume.
-- **Reuse saved answers.** Job Finder [checks an input hash](docs/judgment-freshness.md) for each posting and rubric before calling JEV. Change one rubric and unrelated steps can still reuse their results.
+- **Reuse saved answers.** Job Finder keeps one score per posting and rubric and [records what each score read](docs/judgment-freshness.md), so it can tell which scores are out of date without rebuilding them. Change one rubric and unrelated steps keep their results; the Inbox opens quickly after a restart, even with thousands of postings.
 
 ![Runs and Queue showing four workers processing postings in parallel as the counters and event log update](docs/screenshots/parallel-workers.gif)
 *Four workers running the full pipeline. The counters distinguish new JEV answers from saved answers used again.*
