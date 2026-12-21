@@ -1,10 +1,10 @@
+import { readFileSync } from 'node:fs';
 import type { DatabaseSync } from 'node:sqlite';
 import type { SavedAnswer } from '../src/judgment/evaluate.ts';
 import { answerSortFacts, captureInputIdentities, inputDigest, prepareInput, type CandidateDocuments, type JobEvidence } from '../src/judgment/inputs.ts';
 import { answerDigest, outletRecipe, renderOutlet, type OutletSource } from '../src/judgment/outlet.ts';
 import { pillsIn } from '../src/judgment/pills.ts';
 import type { Prompt } from '../src/judgment/prompt.ts';
-import { readExampleJobs } from '../src/routes/judgment.ts';
 import { CandidateStore } from '../src/store/candidate.ts';
 import { descriptionColumns, jobEvidence } from '../src/store/description.ts';
 import { savedJudgment } from '../src/store/judgments.ts';
@@ -30,7 +30,8 @@ export function up(db: DatabaseSync) {
   const candidate: CandidateDocuments = {
     profile: candidates.inUse('profile')?.markdown ?? '', preferences: candidates.inUse('preferences')?.markdown ?? '',
   };
-  const examples = new Set(readExampleJobs().map(job => job.url));
+  const examples = new Set((JSON.parse(readFileSync(new URL('../samples/judgment/jobs.json', import.meta.url), 'utf8')) as { url: string }[])
+    .map(job => job.url));
 
   const jobs = db.prepare(`SELECT jobs.rowid AS id, jobs.url, ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
     WHERE jobs.rowid > ? ORDER BY jobs.rowid LIMIT 500`);
