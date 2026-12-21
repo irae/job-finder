@@ -35,7 +35,7 @@ export function up(db: DatabaseSync) {
   const jobs = db.prepare(`SELECT jobs.rowid AS id, jobs.url, ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
     WHERE jobs.rowid > ? ORDER BY jobs.rowid LIMIT 500`);
   const answers = db.prepare(`SELECT id, prompt_id, input_digest, outcome, definition, evaluated_at FROM judgments
-    WHERE url = ? AND prompt_id IS NOT ? AND json_extract(outcome, '$.status') = 'Answered' ORDER BY id DESC`);
+    WHERE url = ? AND json_extract(outcome, '$.status') = 'Answered' ORDER BY id DESC`);
   const shared = db.prepare('SELECT judgment_id FROM judgment_facts WHERE url = ? AND non_scoring_use = 1');
   const retain = db.prepare(`INSERT INTO judgment_facts (
       url, prompt_id, judgment_id, input_digest, unique_prompt_digest, description_digest, job_metadata_digest, outlet_digest,
@@ -64,7 +64,8 @@ export function up(db: DatabaseSync) {
     for (const { id: _id, url, ...columns } of batch) {
       const job = jobEvidence(columns);
       const history = new Map<number, Row[]>();
-      for (const row of answers.all(url, pipeline.descriptionCheckPromptId) as Row[]) {
+      for (const row of answers.all(url) as Row[]) {
+        if (row.prompt_id === pipeline.descriptionCheckPromptId && mayCheckDescriptions(row.definition)) continue;
         const rows = history.get(row.prompt_id);
         if (rows) rows.push(row);
         else history.set(row.prompt_id, [row]);

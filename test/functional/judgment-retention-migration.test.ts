@@ -10,7 +10,7 @@ import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { refreshEvidenceDigests } from '../../src/store/description.ts';
-import { setCandidateDocument, setJobFlags, setPipeline } from './helpers.ts';
+import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline } from './helpers.ts';
 
 const retention = '029_retain_one_judgment.ts';
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -238,4 +238,56 @@ t.test('a failed upgrade rolls back, a retry finishes it, and the next startup c
   db = sqlite(dataDir);
   t.teardown(() => db.close());
   t.same(snapshot(), migrated, 'a second startup is a no-op');
+});
+
+t.test('a scoring answer for a Prompt now bound as the Description Check is kept by its own saved definition', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  t.teardown(() => rmSync(dataDir, { recursive: true, force: true }));
+  const jobUrl = url('rebound');
+  const list = async (app: ReturnType<typeof open>) => (await inject(app.handler, '/api/jobs?view=inbox')).json();
+  let app = open(dataDir);
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/4', payload: payPrompt });
+  await setPipeline(app, { scoring: [4] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'rebound' }] } });
+  seedJobPage({ dataDir }, jobUrl, 'Rebound role score=2');
+  await setJobFlags(app, jobUrl, { starred: true });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 4 } });
+  const before = await list(app);
+  t.match(before, { total: 1, jobs: [{ finalScore: 100, lastJudged: String, judgments: [{ promptId: 4, state: 'Answered' }] }] }, 'fixture: an Answered Rating');
+
+  const asCheck: PromptDraft = { ...payPrompt, context: '<Job>', questions: [{ ...checkPrompt.questions[0]!, id: 40 }] };
+  await setPipeline(app, { scoring: [2] });
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/prompts/4', payload: asCheck })).statusCode, 200);
+  await setPipeline(app, { descriptionCheck: 4, scoring: [2] });
+  let db = sqlite(dataDir);
+  const checkDefinition = (db.prepare('SELECT definition FROM prompts WHERE id = 4').get() as { definition: string }).definition;
+  const scoringRow = rowsOf(db, jobUrl, 4)[0]!;
+  const check = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES (?, 4, ?, ?, ?, ?)`);
+  const checkAnswer = JSON.stringify({ status: 'Answered', model: 'jev-test', answers: { 40: { type: 'noul', noul: 0.9 } } });
+  check.run(jobUrl, checkDefinition, 'intake-check', checkAnswer, '2000-01-01T00:00:00.000Z');
+  check.run(jobUrl, checkDefinition, 'page-check', checkAnswer, '2000-01-02T00:00:00.000Z');
+  db.exec('DELETE FROM judgment_facts');
+  db.prepare('DELETE FROM migrations WHERE name = ?').run(retention);
+  db.close();
+  await app.close();
+
+  jevCalls = 0;
+  app = open(dataDir);
+  t.teardown(() => app.close());
+  db = sqlite(dataDir);
+  t.equal(rowsOf(db, jobUrl, 4).length, 3, 'the scoring answer and both check rows survive');
+  t.match(factsOf(db, jobUrl, 4), { judgment_id: scoringRow, unique_prompt_digest: null, normalized_ratings: JSON.stringify({ 41: 1 }) },
+    'the genuine scoring answer is retained but not certified current');
+  db.close();
+
+  await setPipeline(app, { scoring: [4] });
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/prompts/4', payload: payPrompt })).statusCode, 200);
+  t.match(await list(app), { total: 1, jobs: [{ finalScore: 100, lastJudged: before.jobs[0].lastJudged, judgments: [{ promptId: 4, state: 'Stale' }] }] },
+    'restoring the Rating shows the retained answer');
+  t.match((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 4 } })).json().results,
+    [{ reused: true, outcome: { status: 'Answered' } }]);
+  t.match(await list(app), { jobs: [{ judgments: [{ promptId: 4, state: 'Answered' }] }] }, 'an exact hit certifies it without a call');
+  t.equal(jevCalls, 0);
 });
