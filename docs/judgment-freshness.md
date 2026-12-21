@@ -114,7 +114,7 @@ Migrations 024–029 run on the first startup after the upgrade, offline and wit
 - 029 keeps, for each real Job and scoring Prompt, the newest answer for today's inputs, or else the newest answer, and deletes the rest of that Prompt's scoring answers. Ordinary Prompts go first; a Final Score answer is checked against the Outlet rendered from the kept answers. Only answers whose old digest matches today's inputs get identities. The others stay visible and Stale until a Preview or Run certifies them. The last-judged time comes from every answer, including the deleted ones.
 - 029 keeps Run history, Description Check answers, answers that may be Description Checks, and answers on Example Job URLs.
 - Each migration runs in its own transaction. If 029 fails, nothing is deleted and the next startup retries it.
-- On a copy of a live database with 8,135 Jobs and 37,012 Judgments, 029 kept 21,367 rows and took about 4 s, peaking near 260 MiB of process memory.
+- On a copy of a live database with 8,135 Jobs and 37,012 Judgments, 029 kept 21,367 rows and took about 4.5 s, peaking near 270 MiB of process memory.
 - SQLite reuses the freed pages but doesn't shrink the file: it grew slightly in that test. Run `VACUUM` with the app stopped to reclaim the space.
 
 The pruning is a one-time migration. Afterwards, replacement keeps storage bounded without a cleanup schedule.
