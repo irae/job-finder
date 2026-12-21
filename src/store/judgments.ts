@@ -237,18 +237,21 @@ export class JudgmentStore {
 
   private noteReuse(target: JudgmentTarget, digest: string, scoring?: ScoringCapture) {
     const row = this.answeredStatement().get(target.url, target.prompt.id, digest) as SavedRow | undefined;
-    if (!row) return;
+    if (row) this.useSaved(target, digest, row, scoring);
+  }
+
+  private useSaved(target: JudgmentTarget, digest: string, row: SavedRow, scoring?: ScoringCapture) {
     if (!scoring) {
       this.db.prepare('UPDATE judgment_facts SET non_scoring_use = 1 WHERE judgment_id = ? AND non_scoring_use = 0').run(row.id);
       return;
     }
     const retained = this.retainedScoring(target.url, target.prompt.id);
     if (retained?.judgment_id === row.id || !this.replaces(target.url, target.prompt.id, digest, scoring, retained)) return;
-    this.db.exec('BEGIN IMMEDIATE');
+    this.db.exec('SAVEPOINT adopt');
     try {
       this.retain(target, row.id, digest, JSON.parse(row.outcome) as SavedAnswer, row.evaluated_at, scoring, true, retained);
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      this.db.exec('RELEASE adopt');
+    } catch (error) { this.db.exec('ROLLBACK TO adopt; RELEASE adopt'); throw error; }
   }
 
   private currentIdentities(url: string, promptId: number): CapturedInputIdentities | null {
@@ -395,7 +398,10 @@ export class JudgmentStore {
         return { outcome: { status: 'Failed', reason }, call, reused: false, ...(lastFailure ? { lastFailure } : {}) };
       }
       const { answer, inputTokens, outputTokens } = result;
+      let kept: SavedRow | undefined;
       const save = () => {
+        kept = this.answeredStatement().get(target.url, target.prompt.id, digest) as SavedRow | undefined;
+        if (kept) { this.useSaved(target, digest, kept, scoring); return; }
         const retained = scoring && this.retainedScoring(target.url, target.prompt.id);
         if (scoring && !this.replaces(target.url, target.prompt.id, digest, scoring, retained)) return;
         const judgmentId = this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
@@ -409,7 +415,8 @@ export class JudgmentStore {
         try { save(); this.db.exec('COMMIT'); }
         catch (error) { this.db.exec('ROLLBACK'); throw error; }
       }
-      return { outcome: { ...input, ...answer, evaluatedAt }, call, reused: false };
+      const saved = kept ? { ...JSON.parse(kept.outcome) as SavedAnswer, evaluatedAt: kept.evaluated_at } : { ...answer, evaluatedAt };
+      return { outcome: { ...input, ...saved }, call, reused: false };
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, { evaluation, consumers });
     return evaluation;

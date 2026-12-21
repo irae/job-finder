@@ -799,3 +799,60 @@ t.test('a Job Page backfill that relies on a saved Intake answer keeps it throug
     intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
   }, 'the Intake answer the backfill relied on survives');
 });
+
+for (const first of ['Description Check', 'scoring'] as const) {
+  t.test(`concurrent scoring and Description Check calls with identical inputs keep the first saved answer (${first} finishes first)`, async t => {
+    const jobUrl = url('identical-race');
+    const checkStub: PromptDraft = { ...checkPrompt, id: 5, title: 'Other check', context: 'Check:\n<Job>',
+      questions: [{ ...checkPrompt.questions[0]!, id: 50 }] };
+    const started = [gate(), gate()];
+    const release = [gate(), gate()];
+    let checkCalls = 0;
+    const app = testApp(t, {
+      fetchPage: async () => ({ kind: 'page' as const, via: 'http', status: 404, finalUrl: jobUrl, contentType: 'text/html', body: Buffer.from('') }),
+      jev: async input => {
+        if (input.questions[50]) return answersFor(input, { noul: 0.9 });
+        if (input.questions[10]) {
+          const index = checkCalls++;
+          if (index < 2) { started[index]!.resolve(); await release[index]!.promise; }
+          return answersFor(input, { noul: index === 0 ? 0.49 : 0.9 });
+        }
+        return answersFor(input, { noul: 0.8, score: 3 });
+      },
+    });
+    await setCandidateDocument(app, 'profile', 'Profile');
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/5', payload: checkStub });
+    await setPipeline(app, { descriptionCheck: 5, scoring: [2], finalScore: 3 });
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Shared text' }] } });
+    await app.pipeline.idle();
+    await setJobFlags(app, jobUrl, { starred: true });
+    const retry = () => inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'starred', jobUrl } });
+    const debug = async () => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug;
+
+    const scoring = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 1 } });
+    await started[0]!.promise;
+    await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+    const check = retry();
+    await started[1]!.promise;
+    const [early, late] = first === 'scoring' ? [0, 1] : [1, 0];
+    release[early]!.resolve();
+    for (let tick = 0; tick < 5; tick++) await new Promise(resolve => setTimeout(resolve, 1));
+    release[late]!.resolve();
+    const scored = (await scoring).json().results[0];
+    t.equal((await check).statusCode, 200);
+
+    const kept = first === 'scoring' ? 0.49 : 0.9;
+    const result = kept >= 0.5 ? 'passed' : 'failed';
+    t.match(scored, { outcome: { answers: { 10: { noul: kept } } } }, 'the late scoring Preview reports the saved answer');
+    t.match(await debug(), { intake: { result, judgment: { answer: { answers: { 10: { noul: kept } } } } } }, 'the check result matches its saved answer');
+    t.equal(countJudgments(app.dataDir, jobUrl, 1), 1, 'one answer per input digest');
+    t.match(readFacts(app.dataDir, jobUrl, 1), { noul_probabilities: JSON.stringify({ 10: kept }) });
+
+    t.equal((await retry()).statusCode, 200);
+    t.equal(checkCalls, 2, 'the retry reuses the saved answer');
+    t.match(await debug(), { intake: { result, judgment: { answer: { answers: { 10: { noul: kept } } } } } });
+  });
+}
