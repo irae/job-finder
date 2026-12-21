@@ -262,9 +262,14 @@ export class JudgmentStore {
       return;
     }
     const retained = this.retainedScoring(target.url, target.prompt.id);
-    if (retained?.judgment_id === row.id && scoring.identities.outletRecipe) {
-      this.db.prepare('UPDATE judgment_facts SET outlet_recipe = ? WHERE judgment_id = ? AND outlet_recipe IS NOT ?')
-        .run(scoring.identities.outletRecipe, row.id, scoring.identities.outletRecipe);
+    if (retained?.judgment_id === row.id) {
+      const { uniquePromptDigest, descriptionDigest, jobMetadataDigest, outletDigest, outletRecipe } = scoring.identities;
+      this.db.prepare(`UPDATE judgment_facts SET unique_prompt_digest = ?, description_digest = ?, job_metadata_digest = ?, outlet_digest = ?,
+          outlet_recipe = coalesce(?, outlet_recipe)
+        WHERE judgment_id = ? AND (unique_prompt_digest IS NOT ? OR description_digest IS NOT ? OR job_metadata_digest IS NOT ?
+          OR outlet_digest IS NOT ? OR outlet_recipe IS NOT coalesce(?, outlet_recipe))`)
+        .run(uniquePromptDigest, descriptionDigest, jobMetadataDigest, outletDigest, outletRecipe, row.id,
+          uniquePromptDigest, descriptionDigest, jobMetadataDigest, outletDigest, outletRecipe);
     }
     if (retained?.judgment_id === row.id || !this.replaces(target.url, target.prompt.id, digest, scoring, retained)) return;
     this.db.exec('SAVEPOINT adopt');

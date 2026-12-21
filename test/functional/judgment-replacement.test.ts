@@ -890,3 +890,30 @@ for (const first of ['Description Check', 'scoring'] as const) {
     t.match(await debug(), { intake: { result, judgment: { answer: { answers: { 10: { noul: kept } } } } } });
   });
 }
+
+t.test('a retained answer with unverified inputs lists as Stale until an exact hit certifies it without a call', async t => {
+  let calls = 0;
+  const app = testApp(t, { jev: async input => { calls++; return answersFor(input); } });
+  const jobUrl = url('unverified');
+  await setCandidateDocument(app, 'profile', 'Profile A');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await setPipeline(app, { scoring: [2] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Engineer' }] } });
+  seedJobPage(app, jobUrl, 'Great role');
+  await setJobFlags(app, jobUrl, { starred: true });
+  const preview = async () => (await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } })).json();
+  const listed = async () => (await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().jobs[0].judgments[0].state;
+  t.match(await preview(), { results: [{ outcome: { status: 'Answered' }, reused: false }] });
+  t.equal(await listed(), 'Answered');
+
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  try {
+    db.prepare('UPDATE judgment_facts SET unique_prompt_digest = NULL, description_digest = NULL, job_metadata_digest = NULL WHERE url = ?').run(jobUrl);
+  } finally { db.close(); }
+  t.equal(await listed(), 'Stale', 'an answer that cannot be certified current stays displayable as Stale');
+
+  t.match(await preview(), { results: [{ outcome: { status: 'Answered' }, reused: true }] });
+  t.equal(await listed(), 'Answered');
+  t.equal(calls, 1);
+  t.equal(countJudgments(app.dataDir, jobUrl, 2), 1);
+});
