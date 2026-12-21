@@ -387,7 +387,7 @@ t.test('refreshing a Stale ordinary Judgment that renders identical Outlet text 
   t.same(calls.toSorted((a, b) => a - b), [10, 20, 30, 40, 50, 60]);
   const finalState = async () => (await result(app, 'outlet')).judgments.find((judgment: { prompt: { id: number } }) => judgment.prompt.id === 5).state;
   const before = readFinalFacts(app.dataDir);
-  t.match(before, { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[0-9a-f]{64}( [0-9a-f]{64}){2}$/ });
+  t.match(before, { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[\w-]{22}( [\w-]{22}){2}$/ });
   t.equal(await finalState(), 'Answered');
 
   strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...prompt(2, 20), context: 'Fit:\n<Job>' } })).statusCode, 200);

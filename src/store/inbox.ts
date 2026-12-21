@@ -2,7 +2,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { views, type View } from '../jobs/job.ts';
 import type { JevErrorKind } from '../judgment/jev.ts';
 import { inputDigest, prepareInput, readinessIssues, uniquePromptDigest, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
-import { outletDigest, outletEvidenceMatches, outletRecipe, renderOutlet } from '../judgment/outlet.ts';
+import { outletDigest, outletEvidenceMatches, outletRecipe, outletRecipeParts, renderOutlet, type RecipeSource } from '../judgment/outlet.ts';
 import { pillsIn } from '../judgment/pills.ts';
 import type { Prompt } from '../judgment/prompt.ts';
 import { jobEvidenceReader } from './description.ts';
@@ -261,23 +261,23 @@ export class Inbox {
     const row = this.db.prepare(`${this.triage} SELECT * FROM triage WHERE url = ?`).get(url) as Row | undefined;
     if (!row) return null;
     const judgments = this.upstreamJudgments(row, this.answers([url], this.upstream));
-    return { judgments, renderOutlet: () => renderOutlet(judgments), recipe: () => this.recipe(row) };
+    return { judgments, renderOutlet: () => renderOutlet(judgments), recipe: () => outletRecipe(this.recipeSources(row)) };
   }
 
-  private recipe(row: Row) {
-    return outletRecipe(this.upstream.map((prompt, i) => {
+  private recipeSources(row: Row) {
+    return this.upstream.map((prompt, i): RecipeSource => {
       const answered = row.state === null && !!row[`facts${i}`];
       return {
         judgment: { prompt, state: answered ? row[`current${i}`] ? 'Answered' : 'Stale' : row.state as 'Unchecked' | 'Invalid' | null ?? 'Not judged' },
         answerDigest: answered ? row[`digest${i}`] as string : null,
-        noul: answered ? JSON.parse(row[`noul${i}`] as string | null ?? 'null') as Record<number, number> | null : null,
+        noul: () => JSON.parse(row[`noul${i}`] as string | null ?? 'null') as Record<number, number> | null,
       };
-    }), this.printed);
+    });
   }
 
   private outletMatches(row: Row, render: () => string) {
     return outletEvidenceMatches({ outletDigest: row.outlet_digest as string | null, outletRecipe: row.outlet_recipe as string | null },
-      { recipe: this.recipe(row), render });
+      { recipe: outletRecipeParts(this.recipeSources(row), this.printed), render });
   }
 
   private hydrate(rows: Row[]) {

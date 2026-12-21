@@ -182,5 +182,5 @@ t.test('refreshing a Stale In use Prompt that renders identical Outlet text reus
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   t.match(db.prepare('SELECT outlet_digest, outlet_recipe FROM judgment_facts WHERE url = ? AND prompt_id = 3').get(starredUrl),
-    { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[0-9a-f]{64}( [0-9a-f]{64}){2}$/ }, 'a real Job keeps the Outlet evidence the Final Score read');
+    { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[\w-]{22}( [\w-]{22}){2}$/ }, 'a real Job keeps the Outlet evidence the Final Score read');
 });
