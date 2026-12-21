@@ -5,11 +5,12 @@ import { decodeJobId } from '../jobs/job-id.ts';
 import { prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import { captureInputIdentities, prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
 import type { Jev } from '../judgment/jev.ts';
+import { renderOutlet } from '../judgment/outlet.ts';
 import { isDealBreaker } from '../judgment/prompt.ts';
 import type { JevWait } from '../judgment/cooldown.ts';
 import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
-import type { CommitCall, JudgmentStore, ScoringCapture } from '../store/judgments.ts';
+import type { CommitCall, JudgmentStore, PromptJudgment, ScoringCapture } from '../store/judgments.ts';
 import { discardPipelineProgress, intakeRevision, startPipelineAttempt, updatePipelineAttempt, type PipelineAttemptOutcomes, type PipelineStepOutcome } from '../store/pipeline-attempts.ts';
 import type { PipelineSnapshot } from '../store/pipeline.ts';
 import type { Prompt } from '../judgment/prompt.ts';
@@ -33,7 +34,7 @@ export type PipelineAttemptOptions = {
 
 type SuspendedAttempt = { revision: number; snapshot: PipelineSnapshot; promptById: Map<number, Prompt>; candidate: CandidateDocuments;
   evidence: JobEvidence; outcomes: PipelineAttemptOutcomes; executionOrder: string[]; startedAt: string; requiredSteps: string[];
-  baseJudgmentIds: Map<number, number | null> };
+  answers: Map<number, PromptJudgment> };
 type Lease = { revision: number; url: string; origin: PipelineOrigin; step: string | null; backend: string | null;
   superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; done: Promise<PipelineAttemptResult>; jevWaiters: number };
 type Deferral = { attempt: SuspendedAttempt; origin: PipelineOrigin; refreshAfter: string; timer?: NodeJS.Timeout };
@@ -173,7 +174,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     const config = prior ? undefined : options.snapshot ?? await snapshotConfig(snapshot, false);
     const promptById = prior?.promptById ?? new Map(config!.prompts.map(prompt => [prompt.id, prompt]));
     const candidate = prior?.candidate ?? config!.candidate;
-    const baseJudgmentIds = prior?.baseJudgmentIds ?? new Map([...promptById.keys()].map(id => [id, judgments.latestJudgmentId(url, id)]));
+    const answers = prior?.answers ?? new Map<number, PromptJudgment>();
     if (!current()) return interruption();
     const started = prior ? null : startPipelineAttempt(db, url, revision, snapshot.definition.order,
       [...snapshot.definition.scoringStepIds, snapshot.definition.finalScoreId]);
@@ -299,7 +300,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
           if (!current()) return interruption();
           if (typeof fetched === 'object') {
             save();
-            suspend(jobId, lease.origin, fetched.deferred, { revision, snapshot, promptById, candidate, evidence, outcomes, executionOrder, startedAt, requiredSteps, baseJudgmentIds });
+            suspend(jobId, lease.origin, fetched.deferred, { revision, snapshot, promptById, candidate, evidence, outcomes, executionOrder, startedAt, requiredSteps, answers });
             return { status: 'deferred', refreshAfter: fetched.deferred };
           }
           outcomes[id] = { status: 'finished', result: fetched };
@@ -334,8 +335,11 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             try {
               const { reused, answer } = await runJudgment(prompt, prepareInput(prompt, evidence, candidate), {
                 identities: captureInputIdentities(prompt, evidence, candidate),
-                baseJudgmentId: baseJudgmentIds.get(prompt.id) ?? null,
               });
+              if (answer.status === 'Answered') {
+                const { model, answers: values, evaluatedAt } = answer;
+                answers.set(prompt.id, { prompt, state: 'Answered', answer: { status: 'Answered', model, answers: values }, evaluatedAt });
+              }
               return { promptId, status: 'finished' as const, reused, answer };
             } catch (error) { return { promptId, status: 'error' as const, reason: error instanceof Error ? error.message : String(error) }; }
           }));
@@ -358,12 +362,11 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             const ids = typeof value === 'number' ? [value] : Array.isArray(value) ? value : [];
             return ids.map(promptFor).filter((prompt): prompt is NonNullable<typeof prompt> => !!prompt);
           }).sort((a, b) => a.id - b.id);
-          const projection = judgments.outletProjections(scoring, candidate, url)(url, evidence);
-          if (projection.judgments.some(item => item.state !== 'Answered')) throw new Error('Required scoring Judgments are not available for Final Score.');
-          const finalEvidence = { ...evidence, outlet: projection.renderOutlet() };
+          const upstream = scoring.map(prompt => answers.get(prompt.id));
+          if (upstream.some(item => !item)) throw new Error('Required scoring Judgments are not available for Final Score.');
+          const finalEvidence = { ...evidence, outlet: renderOutlet(upstream as PromptJudgment[]) };
           await runJudgment(finalPrompt, prepareInput(finalPrompt, finalEvidence, candidate), {
             identities: captureInputIdentities(finalPrompt, finalEvidence, candidate),
-            baseJudgmentId: baseJudgmentIds.get(finalPrompt.id) ?? null,
           });
           if (!current()) break;
           outcomes[id] = { status: 'finished' };

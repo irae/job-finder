@@ -19,7 +19,7 @@ export type AnswerSortFacts = {
 };
 
 const candidatePills = PILLS.filter(pill => pill.scope === 'candidate');
-export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
 const digest = (material: unknown[]) => sha256(JSON.stringify(material));
 
 export async function loadCandidate(prompts: PromptDraft[], load: { [K in keyof CandidateDocuments]: () => Promise<CandidateDocuments[K]> }) {
@@ -63,12 +63,17 @@ export function uniquePromptDigest(prompt: PromptDraft, candidate: CandidateDocu
   return digest([JEV_MODEL, prompt.context, jevQuestions(prompt), used.has('<Profile>') ? candidate.profile : '', ...otherDocuments]);
 }
 
+export function jobEvidenceDigests({ description, intake }: JobEvidence) {
+  return { description: description.text === null ? null : sha256(description.text), jobMetadata: sha256(renderJobMetadata(intake)) };
+}
+
 export function captureInputIdentities(prompt: PromptDraft, job: JobEvidence, candidate: CandidateDocuments): CapturedInputIdentities {
   const used = pillsIn(prompt.context);
+  const evidence = jobEvidenceDigests(job);
   return {
     uniquePromptDigest: uniquePromptDigest(prompt, candidate),
-    descriptionDigest: used.has('<Job>') && job.description.text !== null ? sha256(job.description.text) : null,
-    jobMetadataDigest: used.has('<JobMetadata>') ? sha256(renderJobMetadata(job.intake)) : null,
+    descriptionDigest: used.has('<Job>') ? evidence.description : null,
+    jobMetadataDigest: used.has('<JobMetadata>') ? evidence.jobMetadata : null,
     outletDigest: used.has('<Outlet>') ? sha256(job.outlet ?? '') : null,
   };
 }

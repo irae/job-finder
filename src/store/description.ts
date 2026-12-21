@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { renderJobMetadata } from '../judgment/job-metadata.ts';
+import { jobEvidenceDigests } from '../judgment/inputs.ts';
 import type { JobEvidence } from '../judgment/pills.ts';
 
 export type JobDescription = { state: null; text: string } | { state: 'Unchecked' | 'Invalid'; text: null };
@@ -27,11 +26,9 @@ export function jobEvidence({ data, ...checks }: DescriptionRow): JobEvidence {
   return { description: describe(intakeDescription(intake), checks), intake };
 }
 
-const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-
 export function evidenceDigests(row: DescriptionRow) {
-  const { description, intake } = jobEvidence(row);
-  return { description: description.text === null ? null : sha256(description.text), metadata: sha256(renderJobMetadata(intake)) };
+  const { description, jobMetadata } = jobEvidenceDigests(jobEvidence(row));
+  return { description, metadata: jobMetadata };
 }
 
 export function refreshEvidenceDigests(db: DatabaseSync, url: string) {

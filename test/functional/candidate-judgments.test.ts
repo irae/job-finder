@@ -190,9 +190,12 @@ t.test('a pre-feature Judgment and unfinished Run still match a Prompt using onl
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   try {
     const date = '2026-01-01T00:00:00.000Z';
-    db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES (?, 1, ?, ?, ?, ?)`)
-      .run(url('A'), JSON.stringify(legacy), '7b532d55fda60d8765f7fe8736f62cd7375a581cd1b458edd89c7245f3a44f60',
+    const legacyDigest = '7b532d55fda60d8765f7fe8736f62cd7375a581cd1b458edd89c7245f3a44f60';
+    const { lastInsertRowid } = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES (?, 1, ?, ?, ?, ?)`)
+      .run(url('A'), JSON.stringify(legacy), legacyDigest,
         JSON.stringify({ status: 'Answered', model: 'fake-jev', answers: { 10: { type: 'noul', noul: 0.8 } } }), date);
+    db.prepare(`INSERT INTO judgment_facts (url, prompt_id, judgment_id, input_digest, evaluated_at) VALUES (?, 1, ?, ?, ?)`)
+      .run(url('A'), lastInsertRowid, legacyDigest, date);
     db.prepare(`INSERT INTO runs (id, kind, scope, status, stop_reason, prompt_id, prompt_digest, started_at, ended_at,
       jobs_count, prompts_count, answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens)
       VALUES (91, 'run', 'all', 'stopped', 'manual', 1, ?, ?, ?, 1, 1, 0, 0, 0, 0, 0, 0, 0)`)

@@ -4,9 +4,8 @@ import type { RunCall, RunStore } from './runs.ts';
 import { descriptionColumns, jobEvidence, jobEvidenceReader } from './description.ts';
 import { evaluate, type Outcome, type RateLimited, type SavedAnswer } from '../judgment/evaluate.ts';
 import { JevCooldown, type JevWait } from '../judgment/cooldown.ts';
-import { answerSortFacts, captureInputIdentities, inputDigest, loadCandidate, prepareInput, readinessIssues, sha256, uniquePromptDigest, type CandidateDocuments, type CapturedInputIdentities, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
-import { renderJobMetadata } from '../judgment/job-metadata.ts';
-import { pillsIn, usesPill } from '../judgment/pills.ts';
+import { answerSortFacts, captureInputIdentities, inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type CapturedInputIdentities, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
+import { usesPill } from '../judgment/pills.ts';
 import { JEV_MODEL, type Jev, type JevErrorKind, type JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
@@ -39,7 +38,7 @@ const storedFailureReason = (reason: string) => {
     ? clean : 'JEV could not judge this input.';
 };
 export type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
-export type ScoringCapture = { identities: CapturedInputIdentities; baseJudgmentId?: number | null };
+export type ScoringCapture = { identities: CapturedInputIdentities };
 const noneInUse = 'No Prompts are in use. Bind an ordinary Prompt in Pipeline to build the Outlet.';
 
 export class JudgmentStore {
@@ -143,20 +142,14 @@ export class JudgmentStore {
       ORDER BY id DESC LIMIT 1`);
   }
 
-  latestJudgmentId(url: string, promptId: number): number | null {
-    const row = this.db.prepare('SELECT MAX(id) AS id FROM judgments WHERE url = ? AND prompt_id = ?').get(url, promptId) as { id: number | null };
-    return row.id;
-  }
-
   async runPreview(target: JudgmentTarget, job: JobEvidence | Describe, candidate: CandidateDocuments, jev: Jev,
     { replace = false }: { replace?: boolean } = {},
   ) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const describe: Describe = typeof job === 'function' ? job : judge => judge(job);
-    const baseJudgmentId = replace ? this.latestJudgmentId(target.url, target.prompt.id) : undefined;
     const recorded = await describe(async evidence => {
-      const scoring = replace ? { identities: captureInputIdentities(target.prompt, evidence, candidate), baseJudgmentId } : undefined;
+      const scoring = replace ? { identities: captureInputIdentities(target.prompt, evidence, candidate) } : undefined;
       const result = await this.record(target, prepareInput(target.prompt, evidence, candidate), jev, { scoring });
       if (result.call) calls.push(result.call);
       return result;
@@ -226,78 +219,45 @@ export class JudgmentStore {
     return row ? { failedAt: row.failed_at, errorKind: row.error_kind, httpStatus: row.http_status, reason: row.reason } : null;
   }
 
-  private savedAnswer({ url, prompt }: JudgmentTarget, input: JevInput, digest: string): Outcome | null {
-    const row = this.answeredStatement().get(url, prompt.id, digest) as JudgmentRow | undefined;
+  private savedAnswer({ url, prompt }: JudgmentTarget, input: JevInput, digest: string, scoring = false): Outcome | null {
+    const row = (scoring ? this.db.prepare(`SELECT judgments.outcome, judgments.evaluated_at FROM judgment_facts
+      JOIN judgments ON judgments.id = judgment_facts.judgment_id
+      WHERE judgment_facts.url = ? AND judgment_facts.prompt_id = ? AND judgment_facts.input_digest = ?`)
+      : this.answeredStatement()).get(url, prompt.id, digest) as JudgmentRow | undefined;
     return row ? { ...input, ...JSON.parse(row.outcome) as SavedAnswer, evaluatedAt: row.evaluated_at } : null;
   }
 
-  private currentApplicability(url: string, promptId: number) {
-    const promptRow = this.db.prepare('SELECT definition FROM prompts WHERE id = ?').get(promptId) as { definition: string } | undefined;
-    if (!promptRow) return null;
-    const prompt = JSON.parse(promptRow.definition) as Prompt;
-    if (prompt.archived) return null;
-    const used = pillsIn(prompt.context);
+  private currentIdentities(url: string, promptId: number): CapturedInputIdentities | null {
+    const prompt = this.promptById(promptId);
+    if (!prompt || prompt.archived) return null;
     const candidate: CandidateDocuments = {
-      profile: used.has('<Profile>') ? this.candidates.inUse('profile')?.markdown ?? '' : '',
-      preferences: used.has('<CandidatePreferences>') ? this.candidates.inUse('preferences')?.markdown ?? '' : '',
+      profile: this.candidates.inUse('profile')?.markdown ?? '', preferences: this.candidates.inUse('preferences')?.markdown ?? '',
     };
     if (readinessIssues(prompt, candidate).length) return null;
     const job = this.evidence(url);
-    if (!job || job.description.text === null) return null;
-    let outlet: string | undefined;
-    if (used.has('<Outlet>')) {
-      const upstream = this.inUse();
-      if (!upstream.length) return null;
-      const upstreamCandidate: CandidateDocuments = {
-        profile: upstream.some(item => usesPill(item.context, '<Profile>')) ? this.candidates.inUse('profile')?.markdown ?? '' : '',
-        preferences: upstream.some(item => usesPill(item.context, '<CandidatePreferences>')) ? this.candidates.inUse('preferences')?.markdown ?? '' : '',
-      };
-      const projection = this.outletProjections(upstream, upstreamCandidate, url)(url, job);
-      if (projection.judgments.some(item => !item.answer)) return null;
-      outlet = projection.renderOutlet();
-    }
-    const prepared = prepareInput(prompt, outlet === undefined ? job : { ...job, outlet }, candidate);
-    return {
-      uniquePromptDigest: uniquePromptDigest(prompt, candidate),
-      descriptionDigest: used.has('<Job>') ? sha256(job.description.text) : null,
-      jobMetadataDigest: used.has('<JobMetadata>') ? sha256(renderJobMetadata(job.intake)) : null,
-      outletDigest: used.has('<Outlet>') ? sha256(outlet ?? '') : null,
-      usesJob: used.has('<Job>'),
-      usesMetadata: used.has('<JobMetadata>'),
-      usesOutlet: used.has('<Outlet>'),
-      inputDigest: 'status' in prepared ? null : inputDigest(prompt, prepared),
-    };
+    if (!job || job.description.state) return null;
+    if (!usesPill(prompt.context, '<Outlet>')) return captureInputIdentities(prompt, job, candidate);
+    const upstream = this.inUse();
+    if (!upstream.length) return null;
+    const projection = this.outletProjections(upstream, candidate, url)(url, job);
+    if (projection.judgments.some(item => !item.answer)) return null;
+    return captureInputIdentities(prompt, { ...job, outlet: projection.renderOutlet() }, candidate);
   }
 
-  private shouldSaveScoring(url: string, promptId: number, digest: string, scoring: ScoringCapture, baseJudgmentId: number | null) {
-    type FactRow = {
-      judgment_id: number; input_digest: string; unique_prompt_digest: string | null;
-      description_digest: string | null; job_metadata_digest: string | null; outlet_digest: string | null;
-    };
-    const existing = this.db.prepare(`SELECT judgment_id, input_digest, unique_prompt_digest, description_digest, job_metadata_digest, outlet_digest
-      FROM judgment_facts WHERE url = ? AND prompt_id = ?`).get(url, promptId) as FactRow | undefined;
-    const latestId = this.latestJudgmentId(url, promptId);
-    const current = this.currentApplicability(url, promptId);
-    const matches = (facts: { uniquePromptDigest: string | null; descriptionDigest: string | null; jobMetadataDigest: string | null; outletDigest: string | null }) =>
-      !!current
-      && facts.uniquePromptDigest === current.uniquePromptDigest
-      && (!current.usesJob || facts.descriptionDigest === current.descriptionDigest)
-      && (!current.usesMetadata || facts.jobMetadataDigest === current.jobMetadataDigest)
-      && (!current.usesOutlet || facts.outletDigest === current.outletDigest);
-    const incomingApplicable = matches(scoring.identities);
-    const existingApplicable = existing
-      ? matches({
-        uniquePromptDigest: existing.unique_prompt_digest,
-        descriptionDigest: existing.description_digest,
-        jobMetadataDigest: existing.job_metadata_digest,
-        outletDigest: existing.outlet_digest,
-      })
-      : latestId !== null && current?.inputDigest !== null && current !== null
-        && this.db.prepare('SELECT 1 FROM judgments WHERE id = ? AND input_digest = ?').get(latestId, current.inputDigest) !== undefined;
-    const existingChanged = latestId !== null && latestId !== baseJudgmentId;
-    if (!incomingApplicable && (existingApplicable || existingChanged)) return false;
-    if (existing && existing.input_digest === digest) return false;
-    return true;
+  private retainedScoring(url: string, promptId: number) {
+    return this.db.prepare('SELECT judgment_id, input_digest FROM judgment_facts WHERE url = ? AND prompt_id = ?')
+      .get(url, promptId) as { judgment_id: number; input_digest: string } | undefined;
+  }
+
+  private replacesRetained(url: string, promptId: number, digest: string, { identities }: ScoringCapture) {
+    const retained = this.retainedScoring(url, promptId);
+    if (!retained) return true;
+    if (retained.input_digest === digest) return false;
+    const current = this.currentIdentities(url, promptId);
+    return !!current && identities.uniquePromptDigest === current.uniquePromptDigest
+      && identities.descriptionDigest === current.descriptionDigest
+      && identities.jobMetadataDigest === current.jobMetadataDigest
+      && identities.outletDigest === current.outletDigest;
   }
 
   private saveAnswer({ url, prompt }: JudgmentTarget, digest: string, answer: SavedAnswer,
@@ -306,6 +266,7 @@ export class JudgmentStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(url, prompt.id, JSON.stringify(prompt), digest,
       JSON.stringify(answer), evaluatedAt, inputTokens, outputTokens);
     if (!scoring) return;
+    const retained = this.retainedScoring(url, prompt.id);
     const judgmentId = Number(lastInsertRowid);
     const { noulProbabilities, normalizedRatings } = answerSortFacts(prompt, answer);
     this.db.prepare(`INSERT INTO judgment_facts (
@@ -330,7 +291,7 @@ export class JudgmentStore {
         noulProbabilities ? JSON.stringify(noulProbabilities) : null,
         normalizedRatings ? JSON.stringify(normalizedRatings) : null,
       );
-    this.db.prepare('DELETE FROM judgments WHERE url = ? AND prompt_id = ? AND id != ?').run(url, prompt.id, judgmentId);
+    if (retained) this.db.prepare('DELETE FROM judgments WHERE id = ?').run(retained.judgment_id);
   }
 
   async record(target: JudgmentTarget, input: ReturnType<typeof prepareInput>, jev: Jev,
@@ -341,7 +302,7 @@ export class JudgmentStore {
   ): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
     const digest = inputDigest(target.prompt, input);
-    const cached = this.savedAnswer(target, input, digest);
+    const cached = this.savedAnswer(target, input, digest, !!scoring);
     if (cached) return { outcome: cached, reused: true };
 
     if (stop?.aborted || discardOnAbort?.aborted) return { outcome: { status: 'Not judged', reason: 'JEV call cancelled.' }, reused: false };
@@ -363,7 +324,6 @@ export class JudgmentStore {
     const receipt = this.jevCooldown.admit();
     if (typeof receipt !== 'function') return { outcome: rateLimited(receipt), reused: false };
     const started = this.jevCooldown.now();
-    const baseJudgmentId = scoring ? (scoring.baseJudgmentId !== undefined ? scoring.baseJudgmentId : this.latestJudgmentId(target.url, target.prompt.id)) : null;
     const consumers = new Set([discardOnAbort]);
     const evaluation = evaluate(jev, input).then((result): Recorded => {
       const ended = this.jevCooldown.now();
@@ -402,7 +362,7 @@ export class JudgmentStore {
       }
       const { answer, inputTokens, outputTokens } = result;
       const save = () => {
-        if (scoring && !this.shouldSaveScoring(target.url, target.prompt.id, digest, scoring, baseJudgmentId)) return;
+        if (scoring && !this.replacesRetained(target.url, target.prompt.id, digest, scoring)) return;
         this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt, scoring);
         this.db.prepare('DELETE FROM jev_failures WHERE url = ? AND prompt_id = ? AND input_digest = ?').run(target.url, target.prompt.id, digest);
       };
