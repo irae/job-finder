@@ -577,16 +577,12 @@ t.test('a Pipeline Run whose scoring answer arrives after its Prompt was restore
   });
 });
 
-t.test('scoring replacement keeps Description Check answers for the same Prompt and gives reused scoring answers facts', async t => {
-  const pageText = 'Write reliable software and work with teammates to improve it. '.repeat(5).trim();
+t.test('a Description Check answer rebound as scoring is adopted without a call and survives the scoring replacement', async t => {
+  let checkCalls = 0;
   const jobUrl = url('check-rebound');
   const app = testApp(t, {
-    fetchPage: async () => ({
-      kind: 'page' as const, via: 'http', status: 200, finalUrl: jobUrl, contentType: 'text/html',
-      body: Buffer.from(`<html><body><main>${pageText}</main></body></html>`),
-    }),
     jev: async input => {
-      if (input.questions[10]) return answersFor(input, { noul: input.state.includes('Weak') ? 0.1 : 0.9 });
+      if (input.questions[10]) return answersFor(input, { noul: ++checkCalls === 1 ? 0.9 : 0.1 });
       return answersFor(input, { noul: 0.8, score: 3 });
     },
   });
@@ -595,48 +591,62 @@ t.test('scoring replacement keeps Description Check answers for the same Prompt 
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
-  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Weak intake' }] } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'A clear role' }] } });
   await app.pipeline.idle();
   await setJobFlags(app, jobUrl, { starred: true });
+  t.equal(checkCalls, 1);
+  const preview = async (path = '/api/judgment/preview') =>
+    (await inject(app.handler, { method: 'POST', url: path, payload: { jobUrl, promptId: 1 } })).json().results[0];
 
   await setPipeline(app, { scoring: [1], finalScore: 3 });
-  const rebound = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 1 } });
-  t.match(rebound.json().results, [{ outcome: { status: 'Answered' } }]);
-  t.ok(readFacts(app.dataDir, jobUrl, 1), 'the scoring answer for the rebound Prompt has facts');
+  t.match(await preview('/api/judgment/preview/answer'), { outcome: { status: 'Answered', answers: { 10: { noul: 0.9 } } } });
+  t.match(await preview(), { reused: true, outcome: { status: 'Answered', answers: { 10: { noul: 0.9 } } } },
+    'active Preview reuses the Description Check answer for identical inputs');
+  t.equal(checkCalls, 1);
+  t.match(readFacts(app.dataDir, jobUrl, 1), { input_digest: String }, 'the adopted scoring answer has facts');
 
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: { ...checkPrompt, context: 'Edited:\n<Job>' } });
-  t.match((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 1 } })).json().results,
-    [{ reused: false, outcome: { status: 'Answered' } }]);
+  t.match(await preview(), { reused: false, outcome: { status: 'Answered' } });
+  t.equal(checkCalls, 2);
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, {
-    intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
-    page: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
-  }, 'both Description Check answers survive the scoring replacement');
+    intake: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
+  }, 'the Description Check answer survives the scoring replacement');
+
+  const retried = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'starred', jobUrl } });
+  t.equal(retried.statusCode, 200, retried.body);
+  t.equal(checkCalls, 2, 'the Pipeline retry reuses the original Description Check answer');
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json(), {
+    job: { state: null }, debug: { intake: { result: 'passed', judgment: { answer: { answers: { 10: { noul: 0.9 } } } } } },
+  });
 });
 
-t.test('scoring replacement for a real Job keeps the Example Job answer stored under the same URL', async t => {
+t.test('an Example Job that reuses a real scoring answer keeps it after the scoring replacement', async t => {
   const sharedUrl = url('shared-example');
-  let exampleCalls = 0;
+  const calls: string[] = [];
   const app = testApp(t, {
-    exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Example body' }],
-    jev: async input => {
-      if (input.state.includes('Example body')) exampleCalls++;
-      return answersFor(input, { noul: 0.8, score: 2 });
-    },
+    exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
+    jev: async input => { calls.push(input.state); return answersFor(input, { noul: 0.6 + calls.length / 100, score: 2 }); },
   });
+  const promptA: PromptDraft = { ...fitPrompt, context: 'A:\n<Job>\n<Profile>' };
   await setCandidateDocument(app, 'profile', 'Profile');
-  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptA });
   await setPipeline(app, { scoring: [2] });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: sharedUrl, title: 'Real' }] } });
-  seedJobPage(app, sharedUrl, 'Real body');
+  seedJobPage(app, sharedUrl, 'Shared body');
   await setJobFlags(app, sharedUrl, { starred: true });
+  const preview = async (group?: string) =>
+    (await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2, ...group ? { group } : {} } })).json().results[0];
 
-  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2, group: 'examples' } });
-  t.equal(exampleCalls, 1);
-  t.match((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2 } })).json().results,
-    [{ reused: false, outcome: { status: 'Answered' } }]);
-  const again = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2, group: 'examples' } });
-  t.match(again.json().results, [{ reused: true }], 'the Example Job answer is still stored');
-  t.equal(exampleCalls, 1);
+  t.match(await preview(), { reused: false, outcome: { answers: { 20: { noul: 0.61 } } } });
+  t.match(await preview('examples'), { reused: true, outcome: { answers: { 20: { noul: 0.61 } } } }, 'the Example reuses the real answer');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...promptA, context: 'B:\n<Job>\n<Profile>' } });
+  t.match(await preview(), { reused: false, outcome: { answers: { 20: { noul: 0.62 } } } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptA });
+  t.match(await preview('examples'), { reused: true, outcome: { answers: { 20: { noul: 0.61 } } } }, 'the Example answer survives the replacement');
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(sharedUrl)}`)).json().judgments, [{ prompt: { id: 2 }, state: 'Answered', answer: { answers: { 20: { noul: 0.61 } } } }]);
+  t.match(await preview(), { reused: true, outcome: { answers: { 20: { noul: 0.61 } } } }, 'real-Job Preview reuses the answer it shows');
+  t.equal(calls.length, 2);
+  t.equal(countJudgments(app.dataDir, sharedUrl, 2), 1, 'adopting the shared A answer drops the replaced B answer');
 });
