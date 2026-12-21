@@ -30,6 +30,10 @@ if [ "$here" != "$main" ]; then
   link data "$main/data"
   link artifacts "$main/artifacts"
   if [ -f "$main/.env" ]; then link .env "$main/.env"; fi
+  if [ -d "$main/private-sources" ]; then link private-sources "$main/private-sources"; fi
+  for skills in .agents/skills .claude/skills; do
+    if [ -d "$main/$skills" ]; then mkdir -p "$here/$(dirname "$skills")"; link "$skills" "$main/$skills"; fi
+  done
 fi
 
 for d in "$main"/.workflow/*/; do

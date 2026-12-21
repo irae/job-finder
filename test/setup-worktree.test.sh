@@ -13,6 +13,9 @@ git init -q -b main "$main"
 git -C "$main" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m fixture
 printf '%s\n' .tracker .workflow node_modules data artifacts .env > "$main/.git/info/exclude"
 touch "$main/.env"
+mkdir -p "$main/private-sources/example" "$main/.agents/skills/grilling" "$main/.claude/skills"
+touch "$main/.agents/skills/grilling/SKILL.md"
+ln -s ../../.agents/skills/grilling "$main/.claude/skills/grilling"
 # Even if a legacy local tracker branch exists, setup-worktree must not create .tracker/ or tracker-* branches.
 git -C "$main" branch tracker
 
@@ -37,6 +40,8 @@ git -C "$main" worktree add -q -b t3/named-by-launcher "$tmp/issue" main
 [ "$(git -C "$tmp/issue" branch --show-current)" = feat-25/issue-arg ]
 [ ! -e "$tmp/issue/.tracker" ]
 [ -L "$tmp/issue/.workflow" ] && [ -L "$tmp/issue/node_modules" ] && [ -L "$tmp/issue/data" ] && [ -L "$tmp/issue/artifacts" ] && [ -L "$tmp/issue/.env" ]
+[ -L "$tmp/issue/private-sources" ] && [ -d "$tmp/issue/private-sources/example" ]
+[ -L "$tmp/issue/.agents/skills" ] && [ -L "$tmp/issue/.claude/skills" ] && [ -f "$tmp/issue/.claude/skills/grilling/SKILL.md" ]
 if git -C "$main" show-ref --verify --quiet refs/heads/tracker-25/issue-arg; then
   echo 'setup unexpectedly created a tracker-* branch' >&2
   exit 1

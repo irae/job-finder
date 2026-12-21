@@ -2,11 +2,13 @@
 node_modules
 .tap
 .workflow
-private-sources/
+private-sources
 data
 artifacts
 .env
 .auth
+.agents/skills
+.claude/skills
 
 .vite/
 ui/dist/
