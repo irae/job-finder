@@ -26,7 +26,7 @@ export type PromptJudgment = {
 export type JevFailure = { failedAt: string; errorKind: JevErrorKind; httpStatus: number | null; reason: string };
 export type OutletProjection = { judgments: PromptJudgment[]; renderOutlet: () => string; recipe: () => string };
 type JudgmentRow = { outcome: string; evaluated_at: string; definition: string };
-type HistoryRow = JudgmentRow & { url: string; prompt_id: number; input_digest: string };
+type HistoryRow = JudgmentRow & { prompt_id: number; input_digest: string };
 type SavedRow = { id: number; outcome: string; evaluated_at: string; definition: string };
 type RetainedScoring = { judgment_id: number; input_digest: string; non_scoring_use: number };
 export type CompactJudgment = Omit<PromptJudgment, 'prompt'> & { promptId: number };
@@ -567,43 +567,27 @@ export class JudgmentStore {
   }
 
   private judgmentHistory(prompts: Prompt[], url: string) {
-    const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
-    const failures = new Map<string, JevFailure>();
-    if (prompts.length) {
-      const ids = JSON.stringify(prompts.map(prompt => prompt.id));
-      const rows = this.db.prepare(`SELECT url, prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) AND json_extract(outcome, '$.status') = 'Answered' AND url = ? ORDER BY id DESC`);
-      for (const row of rows.iterate(ids, url) as Iterable<HistoryRow>) {
-        let byPrompt = history.get(row.url);
-        if (!byPrompt) history.set(row.url, byPrompt = new Map());
-        let byDigest = byPrompt.get(row.prompt_id);
-        if (!byDigest) byPrompt.set(row.prompt_id, byDigest = new Map());
-        if (!byDigest.has(row.input_digest)) byDigest.set(row.input_digest, row);
-      }
-      const failRows = this.db.prepare(`SELECT url, prompt_id, input_digest, failed_at, error_kind, http_status, reason FROM jev_failures
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) AND url = ?`);
-      for (const row of failRows.iterate(ids, url) as Iterable<{ url: string; prompt_id: number; input_digest: string; failed_at: string; error_kind: JevErrorKind; http_status: number | null; reason: string }>) {
-        failures.set(`${row.url}\0${row.prompt_id}\0${row.input_digest}`, {
-          failedAt: row.failed_at, errorKind: row.error_kind, httpStatus: row.http_status, reason: row.reason,
-        });
-      }
+    const history = new Map<number, Map<string, HistoryRow>>();
+    const rows = this.db.prepare(`SELECT prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
+      WHERE prompt_id IN (SELECT value FROM json_each(?)) AND json_extract(outcome, '$.status') = 'Answered' AND url = ? ORDER BY id DESC`);
+    for (const row of rows.iterate(JSON.stringify(prompts.map(prompt => prompt.id)), url) as Iterable<HistoryRow>) {
+      let byDigest = history.get(row.prompt_id);
+      if (!byDigest) history.set(row.prompt_id, byDigest = new Map());
+      if (!byDigest.has(row.input_digest)) byDigest.set(row.input_digest, row);
     }
 
-    const project = (url: string, prompt: Prompt, job: JobEvidence, candidate: CandidateDocuments) => {
+    return (prompt: Prompt, job: JobEvidence, candidate: CandidateDocuments): { judgment: PromptJudgment; row: HistoryRow | null } => {
       const input = job.description.state ? null : prepareInput(prompt, job, candidate);
       const digest = input && !('status' in input) ? inputDigest(prompt, input) : null;
-      const lastFailure = digest ? failures.get(`${url}\0${prompt.id}\0${digest}`) : undefined;
-      const withFailure = (judgment: PromptJudgment): PromptJudgment => lastFailure ? { ...judgment, lastFailure } : judgment;
-      const versions = history.get(url)?.get(prompt.id);
+      const versions = history.get(prompt.id);
       const newest = versions?.values().next().value;
       if (job.description.state || !newest) {
-        return { judgment: withFailure({ prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null }), row: null };
+        return { judgment: { prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null }, row: null };
       }
       const current = digest ? versions?.get(digest) : undefined;
       const row = current ?? newest;
-      return { judgment: withFailure(savedJudgment(prompt, row, !!current)), row };
+      return { judgment: savedJudgment(prompt, row, !!current), row };
     };
-    return project;
   }
 
   private projectOutlet(prompts: Prompt[], url: string, job: JobEvidence, candidate: CandidateDocuments, retained: boolean): OutletProjection {
@@ -614,7 +598,7 @@ export class JudgmentStore {
     }
     const project = this.judgmentHistory(prompts, url);
     const upstreamJob = { ...job, outlet: '' };
-    const projected = prompts.map(prompt => project(url, prompt, upstreamJob, candidate));
+    const projected = prompts.map(prompt => project(prompt, upstreamJob, candidate));
     const judgments = projected.map(item => item.judgment);
     return {
       judgments,
