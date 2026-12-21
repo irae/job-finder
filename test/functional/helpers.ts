@@ -89,6 +89,35 @@ export async function inboxAgreement(app: Pick<ReturnType<typeof testApp>, 'hand
     deepStrictEqual(detail.judgments.map(({ prompt, ...judgment }) => ({ ...judgment, promptId: prompt.id })), judgments,
       `detail Judgments of ${job.url}`);
   }
+  const unfiltered = (otherView: string) => {
+    const broader = new URLSearchParams(params);
+    broader.set('view', otherView);
+    broader.set('incomplete', 'true');
+    broader.delete('hideDealBreakers');
+    broader.delete('questionFilters');
+    return get(`/api/jobs?${broader}&limit=1000`);
+  };
+  const shown = new Set(listed.map(job => job.id));
+  const inView = (await unfiltered(view)).jobs as ListedRow[];
+  const elsewhere = new Map<string, ListedRow>();
+  for (const other of ['inbox', 'unread', 'starred', 'started', 'applied', 'archived']) {
+    for (const job of (await unfiltered(other)).jobs as ListedRow[]) elsewhere.set(job.id, job);
+  }
+  for (const job of inView) elsewhere.delete(job.id);
+  const hiddenNeighbors = (index: number) => ({
+    previous: inView.slice(0, index).findLast(job => shown.has(job.id))?.id ?? null,
+    next: inView.slice(index + 1).find(job => shown.has(job.id))?.id ?? null,
+  });
+  for (const [job, expected] of [
+    ...inView.flatMap((job, index) => shown.has(job.id) ? [] : [[job, hiddenNeighbors(index)] as const]),
+    ...[...elsewhere.values()].map(job => [job, { previous: null, next: null }] as const),
+  ]) {
+    const detail = await get(`/api/jobs/${job.id}?${query}`) as DetailBody;
+    deepStrictEqual(
+      { previous: detail.previous, next: detail.next, hidden: detail.hidden, position: detail.position, total: detail.total },
+      { ...expected, hidden: true, position: null, total: full.total },
+      `detail neighbors of hidden ${job.url} in ${query}`);
+  }
   return full as { jobs: ListedRow[]; total: number; inbox: Record<string, number>; result: Record<string, number> };
 }
 

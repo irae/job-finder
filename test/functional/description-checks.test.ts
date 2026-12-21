@@ -7,6 +7,7 @@ import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { refreshEvidenceDigests } from '../../src/store/description.ts';
 import { setPipeline, testApp } from './helpers.ts';
 
 const prompt: PromptDraft = {
@@ -27,8 +28,10 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
   };
   const page = (name: string, description: string, status = 200) => db.prepare(`INSERT OR REPLACE INTO job_pages
     VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), status, url(name), description);
-  const checks = (name: string, intakeCheck: string | null, pageCheck: string | null) =>
+  const checks = (name: string, intakeCheck: string | null, pageCheck: string | null) => {
     db.prepare('UPDATE jobs SET intake_check = ?, page_check = ? WHERE url = ?').run(intakeCheck, pageCheck, url(name));
+    refreshEvidenceDigests(db, url(name));
+  };
   const save = async () => {
     strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt })).statusCode, 200);
     await setPipeline(app, { scoring: [1] });
@@ -76,6 +79,7 @@ t.test('the migration keeps existing Descriptions and Judgments current', async 
   await intake([{ url: url('kept'), description: 'Intake never checked' }, { url: url('never') }]);
   page('kept', 'Kept page');
   db.prepare("UPDATE jobs SET page_check = 'passed' WHERE url = ?").run(url('kept'));
+  refreshEvidenceDigests(db, url('kept'));
   await save();
   t.equal((await judge('kept')).statusCode, 409);
   await app.close();

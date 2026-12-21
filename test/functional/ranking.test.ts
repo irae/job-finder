@@ -318,5 +318,6 @@ t.test('list, paging, counts and detail agree across sorts, views, toggles and f
   t.teardown(restarted.close);
   for (const [index, query] of queries.entries()) {
     t.equal((await inject(restarted.handler, `/api/jobs?${query}`)).body, before[index], `same response after a restart: ${query}`);
+    await inboxAgreement(restarted, query);
   }
 });

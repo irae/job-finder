@@ -8,7 +8,7 @@ import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { JevError, type JevInput } from '../../src/judgment/jev.ts';
 import { uniquePromptDigest } from '../../src/judgment/inputs.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { inboxAgreement, seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const url = (name: string) => `https://example.com/${name}`;
@@ -645,10 +645,30 @@ t.test('an Example Job that reuses a real scoring answer keeps it after the scor
   t.match(await preview(), { reused: false, outcome: { answers: { 20: { noul: 0.62 } } } });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptA });
   t.match(await preview('examples'), { reused: true, outcome: { answers: { 20: { noul: 0.61 } } } }, 'the Example answer survives the replacement');
-  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(sharedUrl)}`)).json().judgments, [{ prompt: { id: 2 }, state: 'Answered', answer: { answers: { 20: { noul: 0.61 } } } }]);
-  t.match(await preview(), { reused: true, outcome: { answers: { 20: { noul: 0.61 } } } }, 'real-Job Preview reuses the answer it shows');
+  const detail = async () => (await inject(app.handler, `/api/jobs/${encodeJobId(sharedUrl)}`)).json().judgments;
+  t.match(await detail(), [{ prompt: { id: 2 }, state: 'Stale', answer: { answers: { 20: { noul: 0.62 } } } }],
+    'the Job shows its retained answer until a scoring hit adopts the shared one');
+  t.match(await preview(), { reused: true, outcome: { answers: { 20: { noul: 0.61 } } } }, 'real-Job Preview reuses the shared answer');
+  t.match(await detail(), [{ prompt: { id: 2 }, state: 'Answered', answer: { answers: { 20: { noul: 0.61 } } } }]);
   t.equal(calls.length, 2);
   t.equal(countJudgments(app.dataDir, sharedUrl, 2), 1, 'adopting the shared A answer drops the replaced B answer');
+});
+
+t.test('an Example Preview answer on a real Job URL does not show as that Job\'s answer in the list or the detail', async t => {
+  const sharedUrl = url('example-only');
+  const app = testApp(t, {
+    exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
+    jev: async input => answersFor(input),
+  });
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await setPipeline(app, { scoring: [2] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: sharedUrl, title: 'Real' }] } });
+  seedJobPage(app, sharedUrl, 'Shared body');
+  const preview = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2, group: 'examples' } });
+  t.match(preview.json().results, [{ outcome: { status: 'Answered' } }]);
+  const { jobs } = await inboxAgreement(app);
+  t.match(jobs, [{ url: sharedUrl, lastJudged: null, judgments: [{ state: 'Not judged', answer: null }] }]);
 });
 
 t.test('adopting an older shared answer keeps the last-judged time of the answer it replaced', async t => {
@@ -911,6 +931,7 @@ t.test('a retained answer with unverified inputs lists as Stale until an exact h
     db.prepare('UPDATE judgment_facts SET unique_prompt_digest = NULL, description_digest = NULL, job_metadata_digest = NULL WHERE url = ?').run(jobUrl);
   } finally { db.close(); }
   t.equal(await listed(), 'Stale', 'an answer that cannot be certified current stays displayable as Stale');
+  await inboxAgreement(app);
 
   t.match(await preview(), { results: [{ outcome: { status: 'Answered' }, reused: true }] });
   t.equal(await listed(), 'Answered');

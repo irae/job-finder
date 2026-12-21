@@ -163,6 +163,34 @@ export class Inbox {
     };
   }
 
+  rows(urls: string[]) {
+    const rows = this.db.prepare(`${this.triage} SELECT * FROM triage WHERE url IN (SELECT value FROM json_each(?)) ORDER BY url`)
+      .all(JSON.stringify(urls)) as Row[];
+    return this.hydrate(rows);
+  }
+
+  locate(url: string, scope: InboxScope, sort: InboxSort) {
+    const visible = this.visible(scope);
+    const order = sortKeys[sort];
+    const row = this.db.prepare(`${this.triage}, placed AS (
+        SELECT triage.*, ${visible} AS shown, ${scope.showAll ? '1' : this.inView(scope.view)} AS in_view,
+          lag(url) OVER placement AS previous_url, lead(url) OVER placement AS next_url, row_number() OVER placement AS position,
+          count(*) FILTER (WHERE ${visible}) OVER () AS total
+        FROM triage WHERE ${visible} OR url = ?
+        WINDOW placement AS (ORDER BY ${order} IS NULL, ${order} DESC, url)
+      ) SELECT * FROM placed WHERE url = ?`).get(url, url) as Row | undefined;
+    if (!row) return null;
+    const hidden = !row.shown;
+    return {
+      ...this.hydrate([row])[0]!,
+      previous: row.in_view ? row.previous_url as string | null : null,
+      next: row.in_view ? row.next_url as string | null : null,
+      hidden,
+      position: hidden ? null : row.position as number,
+      total: row.total as number,
+    };
+  }
+
   private answers(urls: string[], prompts: Prompt[]) {
     const answers = new Map<string, SavedRow>();
     if (!urls.length || !prompts.length) return answers;
