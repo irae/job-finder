@@ -1,14 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CandidateStore } from './candidate.ts';
 import type { RunCall, RunStore } from './runs.ts';
-import { descriptionColumns, jobEvidence, jobEvidenceReader } from './description.ts';
+import { jobEvidenceReader } from './description.ts';
 import { evaluate, type Outcome, type RateLimited, type SavedAnswer } from '../judgment/evaluate.ts';
 import { JevCooldown, type JevWait } from '../judgment/cooldown.ts';
 import { answerSortFacts, captureInputIdentities, inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type CapturedInputIdentities, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
 import { JEV_MODEL, type Jev, type JevErrorKind, type JevInput } from '../judgment/jev.ts';
-import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
-import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
+import { resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
 import { answerDigest, outletEvidenceMatches, outletRecipe, renderOutlet, type OutletEvidence } from '../judgment/outlet.ts';
 import { prepareDescriptionCheckInput } from '../judgment/description-check.ts';
 import { PipelineStore, type PipelineSnapshot } from './pipeline.ts';
@@ -599,7 +598,6 @@ export class JudgmentStore {
 
   judgmentHistory(prompts: Prompt[], onlyUrl?: string) {
     const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
-    const latestDates = new Map<string, string>();
     const failures = new Map<string, JevFailure>();
     if (prompts.length) {
       const ids = JSON.stringify(prompts.map(prompt => prompt.id));
@@ -613,13 +611,6 @@ export class JudgmentStore {
         let byDigest = byPrompt.get(row.prompt_id);
         if (!byDigest) byPrompt.set(row.prompt_id, byDigest = new Map());
         if (!byDigest.has(row.input_digest)) byDigest.set(row.input_digest, row);
-        const latestDate = latestDates.get(row.url);
-        if (!latestDate || row.evaluated_at > latestDate) latestDates.set(row.url, row.evaluated_at);
-      }
-      const judged = this.db.prepare(`SELECT url, max(last_judged_at) AS at FROM judgment_facts
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope} GROUP BY url`);
-      for (const { url, at } of judged.iterate(...params) as Iterable<{ url: string; at: string | null }>) {
-        if (at && at > (latestDates.get(url) ?? '')) latestDates.set(url, at);
       }
       const failRows = this.db.prepare(`SELECT url, prompt_id, input_digest, failed_at, error_kind, http_status, reason FROM jev_failures
         WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope}`);
@@ -648,7 +639,7 @@ export class JudgmentStore {
       return { judgment: withFailure(savedJudgment(prompt, row, !!current)), newerVersion: row !== newest, row };
     };
     return {
-      project, latestDates,
+      project,
       projectJudgment: (...args: Parameters<typeof project>) => project(...args).judgment,
       hasAnswer: (url: string, promptId: number, digest: string) => history.get(url)?.get(promptId)?.has(digest) ?? false,
     };
@@ -683,71 +674,10 @@ export class JudgmentStore {
     return outletEvidenceMatches(stored, { recipe: current.recipe(), render: current.renderOutlet });
   }
 
-  private async judgmentProjections(includeRatings: boolean, onlyUrl?: string) {
-    const upstream = this.inUse();
-    const finalPrompt = includeRatings ? this.finalScorePrompt() : null;
-    const prompts = finalPrompt ? [...upstream, finalPrompt] : upstream;
-    const candidate = await this.candidate(prompts);
-    const { project: projectHistory, projectJudgment, latestDates } = this.judgmentHistory(prompts, onlyUrl);
-    const projectOutlet = this.outletProjector(upstream, candidate, projectHistory);
-    const attemptRows = this.db.prepare(`SELECT attempts.url, attempts.intake_revision AS intakeRevision, jobs.intake_revision AS currentRevision,
-      attempts.required_steps AS requiredSteps, attempts.outcomes, attempts.stopped
-      FROM pipeline_attempts attempts JOIN jobs ON jobs.url = attempts.url`).all() as { url: string; intakeRevision: number; currentRevision: number; requiredSteps: string; outcomes: string; stopped: number }[];
-    const attempts = new Map(attemptRows.map(row => [row.url, {
-      requiredSteps: JSON.parse(row.requiredSteps) as string[],
-      outcomes: JSON.parse(row.outcomes) as Record<string, { status: string }>,
-      stopped: row.stopped === 1,
-      fresh: row.intakeRevision === row.currentRevision,
-    }]));
-    const project = (url: string, job: JobEvidence, includeAnswers: boolean) => {
-      const outlet = projectOutlet(url, job);
-      const { judgments: inUse } = outlet;
-      const attempt = attempts.get(url);
-      const incomplete = inUse.some(item => !item.answer) || (job.description.state === null && !!attempt?.fresh
-        && attempt.requiredSteps.some(id => attempt.outcomes[id]?.status !== 'finished'));
-      const dealBreaker = inUse.some(({ prompt, answer }) => answer && prompt.questions.some(question => isDealBreaker(question, answer.answers[question.id])));
-      const final = finalPrompt ? projectJudgment(url, finalPrompt, { ...job, outlet: outlet.renderOutlet() }, candidate) : null;
-      if (final) final.finalScore = true;
-      const finalStepId = attempt?.requiredSteps.at(-1);
-      const finalProduced = !attempt || (attempt.fresh && attempt.outcomes[finalStepId ?? '']?.status === 'finished');
-      const ratings = !includeRatings || !finalProduced ? [] : (final?.answer ? [final] : inUse).flatMap(judgment => judgment.prompt.questions.flatMap(question => {
-        if (question.kind !== 'score') return [];
-        const resolved = resolveJudgmentAnswer(judgment, question)?.result;
-        return resolved?.kind === 'score' && resolved.normalized !== null ? [resolved.normalized] : [];
-      }));
-      const rawScore = ratings.length ? 100 * ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length : null;
-      const finalScoreStale = final?.answer ? final.state === 'Stale' : inUse.some(item => item.answer !== null);
-      const projected = final ? [...inUse, final] : inUse;
-      const judgments: CompactJudgment[] = includeAnswers ? projected.map(({ prompt, ...judgment }) => ({ ...judgment, promptId: prompt.id })) : [];
-      const triage = {
-        state: job.description.state, incomplete, finalScore: rawScore === null ? null : Math.round(rawScore),
-        finalScoreStale, lastJudged: latestDates.get(url) ?? null, stopped: attempt?.stopped ?? false,
-      };
-      return { triage, judgments, dealBreaker, rawScore, hasStale: finalScoreStale || inUse.some(item => item.state === 'Stale'),
-        hasAnswers: inUse.some(item => item.answer !== null) };
-    };
-    return { prompts, candidate, project };
-  }
-
   async inbox(includeRatings: boolean) {
     const upstream = this.inUse();
     const finalPrompt = includeRatings ? this.finalScorePrompt() : null;
     const candidate = await this.candidate(finalPrompt ? [...upstream, finalPrompt] : upstream);
     return new Inbox(this.db, upstream, finalPrompt, candidate, includeRatings);
-  }
-
-  async triageProjections(includeRatings: boolean, onlyUrl?: string) {
-    const { prompts, project } = await this.judgmentProjections(includeRatings, onlyUrl);
-    const evidence = new Map<string, JobEvidence>();
-    const rows = this.db.prepare(`SELECT jobs.url, ${descriptionColumns} FROM jobs
-      LEFT JOIN job_pages ON job_pages.url = jobs.url ${onlyUrl === undefined ? '' : 'WHERE jobs.url = ?'}`);
-    for (const { url, ...row } of rows.iterate(...(onlyUrl === undefined ? [] : [onlyUrl])) as Iterable<{ url: string } & Parameters<typeof jobEvidence>[0]>) {
-      evidence.set(url, jobEvidence(row));
-    }
-    return {
-      prompts,
-      forJob: (url: string, includeAnswers = false) =>
-        project(url, evidence.get(url) ?? { description: { state: 'Unchecked', text: null }, intake: null }, includeAnswers),
-    };
   }
 }

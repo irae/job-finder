@@ -169,6 +169,21 @@ export class Inbox {
     return this.hydrate(rows);
   }
 
+  group(name: 'not-run' | 'incomplete' | 'stopped' | 'deal-breakers' | 'best' | 'lower', limit: number) {
+    const inbox = this.inView('inbox');
+    const [where, order] = {
+      'not-run': [`NOT archived AND NOT stopped AND NOT EXISTS (SELECT 1 FROM pipeline_attempts attempt, json_each(attempt.outcomes) outcome
+        WHERE attempt.url = triage.url AND outcome.value ->> '$.status' IS NOT 'queued')`, 'url'],
+      incomplete: ['NOT archived AND NOT stopped AND incomplete', 'url'],
+      stopped: ['stopped', 'url'],
+      'deal-breakers': [`${inbox} AND deal_breaker`, 'url'],
+      best: [`${inbox} AND raw_score IS NOT NULL`, 'raw_score DESC, url'],
+      lower: [`${inbox} AND raw_score IS NOT NULL`, 'raw_score, url'],
+    }[name];
+    return (this.db.prepare(`${this.triage} SELECT url FROM triage WHERE ${where} ORDER BY ${order} LIMIT ?`).all(limit) as { url: string }[])
+      .map(row => row.url);
+  }
+
   locate(url: string, scope: InboxScope, sort: InboxSort) {
     const visible = this.visible(scope);
     const order = sortKeys[sort];

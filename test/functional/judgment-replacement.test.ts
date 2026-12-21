@@ -669,6 +669,8 @@ t.test('an Example Preview answer on a real Job URL does not show as that Job\'s
   t.match(preview.json().results, [{ outcome: { status: 'Answered' } }]);
   const { jobs } = await inboxAgreement(app);
   t.match(jobs, [{ url: sharedUrl, lastJudged: null, judgments: [{ state: 'Not judged', answer: null }] }]);
+  t.match((await inject(app.handler, '/api/judgment/preview-jobs?group=incomplete')).json().jobs, [{ url: sharedUrl }],
+    'the Judgment screen groups it as Incomplete like the Inbox');
 });
 
 t.test('adopting an older shared answer keeps the last-judged time of the answer it replaced', async t => {

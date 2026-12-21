@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
+import { refreshEvidenceDigests } from '../../src/store/description.ts';
 import { setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const prompt = { id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -23,6 +24,7 @@ t.test('group picker caps results, keeps Example Jobs available, and batch runs 
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs } });
   for (let i = 0; i < 25; i++) await setJobFlags(app, url(i), { starred: true });
   db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed', applied = CASE WHEN url IN (?, ?, ?, ?, ?) THEN 'user-confirmed' ELSE NULL END").run(...Array.from({ length: 5 }, (_, i) => url(20 + i)));
+  for (const { url: jobUrl } of db.prepare('SELECT url FROM jobs').all() as { url: string }[]) refreshEvidenceDigests(db, jobUrl);
 
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt });
 
@@ -53,6 +55,7 @@ t.test('a Preview batch judges only the Jobs from its visible picker snapshot', 
   ] } });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
+  for (const { url: jobUrl } of db.prepare('SELECT url FROM jobs').all() as { url: string }[]) refreshEvidenceDigests(db, jobUrl);
   db.close();
   await setJobFlags(app, url('visible'), { starred: true });
   await setJobFlags(app, url('other'), { starred: true });
@@ -125,6 +128,7 @@ t.test('score groups order fallback Final Scores and a batch runs on a real grou
   const jobs = Array.from({ length: 25 }, (_, i) => ({ url: url(`score-${i}`), title: `Score ${i}`, description: `Score ${i % 3}` }));
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs } });
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
+  for (const { url: jobUrl } of db.prepare('SELECT url FROM jobs').all() as { url: string }[]) refreshEvidenceDigests(db, jobUrl);
   for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: scorePrompt });
   await setPipeline(app, { scoring: [2] });
@@ -155,6 +159,7 @@ t.test('Deal breaker groups cap large result sets at 20 Jobs', async t => {
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs } });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
+  for (const { url: jobUrl } of db.prepare('SELECT url FROM jobs').all() as { url: string }[]) refreshEvidenceDigests(db, jobUrl);
   db.close();
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
   await setPipeline(app, { scoring: [1] });
@@ -178,12 +183,14 @@ t.test('Deal breakers include Stale answers and exclude Invalid Jobs', async t =
   const jobs = [url('stale-deal-breaker'), url('invalid-deal-breaker')];
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'test', jobs: jobs.map(jobUrl => ({ url: jobUrl, description: 'Job description' })) } });
   db.prepare("UPDATE jobs SET intake_check = 'passed'").run();
+  for (const { url: jobUrl } of db.prepare('SELECT url FROM jobs').all() as { url: string }[]) refreshEvidenceDigests(db, jobUrl);
   for (const jobUrl of jobs) await setJobFlags(app, jobUrl, { starred: true });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: dealBreakerPrompt });
   await setPipeline(app, { scoring: [1] });
   await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[0], group: 'starred' } });
   await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { promptId: 1, jobUrl: jobs[1], group: 'starred' } });
   db.prepare("UPDATE jobs SET intake_check = 'failed', page_check = 'failed' WHERE url = ?").run(jobs[1]);
+  for (const { url: jobUrl } of db.prepare('SELECT url FROM jobs').all() as { url: string }[]) refreshEvidenceDigests(db, jobUrl);
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: {
     ...dealBreakerPrompt, questions: [{ ...dealBreakerPrompt.questions[0]!, instructions: 'Has a remote option?' }],
   } });

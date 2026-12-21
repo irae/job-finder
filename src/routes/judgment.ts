@@ -66,20 +66,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     if (group === 'examples') return examples().slice(0, 20);
     if (group === 'starred') return jobs.starred().slice(0, 20);
     if (group === 'invalid') return jobs.invalid().slice(0, 20);
-    const { forJob } = await store.triageProjections(true);
-    const candidates = jobs.list().map(job => ({ job, ...forJob(job.url) }));
-    if (group === 'not-run') return candidates.filter(row => {
-      if (row.job.archived || row.triage.stopped) return false;
-      const attempt = jobs.pipelineAttempt(row.job.url);
-      return !attempt || Object.values(attempt.outcomes).every(outcome => outcome.status === 'queued');
-    }).slice(0, 20).map(row => row.job);
-    if (group === 'incomplete') return candidates.filter(row => !row.job.archived && !row.triage.stopped && row.triage.incomplete).slice(0, 20).map(row => row.job);
-    if (group === 'stopped') return candidates.filter(row => row.triage.stopped).slice(0, 20).map(row => row.job);
-    const inbox = candidates.filter(row => !row.job.archived && row.job.applied === null && !row.triage.stopped)
-      .filter(row => row.triage.state !== 'Invalid');
-    const listed = group === 'deal-breakers' ? inbox.filter(row => row.dealBreaker)
-      : inbox.filter(row => row.rawScore !== null).sort((a, b) => group === 'best' ? b.rawScore! - a.rawScore! : a.rawScore! - b.rawScore!);
-    return listed.slice(0, 20).map(row => row.job);
+    const urls = (await store.inbox(true)).group(group, 20);
+    const listed = new Map(jobs.listed(urls).map(job => [job.url, job]));
+    return urls.map(url => listed.get(url)!);
   }
   const groupOf = (group: unknown) => group === undefined ? jobs.starred().length ? 'starred' : 'examples' : readGroup(group);
   const evidenceFor = (group: JobGroup) => group === 'examples'
@@ -236,8 +225,8 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       if (urls.some(url => !listed.some(job => job.url === url))) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
       const present = async (url: string, outcome: { pipelineError: string | null }) => {
         const [stored] = jobs.list(url);
-        const projection = (await store.triageProjections(true, url)).forJob(url, true);
-        return { url, ...outcome, job: { ...stored, ...projection.triage, judgments: projection.judgments }, pipelineAttempt: jobs.pipelineAttempt(url) };
+        const [{ triage, judgments }] = (await store.inbox(true)).rows([url]);
+        return { url, ...outcome, job: { ...stored, ...triage, judgments }, pipelineAttempt: jobs.pipelineAttempt(url) };
       };
       const run = async (url: string) => {
         const outcome = await pipeline.runOne(encodeJobId(url));
