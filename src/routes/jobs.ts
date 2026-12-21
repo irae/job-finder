@@ -1,5 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { JobStore } from '../store/jobs.ts';
+import type { InboxScope } from '../store/inbox.ts';
 import type { JudgmentStore } from '../store/judgments.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import { isConfirmedApplied, isStarted, views, type AppliedState, type Flags, type ListedJob, type View } from '../jobs/job.ts';
@@ -164,47 +165,36 @@ export function getJobs(store: JobStore, judgments: JudgmentStore, showAllInArch
     const { view, settings: chosen } = settings(params);
     const limit = pageParam(params, 'limit', 50, 1);
     const offset = pageParam(params, 'offset', 0, 0);
-    const { jobs, prompts } = await triage(store, judgments, true);
-    const showAll = view === 'archived' && showAllInArchive;
-    const filters = validQuestionFilters(chosen.questionFilters, prompts);
-    const ordered = jobs.filter(row => visible(row, view, chosen, showAll, filters)).sort(compare(chosen.sort));
-    const page = ordered.slice(offset, offset + limit);
-    const next = offset + page.length;
-    const hasMore = next < ordered.length;
-    const inbox = jobs.filter(row => inView(row, 'inbox'));
+    const inbox = await judgments.inbox(true);
+    const { prompts } = inbox;
+    const listed = inbox.list({ view, showAll: view === 'archived' && showAllInArchive, hideDealBreakers: chosen.hideDealBreakers,
+      incomplete: chosen.incomplete, filters: validQuestionFilters(chosen.questionFilters, prompts) }, chosen.sort, limit, offset);
+    const stored = new Map(store.listed(listed.rows.map(row => row.url)).map(job => [job.url, job]));
+    const next = offset + listed.rows.length;
+    const hasMore = next < listed.total;
     return {
-      jobs: page.map(({ job, judgments }) => ({ ...job, judgments })),
-      total: ordered.length,
+      jobs: listed.rows.map(({ url, triage, judgments }) => ({ ...{ ...stored.get(url)!, ...triage } satisfies ListedJob, judgments })),
+      total: listed.total,
       hasMore,
       nextOffset: hasMore ? next : null,
-      inbox: {
-        total: inbox.length,
-        unread: inbox.filter(({ job }) => !job.read).length,
-        stale: inbox.filter(row => row.hasStale).length,
-        notScored: inbox.filter(row => !row.hasAnswers).length,
-      },
-      result: {
-        stale: ordered.filter(row => row.hasStale).length,
-        notScored: ordered.filter(row => !row.hasAnswers).length,
-      },
+      inbox: listed.inbox,
+      result: listed.result,
       ...(prompts.length ? { prompts } : {}),
     };
   }, 'Could not load Jobs');
 }
 
-export function getJobCounts(store: JobStore, judgments: JudgmentStore, showAllInArchive: boolean) {
+export function getJobCounts(judgments: JudgmentStore, showAllInArchive: boolean) {
   return json(async req => {
     const params = query(req);
     const on = (toggle: string) => new Set(params.get(toggle)?.split(','));
     const [hideDealBreakers, incomplete] = [on('hideDealBreakers'), on('incomplete')];
     const questionFilters = settings(params).settings.questionFilters;
-    const { jobs, prompts } = await triage(store, judgments, false);
-    const filters = validQuestionFilters(questionFilters, prompts);
-    return Object.fromEntries(views.map(view => {
-      const chosen = { hideDealBreakers: hideDealBreakers.has(view), incomplete: incomplete.has(view) };
-      const showAll = view === 'archived' && showAllInArchive;
-      return [view, jobs.reduce((count, row) => count + Number(visible(row, view, chosen, showAll, filters)), 0)];
-    }));
+    const inbox = await judgments.inbox(false);
+    const filters = validQuestionFilters(questionFilters, inbox.prompts);
+    return inbox.counts(Object.fromEntries(views.map(view => [view, {
+      view, showAll: view === 'archived' && showAllInArchive, hideDealBreakers: hideDealBreakers.has(view), incomplete: incomplete.has(view), filters,
+    }])) as Record<View, InboxScope>);
   }, 'Could not count Jobs');
 }
 

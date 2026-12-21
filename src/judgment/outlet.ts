@@ -9,7 +9,7 @@ export type OutletSource = { judgment: PromptJudgment; answerDigest: string | nu
 export type OutletEvidence = { outletDigest: string | null; outletRecipe: string | null };
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex');
-const includedQuestions = (judgment: PromptJudgment) => judgment.prompt.questions.filter(question => !question.excludeFromFinalScore);
+const includedQuestions = (judgment: Pick<PromptJudgment, 'prompt'>) => judgment.prompt.questions.filter(question => !question.excludeFromFinalScore);
 
 const renderResult = (row: DetailedRow) =>
   row.detail?.type === 'noul' ? renderYesNo(row, row.detail)
@@ -33,10 +33,10 @@ export const answerDigest = (outcome: string, definition: string) => sha256(JSON
 
 // Proves equal renderOutlet text only while the renderer's output is a function of exactly these inputs.
 // Change the version when renderOutlet or its helpers print anything differently, so stored recipes stop matching.
-export function outletRecipe(sources: OutletSource[]) {
+export function outletRecipe(sources: { judgment: Pick<PromptJudgment, 'prompt' | 'state'>; answerDigest: string | null }[]) {
   const ordered = sources.toSorted((a, b) => a.judgment.prompt.id - b.judgment.prompt.id);
   return sha256(JSON.stringify(['outlet-1', ordered.map(({ judgment, answerDigest }) =>
-    [judgment.prompt.id, includedQuestions(judgment), judgment.answer ? answerDigest : judgment.state])]));
+    [judgment.prompt.id, includedQuestions(judgment), answerDigest ?? judgment.state])]));
 }
 
 export function outletEvidenceMatches(stored: OutletEvidence, current: { recipe: string | null; render: () => string }) {

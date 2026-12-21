@@ -3,7 +3,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { captureInputIdentities } from '../../src/judgment/inputs.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { jobEvidenceReader } from '../../src/store/description.ts';
 import { inboxAgreement, seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/preferences-${label}`;
@@ -197,8 +199,11 @@ t.test('a pre-feature Judgment and unfinished Run still match a Prompt using onl
     const { lastInsertRowid } = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES (?, 1, ?, ?, ?, ?)`)
       .run(url('A'), JSON.stringify(legacy), legacyDigest,
         JSON.stringify({ status: 'Answered', model: 'fake-jev', answers: { 10: { type: 'noul', noul: 0.8 } } }), date);
-    db.prepare(`INSERT INTO judgment_facts (url, prompt_id, judgment_id, input_digest, evaluated_at) VALUES (?, 1, ?, ?, ?)`)
-      .run(url('A'), lastInsertRowid, legacyDigest, date);
+    const identities = captureInputIdentities(legacy, jobEvidenceReader(db)(url('A'))!, { profile: 'Resume', preferences: '' });
+    db.prepare(`INSERT INTO judgment_facts (url, prompt_id, judgment_id, input_digest, unique_prompt_digest, description_digest,
+      job_metadata_digest, evaluated_at, last_judged_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(url('A'), lastInsertRowid, legacyDigest, identities.uniquePromptDigest, identities.descriptionDigest,
+        identities.jobMetadataDigest, date, date);
     db.prepare(`INSERT INTO runs (id, kind, scope, status, stop_reason, prompt_id, prompt_digest, started_at, ended_at,
       jobs_count, prompts_count, answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens)
       VALUES (91, 'run', 'all', 'stopped', 'manual', 1, ?, ?, ?, 1, 1, 0, 0, 0, 0, 0, 0, 0)`)

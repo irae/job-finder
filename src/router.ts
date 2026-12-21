@@ -40,7 +40,7 @@ export function createRouter(
   const judgment = judgmentRoutes(judgments, store, pages, jev, examples, logJudgmentAction, fetchPage, worker);
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
-  router.on('GET', '/api/jobs/counts', getJobCounts(store, judgments, showAllInArchive));
+  router.on('GET', '/api/jobs/counts', getJobCounts(judgments, showAllInArchive));
   router.on('GET', '/api/status', json(() => {
     const pipeline = judgments.pipelineConfig();
     return {

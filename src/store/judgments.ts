@@ -12,6 +12,7 @@ import { resolveJudgmentAnswer } from '../judgment/detailed.ts';
 import { answerDigest, outletEvidenceMatches, outletRecipe, renderOutlet, type OutletEvidence } from '../judgment/outlet.ts';
 import { prepareDescriptionCheckInput } from '../judgment/description-check.ts';
 import { PipelineStore, type PipelineSnapshot } from './pipeline.ts';
+import { Inbox } from './inbox.ts';
 
 export type JobState = 'Unchecked' | 'Invalid' | 'Answered' | 'Stale' | 'Not judged';
 export type PromptJudgment = {
@@ -721,6 +722,13 @@ export class JudgmentStore {
         hasAnswers: inUse.some(item => item.answer !== null) };
     };
     return { prompts, candidate, project };
+  }
+
+  async inbox(includeRatings: boolean) {
+    const upstream = this.inUse();
+    const finalPrompt = includeRatings ? this.finalScorePrompt() : null;
+    const candidate = await this.candidate(finalPrompt ? [...upstream, finalPrompt] : upstream);
+    return new Inbox(this.db, upstream, finalPrompt, candidate, includeRatings);
   }
 
   async triageProjections(includeRatings: boolean, onlyUrl?: string) {

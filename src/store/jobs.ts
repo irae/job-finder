@@ -43,6 +43,10 @@ export class JobStore {
     return url === undefined ? this.readJobs('', 'url') : this.readJobs('WHERE url = ?', 'url', url);
   }
 
+  listed(urls: string[]): StoredJob[] {
+    return this.readJobs('WHERE url IN (SELECT value FROM json_each(?))', 'url', JSON.stringify(urls));
+  }
+
   starred(): StoredJob[] {
     return this.readJobs('WHERE starred = 1 AND archived = 0', 'first_seen, url');
   }
