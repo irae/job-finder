@@ -32,7 +32,7 @@ The Inbox can still show a score without a Final Score Judgment. It marks that [
 
 ## What do Runs compare?
 
-**Selecting Jobs.** The [Stale selection](../src/runs/selection.ts) checks ordinary and Final Score Judgments, not Description Checks. It also includes eligible Jobs whose newest answer used different inputs. Suppose JEV answered version A, then B. [Restore A](../test/functional/pipeline-runs.test.ts) and the Inbox shows A as Answered, but a Run can still select the Job and reuse A without calling JEV.
+**Selecting Jobs.** The [Stale selection](../src/runs/selection.ts) checks the retained ordinary and Final Score Judgments, not Description Checks, with the same stored facts as the Inbox. Other answers saved for the Job URL, such as an Example Preview, do not select a Job.
 
 **Resuming work.** An unfinished [Run](pipeline.md#pipeline-runs) resumes when the selection and Pipeline digest match. These hashes are independent of any one Job:
 
