@@ -480,7 +480,7 @@ it('025 creates judgment_facts keyed by Job and Prompt without touching existing
       expect(columns).toEqual([
         'url', 'prompt_id', 'judgment_id', 'input_digest', 'unique_prompt_digest',
         'description_digest', 'job_metadata_digest', 'outlet_digest', 'evaluated_at',
-        'noul_probabilities', 'normalized_ratings', 'non_scoring_use',
+        'noul_probabilities', 'normalized_ratings', 'non_scoring_use', 'answer_digest', 'outlet_recipe',
       ]);
       expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
     } finally { db.close(); }

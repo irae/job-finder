@@ -1,7 +1,7 @@
 import type { JobDescription } from '../store/description.ts';
 import { renderJobMetadata, type IntakeSubmission } from './job-metadata.ts';
 
-export type JobEvidence = { description: JobDescription; intake: IntakeSubmission | null; outlet?: string };
+export type JobEvidence = { description: JobDescription; intake: IntakeSubmission | null; outlet?: string; outletRecipe?: string | null };
 export type CandidateDocuments = { profile: string; preferences: string };
 type FetchedJob = Omit<JobEvidence, 'description'> & { description: Extract<JobDescription, { state: null }> };
 

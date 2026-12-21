@@ -1,4 +1,6 @@
 import { strictEqual } from 'node:assert';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import type { JevInput } from '../../src/judgment/jev.ts';
@@ -148,7 +150,7 @@ t.test('excluding a Question reuses its Judgment and changes only the Final Scor
 });
 
 t.test('Preview all Prompts in use runs the configured Final Score Prompt last', async t => {
-  const { states, post, save, setFinal } = setup(t);
+  const { app, states, post, save, setFinal, star } = setup(t);
   await save(first);
   await save(outlet);
   await setFinal(3);
@@ -157,4 +159,28 @@ t.test('Preview all Prompts in use runs the configured Final Score Prompt last',
   t.equal(states.length, 2);
   const saved = await post('/api/judgment/preview/answer', { jobUrl: exampleUrl, promptId: 'all' });
   t.match(saved.json().results, [{ promptId: 1, outcome: { status: 'Answered' } }, { promptId: 3, outcome: { status: 'Answered' } }]);
+});
+
+t.test('refreshing a Stale In use Prompt that renders identical Outlet text reuses the Final Score Judgment without a call', async t => {
+  const { app, states, post, save, setFinal, star } = setup(t);
+  await save(first);
+  await save(outlet);
+  await setFinal(3);
+  const run = () => post('/api/judgment/preview', { jobUrl: exampleUrl, promptId: 'all' });
+  t.equal((await run()).statusCode, 200);
+  t.equal(states.length, 2);
+
+  await save({ ...first, title: 'Renamed', context: 'Changed <Job>' });
+  const refreshed = await run();
+  t.equal(refreshed.statusCode, 200, refreshed.body);
+  t.equal(states.length, 3, 'only the Stale In use Prompt is judged again');
+  t.equal(states[2], 'Changed Example description');
+  t.match(refreshed.json().results.find((item: { promptId: number }) => item.promptId === 3), { reused: true, outcome: { status: 'Answered' } });
+
+  await star();
+  t.equal((await post('/api/judgment/preview', { jobUrl: starredUrl, promptId: 'all' })).statusCode, 200);
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
+  t.teardown(() => db.close());
+  t.match(db.prepare('SELECT outlet_digest, outlet_recipe FROM judgment_facts WHERE url = ? AND prompt_id = 3').get(starredUrl),
+    { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[0-9a-f]{64}$/ }, 'a real Job keeps the Outlet evidence the Final Score read');
 });

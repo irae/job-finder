@@ -119,13 +119,14 @@ it('expands Outlet from caller-supplied text, defaulting to empty, and accepts P
 
 it('captures only the Job evidence identities the template reads, matching SHA-256 of expanded evidence, and ignores Threshold and Deal breaker edits', () => {
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
-  const submitted = { ...job, intake: { title: 'Engineer', remote: true }, outlet: '## Fit\n\nResult: yes' };
+  const submitted = { ...job, intake: { title: 'Engineer', remote: true }, outlet: '## Fit\n\nResult: yes', outletRecipe: 'recipe-1' };
   const jobOnly = prompt('Job:\n<Job>');
   expect(captureInputIdentities(jobOnly, submitted, candidate)).toEqual({
     uniquePromptDigest: uniquePromptDigest(jobOnly, candidate),
     descriptionDigest: sha(job.description.text),
     jobMetadataDigest: null,
     outletDigest: null,
+    outletRecipe: null,
   });
 
   const withMetadataAndProfile = prompt('<Job>\n<JobMetadata>\n<Profile>');
@@ -135,6 +136,7 @@ it('captures only the Job evidence identities the template reads, matching SHA-2
     descriptionDigest: sha(job.description.text),
     jobMetadataDigest: sha('Job title: Engineer\nWork arrangement: Remote'),
     outletDigest: null,
+    outletRecipe: null,
   });
   const localRuleEdit = {
     ...withMetadataAndProfile,
@@ -149,6 +151,7 @@ it('captures only the Job evidence identities the template reads, matching SHA-2
     descriptionDigest: null,
     jobMetadataDigest: null,
     outletDigest: sha('## Fit\n\nResult: yes'),
+    outletRecipe: 'recipe-1',
   });
 });
 

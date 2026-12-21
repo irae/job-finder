@@ -302,8 +302,8 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
           continue;
         }
         const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
-          ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '' };
-        results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet }) : { outcome: fresh, reused: false } });
+          ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '', outletRecipe: null };
+        results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet, outletRecipe: fresh.outletRecipe }) : { outcome: fresh, reused: false } });
         if (results.at(-1)?.outcome.status === 'Rate limited') break;
       }
       const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, unchecked: 0, invalid: 0 };

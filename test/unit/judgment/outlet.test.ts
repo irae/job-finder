@@ -1,6 +1,9 @@
 import { expect, test } from 'vitest';
 import type { PromptJudgment } from '../../../src/store/judgments.ts';
-import { renderOutlet } from '../../../src/judgment/outlet.ts';
+import { outletDigest, outletEvidenceMatches, outletRecipe, renderOutlet } from '../../../src/judgment/outlet.ts';
+import { inputDigest, prepareInput } from '../../../src/judgment/inputs.ts';
+import type { JevInput } from '../../../src/judgment/jev.ts';
+import type { Prompt } from '../../../src/judgment/prompt.ts';
 
 const base = { yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
 const remote = { ...base, id: 1, kind: 'noul' as const, instructions: 'Is the role fully remote?', displayName: 'Remote' };
@@ -14,7 +17,7 @@ const seniority = {
   criteria: [0, 1, 2].map(i => ({ id: 40 + i, name: `L${i}`, description: '' })),
 };
 const prompt = (id: number, title: string, questions: object[]) =>
-  ({ id, title, summary: '', context: '<Job>', questions, archived: false, enabled: true, created: '', edited: '' });
+  ({ id, title, summary: '', context: '<Job>', questions, archived: false, enabled: true, created: '', edited: '' }) as Prompt;
 const judged = (p: ReturnType<typeof prompt>, answers: object, state = 'Answered') =>
   ({ prompt: p, state, evaluatedAt: '2026-01-02T03:04:05.000Z', answer: { status: 'Answered', model: 'jev-x', answers } }) as unknown as PromptJudgment;
 
@@ -99,4 +102,102 @@ test('renderOutlet omits stale marks, timestamps and models, and handles single-
   }, 'Stale')]);
   expect(text).toContain('Score: 0.00 of 0–0\nNormalized: single level\nConfidence: 1.00');
   expect(text).not.toMatch(/stale|2026|jev-x/i);
+});
+
+type Source = { judgment: PromptJudgment; answerDigest: string | null };
+const source = (judgment: PromptJudgment, answerDigest: string | null = 'answer-a'): Source => ({ judgment, answerDigest });
+function compare(read: Source[], now: Source[]) {
+  const stored = { outletDigest: outletDigest(renderOutlet(read.map(item => item.judgment))), outletRecipe: outletRecipe(read) };
+  let renders = 0;
+  const fresh = outletEvidenceMatches(stored, { recipe: outletRecipe(now), render: () => { renders++; return renderOutlet(now.map(item => item.judgment)); } });
+  return { fresh, renders };
+}
+const visaPrompt = (question: object, extra: object[] = []) => prompt(5, 'Eligibility', [question, ...extra]);
+const visaAnswer = { 2: { type: 'noul', noul: 0.4 } };
+const visaRead = source(judged(visaPrompt(visa), visaAnswer));
+
+test('an unchanged recipe proves the Outlet without rendering, even after display-only edits', () => {
+  const retitled = judged({ ...visaPrompt(visa), title: 'Renamed Prompt' }, visaAnswer, 'Stale');
+  retitled.evaluatedAt = '2027-05-06T00:00:00.000Z';
+  expect(compare([visaRead], [source(retitled)])).toEqual({ fresh: true, renders: 0 });
+});
+
+test('an included Threshold edit changes the Final Score input with and without a result flip', () => {
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.5 }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.3 }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, dealBreaker: false }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
+});
+
+test('a local Threshold or Deal breaker edit keeps the ordinary input digest', () => {
+  const job = { description: { state: null, text: 'A role' }, intake: null } as const;
+  const candidate = { profile: '', preferences: '' };
+  const digestOf = (question: object) => {
+    const draft = visaPrompt(question);
+    return inputDigest(draft, prepareInput(draft, job, candidate) as JevInput);
+  };
+  expect(digestOf({ ...visa, threshold: 0.3, dealBreaker: false })).toBe(digestOf(visa));
+});
+
+test('formatting and rounding boundaries fall back to rendering and match when the printed text is equal', () => {
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.601 }), visaAnswer))])).toEqual({ fresh: true, renders: 1 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.594 }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
+  const rounded = source(judged(visaPrompt(visa), { 2: { type: 'noul', noul: 0.4049 } }), 'answer-b');
+  expect(compare([visaRead], [rounded])).toEqual({ fresh: true, renders: 1 });
+  const across = source(judged(visaPrompt(visa), { 2: { type: 'noul', noul: 0.405 } }), 'answer-b');
+  expect(compare([visaRead], [across])).toEqual({ fresh: false, renders: 1 });
+});
+
+test('excluding a Question changes the input; edits to an excluded Question do not', () => {
+  const both = (first: object) => source(judged(visaPrompt(first, [visa]), { 1: { type: 'noul', noul: 0.9 }, ...visaAnswer }));
+  const excluded = { ...remote, excludeFromFinalScore: true };
+  expect(compare([both(remote)], [both(excluded)])).toEqual({ fresh: false, renders: 1 });
+  expect(compare([both(excluded)], [both({ ...excluded, threshold: 0.95, displayName: 'Other' })])).toEqual({ fresh: true, renders: 0 });
+});
+
+test('display name and Question order changes the input; Prompt array order does not', () => {
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, displayName: 'Visa' }), visaAnswer))]).fresh).toBe(false);
+  const answers = { 1: { type: 'noul', noul: 0.9 }, ...visaAnswer };
+  expect(compare([source(judged(visaPrompt(remote, [visa]), answers))], [source(judged(visaPrompt(visa, [remote]), answers))]).fresh).toBe(false);
+  const other = source(judged(prompt(7, 'Other', [{ ...remote, id: 9 }]), { 9: { type: 'noul', noul: 0.9 } }), 'answer-c');
+  expect(compare([visaRead, other], [other, visaRead])).toEqual({ fresh: true, renders: 0 });
+});
+
+test('a missing Question or a missing answer changes the input', () => {
+  const added = source(judged(visaPrompt(visa, [remote]), visaAnswer));
+  expect(compare([visaRead], [added]).fresh).toBe(false);
+  expect(renderOutlet([added.judgment])).toContain('not asked in this version');
+  const unanswered = source({ prompt: visaPrompt(visa), state: 'Not judged', answer: null, evaluatedAt: null }, null);
+  expect(compare([visaRead], [unanswered]).fresh).toBe(false);
+  const unchecked = source({ prompt: visaPrompt(visa), state: 'Unchecked', answer: null, evaluatedAt: null }, null);
+  expect(compare([unanswered], [unchecked])).toEqual({ fresh: false, renders: 1 });
+});
+
+test('a Stale Rating keeps its original scale in the comparison', () => {
+  const ratingAnswer = { 4: { type: 'score', score: 2, confidence: 0.5, legend: { 0: 'Junior', 1: 'Mid', 2: 'Senior' }, probabilities: { 0: 0.1, 1: 0.2, 2: 0.7 } } };
+  const read = source(judged(prompt(3, 'Fit', [seniority]), ratingAnswer));
+  const resized = { ...seniority, criteria: [0, 1, 2, 3, 4].map(i => ({ id: 40 + i, name: `L${i}`, description: '' })) };
+  const original = { ...judged(prompt(3, 'Fit', [resized]), ratingAnswer, 'Stale'), staleRatings: { 4: 1 } } as PromptJudgment;
+  expect(compare([read], [source(original)])).toEqual({ fresh: true, renders: 1 });
+  const rescaled = judged(prompt(3, 'Fit', [resized]), ratingAnswer, 'Stale');
+  expect(compare([read], [source(rescaled)])).toEqual({ fresh: false, renders: 1 });
+});
+
+test('Single choice descriptions are evidence only for options in the answer', () => {
+  const answer = { 3: { type: 'choice', choice: 'Vue', probabilities: { Vue: 0.7, React: 0.3 }, confidence: 0.8 } };
+  const withCriteria = (criteria: object[]) => source(judged(prompt(3, 'Fit', [{ ...stack, criteria }]), answer));
+  const read = withCriteria(stack.criteria);
+  expect(compare([read], [withCriteria([{ id: 30, name: 'Vue', description: 'Vue 2' }, stack.criteria[1]!])]).fresh).toBe(false);
+  expect(compare([read], [withCriteria([...stack.criteria, { id: 32, name: 'Svelte', description: 'New option' }])]).fresh).toBe(true);
+});
+
+test('identical text from different answers matches; changed text from unchanged answers does not', () => {
+  const sameText = source(judged(visaPrompt(visa), { 2: { type: 'noul', noul: 0.401 } }), 'answer-b');
+  expect(compare([visaRead], [sameText])).toEqual({ fresh: true, renders: 1 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, instructions: 'Visa sponsorship?' }), visaAnswer))]).fresh).toBe(false);
+});
+
+test('without a stored recipe the comparison renders', () => {
+  const stored = { outletDigest: outletDigest(renderOutlet([visaRead.judgment])), outletRecipe: null };
+  expect(outletEvidenceMatches(stored, { recipe: outletRecipe([visaRead]), render: () => renderOutlet([visaRead.judgment]) })).toBe(true);
+  expect(outletEvidenceMatches({ outletDigest: null, outletRecipe: null }, { recipe: outletRecipe([visaRead]), render: () => '' })).toBe(false);
 });

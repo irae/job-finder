@@ -140,7 +140,7 @@ it('rolls back a scoring replacement and keeps prior Judgment and facts intact i
   const target = { url: 'https://example.com/atomic-replace', prompt };
   const firstInput = { state: 'A', questions: { 1: { type: 'noul' as const, instructions: 'Fit?' } } };
   await judgments.record(target, firstInput, async () => ({ model: 'stub', answers: { 1: { type: 'noul', noul: 0.2 } } }), {
-    scoring: { identities: { uniquePromptDigest: 'u1', descriptionDigest: 'd-a', jobMetadataDigest: null, outletDigest: null } },
+    scoring: { identities: { uniquePromptDigest: 'u1', descriptionDigest: 'd-a', jobMetadataDigest: null, outletDigest: null, outletRecipe: null } },
   });
   const beforeFact = db.prepare('SELECT judgment_id, noul_probabilities FROM judgment_facts WHERE url = ? AND prompt_id = 3').get(target.url);
   expect(beforeFact).toEqual({ judgment_id: 1, noul_probabilities: '{"1":0.2}' });
@@ -151,7 +151,7 @@ it('rolls back a scoring replacement and keeps prior Judgment and facts intact i
   const cyclic: Record<string, unknown> = {};
   cyclic.self = cyclic;
   await expect(judgments.record(target, secondInput, async () => ({ model: 'stub', answers: { 1: { type: 'noul', noul: 0.9 } } }), {
-    scoring: { identities: { uniquePromptDigest: 'u2', descriptionDigest: 'd-b', jobMetadataDigest: null, outletDigest: null } },
+    scoring: { identities: { uniquePromptDigest: 'u2', descriptionDigest: 'd-b', jobMetadataDigest: null, outletDigest: null, outletRecipe: null } },
     commitCall: (call, save) => store.commitCall(sessionId, call, { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered', meta: cyclic }, save),
   })).rejects.toThrow(/circular/);
 

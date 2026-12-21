@@ -12,6 +12,7 @@ export type CapturedInputIdentities = {
   descriptionDigest: string | null;
   jobMetadataDigest: string | null;
   outletDigest: string | null;
+  outletRecipe: string | null;
 };
 export type AnswerSortFacts = {
   noulProbabilities: Record<number, number> | null;
@@ -75,6 +76,7 @@ export function captureInputIdentities(prompt: PromptDraft, job: JobEvidence, ca
     descriptionDigest: used.has('<Job>') ? evidence.description : null,
     jobMetadataDigest: used.has('<JobMetadata>') ? evidence.jobMetadata : null,
     outletDigest: used.has('<Outlet>') ? sha256(job.outlet ?? '') : null,
+    outletRecipe: used.has('<Outlet>') ? job.outletRecipe ?? null : null,
   };
 }
 
