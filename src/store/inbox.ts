@@ -68,6 +68,7 @@ export class Inbox {
     const ids = this.prompts.map(prompt => prompt.id).join(', ');
     this.triage = `WITH base AS NOT MATERIALIZED (
       SELECT jobs.url, jobs.starred, jobs.read, jobs.archived, jobs.applied, jobs.apply_blocker, jobs.last_seen, jobs.data,
+        jobs.first_seen, jobs.title, jobs.company, attempt.outcomes AS attempt_outcomes, attempt.required_steps AS attempt_required_steps,
         CASE WHEN jobs.description_digest IS NOT NULL THEN NULL WHEN jobs.page_check = 'failed' THEN 'Invalid' ELSE 'Unchecked' END AS state,
         coalesce(attempt.stopped, 0) AS stopped,
         attempt.intake_revision IS jobs.intake_revision AND EXISTS (SELECT 1 FROM json_each(attempt.required_steps) step
@@ -182,6 +183,36 @@ export class Inbox {
     }[name];
     return (this.db.prepare(`${this.triage} SELECT url FROM triage WHERE ${where} ORDER BY ${order} LIMIT ?`).all(limit) as { url: string }[])
       .map(row => row.url);
+  }
+
+  selection() {
+    const final = this.upstream.length;
+    const prompts = this.prompts.map((_, i) => `facts${i}, current${i}, digest${i}`).join(', ');
+    const rows = this.db.prepare(`${this.triage} SELECT url, title, company, state, stopped, outlet_digest, outlet_recipe, ${prompts ? `${prompts},` : ''}
+        NOT EXISTS (SELECT 1 FROM json_each(attempt_outcomes) outcome WHERE outcome.value ->> '$.status' IS NOT 'queued') AS untouched,
+        EXISTS (SELECT 1 FROM json_each(attempt_required_steps) step
+          WHERE json_extract(attempt_outcomes, '$."' || step.value || '".status') = 'error') AS required_error,
+        attempt_outcomes IS NOT NULL AS attempted
+      FROM triage WHERE NOT archived AND applied IS NULL ORDER BY first_seen DESC, url`).all() as Row[];
+    const answered = (row: Row, i: number) => row.state === null && !!row[`facts${i}`];
+    const current = (row: Row, i: number) => answered(row, i) && !!row[`current${i}`];
+    const unsure = this.finalReadsOutlet ? rows.filter(row => current(row, final)) : [];
+    const outletStale = new Set<Row>();
+    for (let start = 0; start < unsure.length; start += 500) {
+      const chunk = unsure.slice(start, start + 500);
+      let answers: Map<string, SavedRow> | undefined;
+      for (const row of chunk) {
+        const render = () => renderOutlet(this.upstreamJudgments(row, answers ??= this.answers(chunk.map(item => item.url as string), this.upstream)));
+        if (!this.outletMatches(row, render)) outletStale.add(row);
+      }
+    }
+    return rows.map(row => ({
+      url: row.url as string, title: row.title as string | null, company: row.company as string | null,
+      state: row.state as 'Unchecked' | 'Invalid' | null, stopped: !!row.stopped,
+      untouched: !!row.untouched, attempted: !!row.attempted, requiredError: !!row.required_error,
+      upstream: this.upstream.map((_, i) => ({ answered: answered(row, i), current: current(row, i) })),
+      final: this.finalPrompt ? { answered: answered(row, final), current: current(row, final) && !outletStale.has(row) } : null,
+    }));
   }
 
   locate(url: string, scope: InboxScope, sort: InboxSort) {
