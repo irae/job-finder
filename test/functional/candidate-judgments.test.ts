@@ -4,7 +4,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { inboxAgreement, seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/preferences-${label}`;
 const prompt = (id: number, context: string): PromptDraft => ({ id, title: `Prompt ${id}`, summary: '', context, archived: false,
@@ -44,7 +44,10 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
     (await post('/api/judgment/preview', { jobUrl: url(label), promptId })).json().results;
   const batch = () => post('/api/judgment/starred-batch', { promptId: 'all' });
   const judge = (label: string) => post('/api/judgment/preview', { jobUrl: url(label), promptId: 1, group: 'starred' });
-  const detail = async (label: string) => (await request(`/api/jobs/${encodeJobId(url(label))}?view=inbox`)).json();
+  const detail = async (label: string) => {
+    await inboxAgreement(app);
+    return (await request(`/api/jobs/${encodeJobId(url(label))}?view=inbox`)).json();
+  };
   return { app, states, diagnostics, request, post, save, writePreferences, addJobs, preview, batch, judge, detail };
 }
 

@@ -2,7 +2,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { inboxAgreement, seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/metadata-${label}`;
 const question = { id: 71, kind: 'noul' as const, instructions: 'Is the pay acceptable?', yes: 'Yes', no: 'No', threshold: 0.5,
@@ -36,8 +36,11 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
   };
   const preview = async (jobUrl: string, promptId: number | 'all' = 'all', lookup = false) =>
     (await post(`/api/judgment/preview${lookup ? '/answer' : ''}`, { jobUrl, promptId })).json().results;
-  const judgmentStates = async (jobUrl: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}?view=inbox`)).json()
-    .judgments.map((judgment: { state: string }) => judgment.state);
+  const judgmentStates = async (jobUrl: string) => {
+    await inboxAgreement(app);
+    return (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}?view=inbox`)).json()
+      .judgments.map((judgment: { state: string }) => judgment.state);
+  };
   return { app, states, intake, save, preview, post, judgmentStates };
 }
 
