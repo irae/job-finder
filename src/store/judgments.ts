@@ -565,63 +565,14 @@ export class JudgmentStore {
     return { ...report, results, ...(rateLimit ? { rateLimit, unattempted: jobs.length * ready.length - results.length } : {}) };
   }
 
-  async runSingle(url: string, job: JobEvidence, mode: 'missing' | 'stale', jev: Jev) {
-    const startedAt = new Date().toISOString();
-    const upstream = this.inUse();
-    const finalPrompt = this.finalScorePrompt();
-    const candidate = await this.candidate(finalPrompt ? [...upstream, finalPrompt] : upstream);
-    const initial = this.outletProjections(upstream, candidate, url)(url, job);
-    const problems: { promptId: number; reason: string }[] = [];
-    const calls: RunCall[] = [];
-    const failures: { url: string; promptId: number; reason: string }[] = [];
-    let evaluated = 0;
-    let reused = 0;
-    let attempted = 0;
-    const run = async (prompt: Prompt, evidence: JobEvidence) => {
-      const input = prepareInput(prompt, evidence, candidate);
-      if ('status' in input) {
-        problems.push({ promptId: prompt.id, reason: input.reason });
-        return;
-      }
-      attempted++;
-      const scoring = { identities: captureInputIdentities(prompt, evidence, candidate) };
-      const result = await this.record({ url, prompt }, input, jev, { scoring });
-      if (result.call) calls.push(result.call);
-      if (result.outcome.status !== 'Answered') failures.push({ url, promptId: prompt.id, reason: result.outcome.reason });
-      else if (result.reused) reused++;
-      else evaluated++;
-    };
-    const upstreamJob = { ...job, outlet: '' };
-    for (const { prompt, state } of initial.judgments) {
-      if (state === (mode === 'missing' ? 'Not judged' : 'Stale')) await run(prompt, upstreamJob);
-    }
-    if (finalPrompt) {
-      const history = this.judgmentHistory([...upstream, finalPrompt], url);
-      const current = this.outletProjector(upstream, candidate, history.project)(url, job);
-      if (current.judgments.every(item => item.answer)) {
-        const evidence = { ...job, outlet: current.renderOutlet(), outletRecipe: current.recipe() };
-        const { projectJudgment } = history;
-        const { state } = projectJudgment(url, finalPrompt, evidence, candidate);
-        if (state === 'Not judged' || state === 'Stale') await run(finalPrompt, evidence);
-      }
-    }
-    if (attempted) this.runs.record({
-      kind: 'single', scope: `Single Job (${mode})`, startedAt, endedAt: new Date().toISOString(),
-      jobs: 1, prompts: attempted, answered: evaluated, reused, failed: failures.length, unchecked: 0, invalid: 0,
-    }, calls);
-    return { evaluated, reused, failures, problems, ...(!finalPrompt && mode === 'stale' ? { missingFinalScorePrompt: true } : {}) };
-  }
-
-  judgmentHistory(prompts: Prompt[], onlyUrl?: string) {
+  private judgmentHistory(prompts: Prompt[], url: string) {
     const history = new Map<string, Map<number, Map<string, HistoryRow>>>();
     const failures = new Map<string, JevFailure>();
     if (prompts.length) {
       const ids = JSON.stringify(prompts.map(prompt => prompt.id));
-      const scope = onlyUrl === undefined ? '' : 'AND url = ?';
-      const params = onlyUrl === undefined ? [ids] : [ids, onlyUrl];
       const rows = this.db.prepare(`SELECT url, prompt_id, input_digest, outcome, evaluated_at, definition FROM judgments
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) AND json_extract(outcome, '$.status') = 'Answered' ${scope} ORDER BY id DESC`);
-      for (const row of rows.iterate(...params) as Iterable<HistoryRow>) {
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) AND json_extract(outcome, '$.status') = 'Answered' AND url = ? ORDER BY id DESC`);
+      for (const row of rows.iterate(ids, url) as Iterable<HistoryRow>) {
         let byPrompt = history.get(row.url);
         if (!byPrompt) history.set(row.url, byPrompt = new Map());
         let byDigest = byPrompt.get(row.prompt_id);
@@ -629,8 +580,8 @@ export class JudgmentStore {
         if (!byDigest.has(row.input_digest)) byDigest.set(row.input_digest, row);
       }
       const failRows = this.db.prepare(`SELECT url, prompt_id, input_digest, failed_at, error_kind, http_status, reason FROM jev_failures
-        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope}`);
-      for (const row of failRows.iterate(...params) as Iterable<{ url: string; prompt_id: number; input_digest: string; failed_at: string; error_kind: JevErrorKind; http_status: number | null; reason: string }>) {
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) AND url = ?`);
+      for (const row of failRows.iterate(ids, url) as Iterable<{ url: string; prompt_id: number; input_digest: string; failed_at: string; error_kind: JevErrorKind; http_status: number | null; reason: string }>) {
         failures.set(`${row.url}\0${row.prompt_id}\0${row.input_digest}`, {
           failedAt: row.failed_at, errorKind: row.error_kind, httpStatus: row.http_status, reason: row.reason,
         });
@@ -645,27 +596,17 @@ export class JudgmentStore {
       const versions = history.get(url)?.get(prompt.id);
       const newest = versions?.values().next().value;
       if (job.description.state || !newest) {
-        return {
-          judgment: withFailure({ prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null }),
-          newerVersion: false, row: null,
-        };
+        return { judgment: withFailure({ prompt, state: job.description.state ?? 'Not judged', answer: null, evaluatedAt: null }), row: null };
       }
       const current = digest ? versions?.get(digest) : undefined;
       const row = current ?? newest;
-      return { judgment: withFailure(savedJudgment(prompt, row, !!current)), newerVersion: row !== newest, row };
+      return { judgment: withFailure(savedJudgment(prompt, row, !!current)), row };
     };
-    return {
-      project,
-      projectJudgment: (...args: Parameters<typeof project>) => project(...args).judgment,
-      hasAnswer: (url: string, promptId: number, digest: string) => history.get(url)?.get(promptId)?.has(digest) ?? false,
-    };
+    return project;
   }
 
-  outletProjections(prompts: Prompt[], candidate: CandidateDocuments, onlyUrl?: string): (url: string, job: JobEvidence) => OutletProjection {
-    return this.outletProjector(prompts, candidate, this.judgmentHistory(prompts, onlyUrl).project);
-  }
-
-  private outletProjector(prompts: Prompt[], candidate: CandidateDocuments, project: ReturnType<JudgmentStore['judgmentHistory']>['project']) {
+  outletProjections(prompts: Prompt[], candidate: CandidateDocuments, onlyUrl: string): (url: string, job: JobEvidence) => OutletProjection {
+    const project = this.judgmentHistory(prompts, onlyUrl);
     return (url: string, job: JobEvidence): OutletProjection => {
       const upstreamJob = { ...job, outlet: '' };
       const projected = prompts.map(prompt => project(url, prompt, upstreamJob, candidate));
