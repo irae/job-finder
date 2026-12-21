@@ -129,3 +129,32 @@ it('rolls back the Judgment and paid call if its event cannot be persisted', asy
     { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered' }, save) })).resolves.toMatchObject({ reused: false });
   expect(store.list()).toMatchObject({ totals: { calls: 1, judgmentRows: 1 }, runs: [{ answered: 1 }] });
 });
+
+it('rolls back a scoring replacement and keeps prior Judgment and facts intact if commitCall fails', async () => {
+  const store = new RunStore(db);
+  const judgments = new JudgmentStore(db, new CandidateStore(db), store);
+  const prompt = judgments.savePrompt({ id: 3, title: 'Fit', summary: '', context: '<Job>', enabled: true, archived: false,
+    questions: [{ id: 1, kind: 'noul', instructions: 'Fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }] })!;
+  db.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, intake_check, description_digest, job_metadata_digest)
+    VALUES ('https://example.com/atomic-replace', '{"description":"A"}', 'x', 'x', 'passed', 'd-a', 'm-a')`).run();
+  const target = { url: 'https://example.com/atomic-replace', prompt };
+  const firstInput = { state: 'A', questions: { 1: { type: 'noul' as const, instructions: 'Fit?' } } };
+  await judgments.record(target, firstInput, async () => ({ model: 'stub', answers: { 1: { type: 'noul', noul: 0.2 } } }), {
+    scoring: { identities: { uniquePromptDigest: 'u1', descriptionDigest: 'd-a', jobMetadataDigest: null, outletDigest: null } },
+  });
+  const beforeFact = db.prepare('SELECT judgment_id, noul_probabilities FROM judgment_facts WHERE url = ? AND prompt_id = 3').get(target.url);
+  expect(beforeFact).toEqual({ judgment_id: 1, noul_probabilities: '{"1":0.2}' });
+
+  const { sessionId } = store.startSession({ promptId: 3, promptTitle: 'Fit', promptDigest: 'digest', promptSnapshot: '{}',
+    model: 'stub', selection: 'all', startedAt: '2026-01-01T00:00:00.000Z', jobs: 1, unchecked: 0, invalid: 0 });
+  const secondInput = { state: 'B', questions: { 1: { type: 'noul' as const, instructions: 'Fit?' } } };
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  await expect(judgments.record(target, secondInput, async () => ({ model: 'stub', answers: { 1: { type: 'noul', noul: 0.9 } } }), {
+    scoring: { identities: { uniquePromptDigest: 'u2', descriptionDigest: 'd-b', jobMetadataDigest: null, outletDigest: null } },
+    commitCall: (call, save) => store.commitCall(sessionId, call, { at: call.evaluatedAt, level: 'info', kind: 'ok', message: 'Answered', meta: cyclic }, save),
+  })).rejects.toThrow(/circular/);
+
+  expect(db.prepare('SELECT judgment_id, noul_probabilities FROM judgment_facts WHERE url = ? AND prompt_id = 3').get(target.url)).toEqual(beforeFact);
+  expect(db.prepare('SELECT COUNT(*) AS n FROM judgments WHERE url = ? AND prompt_id = 3').get(target.url)).toEqual({ n: 1 });
+});

@@ -1,0 +1,479 @@
+import { createHash } from 'node:crypto';
+import { strictEqual } from 'node:assert';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { inject } from 'light-my-request';
+import t from 'tap';
+import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { JevError, type JevInput } from '../../src/judgment/jev.ts';
+import { uniquePromptDigest } from '../../src/judgment/inputs.ts';
+import type { PromptDraft } from '../../src/judgment/prompt.ts';
+import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
+
+const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+const url = (name: string) => `https://example.com/${name}`;
+
+const checkPrompt: PromptDraft = {
+  id: 1, title: 'Usable posting', summary: '', context: '<Job>', archived: false, enabled: false,
+  questions: [{ id: 10, kind: 'noul', instructions: 'Usable?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }],
+};
+const fitPrompt: PromptDraft = {
+  id: 2, title: 'Fit', summary: '', context: 'Fit:\n<Job>\n<JobMetadata>\n<Profile>', archived: false, enabled: true,
+  questions: [
+    { id: 20, kind: 'noul', instructions: 'Good fit?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] },
+    { id: 21, kind: 'score', instructions: 'Level?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+      criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'Mid', description: '' }, { id: 3, name: 'High', description: '' }] },
+  ],
+};
+const finalPrompt: PromptDraft = {
+  id: 3, title: 'Final', summary: '', context: 'Overall:\n<Outlet>', archived: false, enabled: false,
+  questions: [{ id: 30, kind: 'score', instructions: 'Overall?', yes: '', no: '', threshold: 0.5, dealBreaker: false,
+    criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'Mid', description: '' }, { id: 3, name: 'High', description: '' }, { id: 4, name: 'Top', description: '' }] }],
+};
+
+function gate() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function answersFor(input: JevInput, { noul = 0.8, score = 2 }: { noul?: number; score?: number } = {}) {
+  const answers: Record<string, unknown> = {};
+  for (const [id, question] of Object.entries(input.questions)) {
+    if (question.type === 'noul') answers[id] = { type: 'noul', noul };
+    else if (question.type === 'score') {
+      const legend = Object.fromEntries(question.criteria.map((name, index) => [index, name]));
+      const pick = Math.min(score, question.criteria.length - 1);
+      const probabilities = Object.fromEntries(question.criteria.map((_, index) => [index, index === pick ? 1 : 0]));
+      answers[id] = { type: 'score', score: pick, legend, probabilities, confidence: 1 };
+    }
+  }
+  return { model: 'jev-test', answers, usage: { input_tokens: 100, output_tokens: 10 } };
+}
+
+function readFacts(dataDir: string, jobUrl: string, promptId: number) {
+  const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  try {
+    return db.prepare('SELECT * FROM judgment_facts WHERE url = ? AND prompt_id = ?').get(jobUrl, promptId) as Record<string, unknown> | undefined;
+  } finally { db.close(); }
+}
+
+function countJudgments(dataDir: string, jobUrl: string, promptId: number) {
+  const db = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  try {
+    return (db.prepare('SELECT COUNT(*) AS n FROM judgments WHERE url = ? AND prompt_id = ?').get(jobUrl, promptId) as { n: number }).n;
+  } finally { db.close(); }
+}
+
+t.test('exact hit and Threshold or Deal breaker edits make no JEV call and do not rewrite Judgment or facts', async t => {
+  let calls = 0;
+  const app = testApp(t, { jev: async input => { calls++; return answersFor(input, { noul: 0.65, score: 1 }); } });
+  const jobUrl = url('exact');
+  await setCandidateDocument(app, 'profile', 'Profile A');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await setPipeline(app, { scoring: [2] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Engineer' }] } });
+  seedJobPage(app, jobUrl, 'Great role');
+  await setJobFlags(app, jobUrl, { starred: true });
+
+  const first = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } });
+  t.equal(first.statusCode, 200);
+  t.equal(calls, 1);
+  const before = readFacts(app.dataDir, jobUrl, 2);
+  t.match(before, {
+    url: jobUrl,
+    prompt_id: 2,
+    unique_prompt_digest: uniquePromptDigest(fitPrompt, { profile: 'Profile A', preferences: '' }),
+    description_digest: sha('Great role'),
+    job_metadata_digest: sha('Job title: Engineer'),
+    outlet_digest: null,
+    noul_probabilities: JSON.stringify({ 20: 0.65 }),
+    normalized_ratings: JSON.stringify({ 21: 0.5 }),
+  });
+
+  const repeat = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } });
+  t.match(repeat.json().results, [{ reused: true }]);
+  t.equal(calls, 1);
+  t.same(readFacts(app.dataDir, jobUrl, 2), before);
+
+  const editedRules: PromptDraft = {
+    ...fitPrompt,
+    questions: [
+      { ...fitPrompt.questions[0]!, threshold: 0.8, dealBreaker: true },
+      fitPrompt.questions[1]!,
+    ],
+  };
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: editedRules });
+  const afterRuleEdit = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } });
+  t.match(afterRuleEdit.json().results, [{ reused: true }]);
+  t.equal(calls, 1);
+  t.same(readFacts(app.dataDir, jobUrl, 2), before);
+  t.equal(countJudgments(app.dataDir, jobUrl, 2), 1);
+});
+
+t.test('captured identities and normalized ratings come from the evaluation snapshot, not live config when the answer arrives', async t => {
+  const started = gate();
+  const release = gate();
+  const app = testApp(t, { jev: async input => {
+    started.resolve();
+    await release.promise;
+    return answersFor(input, { noul: 0.72, score: 1 });
+  } });
+  const jobUrl = url('snapshot-capture');
+  await setCandidateDocument(app, 'profile', 'Profile v1');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await setPipeline(app, { scoring: [2] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Title v1' }] } });
+  seedJobPage(app, jobUrl, 'Description v1');
+  await setJobFlags(app, jobUrl, { starred: true });
+
+  const inFlight = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } });
+  await started.promise;
+
+  const promptV2: PromptDraft = {
+    ...fitPrompt,
+    context: 'Edited:\n<Job>\n<JobMetadata>\n<Profile>',
+    questions: [
+      fitPrompt.questions[0]!,
+      { ...fitPrompt.questions[1]!, criteria: [
+        { id: 1, name: 'One', description: '' }, { id: 2, name: 'Two', description: '' },
+        { id: 3, name: 'Three', description: '' }, { id: 4, name: 'Four', description: '' },
+        { id: 5, name: 'Five', description: '' },
+      ] },
+    ],
+  };
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptV2 });
+  await setCandidateDocument(app, 'profile', 'Profile v2');
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Title v2' }] } });
+
+  release.resolve();
+  const res = await inFlight;
+  t.equal(res.statusCode, 200);
+
+  const facts = readFacts(app.dataDir, jobUrl, 2);
+  t.match(facts, {
+    unique_prompt_digest: uniquePromptDigest(fitPrompt, { profile: 'Profile v1', preferences: '' }),
+    description_digest: sha('Description v1'),
+    job_metadata_digest: sha('Job title: Title v1'),
+    noul_probabilities: JSON.stringify({ 20: 0.72 }),
+    normalized_ratings: JSON.stringify({ 21: 0.5 }),
+  }, 'captures snapshot v1 identities and 3-level normalized rating (1/2 = 0.5), not live v2 (1/4 = 0.25)');
+});
+
+t.test('failure, rate limit, cancellation and config edits replace nothing and keep the prior Stale answer intact', async t => {
+  t.capture(console, 'error');
+  let mode: 'ok' | 'fail' | '429' | 'slow' = 'ok';
+  const slowStarted = gate();
+  const slowRelease = gate();
+  let clock = Date.parse('2026-12-21T12:00:00Z');
+  const app = testApp(t, {
+    runTiming: { now: () => clock },
+    jev: async input => {
+      if (mode === 'fail') throw new JevError('Server error', { httpStatus: 500, errorKind: 'http' });
+      if (mode === '429') throw new JevError('Rate limited', { httpStatus: 429, errorKind: 'http', retryAfterMs: 10_000 });
+      if (mode === 'slow') { slowStarted.resolve(); await slowRelease.promise; }
+      return answersFor(input, { noul: 0.81, score: 2 });
+    },
+  });
+  const jobUrl = url('keep-prior');
+  const detailUrl = `/api/jobs/${encodeJobId(jobUrl)}`;
+  await setCandidateDocument(app, 'profile', 'Profile A');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Role', description: 'Role text' }] } });
+  await app.pipeline.idle();
+  await setJobFlags(app, jobUrl, { starred: true });
+
+  const originalFacts = readFacts(app.dataDir, jobUrl, 2);
+  t.ok(originalFacts);
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'V2:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  t.same(readFacts(app.dataDir, jobUrl, 2), originalFacts, 'config edit writes nothing');
+
+  mode = 'fail';
+  const failed = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } });
+  t.match(failed.json().results, [{ outcome: { status: 'Failed' } }]);
+  t.same(readFacts(app.dataDir, jobUrl, 2), originalFacts, 'HTTP 500 failure preserves prior Stale answer');
+  t.match((await inject(app.handler, detailUrl)).json().judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
+    state: 'Stale', answer: { answers: { 20: { noul: 0.81 } } }, lastFailure: { errorKind: 'http', httpStatus: 500 },
+  });
+
+  mode = '429';
+  const limited = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } });
+  t.match(limited.json().results, [{ outcome: { status: 'Rate limited' } }]);
+  t.same(readFacts(app.dataDir, jobUrl, 2), originalFacts, 'HTTP 429 preserves prior Stale answer');
+
+  clock += 60_000;
+  mode = 'slow';
+  const startedRun = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } });
+  t.equal(startedRun.statusCode, 202, startedRun.body);
+  await slowStarted.promise;
+  const run = startedRun.json().run;
+  await inject(app.handler, { method: 'POST', url: '/api/runs/stop', payload: { runId: run.id, sessionsCount: run.sessionsCount } });
+  slowRelease.resolve();
+  await app.runner.idle();
+  t.same(readFacts(app.dataDir, jobUrl, 2), originalFacts, 'cancelled Run call preserves prior Stale answer');
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  t.match((await inject(app.handler, detailUrl)).json().judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), { state: 'Answered' });
+  t.equal(countJudgments(app.dataDir, jobUrl, 2), 1);
+});
+
+t.test('out-of-order completions never let a late older result displace a newer winning answer', async t => {
+  const v1Started = gate();
+  const v1Release = gate();
+  const thirdV1Started = gate();
+  const thirdV1Release = gate();
+  const revertStarted = gate();
+  const revertRelease = gate();
+  const metaStarted = gate();
+  const metaRelease = gate();
+  const outletStarted = gate();
+  const outletRelease = gate();
+
+  const app = testApp(t, {
+    jev: async input => {
+      if (input.state.startsWith('V1-slow:')) {
+        v1Started.resolve();
+        await v1Release.promise;
+        return answersFor(input, { noul: 0.11, score: 0 });
+      }
+      if (input.state.startsWith('V2-fast:')) return answersFor(input, { noul: 0.92, score: 2 });
+      if (input.state.startsWith('Race3-v1:')) {
+        thirdV1Started.resolve();
+        await thirdV1Release.promise;
+        return answersFor(input, { noul: 0.15, score: 0 });
+      }
+      if (input.state.startsWith('Race3-v2:')) return answersFor(input, { noul: 0.85, score: 2 });
+      if (input.state.startsWith('Revert-v1:')) {
+        revertStarted.resolve();
+        await revertRelease.promise;
+        return answersFor(input, { noul: 0.19, score: 0 });
+      }
+      if (input.state.includes('Job title: Meta old')) {
+        metaStarted.resolve();
+        await metaRelease.promise;
+        return answersFor(input, { noul: 0.21, score: 0 });
+      }
+      if (input.state.includes('Job title: Meta new')) return answersFor(input, { noul: 0.88, score: 2 });
+      if (input.state.startsWith('Overall:') && input.state.includes('Threshold: 0.50')) {
+        outletStarted.resolve();
+        await outletRelease.promise;
+        return answersFor(input, { score: 0 });
+      }
+      if (input.state.startsWith('Overall:') && input.state.includes('Threshold: 0.95')) {
+        return answersFor(input, { score: 3 });
+      }
+      return answersFor(input, { noul: 0.77, score: 2 });
+    },
+  });
+
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'V1-slow:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { scoring: [2], finalScore: 3 });
+
+  const addStarred = async (name: string, title = 'Role') => {
+    const jobUrl = url(name);
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title }] } });
+    seedJobPage(app, jobUrl, `Body ${name}`);
+    await setJobFlags(app, jobUrl, { starred: true });
+    return jobUrl;
+  };
+  const detail = async (jobUrl: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json();
+
+  const promptRace = await addStarred('prompt-race');
+  const slowV1 = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: promptRace, promptId: 2 } });
+  await v1Started.promise;
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'V2-fast:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  const fastV2 = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: promptRace, promptId: 2 } });
+  t.equal(fastV2.statusCode, 200);
+  v1Release.resolve();
+  await slowV1;
+  t.match((await detail(promptRace)).judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
+    state: 'Answered', answer: { answers: { 20: { noul: 0.92 } } },
+  }, 'late v1 result never displaces winning v2 answer');
+  t.equal(countJudgments(app.dataDir, promptRace, 2), 1);
+
+  const race3 = await addStarred('race-three-versions');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'Race3-v1:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  const slowR1 = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: race3, promptId: 2 } });
+  await thirdV1Started.promise;
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'Race3-v2:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: race3, promptId: 2 } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'Race3-v3:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  thirdV1Release.resolve();
+  await slowR1;
+  t.match((await detail(race3)).judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
+    state: 'Stale', answer: { answers: { 20: { noul: 0.85 } } },
+  }, 'even after a third edit to v3, late v1 never displaces newer v2');
+  t.equal(countJudgments(app.dataDir, race3, 2), 1);
+
+  const revertJob = await addStarred('revert-in-flight');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: revertJob, promptId: 2 } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'Revert-v1:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  const slowRevert = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: revertJob, promptId: 2 } });
+  await revertStarted.promise;
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  revertRelease.resolve();
+  await slowRevert;
+  t.match((await detail(revertJob)).judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
+    state: 'Answered', answer: { answers: { 20: { noul: 0.77 } } },
+  }, 'reverting to v0 while v1 is in flight keeps v0 Answered instead of overwriting with late v1');
+
+  const metaRace = await addStarred('meta-race', 'Meta old');
+  const slowMeta = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: metaRace, promptId: 2 } });
+  await metaStarted.promise;
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: metaRace, title: 'Meta new' }] } });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: metaRace, promptId: 2 } });
+  metaRelease.resolve();
+  await slowMeta;
+  t.match((await detail(metaRace)).judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
+    state: 'Answered', answer: { answers: { 20: { noul: 0.88 } } },
+  }, 'late old-metadata result never displaces winning new-metadata answer');
+
+  const outletRace = await addStarred('outlet-race');
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: outletRace, promptId: 2 } });
+  const slowOutlet = inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: outletRace, promptId: 3 } });
+  await outletStarted.promise;
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: {
+    ...fitPrompt,
+    questions: [{ ...fitPrompt.questions[0]!, threshold: 0.95 }, fitPrompt.questions[1]!],
+  } });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: outletRace, promptId: 3 } });
+  outletRelease.resolve();
+  await slowOutlet;
+  t.match((await detail(outletRace)).judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 3), {
+    state: 'Answered', answer: { answers: { 30: { score: 3 } } },
+  }, 'late Final Score result for older Outlet never displaces winning Final Score answer');
+  t.equal(countJudgments(app.dataDir, outletRace, 3), 1);
+});
+
+t.test('superseded Intake Pipeline scoring call never displaces newer revision answer', async t => {
+  const scoringAStarted = gate();
+  const scoringARelease = gate();
+  const app = testApp(t, {
+    jev: async input => {
+      if (input.questions[10]) return answersFor(input, { noul: 0.9 });
+      if (input.questions[20] && input.state.includes('Description A')) {
+        scoringAStarted.resolve();
+        await scoringARelease.promise;
+        return answersFor(input, { noul: 0.12, score: 0 });
+      }
+      if (input.questions[20] && input.state.includes('Description B')) return answersFor(input, { noul: 0.91, score: 2 });
+      return answersFor(input, { score: 3 });
+    },
+  });
+  const jobUrl = url('intake-race');
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Description A' }] } });
+  await scoringAStarted.promise;
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Description B' }] } });
+  scoringARelease.resolve();
+  await app.pipeline.idle();
+
+  const detail = (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json();
+  t.equal(detail.job.description, 'Description B');
+  t.match(detail.judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
+    state: 'Answered', answer: { answers: { 20: { noul: 0.91 } } },
+  });
+  t.equal(countJudgments(app.dataDir, jobUrl, 2), 1);
+  t.match(readFacts(app.dataDir, jobUrl, 2), { description_digest: sha('Description B') });
+});
+
+t.test('Description Checks keep both sources distinct and Example Jobs keep history without judgment_facts', async t => {
+  const exampleUrl = url('example-keep');
+  let exampleCalls = 0;
+  const pageText = 'Write reliable software and work with teammates to improve it. '.repeat(5).trim();
+  const app = testApp(t, {
+    exampleJobs: () => [{ url: exampleUrl, title: 'Example', company: 'Co', page: 'Example body' }],
+    fetchPage: async () => ({
+      kind: 'page' as const, via: 'http', status: 200, finalUrl: url('two-sources'), contentType: 'text/html',
+      body: Buffer.from(`<html><body><main>${pageText}</main></body></html>`),
+    }),
+    jev: async input => {
+      if (input.questions[10]) return answersFor(input, { noul: input.state.includes('Weak') ? 0.1 : 0.9 });
+      if (input.state.includes('Example body')) exampleCalls++;
+      return answersFor(input, { noul: 0.8, score: 2 });
+    },
+  });
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+
+  const jobUrl = url('two-sources');
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Weak intake' }] } });
+  await app.pipeline.idle();
+
+  t.equal(countJudgments(app.dataDir, jobUrl, 1), 2, 'both Intake and Job Page Description Checks stay stored');
+  t.equal(readFacts(app.dataDir, jobUrl, 1), undefined, 'Description Check does not write judgment_facts');
+  const detail = (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json();
+  t.match(detail.debug, {
+    description: 'page',
+    intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
+    page: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
+  });
+
+  const p1 = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: exampleUrl, promptId: 2, group: 'examples' } });
+  t.equal(p1.statusCode, 200);
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: 'B:\n<Job>\n<JobMetadata>\n<Profile>' } });
+  await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: exampleUrl, promptId: 2, group: 'examples' } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  const restored = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: exampleUrl, promptId: 2, group: 'examples' } });
+  t.match(restored.json().results, [{ reused: true }], 'Example Job still reuses A after B');
+  t.equal(exampleCalls, 2);
+  t.equal(countJudgments(app.dataDir, exampleUrl, 2), 2);
+  t.equal(readFacts(app.dataDir, exampleUrl, 2), undefined, 'Example Job does not write judgment_facts');
+});
+
+t.test('repeated replacements keep strictly one scoring Judgment per Job and Prompt while Run history stays readable', async t => {
+  let version = 0;
+  const app = testApp(t, { jev: async input => answersFor(input, { noul: 0.5 + version * 0.05, score: Math.min(3, version % 4) }) });
+  const jobUrl = url('bounded');
+  const detailUrl = `/api/jobs/${encodeJobId(jobUrl)}`;
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Initial role' }] } });
+  await app.pipeline.idle();
+  await setJobFlags(app, jobUrl, { starred: true });
+
+  for (version = 1; version <= 4; version++) {
+    strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, context: `V${version}:\n<Job>\n<JobMetadata>\n<Profile>` } })).statusCode, 200);
+    strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: { ...finalPrompt, context: `F${version}:\n<Outlet>` } })).statusCode, 200);
+    if (version === 1) {
+      strictEqual((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } })).statusCode, 200);
+      strictEqual((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 3 } })).statusCode, 200);
+    } else if (version === 2) {
+      strictEqual((await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } })).statusCode, 200);
+    } else if (version === 3) {
+      strictEqual((await inject(app.handler, { method: 'POST', url: `${detailUrl}/judge`, payload: { mode: 'stale' } })).statusCode, 200);
+    } else {
+      strictEqual((await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } })).statusCode, 202);
+      await app.runner.idle();
+    }
+  }
+
+  t.equal(countJudgments(app.dataDir, jobUrl, 2), 1, 'ordinary Prompt keeps one retained Judgment');
+  t.equal(countJudgments(app.dataDir, jobUrl, 3), 1, 'Final Score Prompt keeps one retained Judgment');
+  t.ok(readFacts(app.dataDir, jobUrl, 2));
+  t.ok(readFacts(app.dataDir, jobUrl, 3));
+
+  const runs = (await inject(app.handler, '/api/runs')).json();
+  t.equal(runs.totals.judgmentRows, 3, 'one Description Check + one ordinary + one Final Score');
+  t.equal(runs.totals.calls, 6, 'all Preview, JEV batch and Pipeline Run calls remain readable');
+  t.ok(runs.runs.some((run: { kind: string; status: string }) => run.kind === 'pipeline' && run.status === 'completed'));
+});

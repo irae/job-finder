@@ -77,5 +77,5 @@ t.test('GET /api/runs records JEV batches and Previews, but not disabled Pipelin
   const { totals, runs } = await get();
   t.same(runs.map((run: { kind: string }) => run.kind), ['preview', 'preview', 'preview', 'run', 'run', 'run']);
   t.ok(runs.every((run: { id: number }, index: number) => index === 0 || run.id < runs[index - 1].id));
-  t.same(totals, { runs: 3, previews: 3, singles: 0, calls: 4, failedCalls: 1, judgmentRows: 3, inputTokens: 300, outputTokens: 21 });
+  t.same(totals, { runs: 3, previews: 3, singles: 0, calls: 4, failedCalls: 1, judgmentRows: 2, inputTokens: 300, outputTokens: 21 });
 });
