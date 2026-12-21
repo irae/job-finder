@@ -292,7 +292,7 @@ t.test('retrying after a stopped Run makes no calls for inputs already answered'
   t.equal(resumed.json().resumed, true, resumed.body);
   await app.runner.idle();
   t.same(calls.toSorted((a, b) => a - b), [10, 20, 30, 30], 'only that Job\'s unanswered Final Score and the other Job are called');
-  t.same(runRows(app, run.id).map(row => [row.url, row.status]), [[url('second'), 'finished'], [url('first'), 'finished']],
+  t.same(runRows(app, run.id).map(row => [row.url, row.status]).toSorted(), [[url('first'), 'finished'], [url('second'), 'finished']],
     'Run membership is unchanged');
   t.match((await inject(app.handler, '/api/runs/estimate?all=true')).json(), { counts: { 'not-run': 0, incomplete: 0, stale: 0 }, estimatedCalls: 0 });
 });

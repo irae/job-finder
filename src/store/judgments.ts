@@ -279,6 +279,22 @@ export class JudgmentStore {
     } catch (error) { this.db.exec('ROLLBACK TO adopt; RELEASE adopt'); throw error; }
   }
 
+  reuseRetainedFinalScore({ url, prompt }: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments,
+    outlet: { recipe: string; render: () => string }) {
+    const stored = this.db.prepare(`SELECT judgment_id, unique_prompt_digest, description_digest, job_metadata_digest,
+        outlet_digest AS outletDigest, outlet_recipe AS outletRecipe FROM judgment_facts WHERE url = ? AND prompt_id = ?`).get(url, prompt.id) as
+      { judgment_id: number; unique_prompt_digest: string | null; description_digest: string | null; job_metadata_digest: string | null } & OutletEvidence | undefined;
+    if (!stored || readinessIssues(prompt, candidate).length) return false;
+    const identities = captureInputIdentities(prompt, { ...job, outlet: '' }, candidate);
+    if (stored.unique_prompt_digest !== identities.uniquePromptDigest || stored.description_digest !== identities.descriptionDigest
+      || stored.job_metadata_digest !== identities.jobMetadataDigest) return false;
+    if (!usesPill(prompt.context, '<Outlet>')) return stored.outletDigest === null;
+    if (!outletEvidenceMatches(stored, outlet)) return false;
+    this.db.prepare('UPDATE judgment_facts SET outlet_recipe = ? WHERE judgment_id = ? AND outlet_recipe IS NOT ?')
+      .run(outlet.recipe, stored.judgment_id, outlet.recipe);
+    return true;
+  }
+
   private currentIdentities(url: string, promptId: number): CapturedInputIdentities | null {
     const prompt = this.promptById(promptId);
     if (!prompt || prompt.archived) return null;

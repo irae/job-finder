@@ -365,10 +365,16 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
           const upstream = scoring.map(prompt => answers.get(prompt.id));
           if (upstream.some(item => !item)) throw new Error('Required scoring Judgments are not available for Final Score.');
           const sources = upstream as OutletSource[];
-          const finalEvidence = { ...evidence, outlet: renderOutlet(sources.map(item => item.judgment)), outletRecipe: outletRecipe(sources) };
-          await runJudgment(finalPrompt, prepareInput(finalPrompt, finalEvidence, candidate), {
-            identities: captureInputIdentities(finalPrompt, finalEvidence, candidate),
-          });
+          let rendered: string | undefined;
+          const outlet = { recipe: outletRecipe(sources), render: () => rendered ??= renderOutlet(sources.map(item => item.judgment)) };
+          if (judgments.reuseRetainedFinalScore({ url, prompt: finalPrompt }, evidence, candidate, outlet)) {
+            if (current()) options.onReuse?.(finalPrompt.id);
+          } else {
+            const finalEvidence = { ...evidence, outlet: outlet.render(), outletRecipe: outlet.recipe };
+            await runJudgment(finalPrompt, prepareInput(finalPrompt, finalEvidence, candidate), {
+              identities: captureInputIdentities(finalPrompt, finalEvidence, candidate),
+            });
+          }
           if (!current()) break;
           outcomes[id] = { status: 'finished' };
         }
