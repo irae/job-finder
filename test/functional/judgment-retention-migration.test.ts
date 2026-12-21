@@ -78,7 +78,7 @@ function legacy(db: DatabaseSync, jobUrl: string, promptId: number, {
   return Number(lastInsertRowid);
 }
 
-const tables = ['jobs', 'job_pages', 'prompts', 'candidate_documents', 'runs', 'run_calls', 'run_jobs', 'run_sessions', 'pipeline_attempts', 'jev_failures'];
+const tables = ['jobs', 'job_pages', 'prompts', 'candidate_documents', 'runs', 'run_calls', 'run_jobs', 'run_sessions', 'run_events', 'pipeline_attempts', 'jev_failures'];
 const tableCounts = (db: DatabaseSync) => Object.fromEntries(tables.map(name => [name, (db.prepare(`SELECT count(*) AS n FROM ${name}`).get() as { n: number }).n]));
 const rowsOf = (db: DatabaseSync, jobUrl: string, promptId: number) =>
   (db.prepare('SELECT id FROM judgments WHERE url = ? AND prompt_id = ? ORDER BY id').all(jobUrl, promptId) as { id: number }[]).map(row => row.id);
@@ -106,6 +106,9 @@ async function seedLegacyDatabase(t: { teardown: (callback: () => unknown) => un
     await app.pipeline.idle();
     await setJobFlags(app, url('exact'), { starred: true });
     await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: url('exact'), promptId: 5 } });
+    const run = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['incomplete'] } });
+    if (run.statusCode !== 202) throw new Error(run.body);
+    await app.runner.idle();
 
     const db = sqlite(dataDir);
     try {
@@ -158,29 +161,36 @@ async function views(app: ReturnType<typeof open>) {
 
 t.test('startup keeps the answer each Job shows, prunes superseded scoring outputs and keeps everything else', async t => {
   const { dataDir, ids } = await seedLegacyDatabase(t);
-  const legacyApp = open(dataDir);
-  const before = await views(legacyApp);
-  await legacyApp.close();
   let db = sqlite(dataDir);
   const countsBefore = tableCounts(db);
   db.close();
-  t.match(before.byLastJudged.jobs.map((job: { title: string; lastJudged: string }) => [job.title, job.lastJudged]), [
-    ['scale', '2099-03-01T00:00:00.000Z'], ['stale', '2099-02-01T00:00:00.000Z'], ['exact', '2099-01-03T00:00:00.000Z'], ['example', String], ['absent', null],
-  ], 'fixture: legacy rows set the last-judged order');
-  t.same(before.details.map((detail: { judgments: { prompt: { id: number }; state: string }[] }) => detail.judgments.map(({ prompt, state }) => `${prompt.id} ${state}`)), [
-    ['2 Answered', '4 Answered', '3 Answered'],
-    ['2 Stale', '4 Stale', '3 Stale'],
-    ['2 Answered', '4 Stale', '3 Stale'],
-    ['2 Not judged', '4 Not judged', '3 Not judged'],
-    ['2 Answered', '4 Answered', '3 Answered'],
-  ], 'fixture: exact, Stale-only, changed-scale, absent and Example Jobs');
-  t.match(before.details[2].judgments[1], { staleRatings: { 41: 1 } }, 'fixture: the Stale Rating keeps its original five-level scale');
+  t.match(countsBefore, { run_jobs: 1, run_events: Number, run_calls: Number, pipeline_attempts: 5 }, 'fixture: a Pipeline Run with membership, calls and events');
+  t.ok(countsBefore.run_events > 0 && countsBefore.run_calls > 0);
 
   jevCalls = 0;
   const migrated = open(dataDir);
   t.teardown(() => migrated.close());
   t.equal(jevCalls, 0, 'the migration makes no JEV calls');
-  t.same(await views(migrated), before, 'lists, counts, answers, states and timestamps match after the upgrade');
+  const after = await views(migrated);
+  t.match(after.byLastJudged.jobs.map((job: { title: string; lastJudged: string }) => [job.title, job.lastJudged]), [
+    ['scale', '2099-03-01T00:00:00.000Z'], ['stale', '2099-02-01T00:00:00.000Z'], ['exact', '2099-01-03T00:00:00.000Z'], ['example', String], ['absent', null],
+  ], 'last-judged order keeps the times of discarded answers');
+  t.same(after.byRating.jobs.map((job: { title: string; finalScore: number | null; finalScoreStale: boolean }) => [job.title, job.finalScore, job.finalScoreStale]), [
+    ['exact', 33, false], ['scale', 33, true], ['stale', 33, true], ['example', 33, false], ['absent', null, false],
+  ], 'every Job keeps its Final Score and ranks by it');
+  t.match(after.counts, { inbox: 5, starred: 1 }, 'no Job leaves the Inbox');
+  t.same(after.details.map((detail: { judgments: { prompt: { id: number }; state: string }[] }) => detail.judgments.map(({ prompt, state }) => `${prompt.id} ${state}`)), [
+    ['2 Answered', '4 Answered', '3 Answered'],
+    ['2 Stale', '4 Stale', '3 Stale'],
+    ['2 Answered', '4 Stale', '3 Stale'],
+    ['2 Not judged', '4 Not judged', '3 Not judged'],
+    ['2 Answered', '4 Answered', '3 Answered'],
+  ], 'exact, Stale-only, changed-scale, absent and Example Jobs keep their states');
+  t.match(after.details[0].judgments[0], { answer: { answers: { 20: { noul: 0.9 } } } }, 'the exact answer shows, not the newer different one');
+  t.match(after.details[1].judgments[0], { answer: { answers: { 20: { noul: 0.3 } } }, evaluatedAt: '2099-02-01T00:00:00.000Z' }, 'the newest answer shows when none is exact');
+  t.match(after.details[2].judgments[1], { staleRatings: { 41: 1 }, evaluatedAt: '2099-03-01T00:00:00.000Z' }, 'the Stale Rating keeps its original five-level scale');
+  t.match((await inject(migrated.handler, '/api/runs')).json().runs, [{ kind: 'pipeline', status: 'completed', jobs: 1 }, { kind: 'preview' }],
+    'Run history stays readable');
 
   db = sqlite(dataDir);
   t.teardown(() => db.close());
