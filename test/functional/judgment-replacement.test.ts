@@ -651,6 +651,40 @@ t.test('an Example Job that reuses a real scoring answer keeps it after the scor
   t.equal(countJudgments(app.dataDir, sharedUrl, 2), 1, 'adopting the shared A answer drops the replaced B answer');
 });
 
+t.test('adopting an older shared answer keeps the last-judged time of the answer it replaced', async t => {
+  const sharedUrl = url('adopt-last-judged');
+  let calls = 0;
+  const app = testApp(t, {
+    exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
+    jev: async input => { calls++; return answersFor(input, { noul: 0.5 + calls / 10, score: 2 }); },
+  });
+  const promptA: PromptDraft = { ...fitPrompt, context: 'A:\n<Job>\n<Profile>' };
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptA });
+  await setPipeline(app, { scoring: [2] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: sharedUrl, title: 'Real' }] } });
+  seedJobPage(app, sharedUrl, 'Shared body');
+  await setJobFlags(app, sharedUrl, { starred: true });
+  const preview = async (group?: string) =>
+    (await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2, ...group ? { group } : {} } })).json().results[0];
+  const lastJudged = async () => ((await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().jobs as { url: string; lastJudged: string }[])
+    .find(job => job.url === sharedUrl)?.lastJudged;
+
+  const a = await preview();
+  await preview('examples');
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...promptA, context: 'B:\n<Job>\n<Profile>' } });
+  const b = await preview();
+  t.ok(b.outcome.evaluatedAt > a.outcome.evaluatedAt);
+  t.equal(await lastJudged(), b.outcome.evaluatedAt);
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptA });
+  t.match(await preview(), { reused: true, outcome: { evaluatedAt: a.outcome.evaluatedAt } });
+  t.equal(countJudgments(app.dataDir, sharedUrl, 2), 1, 'the replaced B answer is gone');
+  t.equal(await lastJudged(), b.outcome.evaluatedAt, 'last judged does not move back to the adopted answer');
+  t.equal(calls, 2);
+});
+
 t.test('an Example Preview that overlaps a rejected scoring call keeps its own answer', async t => {
   const sharedUrl = url('overlap-example');
   const scoringStarted = gate();

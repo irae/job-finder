@@ -35,7 +35,7 @@ function readGroup(group: unknown): JobGroup {
   return group as JobGroup;
 }
 
-function readExampleJobs(): ExampleJob[] {
+export function readExampleJobs(): ExampleJob[] {
   return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
 }
 

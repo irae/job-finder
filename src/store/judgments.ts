@@ -43,6 +43,21 @@ export type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
 export type ScoringCapture = { identities: CapturedInputIdentities };
 const noneInUse = 'No Prompts are in use. Bind an ordinary Prompt in Pipeline to build the Outlet.';
 
+export function savedJudgment(prompt: Prompt, row: JudgmentRow, current: boolean): PromptJudgment {
+  const answer = JSON.parse(row.outcome) as SavedAnswer;
+  const judgment: PromptJudgment = { prompt, state: current ? 'Answered' : 'Stale', answer, evaluatedAt: row.evaluated_at };
+  if (current) return judgment;
+  const original = JSON.parse(row.definition) as Prompt;
+  const staleRatings = Object.fromEntries(original.questions.flatMap(question => {
+    const raw = answer.answers[question.id];
+    if (raw?.type !== 'score' || question.kind !== 'score') return [];
+    const result = resolveAnswer(raw, question);
+    return result.kind === 'score' ? [[question.id, result.normalized]] : [];
+  }));
+  if (Object.keys(staleRatings).length) judgment.staleRatings = staleRatings;
+  return judgment;
+}
+
 export class JudgmentStore {
   private db: DatabaseSync;
   private candidates: CandidateStore;
@@ -303,8 +318,8 @@ export class JudgmentStore {
     this.db.prepare(`INSERT INTO judgment_facts (
         url, prompt_id, judgment_id, input_digest, unique_prompt_digest,
         description_digest, job_metadata_digest, outlet_digest, evaluated_at,
-        noul_probabilities, normalized_ratings, non_scoring_use, answer_digest, outlet_recipe
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        noul_probabilities, normalized_ratings, non_scoring_use, answer_digest, outlet_recipe, last_judged_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (url, prompt_id) DO UPDATE SET
         judgment_id = excluded.judgment_id,
         input_digest = excluded.input_digest,
@@ -317,7 +332,8 @@ export class JudgmentStore {
         normalized_ratings = excluded.normalized_ratings,
         non_scoring_use = excluded.non_scoring_use,
         answer_digest = excluded.answer_digest,
-        outlet_recipe = excluded.outlet_recipe`)
+        outlet_recipe = excluded.outlet_recipe,
+        last_judged_at = max(excluded.last_judged_at, coalesce(judgment_facts.last_judged_at, excluded.last_judged_at))`)
       .run(
         url, prompt.id, judgmentId, digest, identities.uniquePromptDigest,
         identities.descriptionDigest, identities.jobMetadataDigest, identities.outletDigest,
@@ -327,6 +343,7 @@ export class JudgmentStore {
         nonScoringUse ? 1 : 0,
         rowDigest,
         identities.outletRecipe,
+        evaluatedAt,
       );
     if (retained && retained.judgment_id !== judgmentId && !retained.non_scoring_use) {
       this.db.prepare('DELETE FROM judgments WHERE id = ?').run(retained.judgment_id);
@@ -593,6 +610,11 @@ export class JudgmentStore {
         const latestDate = latestDates.get(row.url);
         if (!latestDate || row.evaluated_at > latestDate) latestDates.set(row.url, row.evaluated_at);
       }
+      const judged = this.db.prepare(`SELECT url, max(last_judged_at) AS at FROM judgment_facts
+        WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope} GROUP BY url`);
+      for (const { url, at } of judged.iterate(...params) as Iterable<{ url: string; at: string | null }>) {
+        if (at && at > (latestDates.get(url) ?? '')) latestDates.set(url, at);
+      }
       const failRows = this.db.prepare(`SELECT url, prompt_id, input_digest, failed_at, error_kind, http_status, reason FROM jev_failures
         WHERE prompt_id IN (SELECT value FROM json_each(?)) ${scope}`);
       for (const row of failRows.iterate(...params) as Iterable<{ url: string; prompt_id: number; input_digest: string; failed_at: string; error_kind: JevErrorKind; http_status: number | null; reason: string }>) {
@@ -617,19 +639,7 @@ export class JudgmentStore {
       }
       const current = digest ? versions?.get(digest) : undefined;
       const row = current ?? newest;
-      const answer = JSON.parse(row.outcome) as SavedAnswer;
-      const judgment: PromptJudgment = { prompt, state: current ? 'Answered' : 'Stale', answer, evaluatedAt: row.evaluated_at };
-      if (!current) {
-        const original = JSON.parse(row.definition) as Prompt;
-        const staleRatings = Object.fromEntries(original.questions.flatMap(question => {
-          const raw = answer.answers[question.id];
-          if (raw?.type !== 'score' || question.kind !== 'score') return [];
-          const result = resolveAnswer(raw, question);
-          return result.kind === 'score' ? [[question.id, result.normalized]] : [];
-        }));
-        if (Object.keys(staleRatings).length) judgment.staleRatings = staleRatings;
-      }
-      return { judgment: withFailure(judgment), newerVersion: row !== newest, row };
+      return { judgment: withFailure(savedJudgment(prompt, row, !!current)), newerVersion: row !== newest, row };
     };
     return {
       project, latestDates,

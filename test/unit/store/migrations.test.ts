@@ -76,11 +76,11 @@ it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', ()
   db.prepare("INSERT INTO migrations VALUES ('006_preview_judgments.sql')").run();
   db.exec(`INSERT INTO prompts VALUES (1, '{}')`);
   const insert = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, in_inbox, input_tokens, output_tokens)
-    VALUES ('https://example.com/jobs/0', 1, '{}', ?, ?, '2026-01-01', ?, 3, 4)`);
-  insert.run('a', '{"status":"Answered","model":"m","answers":{}}', 1);
-  insert.run(null, '{"status":"Skipped","reason":"Job has no description."}', 1);
-  insert.run('b', '{"status":"Failed","reason":"JEV timed out."}', 0);
-  insert.run('c', '{"status":"Answered","model":"m","answers":{}}', 0);
+    VALUES (?, 1, '{"questions":[]}', ?, ?, '2026-01-01', ?, 3, 4)`);
+  insert.run('https://example.com/jobs/0', 'a', '{"status":"Answered","model":"m","answers":{}}', 1);
+  insert.run('https://example.com/jobs/0', null, '{"status":"Skipped","reason":"Job has no description."}', 1);
+  insert.run('https://example.com/jobs/1', 'b', '{"status":"Failed","reason":"JEV timed out."}', 0);
+  insert.run('https://example.com/jobs/1', 'c', '{"status":"Answered","model":"m","answers":{}}', 0);
   db.exec('COMMIT');
   db.close();
 
@@ -366,7 +366,7 @@ it('019 migrates existing selectors and In use Prompts into the default YAML Pip
   before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('descriptionCheckPromptId', '10');
   before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('finalScorePromptId', '30');
   before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, intake_check) VALUES ('https://example.com/a', '{\"description\":\"Existing\"}', 'x', 'x', 'passed')").run();
-  before.prepare("INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES ('https://example.com/a', 20, '{}', 'd', '{\"status\":\"Answered\",\"model\":\"m\",\"answers\":{}}', 'x')").run();
+  before.prepare("INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES ('https://example.com/a', 20, '{\"questions\":[]}', 'd', '{\"status\":\"Answered\",\"model\":\"m\",\"answers\":{}}', 'x')").run();
   before.exec('COMMIT');
   before.close();
 
@@ -480,7 +480,7 @@ it('025 creates judgment_facts keyed by Job and Prompt without touching existing
       expect(columns).toEqual([
         'url', 'prompt_id', 'judgment_id', 'input_digest', 'unique_prompt_digest',
         'description_digest', 'job_metadata_digest', 'outlet_digest', 'evaluated_at',
-        'noul_probabilities', 'normalized_ratings', 'non_scoring_use', 'answer_digest', 'outlet_recipe',
+        'noul_probabilities', 'normalized_ratings', 'non_scoring_use', 'answer_digest', 'outlet_recipe', 'last_judged_at',
       ]);
       expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
     } finally { db.close(); }

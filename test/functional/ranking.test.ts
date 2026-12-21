@@ -61,10 +61,15 @@ db.prepare(`UPDATE job_pages SET description = 'fit=0 pay=0 changed' WHERE url =
 for (const [name, seen, judged] of [['top', '2026-02-01', '2026-03-01'], ['mid', '2026-02-03', '2026-03-04'], ['low', '2026-02-03', '2026-03-02'], ['stale', '2026-02-02', null],
   ['failing', '2026-02-04', null], ['unfetched', '2026-02-05', null], ['invalid', '2026-02-06', null], ['shelved', '2026-02-07', null]] as const) {
   db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(`${seen}T00:00:00.000Z`, url(name));
-  if (judged) db.prepare('UPDATE judgments SET evaluated_at = ? WHERE url = ?').run(`${judged}T00:00:00.000Z`, url(name));
+  if (judged) for (const table of ['judgments', 'judgment_facts']) {
+    db.prepare(`UPDATE ${table} SET evaluated_at = ? WHERE url = ?`).run(`${judged}T00:00:00.000Z`, url(name));
+  }
+  db.prepare('UPDATE judgment_facts SET last_judged_at = evaluated_at WHERE url = ?').run(url(name));
 }
-db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-03T00:00:00.000Z' WHERE url = ? AND prompt_id = 1`).run(url('stale'));
-db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-05T00:00:00.000Z' WHERE url = ? AND prompt_id = 2`).run(url('stale'));
+for (const [promptId, judged] of [[1, '2026-03-03T00:00:00.000Z'], [2, '2026-03-05T00:00:00.000Z']] as const) {
+  db.prepare('UPDATE judgments SET evaluated_at = ? WHERE url = ? AND prompt_id = ?').run(judged, url('stale'), promptId);
+  db.prepare('UPDATE judgment_facts SET evaluated_at = ?, last_judged_at = ? WHERE url = ? AND prompt_id = ?').run(judged, judged, url('stale'), promptId);
+}
 for (const name of ['top', 'failing']) await setJobFlags(app, url(name), { starred: true });
 await write('shelved', { archived: true });
 await write('low', { archived: true });
