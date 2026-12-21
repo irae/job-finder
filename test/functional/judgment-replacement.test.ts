@@ -1052,3 +1052,38 @@ t.test('included Threshold edits make a Final Score Stale exactly when its Outle
   t.same(await states(0.6), { clear: 'Stale', borderline: 'Stale', inboxStale: 2, runStale: 2 }, 'a printed Threshold change');
   t.same(await states(0.5), { clear: 'Answered', borderline: 'Answered', inboxStale: 0, runStale: 0 }, 'restoring the Threshold');
 });
+
+for (const path of ['/api/judgment/preview', '/api/judgment/starred-batch'] as const) {
+  t.test(`a ${path.endsWith('batch') ? 'JEV batch' : 'Preview'} of all Prompts renders the Outlet with the Prompt definitions it judged`, async t => {
+    const jobUrl = url('all-snapshot');
+    const fitStarted = gate();
+    const fitRelease = gate();
+    const finalStates: string[] = [];
+    const app = testApp(t, {
+      jev: async input => {
+        if (input.questions[30]) { finalStates.push(input.state); return answersFor(input, { score: 1 }); }
+        fitStarted.resolve();
+        await fitRelease.promise;
+        return answersFor(input, { noul: 0.8, score: 2 });
+      },
+    });
+    await setCandidateDocument(app, 'profile', 'Profile');
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+    await setPipeline(app, { scoring: [2], finalScore: 3 });
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Role' }] } });
+    seedJobPage(app, jobUrl, 'Body');
+    await setJobFlags(app, jobUrl, { starred: true });
+
+    const all = inject(app.handler, { method: 'POST', url: path, payload: path.endsWith('batch') ? { promptId: 'all' } : { jobUrl, promptId: 'all' } });
+    await fitStarted.promise;
+    const fiveLevels = fitPrompt.questions[1]!.criteria.concat([{ id: 4, name: 'Higher', description: '' }, { id: 5, name: 'Top', description: '' }]);
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fitPrompt, questions: [fitPrompt.questions[0]!, { ...fitPrompt.questions[1]!, criteria: fiveLevels }] } });
+    fitRelease.resolve();
+    t.equal((await all).statusCode, 200);
+
+    t.equal(finalStates.length, 1);
+    t.match(finalStates[0], /Normalized: 1\.00/, 'the Rating is read on the three-level scale it was asked with');
+    t.notMatch(finalStates[0], /Normalized: 0\.50/);
+  });
+}

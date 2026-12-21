@@ -181,9 +181,8 @@ export class JudgmentStore {
     return { outcome, reused, ...(recorded.lastFailure ? { lastFailure: recorded.lastFailure } : {}), ...(recorded.answerDigest ? { answerDigest: recorded.answerDigest } : {}) };
   }
 
-  async freshOutlet(job: JobEvidence, judge: (prompt: Prompt) => Promise<{ outcome: Outcome; answerDigest?: string }>,
+  async freshOutlet(upstream: Prompt[], judge: (prompt: Prompt) => Promise<{ outcome: Outcome; answerDigest?: string }>,
   ): Promise<{ outlet: string; outletRecipe: string } | Unanswered | RateLimited> {
-    const upstream = this.inUse();
     if (!upstream.length) return { status: 'Not judged', reason: noneInUse };
     const sources: OutletSource[] = [];
     for (const prompt of upstream) {
@@ -473,15 +472,16 @@ export class JudgmentStore {
     return evaluation;
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, { scope = 'Starred', evidence: readEvidence = jobEvidenceReader(this.db), describe, replace = false }: {
-    scope?: string; evidence?: (url: string) => JobEvidence | null | undefined;
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, {
+    upstream = this.inUse(), scope = 'Starred', evidence: readEvidence = jobEvidenceReader(this.db), describe, replace = false,
+  }: {
+    upstream?: Prompt[]; scope?: string; evidence?: (url: string) => JobEvidence | null | undefined;
     describe?: (url: string, job: JobEvidence) => Describe;
     replace?: boolean;
   } = {}) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const results: { url: string; promptId: number; outcome: Outcome; reused: boolean; lastFailure?: JevFailure }[] = [];
-    const upstream = this.inUse();
     const candidate = await this.candidate([...prompts, ...upstream]);
     const problems: { promptId: number; reason: string }[] = [];
     const ready = prompts.filter(prompt => {
@@ -533,7 +533,7 @@ export class JudgmentStore {
         const callsBefore = calls.length;
         let evidence = job;
         if (usesPill(prompt.context, '<Outlet>') && !job.description.state) {
-          const fresh = await this.freshOutlet(job, judge);
+          const fresh = await this.freshOutlet(upstream, judge);
           if (!('outlet' in fresh)) {
             if (fresh.status === 'Rate limited') { noteLimit(url, prompt.id, fresh, callsBefore); break batch; }
             results.push({ url, promptId: prompt.id, outcome: fresh, reused: false });
