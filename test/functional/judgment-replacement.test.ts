@@ -708,7 +708,9 @@ t.test('a newer Example Preview answer on a real Job URL does not make that Job\
 t.test('adopting an older shared answer keeps the last-judged time of the answer it replaced', async t => {
   const sharedUrl = url('adopt-last-judged');
   let calls = 0;
+  let clock = Date.parse('2026-12-21T12:00:00Z');
   const app = testApp(t, {
+    runTiming: { now: () => clock },
     exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
     jev: async input => { calls++; return answersFor(input, { noul: 0.5 + calls / 10, score: 2 }); },
   });
@@ -726,7 +728,7 @@ t.test('adopting an older shared answer keeps the last-judged time of the answer
 
   const a = await preview();
   await preview('examples');
-  await new Promise(resolve => setTimeout(resolve, 5));
+  clock += 60_000;
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...promptA, context: 'B:\n<Job>\n<Profile>' } });
   const b = await preview();
   t.ok(b.outcome.evaluatedAt > a.outcome.evaluatedAt);
@@ -743,12 +745,14 @@ t.test('an Example Preview that overlaps a rejected scoring call keeps its own a
   const sharedUrl = url('overlap-example');
   const scoringStarted = gate();
   const scoringRelease = gate();
+  const exampleStarted = gate();
   let calls = 0;
   let held = false;
   const app = testApp(t, {
     exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
     jev: async input => {
       calls++;
+      if (input.state.startsWith('B:') && held) exampleStarted.resolve();
       if (input.state.startsWith('B:') && !held) { held = true; scoringStarted.resolve(); await scoringRelease.promise; }
       return answersFor(input, { noul: input.state.startsWith('A:') ? 0.4 : 0.7, score: 2 });
     },
@@ -767,9 +771,8 @@ t.test('an Example Preview that overlaps a rejected scoring call keeps its own a
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('B') });
   const scoring = preview();
   await scoringStarted.promise;
-  const callsWithScoring = calls;
   const examplePreview = preview('examples');
-  for (let tick = 0; tick < 50 && calls === callsWithScoring; tick++) await new Promise(resolve => setTimeout(resolve, 1));
+  await exampleStarted.promise;
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('C') });
   scoringRelease.resolve();
   await scoring;
@@ -786,6 +789,7 @@ for (const order of ['Run first', 'Example first']) {
   t.test(`a cancelled scoring Run overlapping an Example Preview replaces nothing (${order})`, async t => {
     const sharedUrl = url('cancel-overlap');
     const bStarted = gate();
+    const bothStarted = gate();
     const bRelease = gate();
     let bCalls = 0;
     const app = testApp(t, {
@@ -795,6 +799,7 @@ for (const order of ['Run first', 'Example first']) {
         if (input.questions[30]) return answersFor(input, { score: 3 });
         if (input.state.startsWith('B:')) {
           if (++bCalls === 1) bStarted.resolve();
+          if (bCalls === 2) bothStarted.resolve();
           await bRelease.promise;
           return answersFor(input, { noul: 0.3, score: 0 });
         }
@@ -830,7 +835,7 @@ for (const order of ['Run first', 'Example first']) {
       await bStarted.promise;
       run = await startRun();
     }
-    for (let tick = 0; tick < 50 && bCalls < 2; tick++) await new Promise(resolve => setTimeout(resolve, 1));
+    await bothStarted.promise;
     await inject(app.handler, { method: 'POST', url: '/api/runs/stop', payload: { runId: run.id, sessionsCount: run.sessionsCount } });
     bRelease.resolve();
     t.match((await examplePreview).json().results, [{ outcome: { status: 'Answered' } }]);
@@ -927,7 +932,7 @@ for (const first of ['Description Check', 'scoring'] as const) {
     await started[1]!.promise;
     const [early, late] = first === 'scoring' ? [0, 1] : [1, 0];
     release[early]!.resolve();
-    for (let tick = 0; tick < 5; tick++) await new Promise(resolve => setTimeout(resolve, 1));
+    await (first === 'scoring' ? scoring : check);
     release[late]!.resolve();
     const scored = (await scoring).json().results[0];
     t.equal((await check).statusCode, 200);
