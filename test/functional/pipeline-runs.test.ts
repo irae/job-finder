@@ -144,7 +144,7 @@ t.test('selection counts exclude archived, started, and applied jobs and estimat
   t.equal((await estimate('selections=not-run')).counts['not-run'], 2);
 });
 
-t.test('Stale selection includes a Job with a newer Judgment even when the original inputs return', async t => {
+t.test('restoring original inputs reuses an untouched Judgment, but requires a new call after replacement', async t => {
   let calls = 0;
   const app = testApp(t, { jev: async input => { calls++; return answerFor(input); } });
   const jobUrl = url('reverted');
@@ -153,20 +153,28 @@ t.test('Stale selection includes a Job with a newer Judgment even when the origi
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   await intake(app, [{ url: jobUrl, description: 'A clear role' }]);
   await app.pipeline.idle();
+  t.equal(calls, 3);
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fit });
+  t.match((await inject(app.handler, detailUrl)).json().judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
+  t.match((await inject(app.handler, '/api/runs/estimate?selections=stale')).json(), { counts: { stale: 0 }, matchingJobs: 0, estimatedCalls: 0 });
+
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
   const edited = await inject(app.handler, { method: 'POST', url: `${detailUrl}/judge`, payload: { mode: 'stale' } });
   t.match(edited.json(), { pipelineError: null });
-  t.equal(calls, 4, 'both versions of the ordinary Prompt were answered');
+  t.equal(calls, 4, 'version B replaced version A');
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fit });
 
   const detail = (await inject(app.handler, detailUrl)).json();
-  t.match(detail.judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
+  t.match(detail.judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Stale' });
   const estimate = await inject(app.handler, '/api/runs/estimate?selections=stale');
-  t.match(estimate.json(), { counts: { stale: 1 }, matchingJobs: 1, estimatedCalls: 0 });
+  t.match(estimate.json(), { counts: { stale: 1 }, matchingJobs: 1, estimatedCalls: 2 });
   const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } });
   t.equal(started.statusCode, 202, started.body);
   await app.runner.idle();
-  t.equal(calls, 4, 'the Run reused the original Judgment without calling JEV');
+  t.equal(calls, 5, 'the Run called JEV for the restored ordinary Prompt and reused Final Score');
+  t.match((await inject(app.handler, detailUrl)).json().judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
 });
 
 t.test('runs N workers, resumes by digest and selection, and abandons a different selection', async t => {

@@ -4,7 +4,7 @@ import type { RunCall, RunStore } from './runs.ts';
 import { descriptionColumns, jobEvidence, jobEvidenceReader } from './description.ts';
 import { evaluate, type Outcome, type RateLimited, type SavedAnswer } from '../judgment/evaluate.ts';
 import { JevCooldown, type JevWait } from '../judgment/cooldown.ts';
-import { inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
+import { answerSortFacts, captureInputIdentities, inputDigest, loadCandidate, prepareInput, readinessIssues, type CandidateDocuments, type CapturedInputIdentities, type JobEvidence, type Unanswered } from '../judgment/inputs.ts';
 import { usesPill } from '../judgment/pills.ts';
 import { JEV_MODEL, type Jev, type JevErrorKind, type JevInput } from '../judgment/jev.ts';
 import { isDealBreaker, resolveAnswer, type Prompt, type PromptDraft } from '../judgment/prompt.ts';
@@ -38,6 +38,7 @@ const storedFailureReason = (reason: string) => {
     ? clean : 'JEV could not judge this input.';
 };
 export type CommitCall = (call: RunCall, saveAnswer?: () => void) => void;
+export type ScoringCapture = { identities: CapturedInputIdentities; baseJudgmentId?: number | null };
 const noneInUse = 'No Prompts are in use. Bind an ordinary Prompt in Pipeline to build the Outlet.';
 
 export class JudgmentStore {
@@ -141,12 +142,21 @@ export class JudgmentStore {
       ORDER BY id DESC LIMIT 1`);
   }
 
-  async runPreview(target: JudgmentTarget, job: JobEvidence | Describe, candidate: CandidateDocuments, jev: Jev) {
+  latestJudgmentId(url: string, promptId: number): number | null {
+    const row = this.db.prepare('SELECT MAX(id) AS id FROM judgments WHERE url = ? AND prompt_id = ?').get(url, promptId) as { id: number | null };
+    return row.id;
+  }
+
+  async runPreview(target: JudgmentTarget, job: JobEvidence | Describe, candidate: CandidateDocuments, jev: Jev,
+    { replace = false }: { replace?: boolean } = {},
+  ) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
     const describe: Describe = typeof job === 'function' ? job : judge => judge(job);
+    const baseJudgmentId = replace ? this.latestJudgmentId(target.url, target.prompt.id) : undefined;
     const recorded = await describe(async evidence => {
-      const result = await this.record(target, prepareInput(target.prompt, evidence, candidate), jev);
+      const scoring = replace ? { identities: captureInputIdentities(target.prompt, evidence, candidate), baseJudgmentId } : undefined;
+      const result = await this.record(target, prepareInput(target.prompt, evidence, candidate), jev, { scoring });
       if (result.call) calls.push(result.call);
       return result;
     });
@@ -221,15 +231,42 @@ export class JudgmentStore {
   }
 
   private saveAnswer({ url, prompt }: JudgmentTarget, digest: string, answer: SavedAnswer,
-    inputTokens: number | null, outputTokens: number | null, evaluatedAt: string) {
-    this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, input_tokens, output_tokens)
+    inputTokens: number | null, outputTokens: number | null, evaluatedAt: string, scoring?: ScoringCapture) {
+    const { lastInsertRowid } = this.db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, input_tokens, output_tokens)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(url, prompt.id, JSON.stringify(prompt), digest,
       JSON.stringify(answer), evaluatedAt, inputTokens, outputTokens);
+    if (!scoring) return;
+    const judgmentId = Number(lastInsertRowid);
+    const { noulProbabilities, normalizedRatings } = answerSortFacts(prompt, answer);
+    this.db.prepare(`INSERT INTO judgment_facts (
+        url, prompt_id, judgment_id, input_digest, unique_prompt_digest,
+        description_digest, job_metadata_digest, outlet_digest, evaluated_at,
+        noul_probabilities, normalized_ratings
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (url, prompt_id) DO UPDATE SET
+        judgment_id = excluded.judgment_id,
+        input_digest = excluded.input_digest,
+        unique_prompt_digest = excluded.unique_prompt_digest,
+        description_digest = excluded.description_digest,
+        job_metadata_digest = excluded.job_metadata_digest,
+        outlet_digest = excluded.outlet_digest,
+        evaluated_at = excluded.evaluated_at,
+        noul_probabilities = excluded.noul_probabilities,
+        normalized_ratings = excluded.normalized_ratings`)
+      .run(
+        url, prompt.id, judgmentId, digest, scoring.identities.uniquePromptDigest,
+        scoring.identities.descriptionDigest, scoring.identities.jobMetadataDigest, scoring.identities.outletDigest,
+        evaluatedAt,
+        noulProbabilities ? JSON.stringify(noulProbabilities) : null,
+        normalizedRatings ? JSON.stringify(normalizedRatings) : null,
+      );
+    this.db.prepare('DELETE FROM judgments WHERE url = ? AND prompt_id = ? AND id != ?').run(url, prompt.id, judgmentId);
   }
 
   async record(target: JudgmentTarget, input: ReturnType<typeof prepareInput>, jev: Jev,
-    { commitCall, stop, beforeCall, discardOnAbort, throttleScope }: {
+    { commitCall, stop, beforeCall, discardOnAbort, throttleScope, scoring }: {
       commitCall?: CommitCall; stop?: AbortSignal; beforeCall?: () => void; discardOnAbort?: AbortSignal; throttleScope?: string;
+      scoring?: ScoringCapture;
     } = {},
   ): Promise<Recorded> {
     if ('status' in input) return { outcome: input, reused: false };
@@ -239,14 +276,14 @@ export class JudgmentStore {
 
     if (stop?.aborted || discardOnAbort?.aborted) return { outcome: { status: 'Not judged', reason: 'JEV call cancelled.' }, reused: false };
 
-    const key = JSON.stringify([target.url, target.prompt.id, digest]);
+    const key = JSON.stringify([target.url, target.prompt.id, digest, Boolean(scoring)]);
     const pending = this.pending.get(key);
     if (pending) {
       pending.consumers.add(discardOnAbort);
       const joined = await pending.evaluation;
       if (joined.outcome.status === 'Answered') return { outcome: joined.outcome, reused: true };
       return commitCall && joined.call && joined.outcome.status !== 'Rate limited' && !stop?.aborted
-        ? this.record(target, input, jev, { commitCall, stop, beforeCall, discardOnAbort, throttleScope })
+        ? this.record(target, input, jev, { commitCall, stop, beforeCall, discardOnAbort, throttleScope, scoring })
         : { outcome: joined.outcome, reused: false, ...(joined.lastFailure ? { lastFailure: joined.lastFailure } : {}) };
     }
     const blocked = this.jevCooldown.blocked();
@@ -294,7 +331,7 @@ export class JudgmentStore {
       }
       const { answer, inputTokens, outputTokens } = result;
       const save = () => {
-        this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt);
+        this.saveAnswer(target, digest, answer, inputTokens, outputTokens, evaluatedAt, scoring);
         this.db.prepare('DELETE FROM jev_failures WHERE url = ? AND prompt_id = ? AND input_digest = ?').run(target.url, target.prompt.id, digest);
       };
       const wanted = [...consumers].some(signal => !signal?.aborted);
@@ -310,9 +347,10 @@ export class JudgmentStore {
     return evaluation;
   }
 
-  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, { scope = 'Starred', evidence: readEvidence = jobEvidenceReader(this.db), describe }: {
+  async starredBatch(jobs: string[], prompts: Prompt[], jev: Jev, { scope = 'Starred', evidence: readEvidence = jobEvidenceReader(this.db), describe, replace = false }: {
     scope?: string; evidence?: (url: string) => JobEvidence | null | undefined;
     describe?: (url: string, job: JobEvidence) => Describe;
+    replace?: boolean;
   } = {}) {
     const startedAt = new Date().toISOString();
     const calls: RunCall[] = [];
@@ -359,7 +397,8 @@ export class JudgmentStore {
       const judge = async (prompt: Prompt, evidence = job) => {
         const known = judged.get(prompt.id);
         if (known) return known;
-        const recorded = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev);
+        const scoring = replace ? { identities: captureInputIdentities(prompt, evidence, candidate) } : undefined;
+        const recorded = await this.record({ url, prompt }, prepareInput(prompt, evidence, candidate), jev, { scoring });
         if (recorded.call) calls.push(recorded.call);
         judged.set(prompt.id, recorded);
         return recorded;
@@ -420,7 +459,8 @@ export class JudgmentStore {
         return;
       }
       attempted++;
-      const result = await this.record({ url, prompt }, input, jev);
+      const scoring = { identities: captureInputIdentities(prompt, evidence, candidate) };
+      const result = await this.record({ url, prompt }, input, jev, { scoring });
       if (result.call) calls.push(result.call);
       if (result.outcome.status !== 'Answered') failures.push({ url, promptId: prompt.id, reason: result.outcome.reason });
       else if (result.reused) reused++;

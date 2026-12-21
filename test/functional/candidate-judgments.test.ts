@@ -126,10 +126,16 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
 
     const changed = await edit(same, { markdown: 'Second' });
     t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    const revertedBeforeReplace = await edit(changed, { markdown: 'First' });
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+    const changedAgain = await edit(revertedBeforeReplace, { markdown: 'Second' });
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
     t.match((await judge('a')).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
 
-    await edit(changed, { markdown: 'First' });
+    await edit(changedAgain, { markdown: 'First' });
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    t.match((await judge('a')).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
 
     t.equal((await post(`/api/candidate/documents/${spare.id}/use`, {})).statusCode, 200);
@@ -143,7 +149,7 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
     t.equal((await post(`/api/candidate/documents/${original.id}/use`, {})).statusCode, 200);
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
     t.match((await batch()).json(), { answered: 0, reused: 3 });
-    t.same(states.map(state => state.split('\n').at(-1)).sort(), ['First', 'Page a', 'Second', 'Unrelated']);
+    t.same(states.map(state => state.split('\n').at(-1)).sort(), ['First', 'First', 'Page a', 'Second', 'Unrelated']);
   });
 }
 

@@ -60,7 +60,7 @@ t.test('persists answers for checked-in examples, which never list as Jobs', asy
   t.equal(calls, 1);
 });
 
-t.test('a Preview answer counts like a Run answer, run answers serve previews, and matching history returns after edits', async t => {
+t.test('a Preview answer counts like a Run answer, run answers serve previews, and restoring after replacement calls JEV again', async t => {
   let calls = 0;
   const { preview, save, intake, star, run, judgment, hidden } = setup(t, async ({ state }) => {
     calls++;
@@ -79,24 +79,33 @@ t.test('a Preview answer counts like a Run answer, run answers serve previews, a
   await save(changed);
   t.equal((await preview(true)).json(), null);
   t.match(await judgment(), [{ state: 'Stale', answer: { answers: { 71: { noul: 0.2 } } } }]);
+  await save();
+  t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.2 } } } }]);
+  t.same((await preview(true)).json(), original, 'restoring A before any replacement still reuses A');
+  t.match((await run()).json(), { answered: 0, reused: 1 });
+  t.equal(calls, 1);
+
+  await save(changed);
   t.match((await preview()).json(), { answers: { 71: { noul: 0.9 } } });
   t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.9 } } } }]);
   t.equal(await hidden(), false);
   await save();
+  t.match(await judgment(), [{ state: 'Stale', answer: { answers: { 71: { noul: 0.9 } } } }]);
+  t.equal((await preview(true)).json(), null, 'restoring A after B replaced it no longer reuses A');
+  t.match((await run()).json(), { answered: 1, reused: 0 });
+  t.equal(calls, 3);
   t.match(await judgment(), [{ state: 'Answered', answer: { answers: { 71: { noul: 0.2 } } } }]);
-  t.same((await preview(true)).json(), original);
-  await run();
-  t.equal(calls, 2);
+  t.equal(await hidden(), true);
 
   await intake('New evidence');
-  t.match(await judgment(), [{ state: 'Stale', answer: { answers: { 71: { noul: 0.9 } } } }]);
-  t.equal(await hidden(), false);
+  t.match(await judgment(), [{ state: 'Stale', answer: { answers: { 71: { noul: 0.2 } } } }]);
+  t.equal(await hidden(), true);
   t.equal((await preview(true)).json(), null);
   await run();
   const fromRun = (await preview(true)).json();
   t.match(fromRun, { status: 'Answered', state: 'New evidence' });
   t.same((await preview()).json(), fromRun);
-  t.equal(calls, 3);
+  t.equal(calls, 4);
 });
 
 t.test('overlapping preview and run share an outbound request; a failure saves nothing and is retried', async t => {

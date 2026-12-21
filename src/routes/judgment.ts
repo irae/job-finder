@@ -289,9 +289,10 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     preview: json(async req => {
       const { url, prompts, job, input, group } = await previewInput(req);
       const candidate = await store.candidate([...prompts, ...store.inUse()]);
+      const replace = group !== 'examples' && input === null;
       const judged = new Map<number, Promise<{ outcome: Outcome; reused: boolean }>>();
       const judge = (prompt: Prompt, evidence: JobEvidence | Describe = job) => {
-        if (!judged.has(prompt.id)) judged.set(prompt.id, store.runPreview({ url, prompt }, evidence, candidate, jev));
+        if (!judged.has(prompt.id)) judged.set(prompt.id, store.runPreview({ url, prompt }, evidence, candidate, jev, { replace }));
         return judged.get(prompt.id)!;
       };
       const results = [];
@@ -331,6 +332,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
         const report = await store.starredBatch(urls, prompts, jev, {
           scope: groupScopes[group], evidence: evidenceFor(group),
           describe: input ? (url, job) => describe(url, job, input, prompts[0]!, group) : undefined,
+          replace: group !== 'examples' && input === null,
         });
         summarize('Starred batch', report, report.problems.length);
         return report;
