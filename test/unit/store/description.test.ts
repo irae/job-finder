@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { openDatabase } from '../../../src/store/database.ts';
 import { eligibleForJudgment, jobDescriptionReader } from '../../../src/store/description.ts';
+import { JobPageStore } from '../../../src/store/job-pages.ts';
 
 type Check = 'passed' | 'failed' | null;
 
@@ -40,5 +42,41 @@ it('reads the Description from per-source results and counts only Inbox exclusio
       ['https://example.com/intake', 'Intake text'], ['https://example.com/page', 'Page'], ['https://example.com/page-without-intake', 'Page'],
     ]);
     expect({ unchecked, invalid }).toEqual({ unchecked: 2, invalid: 2 });
+  } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+it('Job Page writes update the Description identity only when they change the selected Description', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  const db = openDatabase(dir);
+  try {
+    const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+    const pages = new JobPageStore(db, dir);
+    const insert = db.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, intake_check, page_check) VALUES (?, ?, 'x', 'x', ?, 'passed')`);
+    insert.run('https://example.com/page', '{}', null);
+    insert.run('https://example.com/intake', '{"description":"Intake text"}', 'passed');
+    insert.run('https://example.com/other', '{}', null);
+    const page = (fetchedAt: string) => ({ via: 'http', status: 200, finalUrl: 'https://example.com/final', contentType: 'text/html',
+      body: Buffer.from('<html></html>'), fetchedAt });
+    const digests = () => db.prepare('SELECT url, description_digest AS description FROM jobs ORDER BY url').all();
+
+    pages.save('https://example.com/page', page('2026-01-01T00:00:00.000Z'), { description: 'First text', method: 'selector' });
+    pages.save('https://example.com/intake', page('2026-01-01T00:00:00.000Z'), { description: 'Page text', method: 'selector' });
+    expect(digests()).toEqual([
+      { url: 'https://example.com/intake', description: sha('Intake text') },
+      { url: 'https://example.com/other', description: null },
+      { url: 'https://example.com/page', description: sha('First text') },
+    ]);
+
+    pages.setDescription('https://example.com/page', { description: 'Second text', method: 'readability' });
+    pages.setDescription('https://example.com/intake', { description: 'Other page text', method: 'readability' });
+    pages.save('https://example.com/page', page('2026-01-02T00:00:00.000Z'), { description: 'Second text', method: 'selector' });
+    expect(digests()).toEqual([
+      { url: 'https://example.com/intake', description: sha('Intake text') },
+      { url: 'https://example.com/other', description: null },
+      { url: 'https://example.com/page', description: sha('Second text') },
+    ]);
+
+    pages.setDescription('https://example.com/page', null);
+    expect(digests()).toContainEqual({ url: 'https://example.com/page', description: null });
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
 });

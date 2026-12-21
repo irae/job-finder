@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { canonical, type JobSubmission, type IntakeResult } from '../intake/model.ts';
-import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader } from './description.ts';
+import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader, refreshEvidenceDigests } from './description.ts';
 import { pipelineAttemptReader } from './pipeline-attempts.ts';
 import { isConfirmedApplied, type AppliedState, type ApplyBlocker, type Flags, type Job, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
 
@@ -161,6 +161,7 @@ export class JobStore {
             page_check = CASE page_check WHEN 'passed' THEN 'passed' END WHERE url = ?`).run(job.url);
         }
         else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
+        if (status !== 'already known') refreshEvidenceDigests(this.db, job.url);
         renameSync(temp, path);
         this.db.exec('COMMIT');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }

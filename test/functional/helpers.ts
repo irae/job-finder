@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { DEFAULT_PIPELINE_YAML } from '../../src/pipeline/definition.ts';
+import { refreshEvidenceDigests } from '../../src/store/description.ts';
 
 export function testApp(t: { teardown: (callback: () => void) => unknown }, options: AppOptions = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
@@ -43,6 +44,7 @@ export function seedJobPage(app: Pick<ReturnType<typeof testApp>, 'dataDir'>, ur
 export function checkPages(db: DatabaseSync) {
   db.exec(`UPDATE jobs SET page_check = CASE WHEN job_pages.status BETWEEN 200 AND 299 AND trim(coalesce(job_pages.description, '')) <> ''
     THEN 'passed' ELSE 'failed' END FROM job_pages WHERE job_pages.url = jobs.url`);
+  for (const { url } of db.prepare('SELECT url FROM job_pages').all() as { url: string }[]) refreshEvidenceDigests(db, url);
 }
 
 export async function setJobFlags(app: Pick<ReturnType<typeof testApp>, 'handler'>, url: string, flags: object) {
