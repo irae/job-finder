@@ -181,7 +181,7 @@ export class JudgmentStore {
     return { outcome, reused, ...(recorded.lastFailure ? { lastFailure: recorded.lastFailure } : {}) };
   }
 
-  async freshOutlet(url: string, job: JobEvidence, candidate: CandidateDocuments,
+  async freshOutlet(url: string, job: JobEvidence, candidate: CandidateDocuments, retained: boolean,
     judge: (prompt: Prompt) => Promise<Outcome>): Promise<{ outlet: string; outletRecipe: string } | Unanswered | RateLimited> {
     const upstream = this.inUse();
     if (!upstream.length) return { status: 'Not judged', reason: noneInUse };
@@ -192,16 +192,16 @@ export class JudgmentStore {
         return { status: 'Not judged', reason: `In use Prompt "${prompt.title}" is ${outcome.status}: ${outcome.reason}` };
       }
     }
-    const { judgments, renderOutlet, recipe } = this.outletProjections(upstream, candidate, url)(url, job);
+    const { judgments, renderOutlet, recipe } = this.projectOutlet(upstream, url, job, candidate, retained);
     return judgments.every(item => item.state === 'Answered') ? { outlet: renderOutlet(), outletRecipe: recipe() }
       : { status: 'Not judged', reason: 'In use Prompts changed while judging. Run it again.' };
   }
 
-  previewAnswer(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments) {
+  previewAnswer(target: JudgmentTarget, job: JobEvidence, candidate: CandidateDocuments, retained: boolean) {
     const empty = { outcome: null, lastFailure: null };
     if (usesPill(target.prompt.context, '<Outlet>')) {
       const upstream = this.inUse();
-      const { judgments, renderOutlet } = this.outletProjections(upstream, candidate, target.url)(target.url, job);
+      const { judgments, renderOutlet } = this.projectOutlet(upstream, target.url, job, candidate, retained);
       if (!upstream.length || judgments.some(item => item.state !== 'Answered')) return empty;
       job = { ...job, outlet: renderOutlet() };
     }
@@ -307,7 +307,7 @@ export class JudgmentStore {
     if (!usesPill(prompt.context, '<Outlet>')) return captureInputIdentities(prompt, job, candidate);
     const upstream = this.inUse();
     if (!upstream.length) return null;
-    const projection = this.outletProjections(upstream, candidate, url)(url, job);
+    const projection = this.projectOutlet(upstream, url, job, candidate, true);
     if (projection.judgments.some(item => !item.answer)) return null;
     return captureInputIdentities(prompt, { ...job, outlet: projection.renderOutlet(), outletRecipe: projection.recipe() }, candidate);
   }
@@ -532,7 +532,7 @@ export class JudgmentStore {
         const callsBefore = calls.length;
         let evidence = job;
         if (usesPill(prompt.context, '<Outlet>') && !job.description.state) {
-          const fresh = await this.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome);
+          const fresh = await this.freshOutlet(url, job, candidate, replace, async item => (await judge(item)).outcome);
           if (!('outlet' in fresh)) {
             if (fresh.status === 'Rate limited') { noteLimit(url, prompt.id, fresh, callsBefore); break batch; }
             results.push({ url, promptId: prompt.id, outcome: fresh, reused: false });
@@ -605,18 +605,21 @@ export class JudgmentStore {
     return project;
   }
 
-  outletProjections(prompts: Prompt[], candidate: CandidateDocuments, onlyUrl: string): (url: string, job: JobEvidence) => OutletProjection {
-    const project = this.judgmentHistory(prompts, onlyUrl);
-    return (url: string, job: JobEvidence): OutletProjection => {
-      const upstreamJob = { ...job, outlet: '' };
-      const projected = prompts.map(prompt => project(url, prompt, upstreamJob, candidate));
-      const judgments = projected.map(item => item.judgment);
-      return {
-        judgments,
-        renderOutlet: () => renderOutlet(judgments),
-        recipe: () => outletRecipe(projected.map(({ judgment, row }) =>
-          ({ judgment, answerDigest: row ? answerDigest(row.outcome, row.definition) : null }))),
-      };
+  private projectOutlet(prompts: Prompt[], url: string, job: JobEvidence, candidate: CandidateDocuments, retained: boolean): OutletProjection {
+    if (retained) {
+      const judgments = prompts.map(prompt => ({ prompt, state: 'Not judged' as const, answer: null, evaluatedAt: null }));
+      return new Inbox(this.db, prompts, null, candidate, false).outlet(url)
+        ?? { judgments, renderOutlet: () => renderOutlet(judgments), recipe: () => outletRecipe(judgments.map(judgment => ({ judgment, answerDigest: null }))) };
+    }
+    const project = this.judgmentHistory(prompts, url);
+    const upstreamJob = { ...job, outlet: '' };
+    const projected = prompts.map(prompt => project(url, prompt, upstreamJob, candidate));
+    const judgments = projected.map(item => item.judgment);
+    return {
+      judgments,
+      renderOutlet: () => renderOutlet(judgments),
+      recipe: () => outletRecipe(projected.map(({ judgment, row }) =>
+        ({ judgment, answerDigest: row ? answerDigest(row.outcome, row.definition) : null }))),
     };
   }
 
@@ -627,7 +630,7 @@ export class JudgmentStore {
     const job = stored && this.evidence(url);
     if (!stored || !job) return null;
     const upstream = this.inUse();
-    const current = this.outletProjections(upstream, await this.candidate(upstream), url)(url, job);
+    const current = this.projectOutlet(upstream, url, job, await this.candidate(upstream), true);
     return outletEvidenceMatches(stored, { recipe: current.recipe(), render: current.renderOutlet });
   }
 

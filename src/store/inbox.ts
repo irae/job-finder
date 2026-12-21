@@ -256,13 +256,23 @@ export class Inbox {
     });
   }
 
-  private outletMatches(row: Row, render: () => string) {
-    const recipe = outletRecipe(this.upstream.map((prompt, i) => {
+  outlet(url: string) {
+    const row = this.db.prepare(`${this.triage} SELECT * FROM triage WHERE url = ?`).get(url) as Row | undefined;
+    if (!row) return null;
+    const judgments = this.upstreamJudgments(row, this.answers([url], this.upstream));
+    return { judgments, renderOutlet: () => renderOutlet(judgments), recipe: () => this.recipe(row) };
+  }
+
+  private recipe(row: Row) {
+    return outletRecipe(this.upstream.map((prompt, i) => {
       const answered = row.state === null && !!row[`facts${i}`];
       return { judgment: { prompt, state: row.state as 'Unchecked' | 'Invalid' | null ?? 'Not judged' }, answerDigest: answered ? row[`digest${i}`] as string : null };
     }));
+  }
+
+  private outletMatches(row: Row, render: () => string) {
     return outletEvidenceMatches({ outletDigest: row.outlet_digest as string | null, outletRecipe: row.outlet_recipe as string | null },
-      { recipe, render });
+      { recipe: this.recipe(row), render });
   }
 
   private hydrate(rows: Row[]) {

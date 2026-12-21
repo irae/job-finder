@@ -137,11 +137,11 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   };
   async function savedAnswers(url: string, job: JobEvidence, prompts: Prompt[], input: DescriptionInput | null, group: JobGroup, candidate: CandidateDocuments) {
     if (!input) return prompts.map(prompt => ({
-      url, promptId: prompt.id, ...store.previewAnswer({ url, prompt }, job, candidate),
+      url, promptId: prompt.id, ...store.previewAnswer({ url, prompt }, job, candidate, group !== 'examples'),
     }));
     const prompt = prompts[0]!;
     const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false,
-      async evidence => store.previewAnswer({ url, prompt }, evidence, candidate));
+      async evidence => store.previewAnswer({ url, prompt }, evidence, candidate, false));
     return [{
       url, promptId: prompt.id,
       outcome: found && 'outcome' in found ? found.outcome : null,
@@ -291,7 +291,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
           continue;
         }
         const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
-          ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '', outletRecipe: null };
+          ? await store.freshOutlet(url, job, candidate, replace, async item => (await judge(item)).outcome) : { outlet: '', outletRecipe: null };
         results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet, outletRecipe: fresh.outletRecipe }) : { outcome: fresh, reused: false } });
         if (results.at(-1)?.outcome.status === 'Rate limited') break;
       }

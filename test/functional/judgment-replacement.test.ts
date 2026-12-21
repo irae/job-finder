@@ -673,6 +673,38 @@ t.test('an Example Preview answer on a real Job URL does not show as that Job\'s
     'the Judgment screen groups it as Incomplete like the Inbox');
 });
 
+t.test('a newer Example Preview answer on a real Job URL does not make that Job\'s Final Score saved answer current', async t => {
+  const sharedUrl = url('example-final');
+  let calls = 0;
+  const app = testApp(t, {
+    exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
+    jev: async input => { calls++; return answersFor(input); },
+  });
+  const promptA: PromptDraft = { ...fitPrompt, context: 'A:\n<Job>\n<Profile>' };
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: promptA });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { scoring: [2], finalScore: 3 });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: sharedUrl, title: 'Real' }] } });
+  seedJobPage(app, sharedUrl, 'Shared body');
+  await setJobFlags(app, sharedUrl, { starred: true });
+  const post = (path: string, payload: Record<string, unknown>) => inject(app.handler, { method: 'POST', url: path, payload: { jobUrl: sharedUrl, ...payload } });
+  const savedFinal = async () => (await post('/api/judgment/preview/answer', { promptId: 3 })).json().results[0].outcome;
+  const detail = async () => (await inject(app.handler, `/api/jobs/${encodeJobId(sharedUrl)}`)).json().judgments;
+
+  t.match((await post('/api/judgment/preview', { promptId: 'all' })).json().results, [{ promptId: 2, reused: false }, { promptId: 3, reused: false }]);
+  t.match(await savedFinal(), { status: 'Answered' });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...promptA, context: 'B:\n<Job>\n<Profile>' } });
+  t.match((await post('/api/judgment/preview', { promptId: 2, group: 'examples' })).json().results, [{ reused: false, outcome: { status: 'Answered' } }]);
+  t.equal(calls, 3);
+  t.match(await detail(), [{ prompt: { id: 2 }, state: 'Stale' }, { prompt: { id: 3 } }], 'the Job still shows its retained answer as Stale');
+  t.equal(await savedFinal(), null, 'the Final Score Preview shows no saved answer while an in-use answer is Stale');
+
+  t.match((await post('/api/judgment/preview', { promptId: 2 })).json().results, [{ reused: true }], 'a scoring hit adopts the Example answer');
+  t.match(await savedFinal(), { status: 'Answered' }, 'the identical Outlet now finds the saved Final Score');
+  t.equal(calls, 3);
+});
+
 t.test('adopting an older shared answer keeps the last-judged time of the answer it replaced', async t => {
   const sharedUrl = url('adopt-last-judged');
   let calls = 0;
