@@ -650,3 +650,152 @@ t.test('an Example Job that reuses a real scoring answer keeps it after the scor
   t.equal(calls.length, 2);
   t.equal(countJudgments(app.dataDir, sharedUrl, 2), 1, 'adopting the shared A answer drops the replaced B answer');
 });
+
+t.test('an Example Preview that overlaps a rejected scoring call keeps its own answer', async t => {
+  const sharedUrl = url('overlap-example');
+  const scoringStarted = gate();
+  const scoringRelease = gate();
+  let calls = 0;
+  let held = false;
+  const app = testApp(t, {
+    exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
+    jev: async input => {
+      calls++;
+      if (input.state.startsWith('B:') && !held) { held = true; scoringStarted.resolve(); await scoringRelease.promise; }
+      return answersFor(input, { noul: input.state.startsWith('A:') ? 0.4 : 0.7, score: 2 });
+    },
+  });
+  const withContext = (label: string): PromptDraft => ({ ...fitPrompt, context: `${label}:\n<Job>\n<Profile>` });
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('A') });
+  await setPipeline(app, { scoring: [2] });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: sharedUrl, title: 'Real' }] } });
+  seedJobPage(app, sharedUrl, 'Shared body');
+  await setJobFlags(app, sharedUrl, { starred: true });
+  const preview = (group?: string, path = '/api/judgment/preview') =>
+    inject(app.handler, { method: 'POST', url: path, payload: { jobUrl: sharedUrl, promptId: 2, ...group ? { group } : {} } });
+
+  await preview();
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('B') });
+  const scoring = preview();
+  await scoringStarted.promise;
+  const callsWithScoring = calls;
+  const examplePreview = preview('examples');
+  for (let tick = 0; tick < 50 && calls === callsWithScoring; tick++) await new Promise(resolve => setTimeout(resolve, 1));
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('C') });
+  scoringRelease.resolve();
+  await scoring;
+  t.match((await examplePreview).json().results, [{ outcome: { status: 'Answered' } }]);
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('B') });
+  const callsBefore = calls;
+  t.match((await preview('examples', '/api/judgment/preview/answer')).json().results, [{ outcome: { status: 'Answered', answers: { 20: { noul: 0.7 } } } }],
+    'the Example answer is stored although the overlapping scoring result was rejected');
+  t.match((await preview('examples')).json().results, [{ reused: true }]);
+  t.equal(calls, callsBefore);
+});
+
+for (const order of ['Run first', 'Example first']) {
+  t.test(`a cancelled scoring Run overlapping an Example Preview replaces nothing (${order})`, async t => {
+    const sharedUrl = url('cancel-overlap');
+    const bStarted = gate();
+    const bRelease = gate();
+    let bCalls = 0;
+    const app = testApp(t, {
+      exampleJobs: () => [{ url: sharedUrl, title: 'Example', company: 'Co', page: 'Shared body' }],
+      jev: async input => {
+        if (input.questions[10]) return answersFor(input, { noul: 0.9 });
+        if (input.questions[30]) return answersFor(input, { score: 3 });
+        if (input.state.startsWith('B:')) {
+          if (++bCalls === 1) bStarted.resolve();
+          await bRelease.promise;
+          return answersFor(input, { noul: 0.3, score: 0 });
+        }
+        return answersFor(input, { noul: 0.8, score: 2 });
+      },
+    });
+    const withContext = (label: string): PromptDraft => ({ ...fitPrompt, context: `${label}:\n<Job>\n<Profile>` });
+    await setCandidateDocument(app, 'profile', 'Profile');
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('A') });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+    await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: sharedUrl, title: 'Real', description: 'Shared body' }] } });
+    await app.pipeline.idle();
+    const retained = readFacts(app.dataDir, sharedUrl, 2);
+    t.ok(retained);
+
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('B') });
+    const startRun = async () => {
+      const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } });
+      strictEqual(started.statusCode, 202, started.body);
+      return started.json().run;
+    };
+    const example = () => inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: sharedUrl, promptId: 2, group: 'examples' } });
+    let run: { id: number; sessionsCount: number };
+    let examplePreview: ReturnType<typeof example>;
+    if (order === 'Run first') {
+      run = await startRun();
+      await bStarted.promise;
+      examplePreview = example();
+    } else {
+      examplePreview = example();
+      await bStarted.promise;
+      run = await startRun();
+    }
+    for (let tick = 0; tick < 50 && bCalls < 2; tick++) await new Promise(resolve => setTimeout(resolve, 1));
+    await inject(app.handler, { method: 'POST', url: '/api/runs/stop', payload: { runId: run.id, sessionsCount: run.sessionsCount } });
+    bRelease.resolve();
+    t.match((await examplePreview).json().results, [{ outcome: { status: 'Answered' } }]);
+    await app.runner.idle();
+    await app.pipeline.idle();
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: withContext('A') });
+
+    t.same(readFacts(app.dataDir, sharedUrl, 2), retained, 'the cancelled Run result does not replace the retained A answer');
+    t.match((await inject(app.handler, `/api/jobs/${encodeJobId(sharedUrl)}`)).json().judgments,
+      [{ prompt: { id: 2 }, state: 'Answered', answer: { answers: { 20: { noul: 0.8 } } } }, { prompt: { id: 3 }, state: 'Answered' }]);
+    t.match((await inject(app.handler, '/api/runs')).json().runs.find((item: { kind: string }) => item.kind === 'preview'),
+      { answered: 1, reused: 0 }, 'the Example Preview makes and records its own call');
+  });
+}
+
+t.test('a Job Page backfill that relies on a saved Intake answer keeps it through a scoring replacement', async t => {
+  const pageText = 'The backfill role builds reliable software with a friendly team. '.repeat(6).trim();
+  const jobUrl = url('backfill-shared');
+  const checkStub: PromptDraft = { ...checkPrompt, id: 5, title: 'Other check', context: 'Check:\n<Job>',
+    questions: [{ ...checkPrompt.questions[0]!, id: 50 }] };
+  const app = testApp(t, {
+    fetchPage: async () => ({
+      kind: 'page' as const, via: 'http', status: 200, finalUrl: jobUrl, contentType: 'text/html',
+      body: Buffer.from(`<html><body><main>${pageText}</main></body></html>`),
+    }),
+    jev: async input => {
+      if (input.questions[50]) return answersFor(input, { noul: 0.9 });
+      if (input.questions[10]) return answersFor(input, { noul: input.state === 'Intake text' ? 0.1 : 0.9 });
+      return answersFor(input, { noul: 0.8, score: 3 });
+    },
+  });
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/5', payload: checkStub });
+  await setPipeline(app, { descriptionCheck: 5, scoring: [1], finalScore: 3 });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Intake text' }] } });
+  await app.pipeline.idle();
+  await setJobFlags(app, jobUrl, { starred: true });
+  t.match(readFacts(app.dataDir, jobUrl, 1), { noul_probabilities: JSON.stringify({ 10: 0.1 }) });
+
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  t.equal((await inject(app.handler, '/api/job-pages/backfill')).statusCode, 200);
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, { intake: { result: 'failed' }, page: { result: 'passed' } });
+
+  await setPipeline(app, { descriptionCheck: 5, scoring: [1], finalScore: 3 });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: { ...checkPrompt, context: 'Edited:\n<Job>' } });
+  t.match((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 1 } })).json().results,
+    [{ reused: false, outcome: { status: 'Answered' } }]);
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, {
+    intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
+  }, 'the Intake answer the backfill relied on survives');
+});

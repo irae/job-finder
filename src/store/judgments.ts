@@ -196,6 +196,15 @@ export class JudgmentStore {
     return { outcome: this.savedAnswer(target, input, digest), lastFailure: this.readFailure(target.url, target.prompt.id, digest) };
   }
 
+  reuseDescriptionCheck(target: JudgmentTarget, intake: JobEvidence['intake'], text: string): Outcome | null {
+    const input = prepareDescriptionCheckInput(target.prompt, intake, text);
+    if ('status' in input) return null;
+    const digest = inputDigest(target.prompt, input);
+    const saved = this.savedAnswer(target, input, digest);
+    if (saved) this.noteReuse(target, digest);
+    return saved;
+  }
+
   descriptionCheckJudgment(url: string, intake: JobEvidence['intake'], text: string | null): PromptJudgment | null {
     const prompt = this.descriptionCheckPrompt();
     if (!prompt || text === null) return null;
@@ -329,13 +338,13 @@ export class JudgmentStore {
 
     if (stop?.aborted || discardOnAbort?.aborted) return { outcome: { status: 'Not judged', reason: 'JEV call cancelled.' }, reused: false };
 
-    const key = JSON.stringify([target.url, target.prompt.id, digest]);
+    const key = JSON.stringify([target.url, target.prompt.id, digest, Boolean(scoring)]);
     const pending = this.pending.get(key);
     if (pending) {
       pending.consumers.add(discardOnAbort);
       const joined = await pending.evaluation;
       if (joined.outcome.status === 'Answered') {
-        this.noteReuse(target, digest, scoring);
+        if (!stop?.aborted && !discardOnAbort?.aborted) this.noteReuse(target, digest, scoring);
         return { outcome: joined.outcome, reused: true };
       }
       return commitCall && joined.call && joined.outcome.status !== 'Rate limited' && !stop?.aborted
