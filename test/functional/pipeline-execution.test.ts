@@ -6,10 +6,6 @@ import t from 'tap';
 import { JevError, type JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { CandidateStore } from '../../src/store/candidate.ts';
-import { openDatabase } from '../../src/store/database.ts';
-import { JudgmentStore } from '../../src/store/judgments.ts';
-import { RunStore } from '../../src/store/runs.ts';
 import { setCandidateDocument, setPipeline, testApp } from './helpers.ts';
 
 const url = (name: string) => `https://example.com/${name}`;
@@ -389,17 +385,13 @@ t.test('refreshing a Stale ordinary Judgment that renders identical Outlet text 
   await intake(app, 'outlet', 'A clear job posting');
   await app.pipeline.idle();
   t.same(calls.toSorted((a, b) => a - b), [10, 20, 30, 40, 50, 60]);
-  const store = () => {
-    const db = openDatabase(app.dataDir);
-    t.teardown(() => db.close());
-    return new JudgmentStore(db, new CandidateStore(db), new RunStore(db));
-  };
+  const finalState = async () => (await result(app, 'outlet')).judgments.find((judgment: { prompt: { id: number } }) => judgment.prompt.id === 5).state;
   const before = readFinalFacts(app.dataDir);
   t.match(before, { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[0-9a-f]{64}( [0-9a-f]{64}){2}$/ });
-  t.equal(await store().finalScoreOutletMatches(url('outlet')), true);
+  t.equal(await finalState(), 'Answered');
 
   strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...prompt(2, 20), context: 'Fit:\n<Job>' } })).statusCode, 200);
-  t.equal(await store().finalScoreOutletMatches(url('outlet')), true, 'a Stale badge alone does not change the Outlet');
+  t.equal(await finalState(), 'Answered', 'a Stale badge alone does not change the Outlet');
   calls.length = 0;
   const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } });
   t.equal(started.statusCode, 202, started.body);
@@ -408,12 +400,11 @@ t.test('refreshing a Stale ordinary Judgment that renders identical Outlet text 
   t.match(readFinalFacts(app.dataDir), { judgment_id: before.judgment_id, outlet_digest: before.outlet_digest },
     'the retained Final Score Judgment and the Outlet text it read stay in place');
   t.not(readFinalFacts(app.dataDir).outlet_recipe, before.outlet_recipe, 'the reuse records the recipe of the newer upstream answer');
-  t.equal(await store().finalScoreOutletMatches(url('outlet')), true, 'a different upstream answer with identical Outlet text still matches');
+  t.equal(await finalState(), 'Answered', 'a different upstream answer with identical Outlet text still matches');
 
   strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...prompt(2, 20), context: 'Fit:\n<Job>', title: 'Renamed' } })).statusCode, 200);
-  t.equal(await store().finalScoreOutletMatches(url('outlet')), true, 'a Prompt title is not Outlet evidence');
+  t.equal(await finalState(), 'Answered', 'a Prompt title is not Outlet evidence');
   const threshold = { ...prompt(2, 20), context: 'Fit:\n<Job>', questions: [{ ...prompt(2, 20).questions[0]!, threshold: 0.6 }] };
   strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: threshold })).statusCode, 200);
-  t.equal(await store().finalScoreOutletMatches(url('outlet')), false, 'an included printed Threshold is Outlet evidence');
-  t.equal(await store().finalScoreOutletMatches(url('missing')), null, 'a Job without a Final Score Judgment has no Outlet evidence');
+  t.equal(await finalState(), 'Stale', 'an included printed Threshold is Outlet evidence');
 });

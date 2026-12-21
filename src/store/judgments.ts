@@ -624,17 +624,6 @@ export class JudgmentStore {
     };
   }
 
-  async finalScoreOutletMatches(url: string): Promise<boolean | null> {
-    const finalPrompt = this.finalScorePrompt();
-    const stored = finalPrompt && this.db.prepare(`SELECT outlet_digest AS outletDigest, outlet_recipe AS outletRecipe
-      FROM judgment_facts WHERE url = ? AND prompt_id = ?`).get(url, finalPrompt.id) as OutletEvidence | undefined;
-    const job = stored && this.evidence(url);
-    if (!stored || !job) return null;
-    const upstream = this.inUse();
-    const current = this.projectOutlet(upstream, url, job, await this.candidate(upstream), true);
-    return outletEvidenceMatches(stored, { recipe: current.recipe(), render: current.renderOutlet });
-  }
-
   async inbox(includeRatings: boolean) {
     const upstream = this.inUse();
     const finalPrompt = includeRatings ? this.finalScorePrompt() : null;
