@@ -46,7 +46,7 @@ The [Inbox](../src/store/inbox.ts) reads only the retained Judgment for each Job
 
 Answers saved without retained facts never count for a Job: an Example Preview on a real Job URL, a Description Check, or a row the upgrade could not rule out as a Description Check. A Job whose only answer is such a row is Not judged and Incomplete.
 
-SQLite filters, counts, orders and pages Jobs with these facts in one query, and Job Finder loads full answers only for the page it returns. Counts, Job detail with its previous and next Jobs, the Judgment screen's Job groups, the Browser Agent, Run selection and estimates, and the Final Score Preview's saved-answer lookup read the same retained facts, so they agree with the list.
+SQLite filters, counts, orders and pages Jobs with these facts in one query, and Job Finder loads full answers only for the page it returns. The one exception is a Final Score whose upstream answers changed but whose stored facts still match: to tell whether its Outlet text changed, the list and Run selection load those Jobs' upstream answers and render their Outlet (see Outlet evidence below). Counts, Job detail with its previous and next Jobs, the Judgment screen's Job groups, the Browser Agent, Run selection and estimates, and the Final Score Preview's saved-answer lookup read the same retained facts, so they agree with the list.
 
 A Threshold or Deal breaker edit compares the stored probability with the new Threshold. The Judgment stays Answered.
 
@@ -56,7 +56,19 @@ Suppose JEV returned **0.68**. Lowering the Threshold from **0.70** to **0.65** 
 
 The Final Score Prompt reads [`<Outlet>`](../src/judgment/outlet.ts): the included Questions and their resolved answers. For a Yes / No Question this text includes the Threshold itself. Even lowering **0.70** to **0.69** changes the Final Score input, though the answer remains *no*. Excluded Questions contribute nothing. Prompt titles, evaluation dates and Stale badges are not in Outlet.
 
-**Outlet evidence.** Each retained answer stores an answer digest of its saved answers and Prompt definition. A Final Score Judgment also stores the SHA-256 of the exact Outlet text it read and a recipe: the renderer version and, for each Prompt in use, its included Questions and the answer digest or the answerless state it read. When today's recipe equals the stored one, the Outlet is unchanged without rendering it. Otherwise Job Finder renders today's Outlet for that Job alone and compares the digest. Two different upstream answers that print the same text therefore keep the Final Score current, and a changed printed Threshold makes it Stale.
+**Outlet evidence.** Each retained answer stores an answer digest of its saved answers and Prompt definition. A Final Score Judgment also stores the SHA-256 of the exact Outlet text it read and a [recipe](../src/judgment/outlet.ts) of three digests:
+
+- **Full:** the renderer version and, for each Prompt in use, its included Questions and the answer digest or the answerless state it read.
+- **Answers:** the same without the Question settings: each Prompt's included Question IDs and its answer digest or state.
+- **Printed:** the Outlet rendered with each answer reduced to whether every Yes / No probability meets today's Threshold. It captures what configuration can change in the text: display names, instructions, printed Thresholds, results and Deal breaker lines.
+
+Job Finder decides in that order, for each Job:
+
+1. The full digest matches: the Outlet is unchanged.
+2. The answers digest matches and every upstream answer is current: the Outlet is unchanged exactly when the printed digest matches. JEV-facing settings are then the same on both sides, so only the printed settings can change the text. An included Threshold or display name edit therefore decides every Job without rendering.
+3. Otherwise, such as after a changed upstream answer, an excluded or reordered Question, or while an upstream answer is Stale: Job Finder renders today's Outlet for that Job and compares the digest.
+
+Two different upstream answers that print the same text therefore keep the Final Score current. A changed printed Threshold makes it Stale, and so does a Threshold change below the printed precision that flips a result.
 
 The Pipeline requires every ordinary scoring Prompt to be Answered before evaluating the Final Score. If refreshing a Stale Judgment produces identical `<Outlet>` text and the other inputs match, the Pipeline reuses the retained Final Score Judgment.
 
