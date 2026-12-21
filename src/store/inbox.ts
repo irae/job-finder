@@ -37,6 +37,7 @@ export class Inbox {
   private finalReadsOutlet: boolean;
   private triage: string;
   private savedAnswers?: StatementSync;
+  private printed = new Map<string, string>();
 
   constructor(db: DatabaseSync, upstream: Prompt[], finalPrompt: Prompt | null, candidate: CandidateDocuments, ratings: boolean) {
     this.db = db;
@@ -143,7 +144,7 @@ export class Inbox {
       FROM triage`).get() as Record<'total' | 'resultStale' | 'resultNotScored' | 'inboxTotal' | 'inboxUnread' | 'inboxStale' | 'inboxNotScored', number>;
     let { resultStale, inboxStale } = totals;
     if (this.finalReadsOutlet) {
-      const columns = this.upstream.map((_, i) => `facts${i}, current${i}, digest${i}`).join(', ');
+      const columns = this.upstream.map((_, i) => `facts${i}, current${i}, digest${i}, noul${i}`).join(', ');
       const unsure = this.db.prepare(`${this.triage} SELECT url, state, outlet_digest, outlet_recipe, ${columns ? `${columns},` : ''}
           ${visible} AS listed, ${inbox} AS inbox
         FROM triage WHERE NOT stale_sure AND has_final AND (${visible} OR ${inbox})`).all() as Row[];
@@ -187,7 +188,7 @@ export class Inbox {
 
   selection() {
     const final = this.upstream.length;
-    const prompts = this.prompts.map((_, i) => `facts${i}, current${i}, digest${i}`).join(', ');
+    const prompts = this.prompts.map((_, i) => `facts${i}, current${i}, digest${i}, noul${i}`).join(', ');
     const rows = this.db.prepare(`${this.triage} SELECT url, title, company, state, stopped, outlet_digest, outlet_recipe, ${prompts ? `${prompts},` : ''}
         NOT EXISTS (SELECT 1 FROM json_each(attempt_outcomes) outcome WHERE outcome.value ->> '$.status' IS NOT 'queued') AS untouched,
         EXISTS (SELECT 1 FROM json_each(attempt_required_steps) step
@@ -266,8 +267,12 @@ export class Inbox {
   private recipe(row: Row) {
     return outletRecipe(this.upstream.map((prompt, i) => {
       const answered = row.state === null && !!row[`facts${i}`];
-      return { judgment: { prompt, state: row.state as 'Unchecked' | 'Invalid' | null ?? 'Not judged' }, answerDigest: answered ? row[`digest${i}`] as string : null };
-    }));
+      return {
+        judgment: { prompt, state: answered ? row[`current${i}`] ? 'Answered' : 'Stale' : row.state as 'Unchecked' | 'Invalid' | null ?? 'Not judged' },
+        answerDigest: answered ? row[`digest${i}`] as string : null,
+        noul: answered ? JSON.parse(row[`noul${i}`] as string | null ?? 'null') as Record<number, number> | null : null,
+      };
+    }), this.printed);
   }
 
   private outletMatches(row: Row, render: () => string) {

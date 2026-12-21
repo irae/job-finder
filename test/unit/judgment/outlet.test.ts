@@ -109,7 +109,10 @@ const source = (judgment: PromptJudgment, answerDigest: string | null = 'answer-
 function compare(read: Source[], now: Source[]) {
   const stored = { outletDigest: outletDigest(renderOutlet(read.map(item => item.judgment))), outletRecipe: outletRecipe(read) };
   let renders = 0;
-  const fresh = outletEvidenceMatches(stored, { recipe: outletRecipe(now), render: () => { renders++; return renderOutlet(now.map(item => item.judgment)); } });
+  const fresh = outletEvidenceMatches(stored, {
+    recipe: outletRecipe(now),
+    render: () => { renders++; return renderOutlet(now.map(item => item.judgment)); },
+  });
   return { fresh, renders };
 }
 const visaPrompt = (question: object, extra: object[] = []) => prompt(5, 'Eligibility', [question, ...extra]);
@@ -122,10 +125,10 @@ test('an unchanged recipe proves the Outlet without rendering, even after displa
   expect(compare([visaRead], [source(retitled)])).toEqual({ fresh: true, renders: 0 });
 });
 
-test('an included Threshold edit changes the Final Score input with and without a result flip', () => {
-  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.5 }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
-  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.3 }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
-  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, dealBreaker: false }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
+test('an included Threshold edit changes the Final Score input with and without a result flip, without rendering', () => {
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.5 }), visaAnswer))])).toEqual({ fresh: false, renders: 0 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.3 }), visaAnswer))])).toEqual({ fresh: false, renders: 0 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, dealBreaker: false }), visaAnswer))])).toEqual({ fresh: false, renders: 0 });
 });
 
 test('a local Threshold or Deal breaker edit keeps the ordinary input digest', () => {
@@ -138,9 +141,9 @@ test('a local Threshold or Deal breaker edit keeps the ordinary input digest', (
   expect(digestOf({ ...visa, threshold: 0.3, dealBreaker: false })).toBe(digestOf(visa));
 });
 
-test('formatting and rounding boundaries fall back to rendering and match when the printed text is equal', () => {
-  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.601 }), visaAnswer))])).toEqual({ fresh: true, renders: 1 });
-  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.594 }), visaAnswer))])).toEqual({ fresh: false, renders: 1 });
+test('formatting and rounding boundaries match only when the printed text is equal', () => {
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.601 }), visaAnswer))])).toEqual({ fresh: true, renders: 0 });
+  expect(compare([visaRead], [source(judged(visaPrompt({ ...visa, threshold: 0.594 }), visaAnswer))])).toEqual({ fresh: false, renders: 0 });
   const rounded = source(judged(visaPrompt(visa), { 2: { type: 'noul', noul: 0.4049 } }), 'answer-b');
   expect(compare([visaRead], [rounded])).toEqual({ fresh: true, renders: 1 });
   const across = source(judged(visaPrompt(visa), { 2: { type: 'noul', noul: 0.405 } }), 'answer-b');
@@ -184,8 +187,8 @@ test('a Stale Rating keeps its original scale in the comparison', () => {
 
 test('Single choice descriptions are evidence only for options in the answer', () => {
   const answer = { 3: { type: 'choice', choice: 'Vue', probabilities: { Vue: 0.7, React: 0.3 }, confidence: 0.8 } };
-  const withCriteria = (criteria: object[]) => source(judged(prompt(3, 'Fit', [{ ...stack, criteria }]), answer));
-  const read = withCriteria(stack.criteria);
+  const withCriteria = (criteria: object[]) => source(judged(prompt(3, 'Fit', [{ ...stack, criteria }]), answer, 'Stale'));
+  const read = source(judged(prompt(3, 'Fit', [stack]), answer));
   expect(compare([read], [withCriteria([{ id: 30, name: 'Vue', description: 'Vue 2' }, stack.criteria[1]!])]).fresh).toBe(false);
   expect(compare([read], [withCriteria([...stack.criteria, { id: 32, name: 'Svelte', description: 'New option' }])]).fresh).toBe(true);
 });
@@ -200,4 +203,50 @@ test('without a stored recipe the comparison renders', () => {
   const stored = { outletDigest: outletDigest(renderOutlet([visaRead.judgment])), outletRecipe: null };
   expect(outletEvidenceMatches(stored, { recipe: outletRecipe([visaRead]), render: () => renderOutlet([visaRead.judgment]) })).toBe(true);
   expect(outletEvidenceMatches({ outletDigest: null, outletRecipe: null }, { recipe: outletRecipe([visaRead]), render: () => '' })).toBe(false);
+});
+
+test('with unchanged current answers, every local edit is decided without rendering and agrees with the rendered text', () => {
+  const relocation = { ...base, id: 6, kind: 'noul' as const, instructions: 'Relocation offered?' };
+  const answers = {
+    1: { type: 'noul', noul: 0.9 }, 2: { type: 'noul', noul: 0.5003 },
+    3: { type: 'choice', choice: 'Vue', probabilities: { Vue: 0.7, React: 0.3 }, confidence: 0.8 },
+    4: { type: 'score', score: 2, confidence: 0.5, legend: { 0: 'Junior', 1: 'Mid', 2: 'Senior' }, probabilities: { 0: 0.1, 1: 0.2, 2: 0.7 } },
+  };
+  const configs: Record<string, Record<number, object>> = {
+    original: {},
+    'sub-precision Threshold, no flip': { 1: { threshold: 0.504 } },
+    'sub-precision Threshold with a flip': { 2: { threshold: 0.5004 } },
+    'printed Threshold': { 1: { threshold: 0.6 } },
+    'Deal breaker on an answered Question': { 1: { dealBreaker: true } },
+    'Deal breaker and Threshold on a Question not asked': { 6: { dealBreaker: true, threshold: 0.9 } },
+    'Rating Threshold and Deal breaker': { 4: { threshold: 0.9, dealBreaker: true } },
+    'Single choice Threshold': { 3: { threshold: 0.1 } },
+    'display name': { 1: { displayName: 'Fully remote' } },
+    'display name equal to the instructions': { 1: { displayName: 'Is the role fully remote?' } },
+  };
+  const sources = (edits: Record<number, object>) => {
+    const edit = <Q extends { id: number }>(question: Q) => ({ ...question, ...edits[question.id] });
+    return [
+      source(judged(prompt(5, 'Eligibility', [remote, { ...visa, threshold: 0.5 }, relocation].map(edit)), { 1: answers[1], 2: answers[2] }), 'answer-a'),
+      source(judged(prompt(3, 'Fit', [stack, seniority].map(edit)), { 3: answers[3], 4: answers[4] }), 'answer-b'),
+    ];
+  };
+  const text = (items: Source[]) => renderOutlet(items.map(item => item.judgment));
+  for (const [readName, readEdits] of Object.entries(configs)) {
+    for (const [nowName, nowEdits] of Object.entries(configs)) {
+      const read = sources(readEdits);
+      const now = sources(nowEdits);
+      expect(compare(read, now), `${readName} → ${nowName}`).toEqual({ fresh: text(read) === text(now), renders: 0 });
+    }
+  }
+  const pairs = Object.values(configs).map(edits => text(sources(edits)));
+  expect(new Set(pairs).size, 'the sub-precision and unprinted edits keep the text').toBe(pairs.length - 4);
+});
+
+test('with unchanged answers, a changed set of included Questions or a Stale answer falls back to rendering', () => {
+  const answers = { 1: { type: 'noul', noul: 0.9 }, ...visaAnswer };
+  const both = (first: object, state = 'Answered') => source(judged(visaPrompt(first, [visa]), answers, state));
+  expect(compare([both(remote)], [both({ ...remote, excludeFromFinalScore: true })])).toEqual({ fresh: false, renders: 1 });
+  expect(compare([both(remote)], [both({ ...remote, threshold: 0.6 }, 'Stale')])).toEqual({ fresh: false, renders: 1 });
+  expect(compare([both(remote)], [both({ ...remote, threshold: 0.504 }, 'Stale')])).toEqual({ fresh: true, renders: 1 });
 });

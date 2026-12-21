@@ -1010,3 +1010,40 @@ for (const path of ['/api/judgment/preview', '/api/judgment/starred-batch'] as c
     t.notMatch(finalStates[0], /Probability: 0\.95/);
   });
 }
+
+t.test('included Threshold edits make a Final Score Stale exactly when its Outlet text changes, in every reader', async t => {
+  const app = testApp(t, {
+    jev: async input => {
+      if (input.questions[10]) return answersFor(input, { noul: 0.9 });
+      if (input.questions[30]) return answersFor(input, { score: 2 });
+      return answersFor(input, { noul: input.state.includes('Borderline') ? 0.5003 : 0.9, score: 2 });
+    },
+  });
+  await setCandidateDocument(app, 'profile', 'Profile');
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: finalPrompt });
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [
+    { url: url('clear'), title: 'Clear', description: 'Clear role' },
+    { url: url('borderline'), title: 'Borderline', description: 'Borderline role' },
+  ] } });
+  await app.pipeline.idle();
+
+  const states = async (threshold: number) => {
+    const edited = { ...fitPrompt, questions: [{ ...fitPrompt.questions[0]!, threshold }, fitPrompt.questions[1]!] };
+    strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: edited })).statusCode, 200);
+    const list = (await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json();
+    await inboxAgreement(app);
+    const final = (name: string) => list.jobs.find((job: { url: string }) => job.url === url(name))
+      .judgments.find((judgment: { promptId: number }) => judgment.promptId === 3).state;
+    return {
+      clear: final('clear'), borderline: final('borderline'), inboxStale: list.inbox.stale,
+      runStale: (await inject(app.handler, '/api/runs/estimate?selections=stale')).json().counts.stale,
+    };
+  };
+  t.same(await states(0.5), { clear: 'Answered', borderline: 'Answered', inboxStale: 0, runStale: 0 });
+  t.same(await states(0.5004), { clear: 'Answered', borderline: 'Stale', inboxStale: 1, runStale: 1 }, 'a flip below the printed precision');
+  t.same(await states(0.6), { clear: 'Stale', borderline: 'Stale', inboxStale: 2, runStale: 2 }, 'a printed Threshold change');
+  t.same(await states(0.5), { clear: 'Answered', borderline: 'Answered', inboxStale: 0, runStale: 0 }, 'restoring the Threshold');
+});

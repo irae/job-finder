@@ -395,7 +395,7 @@ t.test('refreshing a Stale ordinary Judgment that renders identical Outlet text 
     return new JudgmentStore(db, new CandidateStore(db), new RunStore(db));
   };
   const before = readFinalFacts(app.dataDir);
-  t.match(before, { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[0-9a-f]{64}$/ });
+  t.match(before, { outlet_digest: /^[0-9a-f]{64}$/, outlet_recipe: /^[0-9a-f]{64}( [0-9a-f]{64}){2}$/ });
   t.equal(await store().finalScoreOutletMatches(url('outlet')), true);
 
   strictEqual((await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...prompt(2, 20), context: 'Fit:\n<Job>' } })).statusCode, 200);
