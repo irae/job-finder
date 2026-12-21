@@ -972,3 +972,41 @@ t.test('a retained answer with unverified inputs lists as Stale until an exact h
   t.equal(calls, 1);
   t.equal(countJudgments(app.dataDir, jobUrl, 2), 1);
 });
+
+for (const path of ['/api/judgment/preview', '/api/judgment/starred-batch'] as const) {
+  t.test(`a Final Score ${path.endsWith('batch') ? 'JEV batch' : 'Preview'} reads the Outlet from its own upstream answers, not a newer revision's`, async t => {
+    const jobUrl = url('final-snapshot');
+    const aStarted = gate();
+    const aRelease = gate();
+    const finalStates: string[] = [];
+    const app = testApp(t, {
+      jev: async input => {
+        if (input.questions[30]) { finalStates.push(input.state); return answersFor(input, { score: 1 }); }
+        if (input.state.includes('Job title: Title A')) {
+          aStarted.resolve();
+          await aRelease.promise;
+          return answersFor(input, { noul: 0.05, score: 0 });
+        }
+        return answersFor(input, { noul: 0.95, score: 2 });
+      },
+    });
+    await setCandidateDocument(app, 'profile', 'Profile');
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
+    await inject(app.handler, { method: 'PUT', url: '/api/prompts/3', payload: { ...finalPrompt, context: 'Overall:\n<JobMetadata>\n<Outlet>' } });
+    await setPipeline(app, { scoring: [2], finalScore: 3 });
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Title A' }] } });
+    seedJobPage(app, jobUrl, 'Body');
+    await setJobFlags(app, jobUrl, { starred: true });
+
+    const finalA = inject(app.handler, { method: 'POST', url: path, payload: path.endsWith('batch') ? { promptId: 3 } : { jobUrl, promptId: 3 } });
+    await aStarted.promise;
+    await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, title: 'Title B' }] } });
+    t.equal((await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2 } })).statusCode, 200);
+    aRelease.resolve();
+    t.equal((await finalA).statusCode, 200);
+
+    t.equal(finalStates.length, 1);
+    t.match(finalStates[0], /Job title: Title A[\s\S]*Probability: 0\.05/, 'the Final Score request pairs title A with its own answer');
+    t.notMatch(finalStates[0], /Probability: 0\.95/);
+  });
+}

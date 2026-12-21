@@ -279,7 +279,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const { url, prompts, job, input, group } = await previewInput(req);
       const candidate = await store.candidate([...prompts, ...store.inUse()]);
       const replace = group !== 'examples' && input === null;
-      const judged = new Map<number, Promise<{ outcome: Outcome; reused: boolean }>>();
+      const judged = new Map<number, Promise<{ outcome: Outcome; reused: boolean; answerDigest?: string }>>();
       const judge = (prompt: Prompt, evidence: JobEvidence | Describe = job) => {
         if (!judged.has(prompt.id)) judged.set(prompt.id, store.runPreview({ url, prompt }, evidence, candidate, jev, { replace }));
         return judged.get(prompt.id)!;
@@ -287,12 +287,15 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const results = [];
       for (const prompt of prompts) {
         if (input) {
-          results.push({ promptId: prompt.id, ...await judge(prompt, describe(url, job, input, prompt, group)) });
+          const { answerDigest: _, ...result } = await judge(prompt, describe(url, job, input, prompt, group));
+          results.push({ promptId: prompt.id, ...result });
           continue;
         }
         const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
-          ? await store.freshOutlet(url, job, candidate, replace, async item => (await judge(item)).outcome) : { outlet: '', outletRecipe: null };
-        results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet, outletRecipe: fresh.outletRecipe }) : { outcome: fresh, reused: false } });
+          ? await store.freshOutlet(job, judge) : { outlet: '', outletRecipe: null };
+        const { answerDigest: _, ...result } = 'outlet' in fresh
+          ? await judge(prompt, { ...job, outlet: fresh.outlet, outletRecipe: fresh.outletRecipe }) : { outcome: fresh, reused: false };
+        results.push({ promptId: prompt.id, ...result });
         if (results.at(-1)?.outcome.status === 'Rate limited') break;
       }
       const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, unchecked: 0, invalid: 0 };
