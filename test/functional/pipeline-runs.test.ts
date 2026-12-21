@@ -225,6 +225,78 @@ t.test('Run selection and estimates read the retained answer, not other answers 
   t.match(await estimate('all=true'), { counts: { incomplete: 0, stale: 0 }, estimatedCalls: 0 });
 });
 
+t.test('a missing Final Score selects Incomplete while the Inbox shows the fallback, and only Outlet changes call the Final Score again', async t => {
+  const calls: number[] = [];
+  const app = testApp(t, { jev: async input => { calls.push(Number(Object.keys(input.questions)[0])); return answerFor(input); } });
+  const replacement: PromptDraft = { ...finalPrompt, id: 4, title: 'Final 2', questions: [{ ...finalPrompt.questions[0]!, id: 40 }] };
+  await prompts(app, [check, fit, finalPrompt, replacement]);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await intake(app, [{ url: url('final'), description: 'A clear role', title: 'Final' }]);
+  await app.pipeline.idle();
+  const estimate = async (query: string) => (await inject(app.handler, `/api/runs/estimate?${query}`)).json();
+  const run = async (selections: string[]) => {
+    calls.length = 0;
+    const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections } });
+    t.equal(started.statusCode, 202, started.body);
+    await app.runner.idle();
+    return calls.toSorted((a, b) => a - b);
+  };
+
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 4 });
+  t.match(await estimate('all=true'), { counts: { 'not-run': 0, incomplete: 1, stale: 0 }, estimatedCalls: 1 });
+  t.match((await inject(app.handler, '/api/jobs?view=inbox')).json(), { inbox: { stale: 1 }, jobs: [{ url: url('final') }] },
+    'the Inbox shows the Stale fallback score for the same Job');
+  t.same(await run(['incomplete']), [40], 'the Run calls only the missing Final Score');
+
+  const threshold = { ...fit, questions: [{ ...fit.questions[0]!, threshold: 0.6 }] };
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: threshold });
+  t.match(await estimate('selections=stale'), { counts: { incomplete: 0, stale: 1 }, matchingJobs: 1, estimatedCalls: 1 },
+    'an included printed Threshold changes only the Final Score input');
+  t.same(await run(['stale']), [40]);
+  t.match(await estimate('all=true'), { counts: { incomplete: 0, stale: 0 }, estimatedCalls: 0 });
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...threshold, title: 'Renamed fit' } });
+  t.match(await estimate('all=true'), { counts: { stale: 0 }, estimatedCalls: 0 }, 'a Prompt title is not Outlet evidence');
+});
+
+t.test('retrying after a stopped Run makes no calls for inputs already answered', async t => {
+  const calls: number[] = [];
+  const hold = gate();
+  const finalStarted = gate();
+  let holding = true;
+  const app = testApp(t, { jev: async input => {
+    const question = Number(Object.keys(input.questions)[0]);
+    calls.push(question);
+    if (question === 30 && holding) { finalStarted.resolve(); await hold.promise; }
+    return answerFor(input);
+  } });
+  await prompts(app);
+  await intake(app, ['first', 'second'].map(name => ({ url: url(name), description: `${name} role`, title: name })));
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  t.match((await inject(app.handler, '/api/runs/estimate?selections=not-run')).json(), { matchingJobs: 2, estimatedCalls: 6 });
+  const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['not-run'], workers: 1 } });
+  t.equal(started.statusCode, 202, started.body);
+  await finalStarted.promise;
+  const { run } = started.json();
+  await inject(app.handler, { method: 'POST', url: '/api/runs/stop', payload: { runId: run.id, sessionsCount: run.sessionsCount } });
+  holding = false;
+  hold.resolve();
+  await app.runner.idle();
+  t.same(calls, [10, 20, 30], 'one Job reached its Final Score before the Stop');
+  t.match((await inject(app.handler, '/api/runs/estimate?selections=not-run')).json(), {
+    counts: { 'not-run': 2, incomplete: 1 }, matchingJobs: 2, estimatedCalls: 4, resumableRun: { id: run.id },
+  }, 'the interrupted Job published no attempt and needs only its Final Score');
+
+  calls.length = 0;
+  const resumed = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['not-run'], workers: 1 } });
+  t.equal(resumed.json().resumed, true, resumed.body);
+  await app.runner.idle();
+  t.same(calls.toSorted((a, b) => a - b), [10, 20, 30, 30], 'only that Job\'s unanswered Final Score and the other Job are called');
+  t.same(runRows(app, run.id).map(row => [row.url, row.status]), [[url('second'), 'finished'], [url('first'), 'finished']],
+    'Run membership is unchanged');
+  t.match((await inject(app.handler, '/api/runs/estimate?all=true')).json(), { counts: { 'not-run': 0, incomplete: 0, stale: 0 }, estimatedCalls: 0 });
+});
+
 t.test('runs N workers, resumes by digest and selection, and abandons a different selection', async t => {
   let open = 0;
   let maxOpen = 0;
