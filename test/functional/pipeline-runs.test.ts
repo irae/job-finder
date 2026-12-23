@@ -9,6 +9,7 @@ import { JevError, type JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { DEFAULT_PIPELINE_YAML } from '../../src/pipeline/definition.ts';
+import { refreshEvidenceDigests } from '../../src/store/description.ts';
 import { setPipeline, testApp } from './helpers.ts';
 
 const check: PromptDraft = { id: 1, title: 'Check', summary: '', context: '<Job>', archived: false, enabled: false,
@@ -103,6 +104,7 @@ t.test('selection counts exclude archived, started, and applied jobs and estimat
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   db.prepare(`UPDATE jobs SET intake_check = 'passed' WHERE url = ?`).run(url('fresh'));
   db.prepare(`UPDATE jobs SET page_check = 'failed', intake_check = 'failed' WHERE url = ?`).run(url('invalid'));
+  for (const name of ['fresh', 'invalid']) refreshEvidenceDigests(db, url(name));
   db.prepare(`UPDATE jobs SET applied = 'apply-clicked' WHERE url = ?`).run(url('started'));
   db.prepare(`INSERT INTO pipeline_attempts (url, intake_revision, started_at, finished_at, required_steps, outcomes, stopped)
     VALUES (?, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z', '["scoring","final-score"]', ?, 1)`)
@@ -144,7 +146,7 @@ t.test('selection counts exclude archived, started, and applied jobs and estimat
   t.equal((await estimate('selections=not-run')).counts['not-run'], 2);
 });
 
-t.test('Stale selection includes a Job with a newer Judgment even when the original inputs return', async t => {
+t.test('restoring original inputs reuses an untouched Judgment, but requires a new call after replacement', async t => {
   let calls = 0;
   const app = testApp(t, { jev: async input => { calls++; return answerFor(input); } });
   const jobUrl = url('reverted');
@@ -153,20 +155,146 @@ t.test('Stale selection includes a Job with a newer Judgment even when the origi
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   await intake(app, [{ url: jobUrl, description: 'A clear role' }]);
   await app.pipeline.idle();
+  t.equal(calls, 3);
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fit });
+  t.match((await inject(app.handler, detailUrl)).json().judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
+  t.match((await inject(app.handler, '/api/runs/estimate?selections=stale')).json(), { counts: { stale: 0 }, matchingJobs: 0, estimatedCalls: 0 });
+
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
   const edited = await inject(app.handler, { method: 'POST', url: `${detailUrl}/judge`, payload: { mode: 'stale' } });
   t.match(edited.json(), { pipelineError: null });
-  t.equal(calls, 4, 'both versions of the ordinary Prompt were answered');
+  t.equal(calls, 4, 'version B replaced version A');
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fit });
 
   const detail = (await inject(app.handler, detailUrl)).json();
-  t.match(detail.judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
+  t.match(detail.judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Stale' });
   const estimate = await inject(app.handler, '/api/runs/estimate?selections=stale');
-  t.match(estimate.json(), { counts: { stale: 1 }, matchingJobs: 1, estimatedCalls: 0 });
+  t.match(estimate.json(), { counts: { stale: 1 }, matchingJobs: 1, estimatedCalls: 2 });
   const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['stale'] } });
   t.equal(started.statusCode, 202, started.body);
   await app.runner.idle();
-  t.equal(calls, 4, 'the Run reused the original Judgment without calling JEV');
+  t.equal(calls, 5, 'the Run called JEV for the restored ordinary Prompt and reused Final Score');
+  t.match((await inject(app.handler, detailUrl)).json().judgments.find((item: { prompt: { id: number } }) => item.prompt.id === 2), { state: 'Answered' });
+});
+
+t.test('Run selection and estimates read the retained answer, not other answers saved for the same Job URL', async t => {
+  let calls = 0;
+  let scoringDown = false;
+  const shared = url('shared');
+  const exampleOnly = url('example-only');
+  const app = testApp(t, {
+    exampleJobs: () => [shared, exampleOnly].map(jobUrl => ({ url: jobUrl, title: 'Example', company: 'Co', page: pageText })),
+    jev: async input => {
+      calls++;
+      if (scoringDown && input.questions[20]) throw new JevError('JEV returned HTTP 500.', { httpStatus: 500, errorKind: 'http' });
+      return answerFor(input);
+    },
+  });
+  t.capture(console, 'error');
+  await prompts(app);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await intake(app, [{ url: shared, description: 'A clear role', title: 'Shared' }]);
+  await app.pipeline.idle();
+  const examplePreview = async (jobUrl: string) => {
+    const response = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl, promptId: 2, group: 'examples' } });
+    t.match(response.json().results, [{ outcome: { status: 'Answered' } }], response.body);
+  };
+  const estimate = async (query: string) => (await inject(app.handler, `/api/runs/estimate?${query}`)).json();
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...fit, context: 'Edited <Job>' } });
+  await examplePreview(shared);
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fit });
+  t.match(await estimate('selections=stale'), { counts: { stale: 0, incomplete: 0 }, matchingJobs: 0, estimatedCalls: 0 },
+    'a newer Example answer on the Job URL does not make the retained answer Stale for a Run');
+
+  scoringDown = true;
+  await intake(app, [{ url: exampleOnly, description: 'Another clear role', title: 'Example only' }]);
+  await app.pipeline.idle();
+  scoringDown = false;
+  await examplePreview(exampleOnly);
+  const incomplete = await estimate('selections=incomplete');
+  t.match(incomplete, { counts: { stale: 0, incomplete: 1 }, matchingJobs: 1, estimatedCalls: 2 },
+    'an Example answer is not the Job\'s scoring answer, so the Job is Incomplete and needs both scoring calls');
+  t.equal(calls, 7);
+  const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['incomplete'] } });
+  t.equal(started.statusCode, 202, started.body);
+  await app.runner.idle();
+  t.equal(calls, 9, 'the Run made the two estimated calls and reused the Description Check');
+  t.match(await estimate('all=true'), { counts: { incomplete: 0, stale: 0 }, estimatedCalls: 0 });
+});
+
+t.test('a missing Final Score selects Incomplete while the Inbox shows the fallback, and only Outlet changes call the Final Score again', async t => {
+  const calls: number[] = [];
+  const app = testApp(t, { jev: async input => { calls.push(Number(Object.keys(input.questions)[0])); return answerFor(input); } });
+  const replacement: PromptDraft = { ...finalPrompt, id: 4, title: 'Final 2', questions: [{ ...finalPrompt.questions[0]!, id: 40 }] };
+  await prompts(app, [check, fit, finalPrompt, replacement]);
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await intake(app, [{ url: url('final'), description: 'A clear role', title: 'Final' }]);
+  await app.pipeline.idle();
+  const estimate = async (query: string) => (await inject(app.handler, `/api/runs/estimate?${query}`)).json();
+  const run = async (selections: string[]) => {
+    calls.length = 0;
+    const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections } });
+    t.equal(started.statusCode, 202, started.body);
+    await app.runner.idle();
+    return calls.toSorted((a, b) => a - b);
+  };
+
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 4 });
+  t.match(await estimate('all=true'), { counts: { 'not-run': 0, incomplete: 1, stale: 0 }, estimatedCalls: 1 });
+  t.match((await inject(app.handler, '/api/jobs?view=inbox')).json(), { inbox: { stale: 1 }, jobs: [{ url: url('final') }] },
+    'the Inbox shows the Stale fallback score for the same Job');
+  t.same(await run(['incomplete']), [40], 'the Run calls only the missing Final Score');
+
+  const threshold = { ...fit, questions: [{ ...fit.questions[0]!, threshold: 0.6 }] };
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: threshold });
+  t.match(await estimate('selections=stale'), { counts: { incomplete: 0, stale: 1 }, matchingJobs: 1, estimatedCalls: 1 },
+    'an included printed Threshold changes only the Final Score input');
+  t.same(await run(['stale']), [40]);
+  t.match(await estimate('all=true'), { counts: { incomplete: 0, stale: 0 }, estimatedCalls: 0 });
+
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: { ...threshold, title: 'Renamed fit' } });
+  t.match(await estimate('all=true'), { counts: { stale: 0 }, estimatedCalls: 0 }, 'a Prompt title is not Outlet evidence');
+});
+
+t.test('retrying after a stopped Run makes no calls for inputs already answered', async t => {
+  const calls: number[] = [];
+  const hold = gate();
+  const finalStarted = gate();
+  let holding = true;
+  const app = testApp(t, { jev: async input => {
+    const question = Number(Object.keys(input.questions)[0]);
+    calls.push(question);
+    if (question === 30 && holding) { finalStarted.resolve(); await hold.promise; }
+    return answerFor(input);
+  } });
+  await prompts(app);
+  await intake(app, ['first', 'second'].map(name => ({ url: url(name), description: `${name} role`, title: name })));
+  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  t.match((await inject(app.handler, '/api/runs/estimate?selections=not-run')).json(), { matchingJobs: 2, estimatedCalls: 6 });
+  const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['not-run'], workers: 1 } });
+  t.equal(started.statusCode, 202, started.body);
+  await finalStarted.promise;
+  const { run } = started.json();
+  await inject(app.handler, { method: 'POST', url: '/api/runs/stop', payload: { runId: run.id, sessionsCount: run.sessionsCount } });
+  holding = false;
+  hold.resolve();
+  await app.runner.idle();
+  t.same(calls, [10, 20, 30], 'one Job reached its Final Score before the Stop');
+  t.match((await inject(app.handler, '/api/runs/estimate?selections=not-run')).json(), {
+    counts: { 'not-run': 2, incomplete: 1 }, matchingJobs: 2, estimatedCalls: 4, resumableRun: { id: run.id },
+  }, 'the interrupted Job published no attempt and needs only its Final Score');
+
+  calls.length = 0;
+  const resumed = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['not-run'], workers: 1 } });
+  t.equal(resumed.json().resumed, true, resumed.body);
+  await app.runner.idle();
+  t.same(calls.toSorted((a, b) => a - b), [10, 20, 30, 30], 'only that Job\'s unanswered Final Score and the other Job are called');
+  t.same(runRows(app, run.id).map(row => [row.url, row.status]).toSorted(), [[url('first'), 'finished'], [url('second'), 'finished']],
+    'Run membership is unchanged');
+  t.match((await inject(app.handler, '/api/runs/estimate?all=true')).json(), { counts: { 'not-run': 0, incomplete: 0, stale: 0 }, estimatedCalls: 0 });
 });
 
 t.test('runs N workers, resumes by digest and selection, and abandons a different selection', async t => {
@@ -478,6 +606,7 @@ t.test('a passing Run moves an Invalid or Stopped Job into the Inbox', async t =
   await intake(app, [{ url: url('invalid-job'), description: 'Recover me', title: 'Invalid' }]);
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   db.prepare(`UPDATE jobs SET page_check = 'failed', intake_check = 'failed' WHERE url = ?`).run(url('invalid-job'));
+  refreshEvidenceDigests(db, url('invalid-job'));
   db.close();
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 }, yaml);
   await intake(app, [{ url: url('stop-job'), description: 'Stop me please', title: 'Stopped' }]);

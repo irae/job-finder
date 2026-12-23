@@ -3,8 +3,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
+import { captureInputIdentities } from '../../src/judgment/inputs.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { jobEvidenceReader } from '../../src/store/description.ts';
+import { inboxAgreement, seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/preferences-${label}`;
 const prompt = (id: number, context: string): PromptDraft => ({ id, title: `Prompt ${id}`, summary: '', context, archived: false,
@@ -44,7 +46,10 @@ function setup(t: Parameters<typeof testApp>[0], onCall?: (state: string) => voi
     (await post('/api/judgment/preview', { jobUrl: url(label), promptId })).json().results;
   const batch = () => post('/api/judgment/starred-batch', { promptId: 'all' });
   const judge = (label: string) => post('/api/judgment/preview', { jobUrl: url(label), promptId: 1, group: 'starred' });
-  const detail = async (label: string) => (await request(`/api/jobs/${encodeJobId(url(label))}?view=inbox`)).json();
+  const detail = async (label: string) => {
+    await inboxAgreement(app);
+    return (await request(`/api/jobs/${encodeJobId(url(label))}?view=inbox`)).json();
+  };
   return { app, states, diagnostics, request, post, save, writePreferences, addJobs, preview, batch, judge, detail };
 }
 
@@ -126,10 +131,16 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
 
     const changed = await edit(same, { markdown: 'Second' });
     t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    const revertedBeforeReplace = await edit(changed, { markdown: 'First' });
+    t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
+    const changedAgain = await edit(revertedBeforeReplace, { markdown: 'Second' });
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
     t.match((await judge('a')).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
 
-    await edit(changed, { markdown: 'First' });
+    await edit(changedAgain, { markdown: 'First' });
+    t.same(await judgmentStates(), ['Stale', 'Answered', 'Answered']);
+    t.match((await judge('a')).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
 
     t.equal((await post(`/api/candidate/documents/${spare.id}/use`, {})).statusCode, 200);
@@ -143,7 +154,7 @@ for (const [kind, token, label] of [['profile', '<Profile>', 'Profile'], ['prefe
     t.equal((await post(`/api/candidate/documents/${original.id}/use`, {})).statusCode, 200);
     t.same(await judgmentStates(), ['Answered', 'Answered', 'Answered']);
     t.match((await batch()).json(), { answered: 0, reused: 3 });
-    t.same(states.map(state => state.split('\n').at(-1)).sort(), ['First', 'Page a', 'Second', 'Unrelated']);
+    t.same(states.map(state => state.split('\n').at(-1)).sort(), ['First', 'First', 'Page a', 'Second', 'Unrelated']);
   });
 }
 
@@ -184,9 +195,15 @@ t.test('a pre-feature Judgment and unfinished Run still match a Prompt using onl
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   try {
     const date = '2026-01-01T00:00:00.000Z';
-    db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES (?, 1, ?, ?, ?, ?)`)
-      .run(url('A'), JSON.stringify(legacy), '7b532d55fda60d8765f7fe8736f62cd7375a581cd1b458edd89c7245f3a44f60',
+    const legacyDigest = '7b532d55fda60d8765f7fe8736f62cd7375a581cd1b458edd89c7245f3a44f60';
+    const { lastInsertRowid } = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES (?, 1, ?, ?, ?, ?)`)
+      .run(url('A'), JSON.stringify(legacy), legacyDigest,
         JSON.stringify({ status: 'Answered', model: 'fake-jev', answers: { 10: { type: 'noul', noul: 0.8 } } }), date);
+    const identities = captureInputIdentities(legacy, jobEvidenceReader(db)(url('A'))!, { profile: 'Resume', preferences: '' });
+    db.prepare(`INSERT INTO judgment_facts (url, prompt_id, judgment_id, input_digest, unique_prompt_digest, description_digest,
+      job_metadata_digest, evaluated_at, last_judged_at) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(url('A'), lastInsertRowid, legacyDigest, identities.uniquePromptDigest, identities.descriptionDigest,
+        identities.jobMetadataDigest, date, date);
     db.prepare(`INSERT INTO runs (id, kind, scope, status, stop_reason, prompt_id, prompt_digest, started_at, ended_at,
       jobs_count, prompts_count, answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens)
       VALUES (91, 'run', 'all', 'stopped', 'manual', 1, ?, ?, ?, 1, 1, 0, 0, 0, 0, 0, 0, 0)`)

@@ -162,7 +162,7 @@ An ordinary scoring **Prompt** included in the current **Pipeline**, or the **Pr
 _Avoid_: Active, enabled
 
 **Judgment**:
-The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. For each ordinary scoring **Prompt** and the **Final Score Prompt**, a **Job** keeps at most one **Judgment**. Only a successful evaluation that still applies can replace it, even when it is **Stale**. For each Prompt in use a Job is Unchecked, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
+The answers to one Prompt's Questions for one Job, resolved into certain results, made against one specific version of every Input. For each ordinary scoring **Prompt** and the **Final Score Prompt**, a **Job** keeps at most one **Judgment**. Only a successful evaluation that still applies can replace it, even when it is **Stale**; a failure, a cancellation or an edit never does. A replaced Judgment is gone, so restoring its Inputs asks JEV again. Answers kept for a Description Check or an **Example Job** are not a Job's Judgment. For each Prompt in use a Job is Unchecked, Invalid, Not judged, Stale or Answered. Outside the Judgment screen, a Job's Judgment means all of them together for the Prompts in use: one list of Questions, in Prompt order, with no Prompt headings. One Prompt's part of it is a Judgment row, a term for the Judgment screen and the code only.
 _Avoid_: Score, evaluation, rating
 
 **Input**:
@@ -170,10 +170,14 @@ Anything fixed that a Judgment depends on besides the Job itself: the Prompt, th
 _Avoid_: Config, settings
 
 **Stale**:
-A Judgment made against an Input version that is no longer current. Its answers still show, dimmed, and still count for the Final Score, deal breakers, and completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale.
+A Judgment made against an Input version that is no longer current, or against a Description or Job Metadata the Job no longer has. Stale is worked out each time a Judgment is read, never saved, so editing an Input changes no Job. Its answers still show, dimmed, and still count for the Final Score, deal breakers, and completeness; a Question added since then shows as not asked in that version. Changing only a Threshold or Deal breaker does not make a Judgment Stale. A Final Score Judgment is Stale when the **Outlet** it read would print differently now; different answers that print the same Outlet leave it current.
 
 **Answered**:
 A Judgment JEV answered against the current version of every Input. Only JEV's answers are kept as Judgments, current or Stale. A failed JEV call saves no Judgment; the last failure is diagnostic metadata for that input, not a Judgment. A later Preview or Pipeline Run can ask again. Resuming a Pipeline Run skips Jobs that already reached an outcome.
+
+**Last judged**:
+When JEV last answered for a Job and any of its Prompts in use or its Final Score Prompt, including answers since replaced. Adopting an older matching answer does not move it back.
+_Avoid_: Last evaluated, judged at
 
 **Not judged**:
 A Job that has a Description but no Answered or Stale Judgment for a Prompt in use, because it was never run, the Prompt is new, or the last call failed. It is a Judgment state, not a Pipeline Run selection. A Pipeline Run selects Not run, Incomplete, Stale, Stopped, or Invalid Jobs.

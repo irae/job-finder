@@ -2,7 +2,7 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { inboxAgreement, seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = (label: string) => `https://example.com/metadata-${label}`;
 const question = { id: 71, kind: 'noul' as const, instructions: 'Is the pay acceptable?', yes: 'Yes', no: 'No', threshold: 0.5,
@@ -36,8 +36,11 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
   };
   const preview = async (jobUrl: string, promptId: number | 'all' = 'all', lookup = false) =>
     (await post(`/api/judgment/preview${lookup ? '/answer' : ''}`, { jobUrl, promptId })).json().results;
-  const judgmentStates = async (jobUrl: string) => (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}?view=inbox`)).json()
-    .judgments.map((judgment: { state: string }) => judgment.state);
+  const judgmentStates = async (jobUrl: string) => {
+    await inboxAgreement(app);
+    return (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}?view=inbox`)).json()
+      .judgments.map((judgment: { state: string }) => judgment.state);
+  };
   return { app, states, intake, save, preview, post, judgmentStates };
 }
 
@@ -57,7 +60,7 @@ t.test('Preview sends the Job Metadata rendered from the latest Intake submissio
   t.same(states, ['Example page\n\nmissing', `Job Page text\n\n${metadata}`]);
 });
 
-t.test('a metadata change makes only metadata-using Judgments Stale, and restored metadata is reused', async t => {
+t.test('a metadata change makes only metadata-using Judgments Stale, and restored metadata reuses only before replacement', async t => {
   const { app, states, intake, save, post, judgmentStates } = setup(t);
   await intake(submission);
   seedJobPage(app, url('a'), 'Job Page text');
@@ -73,14 +76,21 @@ t.test('a metadata change makes only metadata-using Judgments Stale, and restore
 
   await intake({ ...submission, salary: { ...submission.salary, estimated: true } });
   t.same(await judgmentStates(url('a')), ['Stale', 'Answered']);
+  await intake(submission);
+  t.same(await judgmentStates(url('a')), ['Answered', 'Answered']);
+  t.match(await batch(), { answered: 0, reused: 2 });
+  t.equal(states.length, 2);
+
+  await intake({ ...submission, salary: { ...submission.salary, estimated: true } });
+  t.same(await judgmentStates(url('a')), ['Stale', 'Answered']);
   const judged = await post('/api/judgment/preview', { jobUrl: url('a'), promptId: 1, group: 'starred' });
   t.match(judged.json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
   t.match(states.at(-1), /Salary: USD 120,000~150,000 per year \(estimated\)$/);
 
   await intake(submission);
-  t.same(await judgmentStates(url('a')), ['Answered', 'Answered']);
-  t.match(await batch(), { answered: 0, reused: 2 });
-  t.equal(states.length, 3);
+  t.same(await judgmentStates(url('a')), ['Stale', 'Answered']);
+  t.match(await batch(), { answered: 1, reused: 1 });
+  t.equal(states.length, 4);
 });
 
 t.test('Unchecked and Invalid Jobs stay so for metadata-using Prompts and make no call', async t => {

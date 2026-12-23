@@ -9,6 +9,8 @@ import { rawFileName, writeRawFile } from '../../../src/store/job-pages.ts';
 import { up as jobPageFiles } from '../../../migrations/005_job_page_files.ts';
 import { up as descriptionChecks } from '../../../migrations/015_description_checks.ts';
 import { up as appliedLifecycle } from '../../../migrations/016_applied_lifecycle.ts';
+import { up as yamlPipeline } from '../../../migrations/019_yaml_pipeline.ts';
+import { up as jobEvidenceDigests } from '../../../migrations/024_job_evidence_digests.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -74,11 +76,11 @@ it('007 drops in_inbox and its index, and keeps only Answered Judgment rows', ()
   db.prepare("INSERT INTO migrations VALUES ('006_preview_judgments.sql')").run();
   db.exec(`INSERT INTO prompts VALUES (1, '{}')`);
   const insert = db.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at, in_inbox, input_tokens, output_tokens)
-    VALUES ('https://example.com/jobs/0', 1, '{}', ?, ?, '2026-01-01', ?, 3, 4)`);
-  insert.run('a', '{"status":"Answered","model":"m","answers":{}}', 1);
-  insert.run(null, '{"status":"Skipped","reason":"Job has no description."}', 1);
-  insert.run('b', '{"status":"Failed","reason":"JEV timed out."}', 0);
-  insert.run('c', '{"status":"Answered","model":"m","answers":{}}', 0);
+    VALUES (?, 1, '{"questions":[]}', ?, ?, '2026-01-01', ?, 3, 4)`);
+  insert.run('https://example.com/jobs/0', 'a', '{"status":"Answered","model":"m","answers":{}}', 1);
+  insert.run('https://example.com/jobs/0', null, '{"status":"Skipped","reason":"Job has no description."}', 1);
+  insert.run('https://example.com/jobs/1', 'b', '{"status":"Failed","reason":"JEV timed out."}', 0);
+  insert.run('https://example.com/jobs/1', 'c', '{"status":"Answered","model":"m","answers":{}}', 0);
   db.exec('COMMIT');
   db.close();
 
@@ -364,7 +366,7 @@ it('019 migrates existing selectors and In use Prompts into the default YAML Pip
   before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('descriptionCheckPromptId', '10');
   before.prepare('INSERT INTO system_settings (key, value) VALUES (?, ?)').run('finalScorePromptId', '30');
   before.prepare("INSERT INTO jobs (url, data, first_seen, last_seen, intake_check) VALUES ('https://example.com/a', '{\"description\":\"Existing\"}', 'x', 'x', 'passed')").run();
-  before.prepare("INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES ('https://example.com/a', 20, '{}', 'd', '{\"status\":\"Answered\",\"model\":\"m\",\"answers\":{}}', 'x')").run();
+  before.prepare("INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at) VALUES ('https://example.com/a', 20, '{\"questions\":[]}', 'd', '{\"status\":\"Answered\",\"model\":\"m\",\"answers\":{}}', 'x')").run();
   before.exec('COMMIT');
   before.close();
 
@@ -403,4 +405,84 @@ it('019 leaves unavailable or ineligible selectors unbound so the Pipeline start
     const row = db.prepare('SELECT bindings FROM pipeline_config WHERE id = 1').get() as { bindings: string };
     expect(JSON.parse(row.bindings)).toEqual({ descriptionCheck: null, finalScore: null, steps: { scoring: [] } });
   } finally { db.close(); }
+});
+
+it('024 backfills Description and Job Metadata identities for every Job, and a second startup keeps them', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '024').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    else if (name === '019_yaml_pipeline.ts') yamlPipeline(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  const job = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, intake_check, page_check) VALUES (?, ?, 'x', 'x', ?, ?)`);
+  const page = before.prepare(`INSERT INTO job_pages (url, via, status, final_url, raw_file, fetched_at, description) VALUES (?, 'http', 200, ?, 'x', 'x', ?)`);
+  job.run('https://example.com/intake', JSON.stringify({ title: 'Engineer', company: 'Acme', description: ' Intake text ', remote: true }), 'passed', 'passed');
+  page.run('https://example.com/intake', 'https://example.com/intake', 'Page text');
+  job.run('https://example.com/page', JSON.stringify({ description: 'Rejected' }), 'failed', 'passed');
+  page.run('https://example.com/page', 'https://example.com/page', 'Page text');
+  job.run('https://example.com/unchecked', JSON.stringify({ title: 'Unchecked', description: 'Intake text' }), null, null);
+  job.run('https://example.com/invalid', '{}', 'failed', 'failed');
+  for (let i = 0; i < 1100; i++) job.run(`https://example.com/bulk/${i}`, JSON.stringify({ title: `Bulk ${i}` }), null, null);
+  before.exec('COMMIT');
+  before.close();
+
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  const expected = [
+    { url: 'https://example.com/intake', description: sha('Intake text'), metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote') },
+    { url: 'https://example.com/invalid', description: null, metadata: sha('missing') },
+    { url: 'https://example.com/page', description: sha('Page text'), metadata: sha('missing') },
+    { url: 'https://example.com/unchecked', description: null, metadata: sha('Job title: Unchecked') },
+  ];
+  const read = (db: DatabaseSync) => db.prepare(`SELECT url, description_digest AS description, job_metadata_digest AS metadata FROM jobs
+    WHERE url NOT LIKE '%/bulk/%' ORDER BY url`).all();
+  for (let startup = 0; startup < 2; startup++) {
+    const db = openDatabase(dataDir);
+    try {
+      expect(read(db)).toEqual(expected);
+      expect(db.prepare(`SELECT count(*) AS n FROM jobs WHERE url LIKE '%/bulk/%' AND job_metadata_digest IS NULL`).get()).toEqual({ n: 0 });
+      expect(db.prepare(`SELECT job_metadata_digest AS metadata FROM jobs WHERE url = 'https://example.com/bulk/1099'`).get())
+        .toEqual({ metadata: sha('Job title: Bulk 1099') });
+    } finally { db.close(); }
+  }
+});
+
+it('025 creates judgment_facts keyed by Job and Prompt without touching existing judgments, and is idempotent', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '025').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    else if (name === '019_yaml_pipeline.ts') yamlPipeline(before);
+    else if (name === '024_job_evidence_digests.ts') jobEvidenceDigests(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  before.prepare(`INSERT INTO judgments (url, prompt_id, definition, input_digest, outcome, evaluated_at)
+    VALUES ('https://example.com/a', 2, '{}', 'd1', '{"status":"Answered","model":"m","answers":{}}', '2026-01-01T00:00:00.000Z')`).run();
+  before.exec('COMMIT');
+  before.close();
+
+  for (let startup = 0; startup < 2; startup++) {
+    const db = openDatabase(dataDir);
+    try {
+      const columns = (db.prepare(`PRAGMA table_info(judgment_facts)`).all() as { name: string }[]).map(col => col.name);
+      expect(columns).toEqual([
+        'url', 'prompt_id', 'judgment_id', 'input_digest', 'unique_prompt_digest',
+        'description_digest', 'job_metadata_digest', 'outlet_digest', 'evaluated_at',
+        'noul_probabilities', 'normalized_ratings', 'non_scoring_use', 'answer_digest', 'outlet_recipe', 'last_judged_at',
+      ]);
+      expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
+    } finally { db.close(); }
+  }
 });

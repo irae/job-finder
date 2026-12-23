@@ -18,8 +18,8 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, pipeline:
     if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
     if (!('pipelineError' in outcome)) return outcome;
     const [stored] = jobs.list(url);
-    const projection = (await judgments.triageProjections(true, url)).forJob(url, true);
-    const job = { ...stored, ...projection.triage, judgments: projection.judgments };
+    const [{ triage, judgments: projected }] = (await judgments.inbox(true)).rows([url]);
+    const job = { ...stored, ...triage, judgments: projected };
     return { ...outcome, job, judgments: job.judgments, pipelineAttempt: jobs.pipelineAttempt(url) };
   }, 'Could not judge Job');
 }

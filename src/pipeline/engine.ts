@@ -3,13 +3,14 @@ import { jobPageFetcher, resolvePostingApi, type PageFetcher } from '../jobpages
 import { fetchAndSaveJobPage, usablePageDescription } from '../jobpages/single.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import { prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgment/description-check.ts';
-import { prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
+import { captureInputIdentities, prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
 import type { Jev } from '../judgment/jev.ts';
+import { outletRecipe, renderOutlet, type OutletSource } from '../judgment/outlet.ts';
 import { isDealBreaker } from '../judgment/prompt.ts';
 import type { JevWait } from '../judgment/cooldown.ts';
 import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
-import type { CommitCall, JudgmentStore } from '../store/judgments.ts';
+import type { CommitCall, JudgmentStore, ScoringCapture } from '../store/judgments.ts';
 import { discardPipelineProgress, intakeRevision, startPipelineAttempt, updatePipelineAttempt, type PipelineAttemptOutcomes, type PipelineStepOutcome } from '../store/pipeline-attempts.ts';
 import type { PipelineSnapshot } from '../store/pipeline.ts';
 import type { Prompt } from '../judgment/prompt.ts';
@@ -32,7 +33,8 @@ export type PipelineAttemptOptions = {
 };
 
 type SuspendedAttempt = { revision: number; snapshot: PipelineSnapshot; promptById: Map<number, Prompt>; candidate: CandidateDocuments;
-  evidence: JobEvidence; outcomes: PipelineAttemptOutcomes; executionOrder: string[]; startedAt: string; requiredSteps: string[] };
+  evidence: JobEvidence; outcomes: PipelineAttemptOutcomes; executionOrder: string[]; startedAt: string; requiredSteps: string[];
+  answers: Map<number, OutletSource> };
 type Lease = { revision: number; url: string; origin: PipelineOrigin; step: string | null; backend: string | null;
   superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; done: Promise<PipelineAttemptResult>; jevWaiters: number };
 type Deferral = { attempt: SuspendedAttempt; origin: PipelineOrigin; refreshAfter: string; timer?: NodeJS.Timeout };
@@ -172,6 +174,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     const config = prior ? undefined : options.snapshot ?? await snapshotConfig(snapshot, false);
     const promptById = prior?.promptById ?? new Map(config!.prompts.map(prompt => [prompt.id, prompt]));
     const candidate = prior?.candidate ?? config!.candidate;
+    const answers = prior?.answers ?? new Map<number, OutletSource>();
     if (!current()) return interruption();
     const started = prior ? null : startPipelineAttempt(db, url, revision, snapshot.definition.order,
       [...snapshot.definition.scoringStepIds, snapshot.definition.finalScoreId]);
@@ -240,16 +243,16 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       }
       return true;
     };
-    const runJudgment = async (prompt: Prompt, input: ReturnType<typeof prepareInput>) => {
+    const runJudgment = async (prompt: Prompt, input: ReturnType<typeof prepareInput>, scoring?: ScoringCapture) => {
       if ('status' in input) throw new Error(input.reason);
       while (current()) {
         const recorded = await judgments.record({ url, prompt }, input, jev, {
-          stop: signal, discardOnAbort: lease.cancelled, commitCall: options.commitCall,
+          stop: signal, discardOnAbort: scoring ? signal : lease.cancelled, commitCall: options.commitCall, scoring,
           throttleScope: `${lease.origin === 'intake' ? 'Intake' : lease.origin === 'run' ? 'Deferred' : 'Preview'} Pipeline`,
         });
         if (recorded.outcome.status === 'Answered') {
           if (recorded.reused && current()) options.onReuse?.(prompt.id);
-          return { reused: recorded.reused, answer: recorded.outcome };
+          return { reused: recorded.reused, answer: recorded.outcome, answerDigest: recorded.answerDigest ?? null };
         }
         if (recorded.outcome.status !== 'Rate limited') throw new Error(recorded.outcome.reason);
         if (!current()) break;
@@ -297,7 +300,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
           if (!current()) return interruption();
           if (typeof fetched === 'object') {
             save();
-            suspend(jobId, lease.origin, fetched.deferred, { revision, snapshot, promptById, candidate, evidence, outcomes, executionOrder, startedAt, requiredSteps });
+            suspend(jobId, lease.origin, fetched.deferred, { revision, snapshot, promptById, candidate, evidence, outcomes, executionOrder, startedAt, requiredSteps, answers });
             return { status: 'deferred', refreshAfter: fetched.deferred };
           }
           outcomes[id] = { status: 'finished', result: fetched };
@@ -330,7 +333,13 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             const prompt = promptFor(promptId);
             if (!prompt) return { promptId, status: 'error' as const, reason: 'Bound Prompt is unavailable.' };
             try {
-              const { reused, answer } = await runJudgment(prompt, prepareInput(prompt, evidence, candidate));
+              const { reused, answer, answerDigest } = await runJudgment(prompt, prepareInput(prompt, evidence, candidate), {
+                identities: captureInputIdentities(prompt, evidence, candidate),
+              });
+              if (answer.status === 'Answered') {
+                const { model, answers: values, evaluatedAt } = answer;
+                answers.set(prompt.id, { judgment: { prompt, state: 'Answered', answer: { status: 'Answered', model, answers: values }, evaluatedAt }, answerDigest });
+              }
               return { promptId, status: 'finished' as const, reused, answer };
             } catch (error) { return { promptId, status: 'error' as const, reason: error instanceof Error ? error.message : String(error) }; }
           }));
@@ -353,10 +362,19 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             const ids = typeof value === 'number' ? [value] : Array.isArray(value) ? value : [];
             return ids.map(promptFor).filter((prompt): prompt is NonNullable<typeof prompt> => !!prompt);
           }).sort((a, b) => a.id - b.id);
-          const projection = judgments.outletProjections(scoring, candidate, url)(url, evidence);
-          if (projection.judgments.some(item => item.state !== 'Answered')) throw new Error('Required scoring Judgments are not available for Final Score.');
-          const finalEvidence = { ...evidence, outlet: projection.renderOutlet() };
-          await runJudgment(finalPrompt, prepareInput(finalPrompt, finalEvidence, candidate));
+          const upstream = scoring.map(prompt => answers.get(prompt.id));
+          if (upstream.some(item => !item)) throw new Error('Required scoring Judgments are not available for Final Score.');
+          const sources = upstream as OutletSource[];
+          let rendered: string | undefined;
+          const outlet = { recipe: outletRecipe(sources), render: () => rendered ??= renderOutlet(sources.map(item => item.judgment)) };
+          if (judgments.reuseRetainedFinalScore({ url, prompt: finalPrompt }, evidence, candidate, outlet)) {
+            if (current()) options.onReuse?.(finalPrompt.id);
+          } else {
+            const finalEvidence = { ...evidence, outlet: outlet.render(), outletRecipe: outlet.recipe };
+            await runJudgment(finalPrompt, prepareInput(finalPrompt, finalEvidence, candidate), {
+              identities: captureInputIdentities(finalPrompt, finalEvidence, candidate),
+            });
+          }
           if (!current()) break;
           outcomes[id] = { status: 'finished' };
         }

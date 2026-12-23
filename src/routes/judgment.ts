@@ -35,7 +35,7 @@ function readGroup(group: unknown): JobGroup {
   return group as JobGroup;
 }
 
-function readExampleJobs(): ExampleJob[] {
+export function readExampleJobs(): ExampleJob[] {
   return JSON.parse(readFileSync(new URL('../../samples/judgment/jobs.json', import.meta.url), 'utf8'));
 }
 
@@ -58,7 +58,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       throw new RequestError(promptId === 'all' ? 400 : 404, promptId === 'all' ? 'No Prompts are in use. Bind an ordinary Prompt in Pipeline first.' : 'Prompt not found. Save it first.');
     }
     if (prompts.some(prompt => prompt.archived)) throw new RequestError(400, 'Archived Prompts cannot be previewed. Restore the Prompt first.');
-    return prompts;
+    return { prompts, upstream: inUse };
   }
   const isPromptId = (promptId: unknown) => promptId === 'all' || Number.isInteger(promptId);
   const isDescriptionCheck = (promptId: unknown) => promptId !== 'all' && promptId === store.descriptionCheckPromptId();
@@ -66,20 +66,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     if (group === 'examples') return examples().slice(0, 20);
     if (group === 'starred') return jobs.starred().slice(0, 20);
     if (group === 'invalid') return jobs.invalid().slice(0, 20);
-    const { forJob } = await store.triageProjections(true);
-    const candidates = jobs.list().map(job => ({ job, ...forJob(job.url) }));
-    if (group === 'not-run') return candidates.filter(row => {
-      if (row.job.archived || row.triage.stopped) return false;
-      const attempt = jobs.pipelineAttempt(row.job.url);
-      return !attempt || Object.values(attempt.outcomes).every(outcome => outcome.status === 'queued');
-    }).slice(0, 20).map(row => row.job);
-    if (group === 'incomplete') return candidates.filter(row => !row.job.archived && !row.triage.stopped && row.triage.incomplete).slice(0, 20).map(row => row.job);
-    if (group === 'stopped') return candidates.filter(row => row.triage.stopped).slice(0, 20).map(row => row.job);
-    const inbox = candidates.filter(row => !row.job.archived && row.job.applied === null && !row.triage.stopped)
-      .filter(row => row.triage.state !== 'Invalid');
-    const listed = group === 'deal-breakers' ? inbox.filter(row => row.dealBreaker)
-      : inbox.filter(row => row.rawScore !== null).sort((a, b) => group === 'best' ? b.rawScore! - a.rawScore! : a.rawScore! - b.rawScore!);
-    return listed.slice(0, 20).map(row => row.job);
+    const urls = (await store.inbox(true)).group(group, 20);
+    const listed = new Map(jobs.listed(urls).map(job => [job.url, job]));
+    return urls.map(url => listed.get(url)!);
   }
   const groupOf = (group: unknown) => group === undefined ? jobs.starred().length ? 'starred' : 'examples' : readGroup(group);
   const evidenceFor = (group: JobGroup) => group === 'examples'
@@ -148,11 +137,11 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   };
   async function savedAnswers(url: string, job: JobEvidence, prompts: Prompt[], input: DescriptionInput | null, group: JobGroup, candidate: CandidateDocuments) {
     if (!input) return prompts.map(prompt => ({
-      url, promptId: prompt.id, ...store.previewAnswer({ url, prompt }, job, candidate),
+      url, promptId: prompt.id, ...store.previewAnswer({ url, prompt }, job, candidate, group !== 'examples'),
     }));
     const prompt = prompts[0]!;
     const found = await checkDescriptionInput(url, job.intake, input, prompt, group === 'examples', false,
-      async evidence => store.previewAnswer({ url, prompt }, evidence, candidate));
+      async evidence => store.previewAnswer({ url, prompt }, evidence, candidate, false));
     return [{
       url, promptId: prompt.id,
       outcome: found && 'outcome' in found ? found.outcome : null,
@@ -168,12 +157,12 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       throw new RequestError(400, 'Preview judges saved Prompts only. Save the Prompt, then send its ID.');
     }
     const input = descriptionInput(body.promptId, body.input);
-    const prompts = savedPrompts(body.promptId);
+    const { prompts, upstream } = savedPrompts(body.promptId);
     const group = groupOf(body.group);
     const url = body.jobUrl;
     const job = (await groupJobs(group)).some(job => job.url === url) ? evidenceFor(group)(url) : undefined;
     if (!job) throw new RequestError(404, 'Preview Job not found. Reload to see the current choices.');
-    return { url, prompts, job, input, group };
+    return { url, prompts, upstream, job, input, group };
   }
   async function batchInput(req: IncomingMessage) {
     const body = await readJson(req);
@@ -182,7 +171,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     }
     if (!isPromptId(body.promptId)) throw new RequestError(400, 'Expected a saved Prompt ID (or "all")');
     const input = descriptionInput(body.promptId, body.input);
-    const prompts = savedPrompts(body.promptId);
+    const { prompts, upstream } = savedPrompts(body.promptId);
     const group = body.group === undefined ? 'starred' : readGroup(body.group);
     const listed = (await groupJobs(group)).map(job => job.url);
     if (body.urls !== undefined && (!Array.isArray(body.urls) || body.urls.some(url => typeof url !== 'string'))) {
@@ -191,7 +180,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
     const urls = body.urls === undefined ? listed : [...new Set(body.urls as string[])];
     if (urls.some(url => !listed.includes(url))) throw new RequestError(409, 'The Preview Job group changed. Refresh it before running this batch.');
     if (!urls.length) throw new RequestError(400, group === 'starred' ? 'Nothing is Starred. Star Jobs or choose another group.' : 'This Job group is empty. Choose another group.');
-    return { prompts, urls, input, group };
+    return { prompts, upstream, urls, input, group };
   }
   return {
     prompts: json(() => store.prompts()),
@@ -236,8 +225,8 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       if (urls.some(url => !listed.some(job => job.url === url))) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
       const present = async (url: string, outcome: { pipelineError: string | null }) => {
         const [stored] = jobs.list(url);
-        const projection = (await store.triageProjections(true, url)).forJob(url, true);
-        return { url, ...outcome, job: { ...stored, ...projection.triage, judgments: projection.judgments }, pipelineAttempt: jobs.pipelineAttempt(url) };
+        const [{ triage, judgments }] = (await store.inbox(true)).rows([url]);
+        return { url, ...outcome, job: { ...stored, ...triage, judgments }, pipelineAttempt: jobs.pipelineAttempt(url) };
       };
       const run = async (url: string) => {
         const outcome = await pipeline.runOne(encodeJobId(url));
@@ -287,22 +276,26 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       return { group, jobs: (await groupJobs(group)).map(previewJob), starredUrls: jobs.starred().map(job => job.url) };
     }),
     preview: json(async req => {
-      const { url, prompts, job, input, group } = await previewInput(req);
-      const candidate = await store.candidate([...prompts, ...store.inUse()]);
-      const judged = new Map<number, Promise<{ outcome: Outcome; reused: boolean }>>();
+      const { url, prompts, upstream, job, input, group } = await previewInput(req);
+      const candidate = await store.candidate([...prompts, ...upstream]);
+      const replace = group !== 'examples' && input === null;
+      const judged = new Map<number, Promise<{ outcome: Outcome; reused: boolean; answerDigest?: string }>>();
       const judge = (prompt: Prompt, evidence: JobEvidence | Describe = job) => {
-        if (!judged.has(prompt.id)) judged.set(prompt.id, store.runPreview({ url, prompt }, evidence, candidate, jev));
+        if (!judged.has(prompt.id)) judged.set(prompt.id, store.runPreview({ url, prompt }, evidence, candidate, jev, { replace }));
         return judged.get(prompt.id)!;
       };
       const results = [];
       for (const prompt of prompts) {
         if (input) {
-          results.push({ promptId: prompt.id, ...await judge(prompt, describe(url, job, input, prompt, group)) });
+          const { answerDigest: _, ...result } = await judge(prompt, describe(url, job, input, prompt, group));
+          results.push({ promptId: prompt.id, ...result });
           continue;
         }
         const fresh = usesPill(prompt.context, '<Outlet>') && !job.description.state
-          ? await store.freshOutlet(url, job, candidate, async item => (await judge(item)).outcome) : { outlet: '' };
-        results.push({ promptId: prompt.id, ...'outlet' in fresh ? await judge(prompt, { ...job, outlet: fresh.outlet }) : { outcome: fresh, reused: false } });
+          ? await store.freshOutlet(upstream, judge) : { outlet: '', outletRecipe: null };
+        const { answerDigest: _, ...result } = 'outlet' in fresh
+          ? await judge(prompt, { ...job, outlet: fresh.outlet, outletRecipe: fresh.outletRecipe }) : { outcome: fresh, reused: false };
+        results.push({ promptId: prompt.id, ...result });
         if (results.at(-1)?.outcome.status === 'Rate limited') break;
       }
       const counts = { answered: 0, reused: 0, failed: 0, blocked: 0, unchecked: 0, invalid: 0 };
@@ -324,13 +317,14 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       return { results: (await savedAnswers(url, job, prompts, input, group, candidate)).map(({ promptId, outcome, lastFailure }) => ({ promptId, outcome, ...(lastFailure ? { lastFailure } : {}) })) };
     }),
     starredBatch: json(async req => {
-      const { prompts, urls, input, group } = await batchInput(req);
+      const { prompts, upstream, urls, input, group } = await batchInput(req);
       if (running) throw new RequestError(409, running === 'pipeline' ? 'A Pipeline preview is already in progress' : 'A JEV batch is already in progress');
       running = 'batch';
       try {
         const report = await store.starredBatch(urls, prompts, jev, {
-          scope: groupScopes[group], evidence: evidenceFor(group),
+          upstream, scope: groupScopes[group], evidence: evidenceFor(group),
           describe: input ? (url, job) => describe(url, job, input, prompts[0]!, group) : undefined,
+          replace: group !== 'examples' && input === null,
         });
         summarize('Starred batch', report, report.problems.length);
         return report;

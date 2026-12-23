@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { jobEvidenceDigests } from '../judgment/inputs.ts';
 import type { JobEvidence } from '../judgment/pills.ts';
 
 export type JobDescription = { state: null; text: string } | { state: 'Unchecked' | 'Invalid'; text: null };
@@ -25,9 +26,28 @@ export function jobEvidence({ data, ...checks }: DescriptionRow): JobEvidence {
   return { description: describe(intakeDescription(intake), checks), intake };
 }
 
+export function evidenceDigests(row: DescriptionRow) {
+  const { description, jobMetadata } = jobEvidenceDigests(jobEvidence(row));
+  return { description, metadata: jobMetadata };
+}
+
+export function refreshEvidenceDigests(db: DatabaseSync, url: string) {
+  const row = db.prepare(`SELECT ${descriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`)
+    .get(url) as DescriptionRow | undefined;
+  if (!row) return;
+  const { description, metadata } = evidenceDigests(row);
+  db.prepare(`UPDATE jobs SET description_digest = ?, job_metadata_digest = ?
+    WHERE url = ? AND (description_digest IS NOT ? OR job_metadata_digest IS NOT ?)`).run(description, metadata, url, description, metadata);
+}
+
 export function recordDescriptionCheck(db: DatabaseSync, url: string, source: DescriptionSource, result: DescriptionCheck | null) {
   const column = source === 'intake' ? 'intake_check' : 'page_check';
-  db.prepare(`UPDATE jobs SET ${column} = ? WHERE url = ?`).run(result, url);
+  db.exec('SAVEPOINT description_check');
+  try {
+    db.prepare(`UPDATE jobs SET ${column} = ? WHERE url = ?`).run(result, url);
+    refreshEvidenceDigests(db, url);
+    db.exec('RELEASE description_check');
+  } catch (error) { db.exec('ROLLBACK TO description_check; RELEASE description_check'); throw error; }
 }
 
 export function* uncheckedJobUrls(db: DatabaseSync) {

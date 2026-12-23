@@ -1,5 +1,5 @@
 import { inject } from 'light-my-request';
-import { strictEqual } from 'node:assert';
+import { deepStrictEqual, strictEqual } from 'node:assert';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp, type AppOptions } from '../../src/app.ts';
 import { DEFAULT_PIPELINE_YAML } from '../../src/pipeline/definition.ts';
+import { refreshEvidenceDigests } from '../../src/store/description.ts';
 
 export function testApp(t: { teardown: (callback: () => void) => unknown }, options: AppOptions = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
@@ -43,11 +44,81 @@ export function seedJobPage(app: Pick<ReturnType<typeof testApp>, 'dataDir'>, ur
 export function checkPages(db: DatabaseSync) {
   db.exec(`UPDATE jobs SET page_check = CASE WHEN job_pages.status BETWEEN 200 AND 299 AND trim(coalesce(job_pages.description, '')) <> ''
     THEN 'passed' ELSE 'failed' END FROM job_pages WHERE job_pages.url = jobs.url`);
+  for (const { url } of db.prepare('SELECT url FROM job_pages').all() as { url: string }[]) refreshEvidenceDigests(db, url);
 }
 
 export async function setJobFlags(app: Pick<ReturnType<typeof testApp>, 'handler'>, url: string, flags: object) {
   const response = await inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: flags });
   strictEqual(response.statusCode, 200, response.body);
+}
+
+type ListedRow = { id: string; url: string; judgments: Record<string, unknown>[] } & Record<string, unknown>;
+type DetailBody = { job: Record<string, unknown>; judgments: ({ prompt: { id: number } } & Record<string, unknown>)[] } & Record<string, unknown>;
+
+export async function inboxAgreement(app: Pick<ReturnType<typeof testApp>, 'handler'>, query = 'view=inbox&incomplete=true') {
+  const get = async (path: string) => {
+    const response = await inject(app.handler, path);
+    strictEqual(response.statusCode, 200, `${path}: ${response.body}`);
+    return response.json();
+  };
+  const full = await get(`/api/jobs?${query}&limit=1000`);
+  const listed = full.jobs as ListedRow[];
+  const paged: ListedRow[] = [];
+  for (let offset: number | null = 0; offset !== null;) {
+    const { jobs, hasMore, nextOffset, ...rest } = await get(`/api/jobs?${query}&limit=2&offset=${offset}`);
+    const { jobs: _jobs, hasMore: _hasMore, nextOffset: _nextOffset, ...expected } = full;
+    deepStrictEqual(rest, expected, `page at ${offset} of ${query}`);
+    paged.push(...jobs);
+    offset = nextOffset;
+  }
+  deepStrictEqual(paged, listed, `paged ${query}`);
+  const params = new URLSearchParams(query);
+  const view = params.get('view') ?? 'inbox';
+  const toggle = (name: string) => params.get(name) === 'true' ? view : '';
+  const filters = params.get('questionFilters');
+  const counts = await get(`/api/jobs/counts?hideDealBreakers=${toggle('hideDealBreakers')}&incomplete=${toggle('incomplete')}${
+    filters ? `&questionFilters=${encodeURIComponent(filters)}` : ''}`);
+  strictEqual(counts[view], full.total, `counts for ${query}`);
+  for (const [index, { judgments, ...job }] of listed.entries()) {
+    const detail = await get(`/api/jobs/${job.id}?${query}`) as DetailBody;
+    deepStrictEqual(
+      { previous: detail.previous, next: detail.next, hidden: detail.hidden, position: detail.position, total: detail.total },
+      { previous: listed[index - 1]?.id ?? null, next: listed[index + 1]?.id ?? null, hidden: false, position: index + 1, total: full.total },
+      `detail neighbors of ${job.url} in ${query}`);
+    deepStrictEqual(Object.fromEntries(Object.keys(job).map(key => [key, detail.job[key]])), job, `detail of ${job.url}`);
+    deepStrictEqual(detail.judgments.map(({ prompt, ...judgment }) => ({ ...judgment, promptId: prompt.id })), judgments,
+      `detail Judgments of ${job.url}`);
+  }
+  const unfiltered = (otherView: string) => {
+    const broader = new URLSearchParams(params);
+    broader.set('view', otherView);
+    broader.set('incomplete', 'true');
+    broader.delete('hideDealBreakers');
+    broader.delete('questionFilters');
+    return get(`/api/jobs?${broader}&limit=1000`);
+  };
+  const shown = new Set(listed.map(job => job.id));
+  const inView = (await unfiltered(view)).jobs as ListedRow[];
+  const elsewhere = new Map<string, ListedRow>();
+  for (const other of ['inbox', 'unread', 'starred', 'started', 'applied', 'archived']) {
+    for (const job of (await unfiltered(other)).jobs as ListedRow[]) elsewhere.set(job.id, job);
+  }
+  for (const job of inView) elsewhere.delete(job.id);
+  const hiddenNeighbors = (index: number) => ({
+    previous: inView.slice(0, index).findLast(job => shown.has(job.id))?.id ?? null,
+    next: inView.slice(index + 1).find(job => shown.has(job.id))?.id ?? null,
+  });
+  for (const [job, expected] of [
+    ...inView.flatMap((job, index) => shown.has(job.id) ? [] : [[job, hiddenNeighbors(index)] as const]),
+    ...[...elsewhere.values()].map(job => [job, { previous: null, next: null }] as const),
+  ]) {
+    const detail = await get(`/api/jobs/${job.id}?${query}`) as DetailBody;
+    deepStrictEqual(
+      { previous: detail.previous, next: detail.next, hidden: detail.hidden, position: detail.position, total: detail.total },
+      { ...expected, hidden: true, position: null, total: full.total },
+      `detail neighbors of hidden ${job.url} in ${query}`);
+  }
+  return full as { jobs: ListedRow[]; total: number; inbox: Record<string, number>; result: Record<string, number> };
 }
 
 export async function setPipeline(

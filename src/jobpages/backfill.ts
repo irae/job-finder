@@ -1,6 +1,6 @@
 import { jobPageFetcher, postingApi, type PageFetcher } from './fetch.ts';
 import { fetchAndSaveJobPage, usablePageDescription } from './single.ts';
-import { checkDescription, descriptionCheckEvidence, prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgment/description-check.ts';
+import { checkDescription, prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import { inputDigest, type JobEvidence } from '../judgment/inputs.ts';
 import type { Jev } from '../judgment/jev.ts';
 import type { PromptDraft } from '../judgment/prompt.ts';
@@ -21,7 +21,7 @@ export interface BackfillOptions {
 function intakeCheckNow(judgments: JudgmentStore, prompt: PromptDraft, url: string, intake: JobEvidence['intake']) {
   const text = intakeDescription(intake);
   if (!text) return null;
-  const { outcome: saved } = judgments.previewAnswer({ url, prompt }, descriptionCheckEvidence(intake, text), { profile: '', preferences: '' });
+  const saved = judgments.reuseDescriptionCheck({ url, prompt }, intake, text);
   return saved?.status === 'Answered' ? resolveDescriptionCheck(prompt, saved) : 'stale';
 }
 

@@ -6,7 +6,8 @@ import { createApp } from '../../src/app.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft, Question } from '../../src/judgment/prompt.ts';
-import { checkPages, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { refreshEvidenceDigests } from '../../src/store/description.ts';
+import { checkPages, inboxAgreement, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const levels = (count: number) => Array.from({ length: count }, (_, i) => ({ id: i + 1, name: `Level ${i}`, description: '' }));
 const rating = (id: number, count: number): Question =>
@@ -58,13 +59,19 @@ for (const name of ['top', 'mid', 'low', 'stale', 'failing']) {
   await write(name, { starred: false });
 }
 db.prepare(`UPDATE job_pages SET description = 'fit=0 pay=0 changed' WHERE url = ?`).run(url('stale'));
+refreshEvidenceDigests(db, url('stale'));
 for (const [name, seen, judged] of [['top', '2026-02-01', '2026-03-01'], ['mid', '2026-02-03', '2026-03-04'], ['low', '2026-02-03', '2026-03-02'], ['stale', '2026-02-02', null],
   ['failing', '2026-02-04', null], ['unfetched', '2026-02-05', null], ['invalid', '2026-02-06', null], ['shelved', '2026-02-07', null]] as const) {
   db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(`${seen}T00:00:00.000Z`, url(name));
-  if (judged) db.prepare('UPDATE judgments SET evaluated_at = ? WHERE url = ?').run(`${judged}T00:00:00.000Z`, url(name));
+  if (judged) for (const table of ['judgments', 'judgment_facts']) {
+    db.prepare(`UPDATE ${table} SET evaluated_at = ? WHERE url = ?`).run(`${judged}T00:00:00.000Z`, url(name));
+  }
+  db.prepare('UPDATE judgment_facts SET last_judged_at = evaluated_at WHERE url = ?').run(url(name));
 }
-db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-03T00:00:00.000Z' WHERE url = ? AND prompt_id = 1`).run(url('stale'));
-db.prepare(`UPDATE judgments SET evaluated_at = '2026-03-05T00:00:00.000Z' WHERE url = ? AND prompt_id = 2`).run(url('stale'));
+for (const [promptId, judged] of [[1, '2026-03-03T00:00:00.000Z'], [2, '2026-03-05T00:00:00.000Z']] as const) {
+  db.prepare('UPDATE judgments SET evaluated_at = ? WHERE url = ? AND prompt_id = ?').run(judged, url('stale'), promptId);
+  db.prepare('UPDATE judgment_facts SET evaluated_at = ?, last_judged_at = ? WHERE url = ? AND prompt_id = ?').run(judged, judged, url('stale'), promptId);
+}
 for (const name of ['top', 'failing']) await setJobFlags(app, url(name), { starred: true });
 await write('shelved', { archived: true });
 await write('low', { archived: true });
@@ -249,4 +256,68 @@ t.test('the selected Final Score Prompt controls ranking; Not judged falls back 
   t.match((await inject(app.handler, '/api/jobs?view=inbox')).json(), {
     inbox: { stale: 2, notScored: 5 }, result: { stale: 2, notScored: 5 },
   }, 'leftover Final Score Judgments count as Stale but not as answers from Prompts in use');
+});
+
+t.test('list, paging, counts and detail agree across sorts, views, toggles and filters, under edits and after a restart', async t => {
+  const final = { ...pay, id: 3, title: 'Synthesis', context: 'Synthesize\n\n<Outlet>', enabled: false, questions: [rating(31, 3), rating(32, 5)] };
+  const put = (path: string, payload: object) => inject(app.handler, { method: 'PUT', url: path, payload });
+  await setPipeline(app, { scoring: [fit.id, pay.id], finalScore: 3 });
+  const queries = [
+    ...['inbox', 'unread', 'starred', 'started', 'applied', 'archived'].map(view => `view=${view}&incomplete=true`),
+    ...['rating', 'lastSeen', 'posted', 'lastJudged'].flatMap(sort => [`sort=${sort}`, `sort=${sort}&incomplete=true&hideDealBreakers=true`]),
+    `view=inbox&incomplete=true&${filters({ '1:12': 'yes' })}`, `view=inbox&incomplete=true&${filters({ '1:13': 'no' })}`,
+    `view=archived&hideDealBreakers=true`,
+  ];
+  const agreeing = async (label: string) => {
+    const bodies: string[] = [];
+    for (const query of queries) {
+      await inboxAgreement(app, query);
+      bodies.push((await inject(app.handler, `/api/jobs?${query}`)).body);
+    }
+    t.pass(label);
+    return bodies;
+  };
+  const stateOf = async (name: string) => (await inboxAgreement(app)).jobs.find(job => job.url === url(name));
+
+  const jobData = () => ['jobs', 'judgments', 'judgment_facts', 'pipeline_attempts', 'pipeline_progress', 'jev_failures']
+    .map(table => JSON.stringify(db.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()));
+  const untouched = jobData();
+  await agreeing('with a Final Score answer on some Jobs');
+  t.match(await stateOf('mid'), { finalScoreStale: true, judgments: [{ state: 'Answered' }, { state: 'Answered' }, { state: 'Stale', finalScore: true }] });
+
+  t.equal((await put('/api/prompts/3', { ...final, context: 'Synthesize carefully\n\n<Outlet>' })).statusCode, 200);
+  await agreeing('after a Final Score template edit');
+  t.match(await stateOf('top'), { finalScoreStale: true, judgments: [{}, {}, { state: 'Stale', finalScore: true }] });
+  t.equal((await put('/api/prompts/3', final)).statusCode, 200);
+  t.match(await stateOf('top'), { finalScoreStale: false, judgments: [{}, {}, { state: 'Answered', finalScore: true }] });
+
+  const remote = fit.questions[1]!;
+  const edited = { ...fit, questions: [fit.questions[0]!, { ...remote, threshold: 0.95 }, fit.questions[2]!] };
+  t.equal((await put('/api/prompts/1', edited)).statusCode, 200);
+  t.same(await titles('view=inbox&hideDealBreakers=true'), [], 'a stricter Threshold reinterprets the saved probability locally');
+  await agreeing('after an included Threshold edit');
+  t.match(await stateOf('top'), { finalScoreStale: true, judgments: [{ state: 'Answered' }, { state: 'Answered' }, { state: 'Stale' }] });
+  t.equal((await put('/api/prompts/1', { ...edited, questions: [fit.questions[0]!, { ...remote, threshold: 0.95, excludeFromFinalScore: true }, fit.questions[2]!] })).statusCode, 200);
+  await agreeing('after excluding a Question from the Final Score');
+  t.equal((await put('/api/prompts/1', fit)).statusCode, 200);
+  t.match(await stateOf('top'), { finalScoreStale: false });
+
+  const added = { ...pay, id: 4, title: 'Added', context: 'added <Job>', questions: [rating(41, 3)] };
+  t.equal((await put('/api/prompts/4', added)).statusCode, 200);
+  await setPipeline(app, { scoring: [fit.id, pay.id, added.id], finalScore: 3 });
+  await setCandidateDocument(app, 'profile', 'Not read by these Prompts');
+  await agreeing('after binding a Prompt with no answers');
+  t.match(await stateOf('top'), { incomplete: true, judgments: [{ state: 'Answered' }, { state: 'Answered' }, { state: 'Not judged' }, {}] },
+    'a newly required Prompt with no answer is Incomplete, not Stale');
+  await setPipeline(app, { scoring: [fit.id, pay.id], finalScore: 3 });
+  t.match(await stateOf('top'), { incomplete: false, finalScoreStale: false });
+  t.same(jobData(), untouched, 'configuration edits and the reads after them write no Job or Judgment data');
+
+  const before = await agreeing('before a restart');
+  const restarted = createApp(app.dataDir, { jev });
+  t.teardown(restarted.close);
+  for (const [index, query] of queries.entries()) {
+    t.equal((await inject(restarted.handler, `/api/jobs?${query}`)).body, before[index], `same response after a restart: ${query}`);
+    await inboxAgreement(restarted, query);
+  }
 });

@@ -30,10 +30,10 @@ export function stripAgentJob(value: JobDetail) {
 }
 
 async function pendingJobs(store: JobStore, judgments: JudgmentStore, includeAcknowledged: boolean) {
-  const { forJob } = await judgments.triageProjections(true);
-  return store.list()
-    .filter(item => !item.archived && (item.applied === 'apply-clicked' || (includeAcknowledged && item.applied === 'agent-acknowledged')))
-    .map(item => stripAgentJob(store.detail({ ...item, ...forJob(item.url).triage })));
+  const pending = store.list()
+    .filter(item => !item.archived && (item.applied === 'apply-clicked' || (includeAcknowledged && item.applied === 'agent-acknowledged')));
+  const triage = new Map((await judgments.inbox(false)).rows(pending.map(item => item.url)).map(row => [row.url, row.triage]));
+  return pending.map(item => stripAgentJob(store.detail({ ...item, ...triage.get(item.url)! })));
 }
 
 function requireBearer(agent: AgentHub, req: IncomingMessage) {
@@ -126,8 +126,8 @@ export function postApply(store: JobStore, judgments: JudgmentStore, agent: Agen
       agent.assertCanApply(url);
       store.setFlags(url, { applied: 'apply-clicked', read: true, archived: false });
       const updated = store.list(url)[0]!;
-      const { forJob } = await judgments.triageProjections(true);
-      const detail = store.detail({ ...updated, ...forJob(url).triage });
+      const [{ triage }] = (await judgments.inbox(false)).rows([url]);
+      const detail = store.detail({ ...updated, ...triage });
       const job = stripAgentJob(detail);
       if (agent.isConnected()) {
         const pending = await pendingJobs(store, judgments, false);

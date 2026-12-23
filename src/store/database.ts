@@ -6,12 +6,16 @@ import { up as jobPageFiles } from '../../migrations/005_job_page_files.ts';
 import { up as descriptionChecks } from '../../migrations/015_description_checks.ts';
 import { up as appliedLifecycle } from '../../migrations/016_applied_lifecycle.ts';
 import { up as yamlPipeline } from '../../migrations/019_yaml_pipeline.ts';
+import { up as jobEvidenceDigests } from '../../migrations/024_job_evidence_digests.ts';
+import { up as retainOneJudgment } from '../../migrations/029_retain_one_judgment.ts';
 
 const scripted: Record<string, (db: DatabaseSync, dataDir: string) => void> = {
   '005_job_page_files.ts': jobPageFiles,
   '015_description_checks.ts': descriptionChecks,
   '016_applied_lifecycle.ts': appliedLifecycle,
   '019_yaml_pipeline.ts': yamlPipeline,
+  '024_job_evidence_digests.ts': jobEvidenceDigests,
+  '029_retain_one_judgment.ts': retainOneJudgment,
 };
 
 export function openDatabase(dataDir: string): DatabaseSync {

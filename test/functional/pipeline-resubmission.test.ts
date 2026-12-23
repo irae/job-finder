@@ -6,7 +6,7 @@ import t from 'tap';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
 import type { PromptDraft } from '../../src/judgment/prompt.ts';
-import { setPipeline, testApp } from './helpers.ts';
+import { inboxAgreement, setPipeline, testApp } from './helpers.ts';
 import { createApp } from '../../src/app.ts';
 
 const finalStub: PromptDraft = {
@@ -63,7 +63,10 @@ function setup(t: Parameters<typeof testApp>[0], options: { gate?: Promise<void>
     strictEqual(response.statusCode, 200, response.body);
     return response.json().results[0].status as string;
   };
-  const detail = async (name: string, view = '') => (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}${view}`)).json();
+  const detail = async (name: string, view = '') => {
+    await inboxAgreement(app);
+    return (await inject(app.handler, `/api/jobs/${encodeJobId(url(name))}${view}`)).json();
+  };
   const reset = () => { checks.length = 0; fetches.length = 0; };
   return { app, checks, fetches, put, ready, intake, detail, reset };
 }
