@@ -22,7 +22,7 @@ The app checks the response's model, answer IDs and types. Ordinary scoring skip
 
 ## Persistence and repeat calls
 
-A Pipeline Run on `/runs` executes the current Pipeline over active Jobs using cached Job Pages. Archived, Started, Applied, and Closed Jobs are excluded. The selection is Not run, Incomplete, Stale, Stopped, Invalid, or All, as described in [Pipeline](pipeline.md#pipeline-runs). Prompt Preview and JEV batches stay on `/judgment`. For `<Outlet>` Prompts, a call still needs every included Prompt Answered for the current digest; Not judged or Stale upstream Prompts are judged first when a Preview asks for them.
+A Pipeline Run on `/runs` executes the current Pipeline over active Jobs using cached Job Pages. It fetches a page only for a Job with neither a Description nor a cached Job Page. Archived, Started, Applied, and Closed Jobs are excluded. The selection is Not run, Incomplete, Stale, Stopped, Invalid, or All, as described in [Pipeline](pipeline.md#pipeline-runs). Prompt Preview and JEV batches stay on `/judgment`. For `<Outlet>` Prompts, a call still needs every included Prompt Answered for the current digest; Not judged or Stale upstream Prompts are judged first when a Preview asks for them.
 
 `judgments` in SQLite keeps only answers. A row records the Job URL, Prompt ID, Prompt definition snapshot, input digest, answers, model, token usage when JEV reports it, and evaluation time; not the rendered description or Candidate documents. `judgment_facts` points at the one retained Judgment per real Job and ordinary scoring or Final Score Prompt, with the identities of the inputs it read, its ranking facts, Outlet evidence and last-judged time. See [Judgment freshness](judgment-freshness.md#what-is-stored-and-what-is-derived).
 
