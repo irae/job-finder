@@ -93,7 +93,6 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, m
         recordDescriptionCheck(db, url, 'page', null);
       } : undefined);
     }
-    record.run(fetchedAt, 'inconclusive:description-check-pending', url);
     let checked: PageCheck;
     try { checked = await check(extracted!.description, () => { jevCalls++; }); }
     catch (error) {

@@ -12,7 +12,7 @@ import type { Jev } from './judgment/jev.ts';
 import { candidateRoutes } from './routes/candidate.ts';
 import type { CandidateStore } from './store/candidate.ts';
 import type { RunRunner } from './runs/runner.ts';
-import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
+import { estimateRefreshRun, estimateRun, getRuns, startRefreshRun, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
 import { pipelineRoutes } from './routes/pipeline.ts';
 import type { Pipeline } from './pipeline/worker.ts';
@@ -82,7 +82,9 @@ export function createRouter(
   router.on('POST', '/api/judgment/starred-batch/answer', judgment.starredBatchAnswer);
   router.on('GET', '/api/runs', getRuns(runs));
   router.on('GET', '/api/runs/estimate', estimateRun(runner));
+  router.on('GET', '/api/runs/refresh/estimate', estimateRefreshRun(runner));
   router.on('POST', '/api/runs/start', startRun(runner));
+  router.on('POST', '/api/runs/refresh/start', startRefreshRun(runner));
   router.on('POST', '/api/runs/stop', stopRun(runner));
   router.on('GET', '/api/runs/stream', streamRuns(runner));
   router.on('GET', '/api/agent/skill', getAgentSkill);

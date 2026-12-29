@@ -49,10 +49,11 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   return {
     engine,
     enqueue(jobId: string) {
-      if (closed) return;
+      if (closed) return false;
       engine.supersede(jobId);
-      if (engine.isEnabled()) dispatch(jobId);
-      else changed();
+      if (engine.isEnabled()) { dispatch(jobId); return true; }
+      changed();
+      return false;
     },
     async runOne(jobId: string): Promise<
       | false
