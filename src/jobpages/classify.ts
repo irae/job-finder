@@ -37,8 +37,9 @@ function isCareersIndex(url: URL, path: string[]) {
     || (url.hostname === 'ats.rippling.com' && path.length === 2 && path[1] === 'jobs');
 }
 
-function hasJobId(url: URL) {
-  return [...url.searchParams].some(([name, value]) => !!value.trim() && /^(?:gh_jid|jid|jobid|job_id|reqid|req_id|ashby_jid|postingid)$/i.test(name));
+function queryJobIds(url: URL) {
+  return [...url.searchParams].filter(([name, value]) => !!value.trim() && /^(?:gh_jid|jid|jobid|job_id|reqid|req_id|ashby_jid|postingid)$/i.test(name))
+    .map(([, value]) => value.trim().toLowerCase());
 }
 
 function explicitClose(url: URL, path: string[]) {
@@ -49,12 +50,18 @@ function explicitClose(url: URL, path: string[]) {
 }
 
 function redirectsToCareers(original: URL, final: URL, jobPostings: number) {
-  if (hasJobId(final)) return false;
   const from = pathParts(original), to = pathParts(final);
-  const specific = hasJobId(original) || (!isCareersIndex(original, from)
-    && (from.length >= 2 || (from[0]?.length >= 20 && /(?:[-_][\da-f]{6,}|\d{4,})$/.test(from[0]))));
-  if (!specific) return false;
+  const originalIds = queryJobIds(original);
+  const postingPath = !isCareersIndex(original, from)
+    && (from.length >= 2 || (from[0]?.length >= 20 && /(?:[-_][\da-f]{6,}|\d{4,})$/.test(from[0])));
+  if (!originalIds.length && !postingPath) return false;
   if (explicitClose(final, to) && !explicitClose(original, from)) return true;
+  if (queryJobIds(final).length) return false;
+  if (postingPath) originalIds.push(from.at(-1)!);
+  const finalParts = [...final.searchParams, ...new URLSearchParams(final.hash.slice(1))].flat()
+    .flatMap(part => part.toLowerCase().split(/[^\p{L}\p{N}_-]+/u));
+  if (originalIds.some(id => finalParts.includes(id)
+    || (/^\d+$/.test(id) && finalParts.some(part => part.split(/[-_]/).includes(id))))) return false;
   if (final.searchParams.get('error') === 'true' && to.length < from.length) return true;
   const changedHost = original.hostname.replace(/^www\./, '') !== final.hostname.replace(/^www\./, '');
   return jobPostings !== 1 && isCareersIndex(final, to) && (to.length < from.length || changedHost);

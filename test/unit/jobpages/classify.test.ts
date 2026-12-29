@@ -118,6 +118,9 @@ describe('classifyFetchedPage', () => {
 
   it.each([
     [originalUrl, 'https://acme.example/careers'],
+    ['https://acme.example/jobs/123', 'https://acme.example/careers?position=1234#job/9123'],
+    ['https://acme.example/jobs/123', 'https://acme.example/careers?position=123&rr_message=job_not_found'],
+    ['https://acme.example/jobs/123', 'https://acme.example/careers?gh_jid=123&rr_message=job_not_found'],
     ['https://acme.example/en-us/careers/positions/123', 'https://acme.example/en_US/careers/SearchJobs'],
     [originalUrl, 'https://acme.example/'],
     [originalUrl, 'https://jobs.ashbyhq.com/acme'],
@@ -133,6 +136,10 @@ describe('classifyFetchedPage', () => {
     ['https://acme.example/jobs/9999?gh_jid=9999', 'https://acme.example/jobs/?gh_jid=9999'],
     ['https://acme.example/careers/positions/9999?gh_jid=9999', 'https://acme.example/en-gb/careers/positions/9999?gh_jid=9999'],
     ['http://acme.example/jobs/123', 'https://www.acme.example/jobs/123/?utm_medium=web'],
+    ['https://acme.example/jobs/123', 'https://acme.example/careers?position=123'],
+    ['https://acme.example/jobs/123', 'https://acme.example/careers#%2Fposting%2F123'],
+    ['https://acme.example/jobs/123', 'https://acme.example/careers#posting-123'],
+    ['https://acme.example/careers?postingid=123', 'https://jobs.acme.example/?opening=123'],
     ['https://acme.example/company/careers/#engineer', 'https://jobs.acme.example/'],
     [originalUrl, 'https://acme.example/careers/specialist'],
   ])('keeps a live redirect from %s to %s open', (from, finalUrl) => {
