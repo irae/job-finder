@@ -160,7 +160,7 @@ t.test('Pipeline preview runs every Job in the group and still previews one Job 
   t.match(single.json(), { job: { finalScore: 100 } });
 });
 
-t.test('a group Pipeline preview keeps going after a Stop or a missing cached Job Page', async t => {
+t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral', async t => {
   const stoppedUrl = `${jobUrl}-stop`;
   const deferredUrl = `${jobUrl}-defer`;
   const doneUrl = `${jobUrl}-done`;
@@ -168,6 +168,7 @@ t.test('a group Pipeline preview keeps going after a Stop or a missing cached Jo
   const app = testApp(t, {
     fetchPage: async target => {
       fetches.push(target);
+      if (target !== deferredUrl) throw new Error('Posting site unavailable');
       return { kind: 'rate-limited', status: 429, retryAfter: '60' };
     },
     jev: async input => {
@@ -192,9 +193,9 @@ t.test('a group Pipeline preview keeps going after a Stop or a missing cached Jo
   t.equal(body.rateLimit, undefined);
   t.equal(body.results.length, 3);
   t.match(body.results[0], { url: stoppedUrl, pipelineError: null, job: { stopped: true } });
-  t.match(body.results[1], { url: deferredUrl, job: { state: 'Unchecked' } });
+  t.match(body.results[1], { url: deferredUrl, pending: true });
   t.match(body.results[2], { url: doneUrl, pipelineError: null, job: { stopped: false, incomplete: false, finalScore: 100 } });
-  t.same(fetches, []);
+  t.same(fetches, [stoppedUrl, deferredUrl, doneUrl]);
   t.same(await urls(app, 'stopped'), [stoppedUrl]);
   t.same(await urls(app, 'best'), [doneUrl]);
 });

@@ -1,10 +1,12 @@
 import { strictEqual } from 'node:assert';
+import { setImmediate } from 'node:timers/promises';
 import { inject } from 'light-my-request';
 import t from 'tap';
+import { createApp, type AppOptions } from '../../src/app.ts';
 import type { FetchedJobPage } from '../../src/jobpages/fetch.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
-import { inboxAgreement, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
+import { inboxAgreement, seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = 'https://example.com/jobs/test-engineer';
 const body = 'Design reliable test systems and maintain the tools the team uses to verify each release. '.repeat(5).trim();
@@ -14,11 +16,19 @@ const page = (text = body, status = 200): FetchedJobPage => ({
 });
 const question = { kind: 'noul', instructions: 'Question?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] };
 
-async function setup(t: Parameters<typeof testApp>[0], initial: FetchedJobPage | Error = page()) {
+const pipelineBindings = { descriptionCheck: 1, scoring: [2], finalScore: 3 };
+const submit = (app: Pick<ReturnType<typeof testApp>, 'handler'>, description?: string) =>
+  inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url, description }] } });
+const retry = (app: Pick<ReturnType<typeof testApp>, 'handler'>) =>
+  inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url)}/judge`, payload: { mode: 'missing' } });
+const preview = (app: Pick<ReturnType<typeof testApp>, 'handler'>) =>
+  inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'not-run', jobUrl: url } });
+
+async function setup(t: Parameters<typeof testApp>[0], initial: FetchedJobPage | Error = page(), overrides: AppOptions = {}) {
   const checks: string[] = [], fetches: string[] = [], scored: string[] = [];
   let response = initial;
   let now = '2026-12-29T00:00:00.000Z';
-  const app = testApp(t, {
+  const options: AppOptions = {
     maxClosedFetches: 2, now: () => new Date(now),
     fetchPage: async target => {
       fetches.push(target);
@@ -35,7 +45,9 @@ async function setup(t: Parameters<typeof testApp>[0], initial: FetchedJobPage |
         type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' }, probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9,
       } } };
     },
-  });
+    ...overrides,
+  };
+  const app = testApp(t, options);
   for (const [id, context, questions] of [
     [1, '<Job>', [{ ...question, id: 10 }]],
     [2, '<Job>', [{ ...question, id: 20 }]],
@@ -46,11 +58,11 @@ async function setup(t: Parameters<typeof testApp>[0], initial: FetchedJobPage |
     const saved = await inject(app.handler, { method: 'PUT', url: `/api/prompts/${id}`, payload: { id, title: `Prompt ${id}`, context, questions, summary: '', enabled: false, archived: false } });
     strictEqual(saved.statusCode, 200, saved.body);
   }
-  await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await setPipeline(app, pipelineBindings);
   return {
-    app, checks, fetches, scored, setResponse: (next: FetchedJobPage | Error) => { response = next; }, setNow: (at: string) => { now = at; },
+    app, options, checks, fetches, scored, setResponse: (next: FetchedJobPage | Error) => { response = next; }, setNow: (at: string) => { now = at; },
     async submit(description?: string) {
-      const intake = await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url, description }] } });
+      const intake = await submit(app, description);
       strictEqual(intake.statusCode, 200, intake.body);
       await app.pipeline.idle();
     },
@@ -92,6 +104,113 @@ for (const first of [page('', 403), page('Unusable short shell. '.repeat(24)), n
     t.match(await job.detail(), { job: { description: 'Sent by the Source', closed: false }, debug: { description: 'intake' } });
   });
 }
+
+for (const action of ['run', 'retry', 'resubmit'] as const) {
+  t.test(`${action} fetches a missing Job Page after Intake timed out without a description`, async t => {
+    const job = await setup(t, new Error('Timeout'));
+    await job.submit();
+    job.setResponse(page());
+    if (action === 'run') {
+      const started = await inject(job.app.handler, { method: 'POST', url: '/api/runs/start', payload: { all: true } });
+      t.equal(started.statusCode, 202, started.body);
+      await job.app.runner.idle();
+    } else if (action === 'resubmit') await job.submit();
+    else {
+      const response = await retry(job.app);
+      t.equal(response.statusCode, 200, response.body);
+    }
+    t.same(job.fetches, [url, url]);
+    t.match(await job.detail(), { job: { description: body }, debug: { description: 'page' } });
+  });
+}
+
+t.test('a Preview fetches the first Job Page after Intake arrived with the Pipeline disabled', async t => {
+  const job = await setup(t);
+  await setPipeline(job.app, {});
+  await job.submit();
+  t.same(job.fetches, []);
+  await setPipeline(job.app, pipelineBindings);
+  const result = await preview(job.app);
+  t.equal(result.statusCode, 200, result.body);
+  t.same(job.fetches, [url]);
+  t.match(await job.detail(), { job: { description: body } });
+});
+
+t.test('a retry fetches the first Job Page after restarting mid-fetch', async t => {
+  const { promise: started, resolve: startedFetching } = Promise.withResolvers<void>();
+  let fetches = 0;
+  const job = await setup(t, page(), { fetchPage: async (_target, signal) => {
+    if (++fetches > 1) return page();
+    startedFetching();
+    return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }));
+  } });
+  t.equal((await submit(job.app)).statusCode, 200);
+  await started;
+  await job.app.close();
+  const reopened = createApp(job.app.dataDir, job.options);
+  t.teardown(() => reopened.close());
+  t.equal((await retry(reopened)).statusCode, 200);
+  t.equal(fetches, 2);
+  t.match((await inject(reopened.handler, `/api/jobs/${encodeJobId(url)}`)).json(), { job: { description: body } });
+});
+
+t.test('after restart a retry honors a persisted Job Page deferral and fetches after Retry-After', async t => {
+  const job = await setup(t, { kind: 'rate-limited', status: 429, retryAfter: '60' });
+  await job.submit();
+  await job.app.close();
+  const reopened = createApp(job.app.dataDir, job.options);
+  t.teardown(() => reopened.close());
+  job.setResponse(page());
+  t.same((await retry(reopened)).json(), { pending: true });
+  t.same(job.fetches, [url]);
+  job.setNow('2026-12-29T00:01:00.000Z');
+  t.equal((await retry(reopened)).statusCode, 200);
+  t.same(job.fetches, [url, url]);
+  t.match((await inject(reopened.handler, `/api/jobs/${encodeJobId(url)}`)).json(), { job: { description: body } });
+});
+
+for (const source of ['cache', 'intake'] as const) {
+  t.test(`Pipeline attempts make no live request when there is only a ${source === 'cache' ? 'cached, failed Job Page' : 'passed Intake description'}`, async t => {
+    const job = await setup(t, source === 'cache' ? page('Unusable short shell. '.repeat(24)) : page('', 403));
+    await job.submit(source === 'intake' ? body : undefined);
+    job.setResponse(page());
+    t.equal((await retry(job.app)).statusCode, 200);
+    const run = await inject(job.app.handler, { method: 'POST', url: '/api/runs/start', payload: { all: true } });
+    t.equal(run.statusCode, 202, run.body);
+    await job.app.runner.idle();
+    t.same(job.fetches, [url]);
+  });
+}
+
+t.test('Intake follows an in-flight Preview when a live fetch is still pending', async t => {
+  const { promise: started, resolve: startedScoring } = Promise.withResolvers<void>();
+  const { promise: release, resolve: releaseScoring } = Promise.withResolvers<void>();
+  const job = await setup(t, page(), { jev: async input => {
+    if (input.questions[10]) return { model: 'test', answers: { 10: { type: 'noul', noul: 0.9 } } };
+    if (input.questions[20]) {
+      startedScoring();
+      await release;
+      return { model: 'test', answers: { 20: { type: 'noul', noul: 0.9 } } };
+    }
+    return { model: 'test', answers: { 30: { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' },
+      probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+  } });
+  await setPipeline(job.app, {});
+  await job.submit();
+  seedJobPage(job.app, url, body);
+  await setPipeline(job.app, pipelineBindings);
+  const previewing = preview(job.app);
+  try {
+    await Promise.race([started, previewing.then(result => { throw new Error(`Preview did not start scoring: ${result.body}`); })]);
+    t.equal((await submit(job.app)).statusCode, 200);
+    await setImmediate();
+    t.same(job.fetches, [], 'Intake waits for Preview');
+  } finally { releaseScoring(); }
+  t.equal((await previewing).statusCode, 200);
+  await job.app.pipeline.idle();
+  t.same(job.fetches, [url], 'Intake checks the live page after Preview');
+  t.match(await job.detail(), { debug: { lastCheck: { outcome: 'open' } } });
+});
 
 t.test('Closed resubmission retries unchanged Intake below the cap and otherwise only updates last seen', async t => {
   const job = await setup(t, page('', 410));

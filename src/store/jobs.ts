@@ -172,14 +172,16 @@ export class JobStore {
     const path = join(this.rawDir, `${createHash('sha256').update(job.url).digest('hex')}-${source}.json`);
     const temp = `${path}.${randomUUID()}.tmp`;
     try {
-      const previous = this.db.prepare('SELECT data, intake_check, closed, closed_fetches FROM jobs WHERE url = ?').get(job.url) as
-        { data: string; intake_check: string | null; closed: number; closed_fetches: number } | undefined;
+      const previous = this.db.prepare(`SELECT data, intake_check, closed, closed_fetches, intake_fetch_pending,
+        EXISTS (SELECT 1 FROM job_pages WHERE job_pages.url = jobs.url) AS cached_page FROM jobs WHERE url = ?`).get(job.url) as
+        { data: string; intake_check: string | null; closed: number; closed_fetches: number; intake_fetch_pending: number; cached_page: number } | undefined;
       const data = canonical(job);
       const capped = previous?.closed === 1 && previous.closed_fetches >= this.maxClosedFetches;
       const status = !previous ? 'created' : capped || previous.data === data ? 'already known' : 'updated';
       const previousText = previous ? intakeDescription(JSON.parse(previous.data)) : null;
       const descriptionChanged = status === 'updated' && previousText !== intakeDescription(job);
-      const fetchPending = !capped && (!previous || descriptionChanged || previous.closed === 1);
+      const fetchPending = !capped && (!previous || descriptionChanged || previous.closed === 1 || previous.intake_fetch_pending === 1
+        || (!previous.cached_page && jobDescriptionReader(this.db)(job.url)?.state !== null));
       const now = this.now().toISOString();
       writeFileSync(temp, raw);
       this.db.exec('BEGIN');

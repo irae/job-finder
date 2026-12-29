@@ -39,7 +39,7 @@ type SuspendedAttempt = { revision: number; snapshot: PipelineSnapshot; promptBy
 type AttemptControl = { revision: number; url: string; superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; jevWaiters: number };
 type FetchSlot = { signal: AbortSignal; backend: string | null };
 type Lease = AttemptControl & { origin: PipelineOrigin; step: string | null; done: Promise<PipelineAttemptResult> };
-type LiveLease = AttemptControl & FetchSlot & { origin: 'intake' | 'refresh'; step: 'fetch-page' | 'page-check'; done: Promise<LiveFetchResult> };
+type LiveLease = AttemptControl & FetchSlot & { origin: PipelineOrigin | 'refresh'; step: 'fetch-page' | 'page-check'; done: Promise<LiveFetchResult> };
 type Deferral = { attempt: SuspendedAttempt; origin: PipelineOrigin; refreshAfter: string; timer?: NodeJS.Timeout };
 
 function observe<T>(done: Promise<T>, interruptedResult: T, signal?: AbortSignal): Promise<T> {
@@ -156,7 +156,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
         if (Date.parse(refreshAfter) > now().getTime()) { arm(); return; }
         pending.timer = undefined;
         if (origin === 'intake' && resumeIntake) resumeIntake(jobId);
-        else void acquire(jobId, { origin }, true);
+        else void acquire(jobId, { origin });
       }, Math.max(0, Math.min(Date.parse(refreshAfter) - now().getTime(), 2_147_483_647)));
     };
     arm();
@@ -251,8 +251,11 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     if (!initial) return { status: 'unavailable' };
     const snapshot = prior?.snapshot ?? options.snapshot?.pipeline ?? judgments.pipelineConfig();
     if (!snapshot.enabled) return { status: 'unavailable' };
-    const live = lease.origin === 'intake' && state(url)?.pending === 1;
-    if (!live && state(url)?.closed === 1) return { status: 'unavailable' };
+    const intake = state(url);
+    const cached = pages.get(url);
+    const intakeFetch = lease.origin === 'intake' && intake?.pending === 1;
+    if (!intakeFetch && intake?.closed === 1) return { status: 'unavailable' };
+    const live = intakeFetch || (!cached && initial.description.state !== null);
     const config = prior ? undefined : options.snapshot ?? await snapshotConfig(snapshot, live);
     const promptById = prior?.promptById ?? new Map(config!.prompts.map(prompt => [prompt.id, prompt]));
     const candidate = prior?.candidate ?? config!.candidate;
@@ -304,7 +307,6 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: isDealBreaker(question, answer.answers[question.id]) };
     };
     let liveResult: LiveFetchResult | undefined;
-    const cached = pages.get(url);
     const cachedText = cached && (initial.pageCheck !== null || initial.intakeCheck !== 'passed') ? usablePageDescription(cached) : null;
     const descriptionStillApplies = () => state(url)?.closed === 0 && read(url)?.description.text === evidence.description.text;
 
@@ -344,7 +346,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             outcomes[id] = { status: 'finished', result: cachedText !== null };
           } else {
             const pageId = snapshot.definition.pageCheckId;
-            liveResult = await runLive(jobId, url, revision, 'intake', signal, candidate, async (_live, text, onCall) => {
+            liveResult = await runLive(jobId, url, revision, lease.origin, signal, candidate, async (_live, text, onCall) => {
               outcomes[id] = { status: 'finished', result: true };
               if (!executionOrder.includes(id)) executionOrder.push(id);
               runningStep = pageId;
@@ -454,7 +456,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     }
   };
 
-  async function acquire(jobId: string, options: PipelineAttemptOptions, resume = false): Promise<PipelineAttemptResult> {
+  async function acquire(jobId: string, options: PipelineAttemptOptions): Promise<PipelineAttemptResult> {
     if (closed() || options.signal?.aborted) return { status: 'interrupted' };
     const url = decodeJobId(jobId);
     const revision = url ? intakeRevision(db, url) : null;
@@ -462,17 +464,21 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     supersede(jobId);
     const active = leases.get(jobId);
     if (active) {
-      if (active.revision === revision && !active.signal.aborted) return observe<PipelineAttemptResult>(active.done, { status: 'interrupted' }, options.signal);
+      const needsIntakeFetch = options.origin === 'intake' && active.origin !== 'intake' && state(url)?.pending === 1;
+      if (active.revision === revision && !active.signal.aborted && !needsIntakeFetch) {
+        return observe<PipelineAttemptResult>(active.done, { status: 'interrupted' }, options.signal);
+      }
       await observe<PipelineAttemptResult>(active.done, { status: 'interrupted' }, options.signal);
       if (closed() || options.signal?.aborted) return { status: 'interrupted' };
       if (intakeRevision(db, url) !== revision) return { status: 'superseded' };
-      return acquire(jobId, options, resume);
+      return acquire(jobId, options);
     }
     const pending = deferred.get(jobId);
-    if (pending && (pending.timer !== undefined || (!resume && options.origin !== 'intake'))) {
+    if (pending && pending.refreshAfter > now().toISOString()) {
       return { status: 'deferred', refreshAfter: pending.refreshAfter };
     }
     if (!pending && !(options.snapshot?.pipeline.enabled ?? isEnabled())) return { status: 'unavailable' };
+    clearTimeout(pending?.timer);
     deferred.delete(jobId);
     const superseded = new AbortController();
     const cancelled = options.signal ? AbortSignal.any([shutdown.signal, options.signal]) : shutdown.signal;
