@@ -15,11 +15,15 @@ function markdownUnlessLinks(element: Element) {
   return links < 0.4 * textLength(element.textContent) ? toMarkdown(element) : null;
 }
 
+export function findJobPostings(document: Document) {
+  return [...document.querySelectorAll('script[type="application/ld+json"]')].flatMap(script => {
+    try { return postings(JSON.parse(script.textContent ?? '')); } catch { return []; }
+  });
+}
+
 export function extractHtml(html: string): Extracted | null {
   const document = parse(html);
-  const postingsFound = [...document.querySelectorAll('script[type="application/ld+json"]')].flatMap(script => {
-    try { return postings(JSON.parse(script.textContent ?? '')); } catch { return []; }
-  }).filter(posting => typeof posting.description === 'string');
+  const postingsFound = findJobPostings(document).filter(posting => typeof posting.description === 'string');
   const structured = postingsFound.length === 1 ? toMarkdown(postingsFound[0]!.description as string) : null;
   for (const element of document.querySelectorAll('script, style, noscript, template, nav, header, footer, aside, form, button, dialog, [role=navigation], [role=banner], [role=contentinfo], [aria-hidden=true]')) element.remove();
   for (const link of document.querySelectorAll('a')) {
