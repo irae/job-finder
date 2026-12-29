@@ -9,7 +9,7 @@ import { createApp } from '../../src/app.ts';
 import { setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const app = testApp(t);
-const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null };
+const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, closed: false, closedReason: null, closedAt: null };
 const unchecked = { state: 'Unchecked', incomplete: false, stopped: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
@@ -181,7 +181,7 @@ t.test('stars default to false after migration, persist across restarts, and sur
     inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: { starred } });
   const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs?incomplete=true')).json().jobs as { url: string; starred: boolean }[];
   t.same((await list(first)).map(job => job.starred), [false]);
-  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false, applied: null });
+  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false, applied: null, closed: false });
   t.equal((await star(first, 'https://example.com/missing', true)).statusCode, 404);
   t.equal((await star(first, 'https://example.com/old', 'yes')).statusCode, 400);
   await inject(first.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/old', title: 'Changed' }] } });

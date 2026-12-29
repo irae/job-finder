@@ -3,9 +3,9 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import { loadConfig } from './config.ts';
 
-const { dataDir, port } = loadConfig();
+const { dataDir, port, maxClosedFetches } = loadConfig();
 const ui = new URL('../ui/dist/', import.meta.url);
-const app = createApp(dataDir, { uiDir: existsSync(new URL('index.html', ui)) ? fileURLToPath(ui) : undefined });
+const app = createApp(dataDir, { maxClosedFetches, uiDir: existsSync(new URL('index.html', ui)) ? fileURLToPath(ui) : undefined });
 const shutdown = () => void app.close().catch(error => {
   console.error('Could not close Job Finder:', error);
   process.exitCode = 1;

@@ -59,6 +59,37 @@ test('JobDetailPage shows an Apply Blocker pill with its reason even when the Jo
   expect(wrapper.find('.judgment-panel .elig').attributes('title')).toBe('Work authorization');
 });
 
+test('JobDetailPage shows Closed with its reason and date, keeps Apply enabled, and has no re-check action', async () => {
+  stubFetch({ '/api/jobs/': detail({ starred: true, closed: true, closedReason: 'agent:job-closed', closedAt: '2026-01-05T00:00:00.000Z', state: 'Unchecked' }, []) });
+  const { wrapper } = await open(`/starred/${id}`);
+  expect(wrapper.get('.judgment-panel .closed-tag').text()).toBe('Closed');
+  expect(wrapper.get('.judgment-panel .closed-tag').attributes('title')).toBe('Close reason: agent:job-closed');
+  expect(wrapper.get('.detail-facts').text()).toContain('ClosedJan 5, 2026 · agent:job-closed');
+  expect(wrapper.text()).not.toContain('Unchecked');
+  expect(wrapper.get('button.btn-apply').attributes('disabled')).toBeUndefined();
+  expect(wrapper.findAll('button').some(button => /re-?check/i.test(button.text()))).toBe(false);
+});
+
+test('JobDetailPage drops the Closed indicator after Apply, Mark applied and Restore', async () => {
+  for (const button of ['button.btn-apply', 'button[aria-label="Mark applied Engineer"]', 'button[aria-label="Restore Engineer"]']) {
+    let detailLoads = 0;
+    stubFetch({
+      '/api/jobs/': () => detail(detailLoads++ === 0 ? { archived: true, closed: true, closedReason: 'http-404' } : { closed: false }, []),
+      [`/api/jobs/${id}/apply`]: { dispatched: true, applied: 'apply-clicked' },
+      [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: null, closed: false },
+      '/api/jobs/counts': {},
+    });
+    const { wrapper } = await open(`/archived/${id}`);
+    expect(wrapper.find('.closed-tag').exists()).toBe(true);
+    await wrapper.get(button).trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.closed-tag').exists()).toBe(false);
+    wrapper.unmount();
+    localStorage.clear();
+    resetAgentStream();
+  }
+});
+
 test('JobDetailPage reflects server-cleared Apply Blockers after Apply and Mark applied', async () => {
   for (const action of ['apply', 'mark-applied'] as const) {
     let detailLoads = 0;

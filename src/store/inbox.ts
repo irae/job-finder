@@ -68,7 +68,7 @@ export class Inbox {
     const hasFinal = finalPrompt ? has(final) : '0';
     const ids = this.prompts.map(prompt => prompt.id).join(', ');
     this.triage = `WITH base AS NOT MATERIALIZED (
-      SELECT jobs.url, jobs.starred, jobs.read, jobs.archived, jobs.applied, jobs.apply_blocker, jobs.last_seen, jobs.data,
+      SELECT jobs.url, jobs.starred, jobs.read, jobs.archived, jobs.applied, jobs.apply_blocker, jobs.closed, jobs.last_seen, jobs.data,
         jobs.first_seen, jobs.title, jobs.company, attempt.outcomes AS attempt_outcomes, attempt.required_steps AS attempt_required_steps,
         CASE WHEN jobs.description_digest IS NOT NULL THEN NULL WHEN jobs.page_check = 'failed' THEN 'Invalid' ELSE 'Unchecked' END AS state,
         coalesce(attempt.stopped, 0) AS stopped,
@@ -105,12 +105,12 @@ export class Inbox {
 
   private inView(view: View) {
     switch (view) {
-      case 'inbox': return `NOT stopped AND NOT archived AND applied IS NULL AND state IS NOT 'Invalid'`;
-      case 'unread': return `NOT stopped AND NOT archived AND applied IS NULL AND NOT read AND state IS NOT 'Invalid'`;
+      case 'inbox': return `NOT stopped AND NOT archived AND NOT closed AND applied IS NULL AND state IS NOT 'Invalid'`;
+      case 'unread': return `NOT stopped AND NOT archived AND NOT closed AND applied IS NULL AND NOT read AND state IS NOT 'Invalid'`;
       case 'starred': return 'NOT stopped AND NOT archived AND starred';
       case 'started': return `NOT stopped AND NOT archived AND applied IN ('apply-clicked', 'agent-acknowledged')`;
       case 'applied': return `NOT stopped AND NOT archived AND applied IN ('user-confirmed', 'agent-confirmed')`;
-      case 'archived': return `NOT stopped AND archived AND (state IS NOT 'Invalid' OR apply_blocker IS NOT NULL)`;
+      case 'archived': return `NOT stopped AND archived AND (state IS NOT 'Invalid' OR closed OR apply_blocker IS NOT NULL)`;
     }
   }
 
@@ -118,7 +118,7 @@ export class Inbox {
     if (showAll) return 'NOT stopped';
     return [
       this.inView(view),
-      ...incomplete ? [] : [`((NOT incomplete AND state IS NOT 'Invalid')${view === 'archived' ? ' OR apply_blocker IS NOT NULL' : ''})`],
+      ...incomplete ? [] : [`((NOT incomplete AND state IS NOT 'Invalid') OR closed${view === 'archived' ? ' OR apply_blocker IS NOT NULL' : ''})`],
       ...hideDealBreakers ? ['NOT deal_breaker'] : [],
       ...filters.map(filter => this.filter(filter)),
     ].map(term => `(${term})`).join(' AND ');
@@ -194,7 +194,7 @@ export class Inbox {
         EXISTS (SELECT 1 FROM json_each(attempt_required_steps) step
           WHERE json_extract(attempt_outcomes, '$."' || step.value || '".status') = 'error') AS required_error,
         attempt_outcomes IS NOT NULL AS attempted
-      FROM triage WHERE NOT archived AND applied IS NULL ORDER BY first_seen DESC, url`).all() as Row[];
+      FROM triage WHERE NOT archived AND NOT closed AND applied IS NULL ORDER BY first_seen DESC, url`).all() as Row[];
     const answered = (row: Row, i: number) => row.state === null && !!row[`facts${i}`];
     const current = (row: Row, i: number) => answered(row, i) && !!row[`current${i}`];
     const unsure = this.finalReadsOutlet ? rows.filter(row => current(row, final)) : [];
