@@ -160,6 +160,39 @@ t.test('Pipeline preview runs every Job in the group and still previews one Job 
   t.match(single.json(), { job: { finalScore: 100 } });
 });
 
+t.test('Starred Pipeline Preview skips Closed Jobs, and individual attempts explain why they cannot run', async t => {
+  const closedUrl = `${jobUrl}-closed`;
+  const calls: string[] = [];
+  const app = testApp(t, {
+    fetchPage: async target => ({ kind: 'page', via: 'http', status: target === closedUrl ? 404 : 403,
+      finalUrl: target, contentType: 'text/plain', body: Buffer.from('') }),
+    jev: async input => { calls.push(input.state); return answer(input); },
+  });
+  const submit = (url: string, description: string) => inject(app.handler, { method: 'POST', url: '/api/intake',
+    payload: { source: 'synthetic', jobs: [{ url, description }] } });
+  await submit(closedUrl, 'Closed role');
+  await submit(jobUrl, 'Open role');
+  await setJobFlags(app, closedUrl, { starred: true });
+  await setJobFlags(app, jobUrl, { starred: true });
+  await setup(app);
+  await submit(closedUrl, 'Closed role, resubmitted');
+  await app.pipeline.idle();
+  t.same((await urls(app, 'starred')).sort(), [jobUrl, closedUrl].sort());
+
+  const group = await groupPreview(app, 'starred', [closedUrl, jobUrl]);
+  t.equal(group.statusCode, 200, group.body);
+  t.same(group.json().results?.map((row: { url: string }) => row.url), [jobUrl]);
+  t.match(group.json().results?.[0], { job: { finalScore: 100 } });
+  t.equal(calls.some(text => text.includes('Closed role')), false);
+
+  const single = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'starred', jobUrl: closedUrl } });
+  const retry = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(closedUrl)}/judge`, payload: { mode: 'missing' } });
+  for (const result of [single, retry]) {
+    t.equal(result.statusCode, 409);
+    t.match(result.json(), { error: /Job is Closed/ });
+  }
+});
+
 t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral', async t => {
   const stoppedUrl = `${jobUrl}-stop`;
   const deferredUrl = `${jobUrl}-defer`;

@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Jev } from '../judgment/jev.ts';
 import { descriptionCheckIssues, finalScoreIssues, isObject, parsePrompt } from '../judgment/prompt.ts';
 import { ordinaryPromptIssues } from '../pipeline/definition.ts';
-import type { Job, PreviewJob } from '../jobs/job.ts';
+import type { Job, PreviewJob, StoredJob } from '../jobs/job.ts';
 import { encodeJobId } from '../jobs/job-id.ts';
 import type { JobStore } from '../store/jobs.ts';
 import type { CandidateDocuments, JobEvidence } from '../judgment/inputs.ts';
@@ -61,7 +61,7 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
   }
   const isPromptId = (promptId: unknown) => promptId === 'all' || Number.isInteger(promptId);
   const isDescriptionCheck = (promptId: unknown) => promptId !== 'all' && promptId === store.descriptionCheckPromptId();
-  async function groupJobs(group: JobGroup): Promise<(Job & Partial<PreviewJob>)[]> {
+  async function groupJobs(group: JobGroup): Promise<(Job & Partial<PreviewJob & Pick<StoredJob, 'closed'>>)[]> {
     if (group === 'examples') return examples().slice(0, 20);
     if (group === 'starred') return jobs.starred().slice(0, 20);
     if (group === 'invalid') return jobs.invalid().slice(0, 20);
@@ -204,7 +204,10 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       const listed = await groupJobs(group);
       const urls = groupRun ? [...new Set(body.urls as string[])] : [body.jobUrl as string];
       if (!urls.length) throw new RequestError(400, group === 'starred' ? 'Nothing is Starred. Star Jobs or choose another group.' : 'This Job group is empty. Choose another group.');
-      if (urls.some(url => !listed.some(job => job.url === url))) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
+      const isClosed = (url: string) => jobs.list(url)[0]?.closed === true;
+      if (!groupRun && isClosed(urls[0]!)) throw new RequestError(409, 'This Job is Closed.');
+      const listedByUrl = new Map(listed.map(job => [job.url, job]));
+      if (urls.some(url => !listedByUrl.has(url))) throw new RequestError(409, 'The Preview Job group changed. Reload to see the current choices.');
       const present = async (url: string, outcome: { pipelineError: string | null }) => {
         const [stored] = jobs.list(url);
         const [{ triage, judgments }] = (await store.inbox(true)).rows([url]);
@@ -212,11 +215,15 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
       };
       const run = async (url: string) => {
         const outcome = await pipeline.runOne(encodeJobId(url));
-        if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+        if (outcome === false) {
+          if (isClosed(url)) return null;
+          throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+        }
         return outcome;
       };
       if (!groupRun) {
         const outcome = await run(urls[0]!);
+        if (!outcome) throw new RequestError(409, 'This Job is Closed.');
         if (!('pipelineError' in outcome)) return outcome;
         const { url: _url, ...presented } = await present(urls[0]!, outcome);
         return presented;
@@ -227,30 +234,34 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
         const results = [];
         let rateLimit: { retryAt: string; probing: boolean } | undefined;
         let index = 0;
-        for (; index < urls.length; index++) {
+        const eligible = urls.filter(url => !listedByUrl.get(url)?.closed);
+        for (; index < eligible.length; index++) {
+          const url = eligible[index]!;
+          if (isClosed(url)) continue;
           const blocked = store.jevCooldown.blocked();
           if (blocked) {
             rateLimit = { retryAt: blocked.retryAt, probing: blocked.probing };
             break;
           }
-          const outcome = await run(urls[index]!);
+          const outcome = await run(url);
+          if (!outcome) continue;
           if ('pending' in outcome) {
             if ('pendingReason' in outcome) {
               rateLimit = { retryAt: outcome.retryAt, probing: outcome.probing };
-              results.push({ url: urls[index], pending: true, pendingReason: 'jev' as const, retryAt: outcome.retryAt, probing: outcome.probing });
+              results.push({ url, pending: true, pendingReason: 'jev' as const, retryAt: outcome.retryAt, probing: outcome.probing });
               index++;
               break;
             }
-            results.push({ url: urls[index], pending: true });
+            results.push({ url, pending: true });
             continue;
           }
           if ('interrupted' in outcome) {
-            results.push({ url: urls[index], interrupted: true });
+            results.push({ url, interrupted: true });
             continue;
           }
-          results.push(await present(urls[index]!, outcome));
+          results.push(await present(url, outcome));
         }
-        return { results, ...(rateLimit ? { rateLimit, unattempted: urls.length - index } : {}) };
+        return { results, ...(rateLimit ? { rateLimit, unattempted: eligible.length - index } : {}) };
       } finally { running = false; }
     }),
     previewJobs: json(async req => {
