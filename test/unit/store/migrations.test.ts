@@ -11,6 +11,7 @@ import { up as descriptionChecks } from '../../../migrations/015_description_che
 import { up as appliedLifecycle } from '../../../migrations/016_applied_lifecycle.ts';
 import { up as yamlPipeline } from '../../../migrations/019_yaml_pipeline.ts';
 import { up as jobEvidenceDigests } from '../../../migrations/024_job_evidence_digests.ts';
+import { up as retainOneJudgment } from '../../../migrations/029_retain_one_judgment.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -483,6 +484,54 @@ it('025 creates judgment_facts keyed by Job and Prompt without touching existing
         'noul_probabilities', 'normalized_ratings', 'non_scoring_use', 'answer_digest', 'outlet_recipe', 'last_judged_at',
       ]);
       expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
+    } finally { db.close(); }
+  }
+});
+
+it('030 closes Jobs a Browser Agent reported gone, keeps their Apply Blocker, accepts job-closed, and survives a restart', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '030').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    else if (name === '019_yaml_pipeline.ts') yamlPipeline(before);
+    else if (name === '024_job_evidence_digests.ts') jobEvidenceDigests(before);
+    else if (name === '029_retain_one_judgment.ts') retainOneJudgment(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  const at = '2026-01-02T03:04:05.000Z';
+  const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, starred, archived, apply_blocker, apply_blocker_reason, apply_blocker_at)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?, ?, ?)`);
+  insert.run('https://example.com/not-found', 0, 1, 'job-not-found', 'Gone', at);
+  insert.run('https://example.com/restored', 0, 0, 'job-unavailable', null, at);
+  insert.run('https://example.com/starred', 1, 0, 'job-unavailable', null, at);
+  insert.run('https://example.com/ineligible', 0, 1, 'candidate-ineligible', 'Location', at);
+  insert.run('https://example.com/open', 0, 0, null, null, null);
+  before.exec('COMMIT');
+  before.close();
+
+  const blocked = (url: string, blocker: string, reason: string | null) => ({ url: `https://example.com/${url}`, apply_blocker: blocker, apply_blocker_reason: reason, apply_blocker_at: at });
+  const open = { closed: 0, closed_reason: null, closed_at: null, closed_fetches: 0, closed_auto_archived: 0, last_checked_at: null, last_check_outcome: null };
+  const expected = [
+    { ...blocked('ineligible', 'candidate-ineligible', 'Location'), archived: 1, ...open },
+    { ...blocked('not-found', 'job-not-found', 'Gone'), archived: 1, ...open, closed: 1, closed_reason: 'agent:job-not-found', closed_at: at },
+    { url: 'https://example.com/open', apply_blocker: null, apply_blocker_reason: null, apply_blocker_at: null, archived: 0, ...open },
+    { ...blocked('restored', 'job-unavailable', null), archived: 1, ...open, closed: 1, closed_reason: 'agent:job-unavailable', closed_at: at, closed_auto_archived: 1 },
+    { ...blocked('starred', 'job-unavailable', null), archived: 0, ...open, closed: 1, closed_reason: 'agent:job-unavailable', closed_at: at },
+  ];
+  for (let startup = 0; startup < 2; startup++) {
+    const db = openDatabase(dataDir);
+    try {
+      expect(db.prepare(`SELECT url, apply_blocker, apply_blocker_reason, apply_blocker_at, archived, closed, closed_reason, closed_at,
+        closed_fetches, closed_auto_archived, last_checked_at, last_check_outcome FROM jobs ORDER BY url`).all()).toEqual(expected);
+      db.prepare("UPDATE jobs SET apply_blocker = 'job-closed' WHERE url = 'https://example.com/open'").run();
+      db.prepare("UPDATE jobs SET apply_blocker = NULL WHERE url = 'https://example.com/open'").run();
+      expect(() => db.prepare("UPDATE jobs SET apply_blocker = 'nonsense'").run()).toThrow(/CHECK/);
     } finally { db.close(); }
   }
 });
