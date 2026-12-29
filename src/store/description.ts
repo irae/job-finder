@@ -16,33 +16,39 @@ export function intakeDescription(intake: unknown) {
   return typeof description === 'string' && description.trim() ? description.trim() : null;
 }
 
-function descriptionSource(intake: string | null, row: Omit<DescriptionRow, 'data'>): DescriptionSource | null {
+type DescriptionPrecedence = 'intake-first' | 'page-first';
+
+function descriptionSource(intake: string | null, row: Omit<DescriptionRow, 'data'>, precedence: DescriptionPrecedence): DescriptionSource | null {
   const passedPage = row.pageCheck === 'passed' && row.pageDescription?.trim();
-  if ('passedIntake' in row && passedPage) return 'page';
+  if (precedence === 'page-first' && passedPage) return 'page';
   if (row.intakeCheck === 'passed' && intake) return 'intake';
   return passedPage ? 'page' : null;
 }
 
-export function jobEvidence({ data, ...checks }: DescriptionRow): JobEvidence {
+function readJobEvidence({ data, ...checks }: DescriptionRow, precedence: DescriptionPrecedence): JobEvidence {
   const intake = JSON.parse(data);
   const intakeText = checks.passedIntake ?? intakeDescription(intake);
-  const source = descriptionSource(intakeText, checks);
+  const source = descriptionSource(intakeText, checks, precedence);
   const description: JobDescription = source
     ? { state: null, text: source === 'page' ? checks.pageDescription! : intakeText! }
     : { state: checks.pageCheck === 'failed' ? 'Invalid' : 'Unchecked', text: null };
   return { description, intake };
 }
 
-export function evidenceDigests(row: DescriptionRow) {
-  const { description, jobMetadata } = jobEvidenceDigests(jobEvidence(row));
+function digests(evidence: JobEvidence) {
+  const { description, jobMetadata } = jobEvidenceDigests(evidence);
   return { description, metadata: jobMetadata };
 }
+
+const legacyJobEvidence = (row: Omit<DescriptionRow, 'passedIntake'>) => readJobEvidence(row, 'intake-first');
+const legacyEvidenceDigests = (row: Parameters<typeof legacyJobEvidence>[0]) => digests(legacyJobEvidence(row));
+export { legacyJobEvidence as jobEvidence, legacyEvidenceDigests as evidenceDigests };
 
 export function refreshEvidenceDigests(db: DatabaseSync, url: string) {
   const row = db.prepare(`SELECT ${currentDescriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`)
     .get(url) as DescriptionRow | undefined;
   if (!row) return;
-  const { description, metadata } = evidenceDigests(row);
+  const { description, metadata } = digests(readJobEvidence(row, 'page-first'));
   db.prepare(`UPDATE jobs SET description_digest = ?, job_metadata_digest = ?
     WHERE url = ? AND (description_digest IS NOT ? OR job_metadata_digest IS NOT ?)`).run(description, metadata, url, description, metadata);
 }
@@ -61,7 +67,7 @@ export function* uncheckedJobUrls(db: DatabaseSync) {
   const rows = db.prepare(`SELECT jobs.url, ${currentDescriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
     WHERE jobs.page_check IS NOT 'failed' ORDER BY jobs.first_seen, jobs.url`).iterate() as Iterable<{ url: string } & DescriptionRow>;
   for (const row of rows) {
-    if (jobEvidence(row).description.state === 'Unchecked') yield row.url;
+    if (readJobEvidence(row, 'page-first').description.state === 'Unchecked') yield row.url;
   }
 }
 
@@ -81,7 +87,7 @@ export function eligibleForJudgment(db: DatabaseSync) {
   const rows = db.prepare(`SELECT jobs.url, jobs.title, jobs.company, ${currentDescriptionColumns} FROM jobs
     LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.archived = 0 AND jobs.applied IS NULL ORDER BY jobs.url`).iterate() as Iterable<JobLabel & DescriptionRow>;
   for (const { url, title, company, ...row } of rows) {
-    const { description, intake } = jobEvidence(row);
+    const { description, intake } = readJobEvidence(row, 'page-first');
     if (description.state === 'Unchecked') unchecked++;
     else if (description.state === 'Invalid') invalid++;
     else if (description.state === null) jobs.push({ url, title, company, description, intake });
@@ -93,7 +99,7 @@ export function jobDescriptionChecksReader(db: DatabaseSync) {
   const query = db.prepare(`SELECT ${currentDescriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url WHERE jobs.url = ?`);
   return (url: string) => {
     const row = query.get(url) as DescriptionRow | undefined;
-    return row ? { ...jobEvidence(row), intakeCheck: row.intakeCheck, pageCheck: row.pageCheck, passedIntake: row.passedIntake ?? null } : null;
+    return row ? { ...readJobEvidence(row, 'page-first'), intakeCheck: row.intakeCheck, pageCheck: row.pageCheck, passedIntake: row.passedIntake ?? null } : null;
   };
 }
 
@@ -115,7 +121,8 @@ export type DescriptionCounts = { passedFromIntake: number; passedFromJobPage: n
 export function descriptionCounts(db: DatabaseSync): DescriptionCounts {
   const counts: DescriptionCounts = { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 0 };
   const rows = db.prepare(`SELECT CASE WHEN page_check = 'passed' THEN 'passedFromJobPage' WHEN intake_check = 'passed' THEN 'passedFromIntake'
-    WHEN page_check = 'failed' THEN 'invalid' ELSE 'unchecked' END AS bucket, count(*) AS n FROM jobs GROUP BY bucket`).all() as { bucket: keyof DescriptionCounts; n: number }[];
+    WHEN page_check = 'failed' THEN 'invalid' ELSE 'unchecked' END AS bucket, count(*) AS n FROM jobs
+    WHERE closed = 0 OR page_check = 'passed' OR intake_check = 'passed' GROUP BY bucket`).all() as { bucket: keyof DescriptionCounts; n: number }[];
   for (const { bucket, n } of rows) counts[bucket] = n;
   return counts;
 }
@@ -131,9 +138,9 @@ export function descriptionResultsReader(db: DatabaseSync) {
     const row = query.get(url) as (DescriptionRow & { pageStatus: number | null; fetchedAt: string | null;
       lastCheckedAt: string | null; lastCheckOutcome: string | null; closedFetches: number }) | undefined;
     if (!row) return null;
-    const { intake } = jobEvidence(row);
+    const intake = JSON.parse(row.data);
     const intakeText = row.passedIntake ?? intakeDescription(intake);
-    const source = descriptionSource(intakeText, row);
+    const source = descriptionSource(intakeText, row, 'page-first');
     return {
       intake, source,
       intakeResult: { result: row.intakeCheck, text: intakeText },

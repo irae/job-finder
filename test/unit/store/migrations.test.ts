@@ -432,10 +432,13 @@ it('024 backfills Description and Job Metadata identities for every Job, and a s
   job.run('https://example.com/unchecked', JSON.stringify({ title: 'Unchecked', description: 'Intake text' }), null, null);
   job.run('https://example.com/invalid', '{}', 'failed', 'failed');
   for (let i = 0; i < 1100; i++) job.run(`https://example.com/bulk/${i}`, JSON.stringify({ title: `Bulk ${i}` }), null, null);
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  jobEvidenceDigests(before);
+  expect(before.prepare(`SELECT description_digest FROM jobs WHERE url = 'https://example.com/intake'`).get())
+    .toEqual({ description_digest: sha('Intake text') });
+  before.prepare("INSERT INTO migrations VALUES ('024_job_evidence_digests.ts')").run();
   before.exec('COMMIT');
   before.close();
-
-  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
   const expected = [
     { url: 'https://example.com/intake', description: sha('Page text'), metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote') },
     { url: 'https://example.com/invalid', description: null, metadata: sha('missing') },

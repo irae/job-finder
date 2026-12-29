@@ -138,6 +138,20 @@ t.test('descriptionCounts follow the flow and include Archived and Applied Jobs'
   t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 1, invalid: 1, unchecked: 1 }, 'enabling Pipeline does not catch up the earlier Job');
 });
 
+t.test('Closed Jobs count only if they have a Description', async t => {
+  let closing = false;
+  const { put, enablePipeline, intake, counts } = setup(t, { fetchPage: async target =>
+    closing ? page(404) : target === url('invalid') ? page(200, '') : page(),
+  });
+  await put('/api/prompts/1', check);
+  await enablePipeline(1);
+  await intake([{ url: url('invalid') }, { url: url('passed') }]);
+  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 1, unchecked: 0 });
+  closing = true;
+  await intake([{ url: url('unchecked') }, { url: url('invalid'), description: 'New feed' }, { url: url('passed'), description: 'New feed' }]);
+  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 0, unchecked: 0 });
+});
+
 t.test('Debug and descriptionCounts after the migration keep results without migration flags', async t => {
   const { app } = setup(t);
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
