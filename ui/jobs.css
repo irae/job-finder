@@ -322,10 +322,15 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .run-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .run-form label { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .run-form select, .run-form input[type='number'] { min-width: 0; width: 4.5rem; }
+.run-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr)); gap: 16px 12px; margin-top: 16px; }
+.run-options > section { position: relative; min-width: 0; border: 1px solid var(--line); padding: 12px; }
+.refresh-scopes > div { width: 100%; }
+.refresh-scopes p.run-note { margin: 2px 0 0 22px; }
+.run-form .refresh-days { flex-wrap: wrap; }
 .run-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; width: 100%; margin: 0; padding: 0; border: 0; }
 .run-checks legend { flex: 1 0 100%; padding: 0; font-size: 12px; color: var(--quiet); }
 .run-checks label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.run-queue { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.run-queue { position: relative; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .run-queue .description-counts { padding: 0; }
 .run-inflight { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .run-inflight li { padding: 3px 0; }
@@ -334,7 +339,7 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .run-form .run-note, .runs-head .run-note { margin: 0; }
 .run-error { color: var(--red); }
 .run-live { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-.runs-head h3 { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.runs-head h2 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .run-status { display: inline-block; padding: 1px 6px; background: var(--tint); color: var(--muted); }
 .run-status.running, .run-status.stopping { background: var(--orange-wash); color: var(--orange-ink); }
 .run-status.completed { background: var(--green-wash); color: var(--green); }
