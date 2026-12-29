@@ -124,7 +124,7 @@ If the Job is missing after the Queue drains, turn on **Filters → Show jobs wi
 
 ### If Jobs already arrived
 
-Enabling the Pipeline doesn't replay earlier Jobs. Reposting the same URL with an unchanged description won't queue it again unless it is Closed and below the fetch cap.
+Enabling the Pipeline doesn't replay earlier Jobs. Reposting the same URL with an unchanged description won't queue it again unless it is Closed and below the fetch cap, or it has neither a Description nor a cached Job Page.
 
 Open **Runs / Queue**. **Not run**, **Incomplete** and **Stale** are checked by default. Clear the groups you don't want to score. Keep only **Not run** for Jobs that arrived before setup, or **Incomplete** to retry unfinished scoring. Check the Job count and estimated cost before clicking **Start Run** and confirming.
 

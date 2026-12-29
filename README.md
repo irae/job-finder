@@ -62,7 +62,7 @@ Each rubric pairs Markdown context with questions about the posting, your profil
 
 Use a live preview to see which steps ran, which were skipped and where a posting stopped. A preview on a real opening saves its results, just like automatic scoring. Editing the pipeline alone never starts a batch.
 
-In **Runs / Queue**, select postings with missing, incomplete or stale scores, retry stopped or invalid postings, or run the full pipeline on all eligible openings. Scoring runs and previews use cached descriptions, without visiting posting sites. Before a scoring run, Job Finder shows the number of matches, an upper bound on JEV calls and an estimated cost.
+In **Runs / Queue**, select postings with missing, incomplete or stale scores, retry stopped or invalid postings, or run the full pipeline on all eligible openings. Scoring runs and previews use cached descriptions. They visit a posting site only for an opening that has no description and no cached posting yet. Before a scoring run, Job Finder shows the number of matches, an upper bound on JEV calls and an estimated cost.
 
 - **Watch the work.** Track progress, model calls, estimated spend and rate-limit waits while new postings continue to arrive.
 - **Resume without starting over.** With the same pipeline configuration and selection, an unfinished run picks up its original list and skips postings that already reached an outcome. You can change the worker count when you resume.
