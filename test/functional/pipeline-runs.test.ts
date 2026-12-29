@@ -89,7 +89,7 @@ async function readFrames(base: string, count: number) {
   return { frames: found, close: () => { controller.abort(); void reader.cancel(); } };
 }
 
-t.test('selection counts exclude archived, started, and applied jobs and estimate an upper bound', async t => {
+t.test('selection counts exclude Archived, Closed, Started, and Applied Jobs and estimate an upper bound', async t => {
   const app = testApp(t, { jev: async input => answerFor(input) });
   await prompts(app);
   await intake(app, [
@@ -100,12 +100,14 @@ t.test('selection counts exclude archived, started, and applied jobs and estimat
     { url: url('archived'), description: 'Archived role', title: 'Archived' },
     { url: url('applied'), description: 'Applied role', title: 'Applied' },
     { url: url('started'), description: 'Started role', title: 'Started' },
+    { url: url('closed'), description: 'Closed role', title: 'Closed' },
   ]);
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   db.prepare(`UPDATE jobs SET intake_check = 'passed' WHERE url = ?`).run(url('fresh'));
   db.prepare(`UPDATE jobs SET page_check = 'failed', intake_check = 'failed' WHERE url = ?`).run(url('invalid'));
   for (const name of ['fresh', 'invalid']) refreshEvidenceDigests(db, url(name));
   db.prepare(`UPDATE jobs SET applied = 'apply-clicked' WHERE url = ?`).run(url('started'));
+  db.prepare(`UPDATE jobs SET starred = 1, closed = 1 WHERE url = ?`).run(url('closed'));
   db.prepare(`INSERT INTO pipeline_attempts (url, intake_revision, started_at, finished_at, required_steps, outcomes, stopped)
     VALUES (?, 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:01.000Z', '["scoring","final-score"]', ?, 1)`)
     .run(url('stopped'), JSON.stringify({ scoring: { status: 'stopped' }, 'final-score': { status: 'skipped' } }));
