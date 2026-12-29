@@ -4,37 +4,59 @@
 
 ## From Intake to a Description
 
-1. Intake saves the Job and responds without waiting for a check or fetch. The worker checks the trimmed Intake description, if present, as plain text.
-2. If the Intake description is missing or fails, the worker uses the cached Job Page or fetches it if needed. It checks only a 2xx page with nonblank extracted Markdown. The raw response is saved on disk and the extraction in SQLite. HTTP 429 saves a deferral instead of a page.
-3. The Description is the Intake description if it passed, otherwise the Job Page description if it passed. If neither passes and the page check is finished or the page was unusable, the Job is Invalid. Until then it is Unchecked.
+1. Intake saves the Job and responds without waiting. With the Pipeline enabled, the worker starts at `fetch-page`. If that step detects a closure, the attempt ends without falling back or calling JEV.
+2. `page-check` runs on an open 2xx page with usable extracted text. For a Job without a Description, `intake-check` is the fallback when the fetch is inconclusive or unextractable, or the page check resolves no. A posting-site HTTP 429 defers the fetch instead of taking the fallback.
+3. Scoring uses the passed Job Page in preference to the passed Intake description. If an open Job has no Description yet, it is Unchecked while checks are pending and Invalid when neither source yields usable text.
 
-SQLite holds the result of each source separately: passed, failed, or not checked. Reads use those results, not the current Threshold. Ordinary Judgments read the chosen Description in `<Job>`; Unchecked and Invalid Jobs cannot be scored in the Inbox. Jobs without a cached page, including deferred fetches, stay Unchecked.
+SQLite holds the result of each source separately: passed, failed, or not checked. Reads use those results, not the current Threshold. Ordinary Judgments read the chosen Description in `<Job>`; Unchecked and Invalid Jobs cannot be scored in the Inbox.
 
 For a check, `<Job>` is the text under check. The step reuses an Answered Judgment for the same Job, Prompt and input digest, applying the Prompt's current Threshold. A Threshold-only edit does not change the digest or re-run completed checks. See [JEV in Job Finder](jev.md#persistence-and-repeat-calls) for what goes into the digest.
 
 ## Resubmitted Jobs
 
-When a Source resends a Job, Intake enqueues it only if its trimmed Intake description differs byte for byte from the stored one, including one that was added or removed. A changed description clears the Intake result and any Job Page result other than passed; the Job is Unchecked until the worker finishes, unless a passed Job Page still supplies its Description.
+Intake fetches live pages for new Jobs, resubmissions whose trimmed Intake description changed (including additions and removals), and resubmitted Closed Jobs below the fetch cap. It does not take resubmission as proof that a Job reopened. At the cap, Intake still records the latest submission and last-seen time without fetching. Existing Descriptions are kept until there is a meaningful update that passes Description Check. Work superseded by a new Intake revision cannot publish its result.
 
-The worker checks the new Intake description if there is one, even when the Job already has a Description. If it passes, it becomes the Description, and downstream Judgments that read it go Stale because their stored Description identity no longer matches. If it fails or is absent, a Job Page that already passed is kept without fetching again; otherwise the usual Job Page path runs. A check still running for the previous description cannot change the Job's per-source results; the worker checks the Job again with the new description.
+Intake fetches and Refresh Runs share the same live checks. The app compares open pages with the cached Job Page, or with a passed Intake description if no page is cached. It ignores formatting, temporary boilerplate, spelling fixes and minor edits. Adding or removing terms from the Profile or Candidate Preferences in use can make even a small edit meaningful. An equivalent page for a legacy Job is cached as a baseline without replacing its Intake-based Description or making its Judgments Stale. A meaningful change that passes becomes the new Description. A meaningful change that fails Description Check on a Job with a Description closes the Job instead.
+
+## Closed Jobs
+
+Closed is separate from Invalid and from Apply Blocker. HTTP 404/410, a closed or empty ATS posting, a redirect to a generic careers page, recognized closed-page text, and a failed Description Check on a meaningful update record distinct close reasons. A Browser Agent report of `job-not-found`, `job-unavailable`, or `job-closed` records both the Apply Blocker and its own close reason. Older `job-not-found` and `job-unavailable` reports are migrated to Closed without clearing the blocker.
+
+A Closed Job keeps its Description, Judgments and valid cached Job Page. It leaves Inbox and Unread and clears Started. Starred and Applied Jobs that weren't Archived stay visible; other Closed Jobs are auto-archived. Starred, Applied and Archived show a Closed indicator with the reason. Apply remains available on Jobs that have not already been marked Applied.
+
+`maxClosedFetches` is a positive integer in [app config](../INSTALL.md#configuration--data-directory), default `3`. Only fetches that find the Job Closed count toward it. At the cap, neither Intake resubmissions nor Refresh Runs fetch the Job. Reopening resets the counter and unarchives only Jobs that were auto-archived on closure. Apply, marking Applied, posting an Apply Proof, and Restore on a Closed Job also clear Closed and reset the counter.
+
+A posting-site HTTP 429 records **Deferred** with a retry time; a Refresh Run does not wait or retry the Job in that Run. HTTP 403, 5xx, network errors, and bot or JavaScript challenge walls are **Inconclusive**, not Closed. Deferred and Inconclusive checks preserve an existing Description and cached Job Page. Debug shows the most recent live check time and outcome.
 
 ## Background worker
 
 One in-process worker consumes Intake Job IDs one at a time from an async dispatcher. Producers enqueue IDs, not Job data or Pipeline state. The shared Pipeline engine loads the current state from SQLite and stages step progress separately from the last published attempt. Concurrent requests for the same Job and Intake revision share one attempt. Only a terminal outcome for the current revision replaces the published attempt. The engine holds each Job Page deferral's in-session snapshot and queued fetch step while other Jobs run; restart discards unfinished progress without replay.
 
-Only new Jobs and changed Intake descriptions enqueue fresh Intake work; there is no startup replay or configuration/Prompt/Candidate-change catch-up. An attempt keeps the definition, bindings, Prompts, Candidate documents and Job evidence read when it starts. A Job Page 429 defers that Job until its recorded refresh time while other Jobs remain runnable; it is not a terminal step outcome. A JEV HTTP 429 waits on the shared cooldown gate and retries the same check; other JEV failures save no Judgment and record a last failure for that input. See [JEV in Job Finder](jev.md#persistence-and-repeat-calls). The standalone server handles SIGTERM and SIGINT through the app's `close()`, which stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
+Intake enqueues new Jobs and the resubmissions described above. Refresh Runs can enqueue Jobs whose Descriptions changed. There is no startup replay or configuration/Prompt/Candidate-change catch-up. An attempt keeps the definition, bindings, Prompts, Candidate documents and Job evidence read when it starts. A Job Page 429 defers that Job until its recorded refresh time while other Jobs remain runnable; it is not a terminal step outcome. A JEV HTTP 429 waits on the shared cooldown gate and retries the same check; other JEV failures save no Judgment and record a last failure for that input. See [JEV in Job Finder](jev.md#persistence-and-repeat-calls). The standalone server handles SIGTERM and SIGINT through the app's `close()`, which stops the worker before closing SQLite. The test seam `pipeline.idle()` waits for the runnable queue to drain, not for future Job Page deferrals.
 
 ## Pipeline Runs
 
-`/runs` is **Runs / Queue**. It starts one Pipeline Run at a time: the current Pipeline from step 1 over a checkbox selection, using 1–8 parallel workers (default 4). Intake keeps running on its own serial worker and calls the same shared engine. Run workers prefer Job Page backends with fewer fetches already in flight, capped at 3 per backend. A second caller for a Job already in flight on the same Intake revision waits and shares that attempt.
+`/runs` is **Runs / Queue**. A Pipeline Run starts the current Pipeline from step 1 over a checkbox selection, using 1–8 parallel workers (default 4). It uses cached Job Pages and does not re-fetch posting URLs. Intake keeps running on its own serial worker and calls the same shared engine. A second caller for a Job already in flight on the same Intake revision waits and shares that attempt.
 
-The selection is **Not run**, **Incomplete**, **Stale**, **Stopped**, or **Invalid**, or **All**. Not run, Incomplete, and Stale start checked. Archived, Started, and Applied Jobs are excluded from every selection. Stopped and Invalid Jobs are included only by their own checkbox or All. Stale ignores Description Check staleness, so editing only that Prompt does not select Jobs whose Descriptions already passed. Selection, counts and estimates read the same [retained Judgments](judgment-freshness.md#reading-the-inbox-from-retained-facts) as the Inbox. A Job without a retained Final Score Judgment is Incomplete, not Stale. The page renders immediately and counts the selection and an upper-bound JEV estimate asynchronously. Start stays disabled, with a link to `/pipeline`, while the Pipeline is disabled.
+The selection is **Not run**, **Incomplete**, **Stale**, **Stopped**, or **Invalid**, or **All**. Not run, Incomplete, and Stale start checked. Archived, Started, Applied, and Closed Jobs are excluded from every selection. Stopped and Invalid Jobs are included only by their own checkbox or All. Stale ignores Description Check staleness, so editing only that Prompt does not select Jobs whose Descriptions already passed. Selection, counts and estimates read the same [retained Judgments](judgment-freshness.md#reading-the-inbox-from-retained-facts) as the Inbox. A Job without a retained Final Score Judgment is Incomplete, not Stale. The page renders immediately and counts the selection and an upper-bound JEV estimate asynchronously. Start stays disabled, with a link to `/pipeline`, while the Pipeline is disabled.
 
 Confirming Start shows the selection, worker count, matching Job count, and upper-bound estimate (`up to N JEV calls · est. $X`). An unfinished Run with the same Pipeline digest and canonical selection resumes, including with a different worker count; Jobs that already reached an outcome are skipped. There is no separate start-fresh action. A different selection or digest abandons the unfinished Run. A completed Run does not resume. The Run's Job list and a snapshot of the Pipeline config are fixed at Start. If the Pipeline is disabled mid-Run, the Run stops and does not auto-start when it is enabled again.
 
-The Queue panel stays on the SSE stream even when no Run is active. It shows the Description Check counts (also listed on `/pipeline`), Intake queue depth, deferred Job Pages with the earliest next retry, and in-flight Jobs from Intake, the active Run, and Preview, each linking to Job Debug. The Active Run panel shows status, sessions, the shared JEV 429 wait (or "checking JEV availability" while a probe is in flight), Job and JEV counters, tokens, estimated cost, elapsed time and ETA, a scrollable log, and Stop. The sidebar live card appears only for an active Pipeline Run.
+The Queue panel stays on the SSE stream even when no Run is active. It shows the Description Check counts (also listed on `/pipeline`), Intake queue depth, deferred Job Pages with the earliest next retry, and in-flight Jobs from Intake, the active Run, and Preview, each linking to Job Debug. Both Run types share the Active Run panel, log, Stop button, sidebar live card, and JEV wait indicator. For a Pipeline Run the panel also shows scoring counters, tokens and estimated cost.
 
 A passing Run moves an Invalid or Stopped Job into the Inbox the same way Intake and a single-Job retry do. After a Threshold or Deal-breaker change, recover Jobs with a Pipeline Run. Do not use Job Page backfill for that.
+
+## Refresh Runs
+
+Use a Refresh Run to re-fetch Job Pages in bulk, not to replay the scoring Pipeline. It shares the single Active Run slot and worker setting with Pipeline Runs. Concurrent live fetches are capped at 3 per backend, including Intake.
+
+- **Visible Jobs** (default): Inbox, Starred, Started and Applied Jobs; skips Archived, Closed, Stopped, Invalid and Unchecked Jobs.
+- **Closed Jobs**: Closed Jobs below `maxClosedFetches`, including auto-archived and manually Archived Jobs, except Stopped Jobs.
+- **All**: both groups. Manually Archived Jobs that are not Closed are not selected.
+
+The default skips Jobs checked within the last 7 days, using the last check time or, if none, when the Job Page was cached. Set the window to `0` to check all matching Jobs. The confirmation shows the scope, days, workers, matching Job count and any Closed Jobs skipped at the cap after the recency filter.
+
+The live and final summaries count Open, Updated (enqueued), Closed, Reopened, Deferred (429), Inconclusive, fallback JEV calls, and Jobs skipped during the Run. Enqueued means the updated Description was saved and the Job ID was queued for background scoring; it does not mean scoring finished. One Job can count as both Reopened and Updated. If the Pipeline is disabled, updates are still saved and the next Pipeline Run that includes them can score them. If no Description Check Prompt is available, meaningful changes are Inconclusive; programmatic closure checks still run.
 
 ## Preview and manual retry
 
@@ -44,7 +66,7 @@ On `/judgment`, select a Job group and a Job. The groups are **Starred**, **Inva
 
 Individual saved Prompt Preview remains available for tuning. **Run on every Job in this group**, without Preview Pipeline, remains a JEV batch for the selected Prompt only. Example Jobs use checked-in text for Prompt Preview and never enter the Pipeline or triage.
 
-For a Description Check Prompt's individual Preview, the **Intake description**, **Job Page** and **Auto** radio buttons remain available. Auto follows the Pipeline order: check the Intake description first, then use the Job Page if Intake is missing or resolves no. Fetching a missing Job Page can therefore occur, as can two JEV calls. Explicit Intake and Job Page choices do not fall back to the other source. Looking up saved answers never fetches. Individual Prompt Preview does not change the source results or the Job's Description.
+For a Description Check Prompt's individual Preview, **Auto** checks the cached Job Page first, falling back to the Intake description when the page is unavailable or the check resolves no. Explicit **Intake description** and **Job Page** choices do not fall back to the other source. Like Pipeline Preview, individual Prompt Preview does not fetch missing pages. It does not change the source results or the Job's Description.
 
 ## Debug
 
@@ -52,7 +74,7 @@ Debug is a development tool for inspecting how the Pipeline handled a Job. It sh
 
 - the result for each source (passed, failed or not checked)
 - which source is the Description
-- the latest recorded Job Page attempt's HTTP status and time, including a 429 deferral
+- the latest recorded Job Page status and fetch time, including a 429 deferral, plus the last live check outcome, time and Closed fetch count
 - the Description Check Prompt's saved Judgment for each source's current input digest, at the current Threshold
 - the Final Score Prompt's Judgment
 

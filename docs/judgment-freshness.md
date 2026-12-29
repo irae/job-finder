@@ -14,6 +14,8 @@ Job Finder keeps one Judgment per Job and scoring Prompt, plus the identities of
 
 Saving a Prompt, changing a Pipeline binding or switching Candidate documents writes nothing per Job or per Judgment, now or on the next read. The next request computes each Unique Prompt digest once and compares it with the stored identities.
 
+A passed Job Page takes precedence over a passed Intake description. When a [live check](pipeline.md#refresh-runs) saves an equivalent Job Page as a baseline for a legacy Job, it keeps the Intake-based Description, so the new baseline alone does not make any Judgment Stale. A meaningfully updated page that passes Description Check changes the Description identity; Judgments that read it go Stale until rescored. Closing a Job preserves its Description and retained Judgments.
+
 ## Can we reuse this answer?
 
 Job Finder reuses a saved answer when **Job URL, Prompt ID and input digest** all match. Reuse makes no JEV call and saves no new Judgment. The first answer saved for that key wins; a later identical answer counts as reuse.
@@ -112,7 +114,7 @@ In `jobs.sqlite`, `prompts.definition` holds the Prompt as it is **now**. Each r
 | `non_scoring_use` | A Description Check or Example Job also relies on this answer, so replacement keeps the row. |
 | `last_judged_at` | The last-judged time for this Job and Prompt. |
 
-`jobs.description_digest` and `jobs.job_metadata_digest` hold the current evidence identities; a NULL Description digest means Unchecked, or Invalid when the Job Page check failed.
+`jobs.description_digest` and `jobs.job_metadata_digest` hold the current evidence identities. A NULL Description digest means the Job has no active Description: it may be Unchecked, Invalid, or Closed without a checked Description.
 
 The [`judgments_answered` index](../migrations/006_preview_judgments.sql) orders matches by `(url, prompt_id, input_digest, id DESC)`. The first three columns form a lookup key, not a uniqueness constraint. In [`jev_failures`](../migrations/023_pipeline_runs_schema.sql) they form the primary key: only the last failure for those inputs is kept. A successful answer clears it.
 

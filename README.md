@@ -45,7 +45,7 @@ flowchart TD
 
 ### 1. Check the job description
 
-Job sources stay outside the app. The [job ingestion API](INSTALL.md#submit-jobs-via-the-ingestion-api) accepts posting URLs, descriptions and optional metadata. A background worker checks the submitted text first. If it’s missing or fails your scoring rubric, the worker looks for a cached job posting or fetches the page. It extracts the description without a model, then checks that text against the same rubric.
+Job sources stay outside the app. The [job ingestion API](INSTALL.md#submit-jobs-via-the-ingestion-api) accepts posting URLs, descriptions and optional metadata. A background worker fetches the posting first, extracts its description without a model, and checks it against your rubric. If the posting can’t be read or its text fails the check, the worker can fall back to the submitted description. A confirmed closure stops scoring.
 
 ### 2. Decide what’s worth scoring
 
@@ -56,13 +56,13 @@ For example, you might require a role to include hands-on engineering. A failed 
 Each rubric pairs Markdown context with questions about the posting, your profile and your job preferences. **JEV (`jev-1.14.0`)** returns calibrated yes/no probabilities, ratings on levels you define, or a choice among named options. A final rubric uses the answers you choose to include to produce a **0–100 score**.
 
 ![Pipeline editor with a flowchart above the scoring rubric selectors and YAML definition](docs/screenshots/pipeline.png)
-*The editor shows two paths to scoring: use the submitted description if it passes, or fetch and check the posting first.*
+*The editor shows how description checks and scoring steps depend on each other.*
 
 ### 3. Preview one opening or rescore a backlog
 
 Use a live preview to see which steps ran, which were skipped and where a posting stopped. A preview on a real opening saves its results, just like automatic scoring. Editing the pipeline alone never starts a batch.
 
-In **Runs / Queue**, select postings with missing, incomplete or stale scores, retry stopped or invalid postings, or run the full pipeline on all eligible openings. Before you start, Job Finder shows the number of matches, an upper bound on JEV calls and an estimated cost.
+In **Runs / Queue**, select postings with missing, incomplete or stale scores, retry stopped or invalid postings, or run the full pipeline on all eligible openings. Scoring runs and previews use cached descriptions, without visiting posting sites. Before a scoring run, Job Finder shows the number of matches, an upper bound on JEV calls and an estimated cost.
 
 - **Watch the work.** Track progress, model calls, estimated spend and rate-limit waits while new postings continue to arrive.
 - **Resume without starting over.** With the same pipeline configuration and selection, an unfinished run picks up its original list and skips postings that already reached an outcome. You can change the worker count when you resume.
@@ -70,6 +70,8 @@ In **Runs / Queue**, select postings with missing, incomplete or stale scores, r
 
 ![Runs and Queue showing four workers processing postings in parallel as the counters and event log update](docs/screenshots/parallel-workers.gif)
 *Four workers running the full pipeline. The counters distinguish new JEV answers from saved answers used again.*
+
+Use **Refresh Run** on the same page to check postings for closures, reopenings and meaningful description changes. Closed postings leave the Inbox without losing their scores; a closed badge appears on saved or applied roles and in the archive.
 
 ### 4. Inspect the ranking
 
