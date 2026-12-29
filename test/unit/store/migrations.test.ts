@@ -12,6 +12,7 @@ import { up as appliedLifecycle } from '../../../migrations/016_applied_lifecycl
 import { up as yamlPipeline } from '../../../migrations/019_yaml_pipeline.ts';
 import { up as jobEvidenceDigests } from '../../../migrations/024_job_evidence_digests.ts';
 import { up as retainOneJudgment } from '../../../migrations/029_retain_one_judgment.ts';
+import { PipelineStore } from '../../../src/store/pipeline.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -436,7 +437,7 @@ it('024 backfills Description and Job Metadata identities for every Job, and a s
 
   const sha = (text: string) => createHash('sha256').update(text).digest('hex');
   const expected = [
-    { url: 'https://example.com/intake', description: sha('Intake text'), metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote') },
+    { url: 'https://example.com/intake', description: sha('Page text'), metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote') },
     { url: 'https://example.com/invalid', description: null, metadata: sha('missing') },
     { url: 'https://example.com/page', description: sha('Page text'), metadata: sha('missing') },
     { url: 'https://example.com/unchecked', description: null, metadata: sha('Job title: Unchecked') },
@@ -535,3 +536,26 @@ it('030 closes Jobs a Browser Agent reported gone, keeps their Apply Blocker, ac
     } finally { db.close(); }
   }
 });
+
+for (const customized of [false, true]) {
+  it(`031 ${customized ? 'keeps the customized graph editable but disabled' : 'upgrades the old default graph without changing bindings'}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+    made.push(dir);
+    const defaultYaml = readFileSync(new URL('../../fixtures/intake-first-pipeline.yaml', import.meta.url), 'utf8');
+    const yaml = customized ? defaultYaml.replaceAll('scoring', 'fit') : defaultYaml;
+    const bindings = { descriptionCheck: 1, finalScore: 2, steps: { [customized ? 'fit' : 'scoring']: [3] } };
+    const db = openDatabase(dir);
+    db.prepare('UPDATE pipeline_config SET yaml = ?, bindings = ? WHERE id = 1').run(yaml, JSON.stringify(bindings));
+    db.exec("ALTER TABLE jobs DROP COLUMN passed_intake_description; ALTER TABLE jobs DROP COLUMN intake_fetch_pending; DELETE FROM migrations WHERE name LIKE '031_%'");
+    db.close();
+
+    const migrated = openDatabase(dir);
+    try {
+      const snapshot = new PipelineStore(migrated).read();
+      expect(snapshot.bindings).toEqual(bindings);
+      expect(snapshot.definition.order[0]).toBe(customized ? 'intake-check' : 'fetch-page');
+      expect(snapshot.enabled).toBe(!customized);
+      if (customized) expect(snapshot.yaml).toBe(yaml);
+    } finally { migrated.close(); }
+  });
+}

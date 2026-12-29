@@ -21,11 +21,11 @@ const yaml = `steps:
     type: description-check
     source: intake
     input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
   fetch-page:
     type: fetch-page
-    requires:
-      - step: intake-check
-        result: false
   page-check:
     type: description-check
     source: job-page
@@ -175,9 +175,11 @@ t.test('any-of joins run as soon as a parent matches, before a still-runnable al
     type: description-check
     source: intake
     input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
   fetch-page:
     type: fetch-page
-    requires: [{ step: intake-check, result: false }]
   page-check:
     type: description-check
     source: job-page
@@ -241,15 +243,16 @@ t.test('a prior stop survives configuration edits and failed retries until a ful
 
   await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, yaml);
   t.equal((await inject(app.handler, '/api/jobs/counts')).json().starred, 0, 'configuration edits do not clear exclusion');
+  const retry = () => inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('sticky'))}/judge`, payload: { mode: 'missing' } });
+  const changed = { ...dealBreaker, context: 'Updated <Job>' };
+  await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: changed });
   fail = true;
-  await intake(app, 'sticky', 'Second description');
-  await app.pipeline.idle();
+  await retry();
   t.equal((await result(app, 'sticky')).debug.pipelineAttempt.stopped, true, 'a failed attempt retains the earlier stop');
   t.equal((await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().total, 0);
 
   fail = false;
-  await intake(app, 'sticky', 'Third description');
-  await app.pipeline.idle();
+  await retry();
   t.equal((await result(app, 'sticky')).debug.pipelineAttempt.stopped, false, 'only completed non-stop execution clears the exclusion');
   t.equal((await inject(app.handler, '/api/jobs?view=inbox&incomplete=true')).json().total, 1);
 });
@@ -284,7 +287,7 @@ t.test('flagged and unflagged Prompt arrays preserve member outcomes and only fl
 
 t.test('a Description Check step accepts the stop flag and blank input is not a Deal breaker No', async t => {
   const checkDealBreaker = { ...check, questions: [{ ...check.questions[0]!, dealBreaker: true }] };
-  const app = testApp(t, { jev: async input => answerFor(input, 0.1), fetchPage: async () => ({ kind: 'page', via: 'generic', status: 404, finalUrl: url('description-stop'), contentType: 'text/html', body: Buffer.from('') }) });
+  const app = testApp(t, { jev: async input => answerFor(input, 0.1), fetchPage: async () => ({ kind: 'page', via: 'generic', status: 403, finalUrl: url('description-stop'), contentType: 'text/html', body: Buffer.from('') }) });
   await configure(app, [checkDealBreaker]);
   const flaggedYaml = yaml.replace('type: description-check\n    source: intake\n    input: prompt', 'type: description-check\n    source: intake\n    input: prompt\n    stop-if-deal-breakers: true');
   await setPipeline(app, { descriptionCheck: 1, finalScore: 5, steps: { 'branch-a': 2, 'branch-b': 3, fanout: [4, 6] } }, flaggedYaml);

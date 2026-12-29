@@ -53,12 +53,14 @@ export class PipelineStore {
       const bindings = emptyBindings(parsed.definition);
       return this.buildSnapshot(DEFAULT_PIPELINE_YAML, parsed.definition, bindings, '');
     }
-    const parsed = parsePipelineYaml(row.yaml);
+    const current = parsePipelineYaml(row.yaml);
+    const parsed = current.ok ? current : parsePipelineYaml(row.yaml, true);
     if (!parsed.ok) throw new Error(`Stored Pipeline YAML is invalid: ${parsed.errors.join(' ')}`);
     const rawBindings: unknown = JSON.parse(row.bindings);
     const normalized = normalizeBindings(parsed.definition, rawBindings);
     if (!normalized.ok) throw new Error(`Stored Pipeline bindings are invalid: ${normalized.errors.join(' ')}`);
-    return this.buildSnapshot(row.yaml, parsed.definition, normalized.bindings, row.updated_at);
+    const snapshot = this.buildSnapshot(row.yaml, parsed.definition, normalized.bindings, row.updated_at);
+    return current.ok ? snapshot : { ...snapshot, enabled: false };
   }
 
   save(yaml: string, rawBindings: unknown, prompts: Prompt[]): PipelineSnapshot {

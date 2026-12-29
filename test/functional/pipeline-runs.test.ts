@@ -10,7 +10,7 @@ import type { PromptDraft } from '../../src/judgment/prompt.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import { DEFAULT_PIPELINE_YAML } from '../../src/pipeline/definition.ts';
 import { refreshEvidenceDigests } from '../../src/store/description.ts';
-import { setPipeline, testApp } from './helpers.ts';
+import { seedJobPage, setPipeline, testApp } from './helpers.ts';
 
 const check: PromptDraft = { id: 1, title: 'Check', summary: '', context: '<Job>', archived: false, enabled: false,
   questions: [{ id: 10, kind: 'noul', instructions: 'Usable?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }] };
@@ -361,38 +361,19 @@ t.test('runs N workers, resumes by digest and selection, and abandons a differen
   t.equal(listed.runs.find((run: { id: number }) => run.id === unfinished.json().run.id).status, 'abandoned');
 });
 
-t.test('workers prefer the least busy Job Page backend and stop at three', async t => {
-  const active = new Map<string, number>();
-  const max = new Map<string, number>();
-  const hold = gate();
-  const seen = new Set<string>();
-  const app = testApp(t, {
-    jev: async input => answerFor(input),
-    fetchPage: async jobUrl => {
-      const host = new URL(jobUrl).hostname;
-      seen.add(host);
-      active.set(host, (active.get(host) ?? 0) + 1);
-      max.set(host, Math.max(max.get(host) ?? 0, active.get(host)!));
-      await hold.promise;
-      active.set(host, (active.get(host) ?? 1) - 1);
-      return page(jobUrl);
-    },
-  });
+t.test('Pipeline Run workers score cached Job Pages and never fetch URLs', async t => {
+  const fetches: string[] = [];
+  const app = testApp(t, { jev: async input => answerFor(input), fetchPage: async target => { fetches.push(target); return page(target); } });
+  const jobUrls = ['https://b.example/job', 'https://a.example/job'];
   await prompts(app);
-  await intake(app, [
-    { url: 'https://b.example/job', title: 'Quiet' },
-    ...[1, 2, 3, 4].map(id => ({ url: `https://a.example/${id}`, title: `Busy ${id}` })),
-  ]);
+  await intake(app, jobUrls.map(url => ({ url })));
+  for (const url of jobUrls) seedJobPage(app, url, `Cached posting for ${url}`);
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { all: true, workers: 4 } });
   t.equal(started.statusCode, 202, started.body);
-  const deadline = Date.now() + 2000;
-  while (Date.now() < deadline && ((max.get('a.example') ?? 0) < 3 || !seen.has('b.example'))) await new Promise(resolve => setTimeout(resolve, 10));
-  await new Promise(resolve => setTimeout(resolve, 30));
-  t.equal(max.get('a.example'), 3);
-  t.equal(max.get('b.example'), 1);
-  hold.resolve();
   await app.runner.idle();
+  t.same(fetches, []);
+  t.same(runRows(app, started.json().run.id).map(row => row.status), ['finished', 'finished']);
 });
 
 t.test('a Run joins an Intake attempt and detaches on Stop without aborting it', async t => {
@@ -471,7 +452,6 @@ t.test('an Intake revision supersedes the Run attempt and a Job Page 429 defers 
   });
   await prompts(app);
   await intake(app, [
-    { url: url('limited'), title: 'Limited' },
     { url: url('ready'), description: 'Ready role', title: 'Ready' },
     { url: url('revise'), description: 'First description', title: 'Revise' },
   ]);
@@ -479,6 +459,8 @@ t.test('an Intake revision supersedes the Run attempt and a Job Page 429 defers 
   db.prepare(`UPDATE jobs SET first_seen = '2099-01-01T00:00:00.000Z' WHERE url = ?`).run(url('revise'));
   db.close();
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
+  await intake(app, [{ url: url('limited'), title: 'Limited' }]);
+  await app.pipeline.idle();
   const started = await inject(app.handler, { method: 'POST', url: '/api/runs/start', payload: { all: true, workers: 1 } });
   t.equal(started.statusCode, 202, started.body);
   while (calls < 1) await new Promise(resolve => setTimeout(resolve, 0));

@@ -6,18 +6,6 @@ import type { JudgmentStore } from '../store/judgments.ts';
 import type { Jev } from './jev.ts';
 import type { JevWait } from './cooldown.ts';
 
-export async function checkInPipelineOrder(
-  { intakeText, intakeCheck, pageCheck }: { intakeText: string | null; intakeCheck: DescriptionCheck | null; pageCheck: DescriptionCheck | null },
-  steps: { intake: (text: string) => Promise<DescriptionCheck | null>; page: () => Promise<void> },
-) {
-  let intake = intakeCheck;
-  if (intakeText && intake === null) {
-    intake = await steps.intake(intakeText);
-    if (intake === null) return;
-  }
-  if (intake !== 'passed' && pageCheck === null) await steps.page();
-}
-
 export function descriptionCheckEvidence(intake: JobEvidence['intake'], text: string): JobEvidence {
   return { intake, description: { state: null, text } };
 }

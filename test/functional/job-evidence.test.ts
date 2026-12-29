@@ -68,17 +68,17 @@ function setup(t: Parameters<typeof testApp>[0], options: { pageBody?: () => str
   return { app, states, ready, intake, evidence };
 }
 
-t.test('Intake stores the rendered Job Metadata identity, and the Description identity once the Intake description passes', async t => {
+t.test('Intake stores the rendered Job Metadata identity, and the Description identity once the Job Page passes', async t => {
   const { ready, intake, evidence, states } = setup(t);
   await ready();
   await intake({ url: url('intake'), title: 'Engineer', company: 'Acme', description: 'Strong posting', remote: true });
   t.same(evidence(url('intake')), {
-    description: sha('Strong posting'),
+    description: sha(pageText),
     metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote'),
     revision: 1,
   });
-  t.same(states[2], ['Strong posting']);
-  t.same(states[3], ['Job title: Engineer\nCompany: Acme\nWork arrangement: Remote\n\nStrong posting']);
+  t.same(states[2], [pageText]);
+  t.same(states[3], [`Job title: Engineer\nCompany: Acme\nWork arrangement: Remote\n\n${pageText}`]);
 });
 
 t.test('a metadata-only resubmission changes only the Job Metadata identity', async t => {
@@ -90,7 +90,7 @@ t.test('a metadata-only resubmission changes only the Job Metadata identity', as
   t.same(evidence(url('metadata')), { description: before.description, metadata: sha('Job title: Senior Engineer'), revision: before.revision });
 });
 
-t.test('the Description identity follows the per-source checks as resubmissions switch between Intake and the Job Page', async t => {
+t.test('the Description identity stays on the Job Page when only the Intake description changes', async t => {
   const { ready, intake, evidence, states } = setup(t);
   await ready();
   await intake({ url: url('switch') });
@@ -98,7 +98,7 @@ t.test('the Description identity follows the per-source checks as resubmissions 
   t.same(states[2], [pageText], 'the identity is the Description that scoring Prompts read');
 
   await intake({ url: url('switch'), description: 'Strong new posting' });
-  t.same(evidence(url('switch')), { description: sha('Strong new posting'), metadata: sha('missing'), revision: 2 });
+  t.same(evidence(url('switch')), { description: sha(pageText), metadata: sha('missing'), revision: 2 });
 
   await intake({ url: url('switch'), description: 'Weak posting' });
   t.same(evidence(url('switch')), { description: sha(pageText), metadata: sha('missing'), revision: 3 });

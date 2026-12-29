@@ -105,7 +105,7 @@ t.test('Not run is based on published outcomes, not staged progress', async t =>
 
 t.test('single-Job Pipeline Preview can retry Invalid Jobs and refuses a disabled Pipeline', async t => {
   let accept = false;
-  const app = testApp(t, { fetchPage: async url => ({ kind: 'page', via: 'generic', status: 404, finalUrl: url, contentType: 'text/plain', body: Buffer.from('') }), jev: async input => {
+  const app = testApp(t, { fetchPage: async url => ({ kind: 'page', via: 'generic', status: 403, finalUrl: url, contentType: 'text/plain', body: Buffer.from('') }), jev: async input => {
     const id = Number(Object.keys(input.questions)[0]);
     return id === 10 ? { model: 'test', answers: { 10: { type: 'noul', noul: accept ? 0.9 : 0.1 } } } : answer(input);
   } });
@@ -160,7 +160,7 @@ t.test('Pipeline preview runs every Job in the group and still previews one Job 
   t.match(single.json(), { job: { finalScore: 100 } });
 });
 
-t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral', async t => {
+t.test('a group Pipeline preview keeps going after a Stop or a missing cached Job Page', async t => {
   const stoppedUrl = `${jobUrl}-stop`;
   const deferredUrl = `${jobUrl}-defer`;
   const doneUrl = `${jobUrl}-done`;
@@ -192,9 +192,9 @@ t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral
   t.equal(body.rateLimit, undefined);
   t.equal(body.results.length, 3);
   t.match(body.results[0], { url: stoppedUrl, pipelineError: null, job: { stopped: true } });
-  t.same(body.results[1], { url: deferredUrl, pending: true });
+  t.match(body.results[1], { url: deferredUrl, job: { state: 'Unchecked' } });
   t.match(body.results[2], { url: doneUrl, pipelineError: null, job: { stopped: false, incomplete: false, finalScore: 100 } });
-  t.same(fetches, [deferredUrl]);
+  t.same(fetches, []);
   t.same(await urls(app, 'stopped'), [stoppedUrl]);
   t.same(await urls(app, 'best'), [doneUrl]);
 });

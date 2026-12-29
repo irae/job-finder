@@ -18,16 +18,13 @@ describe('layoutPipelineFlowchart', () => {
     );
 
     const byId = Object.fromEntries(layout.nodes.map(node => [node.id, node]));
-    expect(byId['intake-check']!.layer).toBe(0);
-    expect(byId['fetch-page']!.layer).toBe(1);
-    expect(byId['page-check']!.layer).toBe(2);
+    expect(byId['fetch-page']!.layer).toBe(0);
+    expect(byId['page-check']!.layer).toBe(1);
+    expect(byId['intake-check']!.layer).toBe(2);
     expect(byId['scoring']!.layer).toBe(3);
     expect(byId['final-score']!.layer).toBe(4);
-
-    expect(byId['intake-check']!.x).toBeLessThan(byId['fetch-page']!.x);
-    expect(byId['fetch-page']!.x).toBeLessThan(byId['page-check']!.x);
-    expect(byId['page-check']!.x).toBeLessThan(byId['scoring']!.x);
-    expect(byId['scoring']!.x).toBeLessThan(byId['final-score']!.x);
+    expect(byId['fetch-page']!.items.map(item => item.label)).toContain('Closed ends the Pipeline');
+    expect(byId['intake-check']!.joinKind).toBe('any');
 
     expect(byId['scoring']!.joinKind).toBe('any');
     expect(byId['scoring']!.items.map(item => item.label)).toEqual(['Remote fit', 'Tech stack']);
@@ -37,14 +34,15 @@ describe('layoutPipelineFlowchart', () => {
 
     const edgeSummary = layout.edges.map(edge => ({ from: edge.from, to: edge.to, mode: edge.mode, label: edge.label }));
     expect(edgeSummary).toEqual([
-      { from: 'intake-check', to: 'fetch-page', mode: 'all', label: 'false' },
       { from: 'fetch-page', to: 'page-check', mode: 'all', label: 'true' },
+      { from: 'fetch-page', to: 'intake-check', mode: 'any', label: 'false' },
+      { from: 'page-check', to: 'intake-check', mode: 'any', label: 'false' },
       { from: 'intake-check', to: 'scoring', mode: 'any', label: 'true' },
       { from: 'page-check', to: 'scoring', mode: 'any', label: 'true' },
       { from: 'scoring', to: 'final-score', mode: 'all', label: null },
     ]);
 
-    const skipEdge = layout.edges.find(edge => edge.from === 'intake-check' && edge.to === 'scoring')!;
+    const skipEdge = layout.edges.find(edge => edge.from === 'fetch-page' && edge.to === 'intake-check')!;
     expect(skipEdge.labelY).toBeLessThan(byId['fetch-page']!.y);
     expect(layout.width).toBeGreaterThan(byId['final-score']!.x + byId['final-score']!.width);
     expect(layout.height).toBeGreaterThan(0);
@@ -57,9 +55,11 @@ steps:
     type: description-check
     source: intake
     input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
   fetch-page:
     type: fetch-page
-    requires: [{ step: intake-check, result: false }]
   page-check:
     type: description-check
     source: job-page

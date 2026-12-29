@@ -31,7 +31,7 @@ const page = () => ({
 });
 const passing = (text: string) => !/weak/i.test(text);
 
-function setup(t: Parameters<typeof testApp>[0], options: { gate?: Promise<void> } = {}) {
+function setup(t: Parameters<typeof testApp>[0], options: { gate?: Promise<void>; response?: () => ReturnType<typeof page> } = {}) {
   const checks: string[] = [];
   const fetches: string[] = [];
   const app = testApp(t, {
@@ -46,7 +46,7 @@ function setup(t: Parameters<typeof testApp>[0], options: { gate?: Promise<void>
       if (checks.length === 1) await options.gate;
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul: passing(input.state) ? 0.9 : 0.1 } } };
     },
-    fetchPage: async jobUrl => { fetches.push(jobUrl); return page(); },
+    fetchPage: async jobUrl => { fetches.push(jobUrl); return options.response?.() ?? page(); },
   });
   const put = async (path: string, payload: object) => {
     const response = await inject(app.handler, { method: 'PUT', url: path, payload });
@@ -81,30 +81,7 @@ t.test('a byte-identical trimmed Intake description enqueues nothing', async t =
   await app.pipeline.idle();
   t.same(checks, []);
   t.same(fetches, []);
-  t.match(await detail('same'), { job: { state: null, description: 'Strong posting' } });
-});
-
-t.test('a changed passing description becomes the Description and reruns In use scoring', async t => {
-  const { app, checks, fetches, put, ready, intake, detail, reset } = setup(t);
-  await ready();
-  await put('/api/prompts/2', fit);
-  await intake({ url: url('switch') });
-  await app.pipeline.idle();
-  t.match(await detail('switch'), { job: { description: pageText } });
-  const counts = async () => (await inject(app.handler, '/api/pipeline')).json().descriptionCounts;
-  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 0, unchecked: 0 });
-  const ordinaryStates = async () => (await detail('switch', '?view=inbox')).judgments
-    .filter((judgment: { finalScore?: boolean }) => !judgment.finalScore)
-    .map((judgment: { state: string }) => judgment.state);
-  t.same(await ordinaryStates(), ['Answered']);
-  reset();
-  await intake({ url: url('switch'), description: 'Strong new posting' });
-  await app.pipeline.idle();
-  t.same(checks, ['Strong new posting']);
-  t.same(fetches, []);
-  t.match(await detail('switch'), { job: { state: null, description: 'Strong new posting' } });
-  t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
-  t.same(await ordinaryStates(), ['Answered'], 'the current Pipeline scores the new description automatically');
+  t.match(await detail('same'), { job: { state: null, description: pageText } });
 });
 
 for (const restart of [false, true]) {
@@ -138,47 +115,17 @@ for (const restart of [false, true]) {
   });
 }
 
-t.test('a changed failing description keeps a passed Job Page without fetching', async t => {
+t.test('removing the Intake description re-fetches and keeps the unchanged Job Page', async t => {
   const { app, checks, fetches, ready, intake, detail, reset } = setup(t);
   await ready();
-  await intake({ url: url('keep'), description: 'Weak first' });
-  await app.pipeline.idle();
-  t.match(await detail('keep'), { job: { description: pageText } });
-  reset();
-  await intake({ url: url('keep'), description: 'Weak second' });
-  await app.pipeline.idle();
-  t.same(checks, ['Weak second']);
-  t.same(fetches, []);
-  t.match(await detail('keep'), { job: { state: null, description: pageText } });
-});
-
-t.test('a changed failing description without a passed Job Page runs the fetch path', async t => {
-  const { app, checks, fetches, ready, intake, detail, reset } = setup(t);
-  await ready();
-  await intake({ url: url('fetch'), description: 'Strong first' });
-  await app.pipeline.idle();
-  reset();
-  await intake({ url: url('fetch'), description: 'Weak second' });
-  await app.pipeline.idle();
-  t.same(checks, ['Weak second', pageText]);
-  t.same(fetches, [url('fetch')]);
-  t.match(await detail('fetch'), { job: { state: null, description: pageText } });
-});
-
-t.test('a removed description keeps a passed Job Page, or otherwise runs the fetch path', async t => {
-  const { app, checks, fetches, ready, intake, detail, reset } = setup(t);
-  await ready();
-  await intake({ url: url('kept'), description: 'Weak first' });
-  await intake({ url: url('removed'), description: 'Strong first' });
+  await intake({ url: url('kept'), description: 'Old source text' });
   await app.pipeline.idle();
   reset();
   t.equal(await intake({ url: url('kept'), description: '   ' }), 'updated');
-  await intake({ url: url('removed') });
   await app.pipeline.idle();
-  t.same(checks, [pageText]);
-  t.same(fetches, [url('removed')]);
+  t.same(checks, []);
+  t.same(fetches, [url('kept')]);
   t.match(await detail('kept'), { job: { state: null, description: pageText } });
-  t.match(await detail('removed'), { job: { state: null, description: pageText } });
 });
 
 t.test('a migrated Job follows the same resubmission rules', async t => {
@@ -202,22 +149,25 @@ t.test('a migrated Job follows the same resubmission rules', async t => {
   t.same(checks, []);
   await intake({ url: url('migrated'), description: 'Strong new' });
   await app.pipeline.idle();
-  t.same(checks, ['Strong new']);
-  t.same(fetches, []);
-  t.match(await detail('migrated'), { job: { state: null, description: 'Strong new' } });
+  t.same(checks, []);
+  t.same(fetches, [url('migrated')]);
+  t.match(await detail('migrated'), { job: { state: null, description: pageText } });
 });
 
 t.test('a check of the previous description cannot record its result over a changed one', async t => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  const { app, checks, fetches, ready, intake, detail } = setup(t, { gate });
+  const replacement = 'Design manufacturing controls and test new equipment for the production floor. '.repeat(5).trim();
+  let found = page();
+  const { app, checks, fetches, ready, intake, detail } = setup(t, { gate, response: () => found });
   await ready();
   await intake({ url: url('overlap'), description: 'Strong old' });
   while (checks.length === 0) await new Promise(resolve => setImmediate(resolve));
+  found = { ...page(), body: Buffer.from(`<html><body><main>${replacement}</main></body></html>`) };
   await intake({ url: url('overlap'), description: 'Weak new' });
   release();
   await app.pipeline.idle();
-  t.same(checks, ['Strong old', 'Weak new', pageText]);
-  t.same(fetches, [url('overlap')]);
-  t.match(await detail('overlap'), { job: { state: null, description: pageText } });
+  t.same(checks, [pageText, replacement]);
+  t.same(fetches, [url('overlap'), url('overlap')]);
+  t.match(await detail('overlap'), { job: { state: null, description: replacement } });
 });

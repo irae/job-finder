@@ -7,7 +7,7 @@ import { canonical, type JobSubmission, type IntakeResult } from '../intake/mode
 import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader, refreshEvidenceDigests } from './description.ts';
 import { autoArchiveClosed, clearClosed, markClosed } from './closed.ts';
 import { pipelineAttemptReader } from './pipeline-attempts.ts';
-import { closesJob, isConfirmedApplied, type ApplyBlocker, type Flags, type Job, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
+import { closesJob, isConfirmedApplied, type ApplyBlocker, type Flags, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -33,10 +33,12 @@ export class JobStore {
   private proofDir: string;
   private db: DatabaseSync;
   private now: () => Date;
+  private maxClosedFetches: number;
 
-  constructor(db: DatabaseSync, dataDir: string, now = () => new Date()) {
+  constructor(db: DatabaseSync, dataDir: string, now = () => new Date(), maxClosedFetches = 3) {
     this.db = db;
     this.now = now;
+    this.maxClosedFetches = maxClosedFetches;
     this.rawDir = join(dataDir, 'intake');
     this.proofDir = join(dataDir, 'apply-proofs');
     mkdirSync(this.rawDir, { recursive: true });
@@ -166,31 +168,39 @@ export class JobStore {
     };
   }
 
-  save(source: string, job: JobSubmission, raw: string): IntakeResult & { descriptionChanged?: true } {
+  save(source: string, job: JobSubmission, raw: string): IntakeResult & { fetchPending?: boolean } {
     const path = join(this.rawDir, `${createHash('sha256').update(job.url).digest('hex')}-${source}.json`);
     const temp = `${path}.${randomUUID()}.tmp`;
     try {
-      const previous = this.db.prepare('SELECT url, title, company, data FROM jobs WHERE url = ?').get(job.url) as (Job & { data: string }) | undefined;
+      const previous = this.db.prepare('SELECT data, intake_check, closed, closed_fetches FROM jobs WHERE url = ?').get(job.url) as
+        { data: string; intake_check: string | null; closed: number; closed_fetches: number } | undefined;
       const data = canonical(job);
-      const status = !previous ? 'created' : previous.data === data ? 'already known' : 'updated';
-      const descriptionChanged = status === 'updated' && intakeDescription(JSON.parse(previous!.data)) !== intakeDescription(job);
+      const capped = previous?.closed === 1 && previous.closed_fetches >= this.maxClosedFetches;
+      const status = !previous ? 'created' : capped || previous.data === data ? 'already known' : 'updated';
+      const previousText = previous ? intakeDescription(JSON.parse(previous.data)) : null;
+      const descriptionChanged = status === 'updated' && previousText !== intakeDescription(job);
+      const fetchPending = !capped && (!previous || descriptionChanged || previous.closed === 1);
       const now = this.now().toISOString();
       writeFileSync(temp, raw);
       this.db.exec('BEGIN');
       try {
-        if (!previous) this.db.prepare('INSERT INTO jobs (url,title,company,data,first_seen,last_seen,intake_revision) VALUES (?,?,?,?,?,?,1)').run(job.url, job.title ?? null, job.company ?? null, data, now, now);
+        if (!previous) this.db.prepare(`INSERT INTO jobs (url,title,company,data,first_seen,last_seen,intake_revision,intake_fetch_pending)
+          VALUES (?,?,?,?,?,?,1,1)`).run(job.url, job.title ?? null, job.company ?? null, data, now, now);
         else if (status === 'updated') this.db.prepare('UPDATE jobs SET title = COALESCE(?,title), company = COALESCE(?,company), data = ?, last_seen = ? WHERE url = ?').run(job.title ?? null, job.company ?? null, data, now, job.url);
+        else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
         if (descriptionChanged) {
           this.db.prepare('DELETE FROM pipeline_progress WHERE url = ?').run(job.url);
-          this.db.prepare(`UPDATE jobs SET intake_revision = intake_revision + 1, intake_check = NULL,
-            page_check = CASE page_check WHEN 'passed' THEN 'passed' END WHERE url = ?`).run(job.url);
+          this.db.prepare(`UPDATE jobs SET intake_revision = intake_revision + 1,
+            passed_intake_description = coalesce(passed_intake_description, ?),
+            intake_check = CASE intake_check WHEN 'passed' THEN 'passed' END WHERE url = ?`)
+            .run(previous?.intake_check === 'passed' ? previousText : null, job.url);
         }
-        else this.db.prepare('UPDATE jobs SET last_seen = ? WHERE url = ?').run(now, job.url);
+        if (previous && fetchPending) this.db.prepare('UPDATE jobs SET intake_fetch_pending = 1 WHERE url = ?').run(job.url);
         if (status !== 'already known') refreshEvidenceDigests(this.db, job.url);
         renameSync(temp, path);
         this.db.exec('COMMIT');
       } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-      return descriptionChanged ? { url: job.url, status, descriptionChanged } : { url: job.url, status };
+      return { url: job.url, status, fetchPending };
     } catch (error) {
       console.error('Could not write Intake backup:', error);
       try { rmSync(temp, { force: true }); } catch {}

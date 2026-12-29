@@ -76,49 +76,35 @@ test('a Run can detach from an Intake lease while Preview shares the original ou
   } finally { unsubscribe(); release.resolve(); }
 });
 
-test('backend picking balances resolved hosts, caps shared capacity, and wakes when a slot releases', async t => {
+test('Intake and refresh share the three-slot limit for the resolved backend', async t => {
   const releases = new Map<string, ReturnType<typeof deferred>>();
   const fetched = new Set<string>();
-  const { engine, intake, pages } = setup(t, undefined, async url => {
+  const { engine, intake } = setup(t, undefined, async url => {
     fetched.add(url);
     await releases.get(url)?.promise;
     return { kind: 'page', via: 'http', status: 404, finalUrl: url, contentType: null, body: Buffer.alloc(0) };
   });
-  const greenhouse = (id: number) => `https://${id % 2 ? 'boards' : 'job-boards'}.greenhouse.io/org/jobs/${id}`;
-  const urls = [1, 2, 3, 4, 5].map(greenhouse);
+  const urls = [1, 2, 3, 4, 5].map(id => `https://${id % 2 ? 'boards' : 'job-boards'}.greenhouse.io/org/jobs/${id}`);
   const ids = urls.map(url => intake(url));
   const other = intake('https://example.org/other');
-  const cached = intake(greenhouse(6));
-  const passed = intake(greenhouse(7), 'A passed Intake description');
-  pages.recordCheck(greenhouse(7), 'intake', 'passed');
-  pages.save(greenhouse(6), { via: 'http', status: 404, finalUrl: greenhouse(6), contentType: null, body: Buffer.alloc(0), fetchedAt: '2026-01-01' }, null);
   for (const url of urls) releases.set(url, deferred());
-  const working = ids.slice(0, 3);
+  const turn = () => new Promise(resolve => setImmediate(resolve));
   try {
-    const first = engine.runAttempt(working[0]!, { origin: 'intake' });
-    expect(engine.pickNext([ids[1]!, other])).toBe(other);
-    expect(engine.pickNext([ids[1]!, ids[2]!])).toBe(ids[1]);
-    const second = engine.runAttempt(working[1]!, { origin: 'run' });
-    expect(engine.pickNext([ids[2]!, other])).toBe(other);
-    const third = engine.runAttempt(working[2]!, { origin: 'run' });
-    expect(engine.pickNext(ids.slice(3))).toBeUndefined();
-    expect(engine.pickNext([ids[3]!, cached])).toBe(cached);
-    expect(engine.pickNext([ids[3]!, passed])).toBe(passed);
-    expect(engine.pickNext([ids[3]!, working[0]!])).toBe(working[0]);
-    const waiting = engine.runAttempt(ids[4]!, { origin: 'preview' });
-    await new Promise(resolve => setImmediate(resolve));
+    const first = engine.runAttempt(ids[0]!, { origin: 'intake' });
+    await turn();
+    expect(engine.pickNext([ids[1]!, other], true)).toBe(other);
+    const second = engine.refreshJob(ids[1]!);
+    const third = engine.refreshJob(ids[2]!);
+    const waiting = engine.refreshJob(ids[3]!);
+    await turn();
     expect(fetched).toEqual(new Set(urls.slice(0, 3)));
-    const ready = engine.waitForChange();
+    expect(engine.pickNext([ids[4]!], true)).toBeUndefined();
     releases.get(urls[0]!)!.resolve();
-    await ready;
     await first;
-    expect(fetched).toContain(urls[4]);
-    expect(engine.pickNext([ids[3]!])).toBeUndefined();
-    releases.get(urls[1]!)!.resolve();
-    releases.get(urls[2]!)!.resolve();
-    releases.get(urls[4]!)!.resolve();
+    expect(fetched.has(urls[3]!)).toBe(true);
+    for (const release of releases.values()) release.resolve();
     await Promise.all([second, third, waiting]);
-    expect(engine.pickNext([ids[3]!])).toBe(ids[3]);
+    expect(engine.pickNext([ids[3]!], true)).toBe(ids[3]);
   } finally { for (const release of releases.values()) release.resolve(); }
 });
 
@@ -150,14 +136,15 @@ test('stopping an owned Run attempt preserves the last published attempt', async
   const began = deferred();
   const release = deferred();
   const url = 'https://example.org/stopped-run';
-  const { engine, intake, jobs } = setup(t, async input => {
-    if (input.state === 'Replacement description') { began.resolve(); await release.promise; }
+  const { engine, intake, jobs, judgments } = setup(t, async input => {
+    if (input.state === 'Updated Original description') { began.resolve(); await release.promise; }
     return answer(input);
   });
   const id = intake(url, 'Original description');
   await engine.runAttempt(id, { origin: 'intake' });
   const published = jobs.pipelineAttempt(url);
-  intake(url, 'Replacement description');
+  const fit = judgments.prompts().find(prompt => prompt.id === 2)!;
+  judgments.savePrompt({ ...fit, context: 'Updated <Job>' });
   const stop = new AbortController();
   const run = engine.runAttempt(id, { origin: 'run', signal: stop.signal });
   try {
@@ -170,7 +157,7 @@ test('stopping an owned Run attempt preserves the last published attempt', async
   } finally { release.resolve(); }
 });
 
-test('a deferred Run resumes with its session snapshot after Stop, without recording more Run telemetry', async t => {
+test('a deferred Intake resumes with its original snapshot after a config edit', async t => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   let attempts = 0;
   const url = 'https://example.org/deferred-run';
@@ -186,20 +173,20 @@ test('a deferred Run resumes with its session snapshot after Stop, without recor
     const steps: string[] = [];
     const calls: number[] = [];
     const stop = new AbortController();
-    const result = await engine.runAttempt(id, { origin: 'run', signal: stop.signal, snapshot,
+    const result = await engine.runAttempt(id, { origin: 'intake', signal: stop.signal, snapshot,
       onStep: step => steps.push(step), commitCall: (call, save) => { calls.push(call.promptId); save?.(); } });
     expect(result).toEqual({ status: 'deferred', refreshAfter: expect.any(String) });
-    expect(steps).toEqual(['intake-check', 'fetch-page']);
-    expect(engine.inspect().deferred).toMatchObject([{ jobId: id, origin: 'run' }]);
+    expect(steps).toEqual(['fetch-page']);
+    expect(engine.inspect().deferred).toMatchObject([{ jobId: id, origin: 'intake' }]);
     expect(await engine.runAttempt(id, { origin: 'preview' })).toEqual(result);
-    expect(calls).toEqual([1]);
+    expect(calls).toEqual([]);
     expect(jobs.pipelineAttempt(url)).toBeNull();
     stop.abort();
     await vi.advanceTimersByTimeAsync(1000);
     expect(attempts).toBe(2);
     expect(engine.inspect()).toEqual({ deferred: [], inFlight: [] });
     expect(jobs.pipelineAttempt(url)?.outcomes['final-score']).toEqual({ status: 'finished' });
-    expect(steps).toEqual(['intake-check', 'fetch-page']);
-    expect(calls).toEqual([1]);
+    expect(steps).toEqual(['fetch-page']);
+    expect(calls).toEqual([]);
   } finally { vi.useRealTimers(); }
 });

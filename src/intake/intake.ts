@@ -5,8 +5,8 @@ export function intake(batch: IntakeBatch, store: JobStore, onChanged: (url: str
   return batch.jobs.map((job, index) => {
     if (!isJobSubmission(job)) return { index, status: 'rejected', error: 'Expected an HTTP(S) url and optional string title and company' };
     const submission = { ...job, url: job.url.trim() };
-    const { descriptionChanged, ...result } = store.save(batch.source, submission, JSON.stringify(submission));
-    if (result.status === 'created' || descriptionChanged) onChanged(submission.url);
+    const { fetchPending, ...result } = store.save(batch.source, submission, JSON.stringify(submission));
+    if (fetchPending) onChanged(submission.url);
     return result;
   });
 }

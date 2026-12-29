@@ -56,7 +56,7 @@ t.test('<Job> renders the Description from whichever source passed, and Unchecke
   t.equal((await judge('intake')).statusCode, 409);
   t.equal((await judge('page')).statusCode, 409);
   t.same(inputs, [], 'manual refresh does not fall back to single-Prompt JEV when the Pipeline lacks required bindings');
-  t.match(await detail('intake'), { job: { description: 'Intake text', state: null } });
+  t.match(await detail('intake'), { job: { description: 'intake page', state: null } });
   t.match(await detail('unchecked'), { job: { description: null, state: 'Unchecked' } });
   t.match(await detail('invalid'), { job: { description: null, state: 'Invalid' } });
   t.match((await judge('unchecked')).json(), { error: /Pipeline is disabled/ });

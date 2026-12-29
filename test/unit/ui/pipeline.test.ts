@@ -50,11 +50,11 @@ test('renders the dependency flowchart, YAML editor, pickers, and Description Ch
   expect(current.attributes('href')).toBe('/pipeline');
 
   const nodes = wrapper.findAll('.pl-node').map(node => node.attributes('data-step-id'));
-  expect(nodes).toEqual(['intake-check', 'fetch-page', 'page-check', 'scoring', 'final-score']);
+  expect(nodes).toEqual(['fetch-page', 'page-check', 'intake-check', 'scoring', 'final-score']);
   expect(wrapper.get('.pl-node[data-step-id="scoring"]').text()).toContain('any of');
   expect(wrapper.get('.pl-node[data-step-id="scoring"]').text()).toContain('Fit');
   const edgeLabels = wrapper.findAll('.pl-edge-label-text').map(el => el.text());
-  expect(edgeLabels).toEqual(['false', 'true', 'true', 'true']);
+  expect(edgeLabels).toEqual(['true', 'false', 'false', 'true', 'true']);
 
   expect(wrapper.get<HTMLSelectElement>('select[aria-label="Description Check Prompt"]').element.value).toBe('20');
   expect(wrapper.get<HTMLSelectElement>('select[aria-label="Final Score Prompt"]').element.value).toBe('10');
@@ -72,11 +72,11 @@ test('edits YAML to add a single prompt step with stop-if-deal-breakers, binds P
     type: description-check
     source: intake
     input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
   fetch-page:
     type: fetch-page
-    requires:
-      - step: intake-check
-        result: false
   page-check:
     type: description-check
     source: job-page

@@ -72,6 +72,7 @@ export function getJobDetail(store: JobStore, judgments: JudgmentStore, showAllI
         intake: sourceDebug(results.intakeResult),
         page: sourceDebug(results.pageResult),
         jobPage: results.jobPage,
+        lastCheck: results.lastCheck,
         finalScore: detailJudgments.find(judgment => judgment.finalScore) ?? null,
         ...(pipelineAttempt ? { pipelineAttempt } : {}),
       },

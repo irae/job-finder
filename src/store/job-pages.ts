@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -67,16 +67,21 @@ export class JobPageStore {
   }
 
   save(url: string, page: FetchedPage, extracted: Extracted | null) {
-    const rawFile = rawFileName(url, page.fetchedAt, page.contentType);
-    writeRawFile(this.dataDir, rawFile, page.body);
-    this.db.exec('BEGIN');
+    let rawFile = rawFileName(url, page.fetchedAt, page.contentType);
+    try { writeRawFile(this.dataDir, rawFile, page.body); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      rawFile = rawFile.replace(/\.[^.]+$/, ext => `-${randomUUID()}${ext}`);
+      writeRawFile(this.dataDir, rawFile, page.body);
+    }
+    this.db.exec('SAVEPOINT save_job_page');
     try {
       this.db.prepare('INSERT OR REPLACE INTO job_pages (url,via,status,final_url,content_type,raw_file,fetched_at,description,method) VALUES (?,?,?,?,?,?,?,?,?)')
         .run(url, page.via, page.status, page.finalUrl, page.contentType, rawFile, page.fetchedAt, extracted?.description ?? null, extracted?.method ?? null);
       this.db.prepare('DELETE FROM job_page_deferrals WHERE url = ?').run(url);
       refreshEvidenceDigests(this.db, url);
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      this.db.exec('RELEASE save_job_page');
+    } catch (error) { this.db.exec('ROLLBACK TO save_job_page; RELEASE save_job_page'); throw error; }
   }
 
   setDescription(url: string, extracted: Extracted | null) {
