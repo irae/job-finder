@@ -19,33 +19,33 @@ One opening, identified by its posting URL. The same posting URL submitted twice
 _Avoid_: Posting, listing, opening
 
 **Intake description**:
-The description text a Source submitted with a Job through Intake, if any. It is the first source tried for the Job's Description.
+The description text a **Source** submitted with a **Job** through **Intake**, if any. It is the fallback source for the **Description** when the **Job Page** cannot be fetched or extracted, or fails its **Description Check**.
 _Avoid_: Posting text
 
 **Job Page**:
-A cached copy of a **Job**'s own description page. It is the second source tried for the **Description**, after the **Intake description**.
+A cached copy of a **Job**'s own description page. It is the preferred source for the **Description** whenever it is available and passes the **Description Check**.
 _Avoid_: Snapshot, cache
 
 **Description**:
-The text a Judgment reads about a Job: its Intake description if that passed the Description Check, otherwise its Job Page's description if that passed. A Job has at most one Description.
+The text a **Judgment** reads about a **Job**: its **Job Page**'s description if that passed the **Description Check**, otherwise its **Intake description** if that passed. A Job has at most one Description.
 _Avoid_: Job text, body
 
 **Description Check**:
-The Pipeline step that decides whether a candidate Description is a usable posting. It runs on the Intake description first and, only if that is missing or fails, on the fetched Job Page.
+The **Pipeline** step that decides whether a candidate **Description** is a usable posting. It runs on the fetched **Job Page** first and falls back to the **Intake description** only when fetching or checking a live page does not succeed.
 _Avoid_: Preflight, quality check
 
 **Unchecked**:
-A Job that came in through Intake and is neither Invalid nor has a Description yet, because its Description Check has not finished. It cannot be judged until it has a Description.
+A **Job** that came in through **Intake** and is neither **Invalid**, **Closed**, nor has a **Description** yet, because its **Description Check** has not finished. It cannot be judged until it has a Description.
 _Avoid_: Not fetched, pending, new
 
 **Invalid**:
-A Job with no Description because neither source passed: the Intake description is missing or failed, and the Job Page failed the Description Check, answered with an error, or had no text. It is never judged or Starred, and stays out of every list except Starred and Archived when it has an Apply Blocker.
+A **Job** that is not **Closed** and has no **Description** because neither source passed: the **Job Page** failed the **Description Check** or had no usable text, and the **Intake description** is missing or failed. It is never judged or **Starred**, and stays out of every list except Starred and **Archived** when it has an **Apply Blocker**.
 _Avoid_: Skipped (it sounds like a choice), broken, failed
 
 ### Reviewing jobs
 
 **Inbox**:
-Every **Job** that is neither **Archived**, **Stopped**, **Started**, nor **Applied**, triaged like a mailbox. Hiding **Deal breakers** is a view preference, not a **Pipeline** stop.
+Every **Job** that is neither **Archived**, **Stopped**, **Closed**, **Started**, nor **Applied**, triaged like a mailbox. Hiding **Deal breakers** is a view preference, not a **Pipeline** stop.
 _Avoid_: Feed, list, queue
 
 **Unread**:
@@ -60,15 +60,15 @@ A Job the person flagged to come back to. Non-Archived Starred Jobs appear in th
 _Avoid_: Saved, favorite
 
 **Started**:
-A Job whose application is in progress — either Apply was clicked or a Browser Agent acknowledged responsibility for bringing the person up to submission — and that has not yet been confirmed Applied. Started Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Started view unless Archived, and stay in Starred if Starred. Reporting an Apply Blocker clears Started.
+A Job whose application is in progress — either Apply was clicked or a Browser Agent acknowledged responsibility for bringing the person up to submission — and that has not yet been confirmed Applied. Started Jobs leave the Inbox, Unread, and Inbox Runs, appear in the Started view unless Archived, and stay in Starred if Starred. Becoming **Closed** or reporting an **Apply Blocker** clears Started.
 _Avoid_: Pending, in-progress, queued
 
 **Applied**:
-A Job whose application is confirmed, either manually by the person (`user-confirmed`) or through an Apply Proof from a Browser Agent (`agent-confirmed`). Applied Jobs leave the Inbox, Unread, Started, and Inbox Runs, appear in the Applied view unless Archived, and stay in Starred if Starred. An Applied Job can only be unmarked from the Applied view.
+A Job whose application is confirmed, either manually by the person (`user-confirmed`) or through an Apply Proof from a Browser Agent (`agent-confirmed`). Applied Jobs leave the Inbox, Unread, Started, and Inbox Runs, appear in the Applied view unless Archived, and stay in Starred if Starred. Marking a Job Applied or posting an Apply Proof clears **Closed**; an Applied Job can only be unmarked from the Applied view.
 _Avoid_: Submitted, sent
 
 **Apply Blocker**:
-A Browser Agent's report that a Job cannot be applied to: `job-not-found`, `job-unavailable`, `candidate-ineligible`, or `other`, with an optional short reason. It is stored separately from `applied`; reporting one clears Started and archives the Job. Restoring keeps the blocker visible; applying again, marking Applied, or posting an Apply Proof clears it.
+A Browser Agent's report that a Job cannot be applied to: `job-not-found`, `job-unavailable`, `job-closed`, `candidate-ineligible`, or `other`, with an optional short reason. It is stored separately from `applied` and **Closed**; reporting `job-not-found`, `job-unavailable`, or `job-closed` also marks the Job **Closed** (leaving **Starred** and **Applied** Jobs un-archived), while other blockers archive the Job and clear **Started**. Restoring keeps the blocker visible; applying again, marking Applied, or posting an Apply Proof clears it.
 _Avoid_: Apply failure, application status
 
 **Apply Proof**:
@@ -84,8 +84,12 @@ A **Job** missing a required **Judgment** or whose **Pipeline** could not finish
 _Avoid_: Unjudged, pending
 
 **Archived**:
-A Job the person took out of the Inbox with one click, or a Job a Browser Agent could not apply to and reported with an Apply Blocker. Archived Jobs are kept and can come back; restoring a Job with an Apply Blocker keeps its blocker visible. Nothing is ever deleted.
+A Job the person took out of the Inbox with one click, a Job a Browser Agent could not apply to and reported with an Apply Blocker, or a **Closed** Job that is neither **Starred** nor **Applied**. Archived Jobs are kept and can come back; restoring a Job with an Apply Blocker keeps its blocker visible. Nothing is ever deleted.
 _Avoid_: Deleted, dismissed, hidden
+
+**Closed**:
+A **Job** whose posting is no longer open, detected by a **Refresh Run**, an **Intake** fetch, or a **Browser Agent**, with a recorded close reason. It keeps its **Description** and **Judgments** intact, leaves the **Inbox** and **Unread**, stays visible in **Starred** and **Applied** with a Closed indicator, and clears **Started** and auto-archives otherwise.
+_Avoid_: Invalid, expired, gone, dead
 
 **Stopped**:
 A **Job** withheld from all triage views because a **Pipeline** step was configured to stop on a **Deal breaker**. The Job remains Stopped until a completed Pipeline attempt clears the stop, and can be retried from the Stopped group on the Judgment screen.
@@ -200,11 +204,15 @@ Judging every Job in a selected Preview Job group with one saved Prompt, or ever
 _Avoid_: Starred Run, dry run, test run
 
 **Run**:
-Running the current Pipeline from step 1 over a chosen selection of active Jobs on Runs / Queue, with parallel workers, reusing matching saved answers. Archived, Started, and Applied Jobs stay out. An unfinished Run resumes when the Pipeline digest and the selection match. Intake keeps its own serial worker. Past single-Prompt Runs remain readable as Prompt Runs.
+Running the current Pipeline from step 1 over a chosen selection of active Jobs on Runs / Queue, with parallel workers, reusing matching saved answers. Archived, Started, Applied, and **Closed** Jobs stay out. An unfinished Run resumes when the Pipeline digest and the selection match. Intake keeps its own serial worker. Past single-Prompt Runs remain readable as Prompt Runs.
 _Avoid_: Bulk run, batch run, dry run, test run
 
+**Refresh Run**:
+Re-fetching **Job** URLs on Runs / Queue to detect **Closed** openings and updated **Job Pages**, enqueueing meaningfully changed Jobs on the **Pipeline**.
+_Avoid_: Batch, liveness check, availability run
+
 **Pipeline**:
-The dependent steps a single **Job** goes through from **Intake** to the **Inbox**. It starts with the required **Description Check** and ends with the **Final Score Prompt** unless it stops or cannot finish.
+The dependent steps a single **Job** goes through from **Intake** to the **Inbox**. It starts by fetching the **Job Page** and running the **Description Check**, and ends with the **Final Score Prompt** unless the Job is **Closed**, **Stopped**, or cannot finish.
 _Avoid_: Workflow, chain, flow, automated run
 
 **Description Check Prompt**:
