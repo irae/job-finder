@@ -5,7 +5,7 @@ import { jobName, rateLimitNotice } from './format.ts';
 import { loadSetting, saveSetting } from './local-settings.ts';
 import type { IconName } from './icons.ts';
 
-export type TriageJob = Flags & { id: string; url: string; title: string | null };
+export type TriageJob = Flags & { closed: boolean; id: string; url: string; title: string | null };
 
 export const counts = ref<Record<string, number> | null>(null);
 export const changes = ref(0);
@@ -90,8 +90,8 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
     const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error ?? 'Could not update Job');
   }
-  const { starred, read, archived, applied } = await response.json() as Flags;
-  Object.assign(job, { starred, read, archived, applied });
+  const { starred, read, archived, applied, closed } = await response.json() as Flags & { closed: boolean };
+  Object.assign(job, { starred, read, archived, applied, closed });
   changes.value++;
   void refreshCounts();
 }
