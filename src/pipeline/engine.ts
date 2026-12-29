@@ -61,7 +61,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
   const leases = new Map<string, Lease>();
   const liveLeases = new Map<string, LiveLease>();
   const evaluateLivePage = createLivePageEvaluator(db, pages, maxClosedFetches, now);
-  const liveInterrupted: LiveFetchResult = { outcome: 'interrupted', descriptionChanged: false, jevCalls: 0 };
+  const liveInterrupted: LiveFetchResult = { outcome: 'interrupted', descriptionChanged: false };
   const deferred = new Map<string, Deferral>();
   const listeners = new Set<() => void>();
   const changed = () => { for (const listener of listeners) listener(); };
@@ -188,7 +188,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
   };
 
   async function runLive(jobId: string, url: string, revision: number, origin: LiveLease['origin'], stop: AbortSignal | undefined,
-    candidate: CandidateDocuments, check: (lease: AttemptControl, text: string, onCall: () => void) => Promise<PageCheck>,
+    candidate: CandidateDocuments, check: (lease: AttemptControl, text: string) => Promise<PageCheck>,
   ): Promise<LiveFetchResult> {
     if (closed() || stop?.aborted || intakeRevision(db, url) !== revision) return liveInterrupted;
     const active = liveLeases.get(jobId);
@@ -208,10 +208,10 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
         signal.throwIfAborted();
         return await fetchPage(url, signal, cachedFinalUrl);
       } finally { release(lease); }
-    }, current, candidate, (text, onCall) => {
+    }, current, candidate, text => {
       lease.step = 'page-check';
       if (origin === 'refresh') changed();
-      return check(lease, text, onCall);
+      return check(lease, text);
     })).finally(() => {
       liveLeases.delete(jobId);
       if (origin === 'refresh') changed();
@@ -226,18 +226,18 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     if (closed() || stop?.aborted) return liveInterrupted;
     const url = decodeJobId(jobId);
     const revision = url ? intakeRevision(db, url) : null;
-    if (!url || revision === null) return { outcome: 'unavailable', descriptionChanged: false, jevCalls: 0 };
+    if (!url || revision === null) return { outcome: 'unavailable', descriptionChanged: false };
     const prompt = judgments.descriptionCheckPrompt();
     const job = read(url)!;
     const candidate = await judgments.candidate();
-    const result = await runLive(jobId, url, revision, 'refresh', stop, candidate, async (lease, text, onCall) => {
+    const result = await runLive(jobId, url, revision, 'refresh', stop, candidate, async (lease, text) => {
       if (!prompt) throw new Error('Description Check Prompt is not bound.');
       const { answer } = await runJudgment(lease, { origin: 'refresh' }, prompt,
-        prepareDescriptionCheckInput(prompt, job.intake, text), undefined, () => { onCall(); onJevCall?.(); });
+        prepareDescriptionCheckInput(prompt, job.intake, text), undefined, onJevCall);
       return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: false };
     });
     const scoring = leases.get(jobId);
-    if (result.descriptionChanged && scoring?.origin === 'preview') scoring.superseded.abort();
+    if ((result.descriptionChanged || result.needsIntakeCheck) && scoring?.origin === 'preview') scoring.superseded.abort();
     return result;
   };
 
@@ -298,11 +298,11 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       logAttempt(reason);
       return reason ? { status, reason } : { status };
     };
-    const check = async (promptId: number | null, text: string | null, onCall?: () => void): Promise<PageCheck> => {
+    const check = async (promptId: number | null, text: string | null): Promise<PageCheck> => {
       if (!text?.trim()) return { passed: false, stopped: false };
       const prompt = promptFor(promptId);
       if (!prompt) throw new Error('Description Check Prompt is not bound.');
-      const { answer } = await runJudgment(lease, options, prompt, prepareDescriptionCheckInput(prompt, evidence.intake, text), undefined, onCall);
+      const { answer } = await runJudgment(lease, options, prompt, prepareDescriptionCheckInput(prompt, evidence.intake, text));
       const question = prompt.questions[0]!;
       return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: isDealBreaker(question, answer.answers[question.id]) };
     };
@@ -346,7 +346,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             outcomes[id] = { status: 'finished', result: cachedText !== null };
           } else {
             const pageId = snapshot.definition.pageCheckId;
-            liveResult = await runLive(jobId, url, revision, lease.origin, signal, candidate, async (_live, text, onCall) => {
+            liveResult = await runLive(jobId, url, revision, lease.origin, signal, candidate, async (_live, text) => {
               outcomes[id] = { status: 'finished', result: true };
               if (!executionOrder.includes(id)) executionOrder.push(id);
               runningStep = pageId;
@@ -354,7 +354,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
               save();
               changed();
               options.onStep?.(pageId);
-              return check(snapshot.descriptionCheckPromptId, text, onCall);
+              return check(snapshot.descriptionCheckPromptId, text);
             });
             if (!current() || liveResult.outcome === 'interrupted') return interruption();
             if (liveResult.outcome === 'deferred') {

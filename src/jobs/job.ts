@@ -3,7 +3,6 @@ export type View = typeof views[number];
 export type AppliedState = 'apply-clicked' | 'agent-acknowledged' | 'user-confirmed' | 'agent-confirmed' | null;
 export const applyBlockers = ['job-not-found', 'job-unavailable', 'job-closed', 'candidate-ineligible', 'other'] as const;
 export type ApplyBlocker = typeof applyBlockers[number];
-export const closesJob = (blocker: ApplyBlocker) => blocker === 'job-not-found' || blocker === 'job-unavailable' || blocker === 'job-closed';
 export type Flags = { starred: boolean; read: boolean; archived: boolean; applied: AppliedState };
 
 export const isStarted = (applied: AppliedState) => applied === 'apply-clicked' || applied === 'agent-acknowledged';

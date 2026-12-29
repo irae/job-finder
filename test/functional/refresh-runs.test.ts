@@ -239,6 +239,38 @@ for (const enabled of [true, false]) {
   });
 }
 
+t.test('a reopened Job with a rejected Job Page falls back to Intake without counting as Updated', async t => {
+  const name = 'reopened-with-intake';
+  const submitted = 'A clear Intake description';
+  const fetched: string[] = [], checks: string[] = [];
+  let available = false;
+  const app = appFor(t, {
+    fetchPage: async target => { fetched.push(target); return page(target, available ? 200 : 404); },
+    jev: async input => {
+      if (!input.questions[10]) return answer(input);
+      checks.push(input.state);
+      return { model: 'test', answers: { 10: { type: 'noul', noul: input.state === submitted ? 0.9 : 0.1 } } };
+    },
+  });
+  await configure(app);
+  t.equal((await post(app, '/api/intake', { source: 'synthetic', jobs: [{ url: url(name), description: submitted }] })).statusCode, 200);
+  await app.pipeline.idle();
+  t.match(await detail(app, name), { job: { closed: true, archived: true, description: null } });
+  t.same(checks, []);
+  available = true;
+  const sse = await stream(t, app);
+  const started = await start(app, { scope: 'closed', skipCheckedWithinDays: 0 });
+  t.equal(started.statusCode, 202, started.body);
+  if (started.statusCode !== 202) return;
+  t.match(await nextRun(sse, frame => frame.active === false && !!frame.run), { run: { processed: 1, status: 'completed',
+    refresh: { counters: { reopened: 1, updated: 0, enqueued: 0, jevCalls: 1 } } } });
+  await app.pipeline.idle();
+  t.same(fetched, [url(name), url(name)]);
+  t.same(checks, [pageText, submitted]);
+  t.match(await detail(app, name), { job: { closed: false, archived: false, description: submitted, finalScore: 100 },
+    debug: { description: 'intake', intake: { result: 'passed' }, page: { result: 'failed' } } });
+});
+
 t.test('a Refresh update is scored even when a Preview of the previous Description is in flight', async t => {
   const previewStarted = gate();
   const releasePreview = gate();

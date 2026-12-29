@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CandidateDocuments } from '../judgment/inputs.ts';
 import { clearClosed, markClosed } from '../store/closed.ts';
-import { jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
+import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
 import { isSuccess, type JobPageStore } from '../store/job-pages.ts';
 import { classifyFetchedPage } from './classify.ts';
 import { extractDescription } from './extract.ts';
@@ -13,7 +13,7 @@ export type PageCheck = { passed: boolean; stopped: boolean };
 export type LiveFetchResult = {
   outcome: 'open' | 'updated' | 'reopened' | 'closed' | 'inconclusive' | 'deferred' | 'skipped-at-cap' | 'interrupted' | 'unavailable';
   descriptionChanged: boolean;
-  jevCalls: number;
+  needsIntakeCheck?: boolean;
   reason?: string;
   refreshAfter?: string;
   checked?: PageCheck;
@@ -28,11 +28,10 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, m
   const clearDeferral = db.prepare('DELETE FROM job_page_deferrals WHERE url = ?');
 
   return async (url: string, fetch: (cachedFinalUrl?: string) => Promise<FetchedJobPage>, current: () => boolean,
-    candidate: CandidateDocuments, check: (text: string, onCall: () => void) => Promise<PageCheck>,
+    candidate: CandidateDocuments, check: (text: string) => Promise<PageCheck>,
   ): Promise<LiveFetchResult> => {
-    let jevCalls = 0;
     const result = (outcome: LiveFetchResult['outcome'], extra: Partial<LiveFetchResult> = {}): LiveFetchResult =>
-      ({ outcome, descriptionChanged: false, jevCalls, ...extra });
+      ({ outcome, descriptionChanged: false, ...extra });
     const job = read(url);
     if (!job) return result('unavailable');
     const closed = () => closedState.get(url) as { closed: number; fetches: number };
@@ -82,6 +81,7 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, m
       const reopened = closed().closed === 1;
       return finish(result(reopened ? 'reopened' : changed && hasDescription ? 'updated' : 'open', {
         descriptionChanged: changed, ...(checked ? { checked } : {}),
+        ...(reopened && checked?.passed === false && intakeDescription(job.intake) ? { needsIntakeCheck: true } : {}),
       }), () => {
         apply?.();
         if (reopened) clearClosed(db, url, true);
@@ -94,7 +94,7 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, m
       } : undefined);
     }
     let checked: PageCheck;
-    try { checked = await check(extracted!.description, () => { jevCalls++; }); }
+    try { checked = await check(extracted!.description); }
     catch (error) {
       if (!stillCurrent()) return result('interrupted');
       return finish(result('inconclusive', { reason: 'description-check-error', checkError: error instanceof Error ? error.message : String(error) }),

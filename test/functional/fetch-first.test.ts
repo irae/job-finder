@@ -6,6 +6,7 @@ import { createApp, type AppOptions } from '../../src/app.ts';
 import type { FetchedJobPage } from '../../src/jobpages/fetch.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
+import { inProcessPipelineQueue } from '../../src/pipeline/queue.ts';
 import { inboxAgreement, seedJobPage, setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const url = 'https://example.com/jobs/test-engineer';
@@ -21,8 +22,14 @@ const submit = (app: Pick<ReturnType<typeof testApp>, 'handler'>, description?: 
   inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url, description }] } });
 const retry = (app: Pick<ReturnType<typeof testApp>, 'handler'>) =>
   inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url)}/judge`, payload: { mode: 'missing' } });
-const preview = (app: Pick<ReturnType<typeof testApp>, 'handler'>) =>
-  inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'not-run', jobUrl: url } });
+const preview = (app: Pick<ReturnType<typeof testApp>, 'handler'>, group = 'not-run') =>
+  inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group, jobUrl: url } });
+
+function gate() {
+  let release!: () => void;
+  const promise = new Promise<void>(resolve => { release = resolve; });
+  return { promise, release };
+}
 
 async function setup(t: Parameters<typeof testApp>[0], initial: FetchedJobPage | Error = page(), overrides: AppOptions = {}) {
   const checks: string[] = [], fetches: string[] = [], scored: string[] = [];
@@ -137,15 +144,15 @@ t.test('a Preview fetches the first Job Page after Intake arrived with the Pipel
 });
 
 t.test('a retry fetches the first Job Page after restarting mid-fetch', async t => {
-  const { promise: started, resolve: startedFetching } = Promise.withResolvers<void>();
+  const started = gate();
   let fetches = 0;
   const job = await setup(t, page(), { fetchPage: async (_target, signal) => {
     if (++fetches > 1) return page();
-    startedFetching();
+    started.release();
     return new Promise((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason), { once: true }));
   } });
   t.equal((await submit(job.app)).statusCode, 200);
-  await started;
+  await started.promise;
   await job.app.close();
   const reopened = createApp(job.app.dataDir, job.options);
   t.teardown(() => reopened.close());
@@ -174,6 +181,9 @@ for (const source of ['cache', 'intake'] as const) {
     const job = await setup(t, source === 'cache' ? page('Unusable short shell. '.repeat(24)) : page('', 403));
     await job.submit(source === 'intake' ? body : undefined);
     job.setResponse(page());
+    if (source === 'intake') await job.flags({ starred: true });
+    const previewed = await preview(job.app, source === 'cache' ? 'invalid' : 'starred');
+    t.equal(previewed.statusCode, 200, previewed.body);
     t.equal((await retry(job.app)).statusCode, 200);
     const run = await inject(job.app.handler, { method: 'POST', url: '/api/runs/start', payload: { all: true } });
     t.equal(run.statusCode, 202, run.body);
@@ -183,29 +193,33 @@ for (const source of ['cache', 'intake'] as const) {
 }
 
 t.test('Intake follows an in-flight Preview when a live fetch is still pending', async t => {
-  const { promise: started, resolve: startedScoring } = Promise.withResolvers<void>();
-  const { promise: release, resolve: releaseScoring } = Promise.withResolvers<void>();
-  const job = await setup(t, page(), { jev: async input => {
-    if (input.questions[10]) return { model: 'test', answers: { 10: { type: 'noul', noul: 0.9 } } };
-    if (input.questions[20]) {
-      startedScoring();
-      await release;
-      return { model: 'test', answers: { 20: { type: 'noul', noul: 0.9 } } };
-    }
-    return { model: 'test', answers: { 30: { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' },
-      probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
-  } });
+  const started = gate(), scoring = gate(), consume = gate();
+  const queue = inProcessPipelineQueue();
+  const job = await setup(t, page(), {
+    pipelineQueue: { ...queue, consume: async () => { await consume.promise; return queue.consume(); } },
+    jev: async input => {
+      if (input.questions[10]) return { model: 'test', answers: { 10: { type: 'noul', noul: 0.9 } } };
+      if (input.questions[20]) {
+        started.release();
+        await scoring.promise;
+        return { model: 'test', answers: { 20: { type: 'noul', noul: 0.9 } } };
+      }
+      return { model: 'test', answers: { 30: { type: 'score', score: 1, legend: { 0: 'Low', 1: 'High' },
+        probabilities: { 0: 0.1, 1: 0.9 }, confidence: 0.9 } } };
+    },
+  });
   await setPipeline(job.app, {});
   await job.submit();
   seedJobPage(job.app, url, body);
   await setPipeline(job.app, pipelineBindings);
+  t.equal((await submit(job.app, 'Updated feed')).statusCode, 200);
   const previewing = preview(job.app);
   try {
-    await Promise.race([started, previewing.then(result => { throw new Error(`Preview did not start scoring: ${result.body}`); })]);
-    t.equal((await submit(job.app)).statusCode, 200);
+    await Promise.race([started.promise, previewing.then(result => { throw new Error(`Preview did not start scoring: ${result.body}`); })]);
+    consume.release();
     await setImmediate();
     t.same(job.fetches, [], 'Intake waits for Preview');
-  } finally { releaseScoring(); }
+  } finally { consume.release(); scoring.release(); }
   t.equal((await previewing).statusCode, 200);
   await job.app.pipeline.idle();
   t.same(job.fetches, [url], 'Intake checks the live page after Preview');
@@ -261,21 +275,25 @@ t.test('an unchanged live page supplies a baseline to an Intake-only Job without
   t.same(job.checks, [body]);
 });
 
-t.test('a meaningful update only checks the Job Page and leaves scoring to the Refresh Run caller', async t => {
+async function refresh(app: ReturnType<typeof testApp>) {
+  const started = await inject(app.handler, { method: 'POST', url: '/api/runs/refresh/start', payload: { skipCheckedWithinDays: 0 } });
+  strictEqual(started.statusCode, 202, started.body);
+  await app.runner.idle();
+  const { runs } = (await inject(app.handler, '/api/runs')).json();
+  return runs[0];
+}
+
+t.test('a meaningful update found by a Refresh Run is scored without re-fetching or rechecking the page', async t => {
   const job = await setup(t);
   await job.submit();
   await setCandidateDocument(job.app, 'preferences', 'Kubernetes');
   const changed = `${body} Kubernetes.`;
   job.setResponse(page(changed));
-  const firstScoring = [...job.scored];
-  t.match(await job.app.pipeline.engine.refreshJob(encodeJobId(url)), { outcome: 'updated', descriptionChanged: true, jevCalls: 1 });
-  t.same(job.scored, firstScoring, 'live evaluation does not score inline');
-  t.match(await job.detail(), { job: { description: changed }, judgments: [{ state: 'Stale' }, { state: 'Answered' }] });
-  job.app.pipeline.enqueue(encodeJobId(url));
+  t.match(await refresh(job.app), { kind: 'refresh', status: 'completed', jobsFinished: 1 });
   await job.app.pipeline.idle();
   t.same(job.fetches, [url, url], 'queued scoring reuses the checked page');
   t.same(job.checks, [body, changed]);
-  t.match(await job.detail(), { judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
+  t.match(await job.detail(), { job: { description: changed }, judgments: [{ state: 'Answered' }, { state: 'Answered' }] });
 });
 
 t.test('an inconclusive check and a changed page rejected by JEV preserve the previous Description and Judgments', async t => {
@@ -311,13 +329,12 @@ t.test('a live 429 preserves the cache and a later check before Retry-After make
   const job = await setup(t);
   await job.submit();
   job.setResponse({ kind: 'rate-limited', status: 429, retryAfter: '60' });
-  const id = encodeJobId(url);
-  const first = await job.app.pipeline.engine.refreshJob(id);
-  t.match(first, { outcome: 'deferred', refreshAfter: '2026-12-29T00:01:00.000Z', jevCalls: 0 });
+  t.match(await refresh(job.app), { kind: 'refresh', status: 'completed', jobsDeferred: 1 });
+  job.setNow('2026-12-29T00:00:30.000Z');
   job.setResponse(page());
-  t.same(await job.app.pipeline.engine.refreshJob(id), first);
+  t.match(await refresh(job.app), { kind: 'refresh', status: 'completed', jobsDeferred: 1 });
   t.same(job.fetches, [url, url]);
   t.same(job.checks, [body]);
   t.match(await job.detail(), { job: { description: body, closed: false },
-    debug: { page: { result: 'passed' }, lastCheck: { outcome: 'deferred:http-429' } } });
+    debug: { page: { result: 'passed' }, lastCheck: { outcome: 'deferred:http-429', at: '2026-12-29T00:00:00.000Z' } } });
 });

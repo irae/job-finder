@@ -374,14 +374,16 @@ export class RunRunner {
     const run = active.run;
     if (run.kind !== 'refresh') return;
     active.claimed.delete(job.url);
-    const { outcome, descriptionChanged, reason, refreshAfter } = result;
+    const { outcome, descriptionChanged, needsIntakeCheck, reason, refreshAfter } = result;
     if (outcome === 'interrupted' && active.stop.signal.aborted) return;
     const skipped = outcome === 'interrupted' || outcome === 'unavailable' || outcome === 'skipped-at-cap';
     const status = skipped ? 'superseded' : outcome === 'deferred' ? 'deferred' : outcome === 'inconclusive' ? 'error' : 'finished';
-    const enqueued = descriptionChanged && this.pipeline.enqueue(job.jobId);
+    const needsQueue = descriptionChanged || needsIntakeCheck === true;
+    const queued = needsQueue && this.pipeline.enqueue(job.jobId);
+    const enqueued = descriptionChanged && queued;
     const at = new Date(this.now()).toISOString();
-    const detail = [reason, refreshAfter && `until ${refreshAfter}`, descriptionChanged && (enqueued ? 'enqueued' : 'not enqueued (Pipeline disabled)')]
-      .filter(Boolean).join(' · ');
+    const queueDetail = queued ? (needsIntakeCheck ? 'enqueued for Intake check' : 'enqueued') : 'not enqueued (Pipeline disabled)';
+    const detail = [reason, refreshAfter && `until ${refreshAfter}`, needsQueue && queueDetail].filter(Boolean).join(' · ');
     const summary = descriptionChanged && outcome !== 'updated' ? `${outcome} and updated` : outcome;
     const event: RunEvent = { at, url: job.url, level: outcome === 'inconclusive' || outcome === 'deferred' ? 'warn' : 'info',
       kind: skipped ? 'skip' : 'prog', message: `${this.label(job)}: ${summary}${detail ? ` · ${detail}` : ''}`,

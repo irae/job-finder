@@ -7,7 +7,7 @@ import { canonical, type JobSubmission, type IntakeResult } from '../intake/mode
 import { descriptionCounts, descriptionResultsReader, intakeDescription, jobDescriptionReader, refreshEvidenceDigests } from './description.ts';
 import { autoArchiveClosed, clearClosed, markClosed } from './closed.ts';
 import { pipelineAttemptReader } from './pipeline-attempts.ts';
-import { closesJob, isConfirmedApplied, type ApplyBlocker, type Flags, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
+import { isConfirmedApplied, type ApplyBlocker, type Flags, type JobDetail, type ListedJob, type StoredJob } from '../jobs/job.ts';
 
 const string = (value: unknown) => typeof value === 'string' && value.trim() ? value : null;
 const number = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -118,8 +118,9 @@ export class JobStore {
     return this.transaction(() => {
       this.db.prepare('UPDATE jobs SET apply_blocker = ?, apply_blocker_reason = ?, apply_blocker_at = ? WHERE url = ?')
         .run(blocker, reason, blockedAt, url);
-      if (closesJob(blocker)) markClosed(this.db, url, `agent:${blocker}`, blockedAt);
-      else this.db.prepare('UPDATE jobs SET applied = NULL, applied_at = NULL, archived = 1, closed_auto_archived = 0 WHERE url = ?').run(url);
+      if (blocker === 'job-not-found' || blocker === 'job-unavailable' || blocker === 'job-closed') {
+        markClosed(this.db, url, `agent:${blocker}`, blockedAt);
+      } else this.db.prepare('UPDATE jobs SET applied = NULL, applied_at = NULL, archived = 1, closed_auto_archived = 0 WHERE url = ?').run(url);
       return this.list(url)[0] ?? 'not-found';
     });
   }
@@ -172,15 +173,15 @@ export class JobStore {
     const path = join(this.rawDir, `${createHash('sha256').update(job.url).digest('hex')}-${source}.json`);
     const temp = `${path}.${randomUUID()}.tmp`;
     try {
-      const previous = this.db.prepare(`SELECT data, intake_check, closed, closed_fetches, intake_fetch_pending,
+      const previous = this.db.prepare(`SELECT data, intake_check, closed, closed_fetches,
         EXISTS (SELECT 1 FROM job_pages WHERE job_pages.url = jobs.url) AS cached_page FROM jobs WHERE url = ?`).get(job.url) as
-        { data: string; intake_check: string | null; closed: number; closed_fetches: number; intake_fetch_pending: number; cached_page: number } | undefined;
+        { data: string; intake_check: string | null; closed: number; closed_fetches: number; cached_page: number } | undefined;
       const data = canonical(job);
       const capped = previous?.closed === 1 && previous.closed_fetches >= this.maxClosedFetches;
       const status = !previous ? 'created' : capped || previous.data === data ? 'already known' : 'updated';
       const previousText = previous ? intakeDescription(JSON.parse(previous.data)) : null;
       const descriptionChanged = status === 'updated' && previousText !== intakeDescription(job);
-      const fetchPending = !capped && (!previous || descriptionChanged || previous.closed === 1 || previous.intake_fetch_pending === 1
+      const fetchPending = !capped && (!previous || descriptionChanged || previous.closed === 1
         || (!previous.cached_page && jobDescriptionReader(this.db)(job.url)?.state !== null));
       const now = this.now().toISOString();
       writeFileSync(temp, raw);

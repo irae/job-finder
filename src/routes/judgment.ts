@@ -213,10 +213,9 @@ export function judgmentRoutes(store: JudgmentStore, jobs: JobStore, pages: JobP
         const [{ triage, judgments }] = (await store.inbox(true)).rows([url]);
         return { url, ...outcome, job: { ...stored, ...triage, judgments }, pipelineAttempt: jobs.pipelineAttempt(url) };
       };
-      const run = async (url: string) => {
+      const run = async (url: string): ReturnType<Pipeline['runOne']> => {
         const outcome = await pipeline.runOne(encodeJobId(url));
-        if (outcome === false) {
-          if (isClosed(url)) return null;
+        if (outcome === false && !isClosed(url)) {
           throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
         }
         return outcome;
