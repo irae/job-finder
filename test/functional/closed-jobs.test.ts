@@ -4,10 +4,14 @@ import { inject } from 'light-my-request';
 import t from 'tap';
 import { views } from '../../src/jobs/job.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
-import { inboxAgreement, seedJobPage, setJobFlags, testApp } from './helpers.ts';
+import { inboxAgreement, seedJobPage, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const closedAt = '2026-03-04T05:06:07.000Z';
-const app = testApp(t, { now: () => new Date(closedAt), maxClosedFetches: 2 });
+const app = testApp(t, {
+  now: () => new Date(closedAt), maxClosedFetches: 2,
+  jev: async input => ({ model: 'jev-test', usage: { input_tokens: 1, output_tokens: 1 },
+    answers: Object.fromEntries(Object.keys(input.questions).map(id => [id, { type: 'noul', noul: 0.9 }])) }),
+});
 
 const post = (path: string, payload: object = {}, headers = {}) => inject(app.handler, { method: 'POST', url: path, payload, headers });
 const { pairingToken } = (await post('/api/agent/pairing-token')).json() as { pairingToken: string };
@@ -164,4 +168,22 @@ t.test('Closed Jobs without a Description stay visible, can be Starred, and are 
 t.test('lists, counts and detail agree on Closed Jobs in every view', async () => {
   await add('open');
   for (const view of views) for (const incomplete of [true, false]) await inboxAgreement(app, `view=${view}&incomplete=${incomplete}`);
+});
+
+t.test('closing keeps the Description, Judgments and cached Job Page', async t => {
+  await add('judged', { starred: true });
+  const prompt = { id: 1, title: 'Fit', summary: '', context: '<Job>', archived: false, enabled: true,
+    questions: [{ id: 10, kind: 'noul', instructions: 'Fits?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] }] };
+  t.equal((await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: prompt })).statusCode, 200);
+  await setPipeline(app, { scoring: [1] });
+  const preview = await post('/api/judgment/preview', { promptId: 1, jobUrl: jobUrl('judged'), group: 'starred' });
+  t.equal(preview.statusCode, 200, preview.body);
+  const read = async () => {
+    const { job: { description }, judgments, debug } = (await inject(app.handler, api('judged'))).json();
+    return { description, judgments, jobPage: debug.jobPage };
+  };
+  const before = await read();
+  t.match(before, { description: 'Description of judged', judgments: [{ state: 'Answered' }], jobPage: { status: 200 } });
+  await report('judged', 'job-closed');
+  t.same(await read(), before);
 });
