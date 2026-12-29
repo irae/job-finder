@@ -19,7 +19,8 @@ For a local Node installation, you can override the defaults in `~/.config/job-f
 ```json
 {
   "dataDir": "/path/to/job-finder-data",
-  "port": 3000
+  "port": 3000,
+  "maxClosedFetches": 3
 }
 ```
 
@@ -29,6 +30,7 @@ Environment variables take precedence over the config file.
 | --- | --- | --- |
 | `JOB_FINDER_DATA_DIR` | `data` | Directory for `jobs.sqlite`, cached pages, `candidate-files/`, and `apply-proofs/` |
 | `JOB_FINDER_PORT` | `3000` | HTTP server port |
+| `JOB_FINDER_MAX_CLOSED_FETCHES` | `3` | How many fetches may find a Job Closed before the app stops re-fetching it |
 | `JOB_FINDER_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker) |
 | `JOB_FINDER_ENV` | `local` | Environment label shown in the sidebar |
 | `TYPESAFE_API_KEY` | — | Bearer token for JEV System 1 scoring (the Node server reads the repo-root `.env` if the key isn't set) |
