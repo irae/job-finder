@@ -10,6 +10,6 @@ We fetch the **Job Page** before running **Description Check** on **Intake**, pr
 
 ## Consequences
 
-- The default YAML **Pipeline** flips from `intake-check -> fetch-page -> page-check` to `fetch-page -> page-check -> intake-check` (falling back to Intake only on inconclusive fetches or non-closed extraction failures, never on a confirmed Closed response). Normal **Pipeline Runs** still reuse cached Job Pages; only **Intake** and **Refresh Runs** perform live fetches.
+- The default YAML **Pipeline** flips from `intake-check -> fetch-page -> page-check` to `fetch-page -> page-check -> intake-check` (falling back to Intake only on inconclusive fetches or non-closed extraction failures, never on a confirmed Closed response). **Pipeline Runs**, **Pipeline Preview**, and manual retries reuse cached Job Pages and existing Descriptions; they fetch live only when an open Job has neither.
 - **Closed** Jobs leave the **Inbox** and **Unread**, stay visible in **Starred** and **Applied** with a Closed indicator, and clear **Started** and auto-archive otherwise (recording whether closing auto-archived the Job so a later reopening restores only auto-archived Jobs).
 - Once a Job reaches `maxClosedFetches` closed fetch outcomes, both **Intake** resubmissions and **Refresh Runs** stop fetching it until a user or **Browser Agent** action (**Apply**, **Applied**, **Apply Proof**, or **Restore**) clears **Closed** and resets the counter.
