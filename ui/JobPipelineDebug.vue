@@ -10,6 +10,7 @@ export type PipelineDebug = {
   intake: SourceDebug;
   page: SourceDebug;
   jobPage: { status: number; fetchedAt: string } | null;
+  lastCheck?: { at: string | null; outcome: string | null; closedFetches: number };
   finalScore: PromptJudgment | null;
   pipelineAttempt?: { startedAt: string; finishedAt: string | null; stopped: boolean; outcomes: PipelineAttemptOutcomes } | null;
 };
@@ -51,6 +52,12 @@ const sections = () => [
           <dt>Job Page fetch</dt>
           <dd v-if="debug.jobPage">HTTP {{ debug.jobPage.status }} · fetched {{ fmtUtcTimestamp(debug.jobPage.fetchedAt) }}</dd>
           <dd v-else>No fetch recorded</dd>
+          <template v-if="debug.lastCheck">
+            <dt>Last live check</dt>
+            <dd v-if="debug.lastCheck.at">{{ debug.lastCheck.outcome }} · {{ fmtUtcTimestamp(debug.lastCheck.at) }}</dd>
+            <dd v-else>No live check recorded</dd>
+            <dt>Closed fetches</dt><dd>{{ debug.lastCheck.closedFetches }}</dd>
+          </template>
         </dl>
       </div>
     </div>

@@ -81,6 +81,22 @@ test('Restore and Undo preserve the star of an unstarred Job', async () => {
   expect(puts(calls).at(-1)).toEqual({ url: `/api/jobs/${id}/flags`, body: { archived: true } });
 });
 
+test.each([false, true])('a Closed Job with archived=%s has no Undo for Archive or Restore', async archived => {
+  const view = archived ? 'archived' : 'starred';
+  const action = archived ? 'Restore' : 'Archive';
+  const calls = stubFetch({
+    '/api/jobs/counts': counts,
+    [`/api/jobs?view=${view}`]: { jobs: [job({ archived, starred: true, closed: true })] },
+    [`/api/jobs/${id}/flags`]: { id, read: false, starred: true, archived: !archived, closed: !archived },
+  });
+  const { wrapper } = await mountApp(`/${view}`);
+  await wrapper.get(`button[aria-label="${action} Engineer"]`).trigger('click');
+  await flushPromises();
+  expect(puts(calls)).toEqual([{ url: `/api/jobs/${id}/flags`, body: { archived: !archived } }]);
+  expect(wrapper.get('.toast').text()).toContain(`${action}d Engineer`);
+  expect(wrapper.find('.toast button.undo').exists()).toBe(false);
+});
+
 test('Starring and unstarring write the flag; an Invalid Job refused with 409 shows why', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,

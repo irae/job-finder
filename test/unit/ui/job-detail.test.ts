@@ -234,6 +234,18 @@ test('Debug mode shows the per-source results, the Description source, the Job P
   expect(wrapper.findAll('table.debug tbody tr')).toHaveLength(11);
 });
 
+test('Debug shows the last live check even when there is no cached Job Page', async () => {
+  stubFetch({ '/api/jobs/': detail({ closed: true, state: 'Unchecked', archived: true }, [], { debug: debug({
+    description: null, jobPage: null, lastCheck: { at: '2026-01-06T12:34:00.000Z', outcome: 'closed:http-410', closedFetches: 2 },
+  }) }) });
+  const { wrapper } = await open(`/archived/${id}`);
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const facts = wrapper.get('.pipeline-debug dl').text();
+  expect(facts).toContain('No fetch recorded');
+  expect(facts).toContain('Last live checkclosed:http-410 · Jan 6, 2026 12:34:00 UTC');
+  expect(facts).toContain('Closed fetches2');
+});
+
 test('Debug renders saved Pipeline step and array-member outcomes directly', async () => {
   stubFetch({ '/api/jobs/': detail({ finalScore: 75 }, [answered], { debug: debug({
     pipelineAttempt: { startedAt: '2026-01-04T10:00:00.000Z', finishedAt: '2026-01-04T10:01:00.000Z', stopped: true, outcomes: {

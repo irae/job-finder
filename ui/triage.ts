@@ -147,12 +147,14 @@ const name = (job: TriageJob) => job.title?.trim() || job.url;
 
 export async function archive(job: TriageJob) {
   const before = { archived: job.archived };
+  const wasClosed = job.closed;
   await setFlags(job, { archived: true });
-  showToast('archive', `Archived ${name(job)}`, () => setFlags(job, before));
+  showToast('archive', `Archived ${name(job)}`, wasClosed ? undefined : () => setFlags(job, before));
 }
 
 export async function restore(job: TriageJob) {
   const before = { archived: job.archived };
+  const wasClosed = job.closed;
   await setFlags(job, { archived: false });
-  showToast('restore', `Restored ${name(job)}`, () => setFlags(job, before));
+  showToast('restore', `Restored ${name(job)}`, wasClosed ? undefined : () => setFlags(job, before));
 }
