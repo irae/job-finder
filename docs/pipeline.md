@@ -4,6 +4,8 @@
 
 ## From Intake to a Description
 
+[Job ingestion](job-ingestion.md) explains this flow conceptually, with diagrams. This page is the reference.
+
 1. Intake saves the Job and responds without waiting. With the Pipeline enabled, the worker starts at `fetch-page`. If that step detects a closure, the attempt ends without falling back or calling JEV.
 2. `page-check` runs on an open 2xx page with usable extracted text. For a Job without a Description, `intake-check` is the fallback when the fetch is Inconclusive or the page check resolves no. A posting-site HTTP 429 defers the fetch instead of taking the fallback.
 3. Scoring uses the passed Job Page in preference to the passed Intake description. An open Job with no Description is Invalid once its page was read and neither text passed, or once the [give-up rule](#closed-jobs) applies. Otherwise it is Unchecked, including when its Intake check could not run, or when a Pipeline Run rejects its Intake description and its page was never read.
