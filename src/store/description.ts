@@ -63,6 +63,15 @@ export function recordDescriptionCheck(db: DatabaseSync, url: string, source: De
   } catch (error) { db.exec('ROLLBACK TO description_check; RELEASE description_check'); throw error; }
 }
 
+export function recordDescriptionChecks(db: DatabaseSync, url: string, results: Partial<Record<DescriptionSource, DescriptionCheck>>) {
+  db.exec('SAVEPOINT description_checks');
+  try {
+    if (results.intake) recordDescriptionCheck(db, url, 'intake', results.intake);
+    if (results.page) recordDescriptionCheck(db, url, 'page', results.page);
+    db.exec('RELEASE description_checks');
+  } catch (error) { db.exec('ROLLBACK TO description_checks; RELEASE description_checks'); throw error; }
+}
+
 export function recordDescriptionUpdate(db: DatabaseSync, url: string, at: string) {
   db.prepare(`UPDATE jobs SET description_updated_at = ?,
     read = CASE WHEN archived = 0 AND closed = 0 AND applied IS NULL

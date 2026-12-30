@@ -9,7 +9,7 @@ import type { Jev } from '../judgment/jev.ts';
 import { outletRecipe, renderOutlet, type OutletSource } from '../judgment/outlet.ts';
 import { isDealBreaker } from '../judgment/prompt.ts';
 import type { JevWait } from '../judgment/cooldown.ts';
-import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
+import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck, recordDescriptionChecks } from '../store/description.ts';
 import type { JobPageStore } from '../store/job-pages.ts';
 import type { CommitCall, JudgmentStore, ScoringCapture } from '../store/judgments.ts';
 import { discardPipelineProgress, intakeRevision, startPipelineAttempt, updatePipelineAttempt, type PipelineAttemptOutcomes, type PipelineStepOutcome } from '../store/pipeline-attempts.ts';
@@ -327,7 +327,17 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       const question = prompt.questions[0]!;
       return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: isDealBreaker(question, answer.answers[question.id]) };
     };
+    const intakeText = initial.passedIntake ?? intakeDescription(evidence.intake);
+    const checkPage = async (text: string | null): Promise<PageCheck> => {
+      const { pageCheckId, intakeCheckId, byId } = snapshot.definition;
+      const checked = await check(snapshot.descriptionCheckPromptId, text);
+      const step = byId[pageCheckId]!;
+      const stops = checked.stopped && 'stopIfDealBreakers' in step && step.stopIfDealBreakers;
+      return { ...checked, intakeDue: !checked.passed && !stops && intakeText !== null && outcomes[intakeCheckId]?.status === 'queued' };
+    };
     let liveResult: LiveFetchResult | undefined;
+    let pageFile: string | undefined;
+    let pageRejected = false;
     const cachedText = cached && (initial.pageCheck !== null || initial.intakeCheck !== 'passed') ? usablePageDescription(cached) : null;
     const descriptionStillApplies = () => state(url)?.closed === 0 && read(url)?.description.text === evidence.description.text;
 
@@ -375,7 +385,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
               save();
               changed();
               options.onStep?.(pageId);
-              return check(snapshot.descriptionCheckPromptId, text);
+              return checkPage(text);
             });
             if (!current() || liveResult.outcome === 'interrupted') return interruption();
             if (liveResult.outcome === 'deferred') {
@@ -397,17 +407,22 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
             if (liveResult.outcome === 'inconclusive' && state(url)?.closed === 1) return { status: 'finished' };
             outcomes[id] = { status: 'finished', result: !!liveResult.checked };
           }
+          pageFile = pages.get(url)?.rawFile;
         } else if (step.type === 'description-check') {
-          const text = step.source === 'intake' ? (initial.passedIntake ?? intakeDescription(evidence.intake)) : cachedText;
-          const checked = step.source === 'job-page' && liveResult?.checked ? liveResult.checked : await check(snapshot.descriptionCheckPromptId, text);
+          const checked = step.source === 'intake' ? await check(snapshot.descriptionCheckPromptId, intakeText)
+            : liveResult?.checked ?? await checkPage(cachedText);
           if (!current()) break;
           if (!liveResult?.descriptionChanged && (state(url)?.closed === 1 || (!liveResult?.checked && pages.get(url)?.rawFile !== cached?.rawFile))) {
             return { status: 'superseded' };
           }
           if (step.source === 'intake') {
-            if (!initial.passedIntake || !checked.passed) recordDescriptionCheck(db, url, 'intake', checked.passed ? 'passed' : 'failed');
-            if (!checked.passed && liveResult?.gaveUp) recordDescriptionCheck(db, url, 'page', 'failed');
-          } else if (!liveResult) recordDescriptionCheck(db, url, 'page', checked.passed ? 'passed' : 'failed');
+            const pageFailed = pages.get(url)?.rawFile === pageFile && (pageRejected || (!checked.passed && !!liveResult?.gaveUp));
+            recordDescriptionChecks(db, url, {
+              ...(initial.passedIntake && checked.passed ? {} : { intake: checked.passed ? 'passed' : 'failed' }),
+              ...(pageFailed ? { page: 'failed' } : {}),
+            });
+          } else if (checked.intakeDue) pageRejected = true;
+          else if (!liveResult) recordDescriptionCheck(db, url, 'page', checked.passed ? 'passed' : 'failed');
           evidence = { ...evidence, description: read(url)!.description };
           outcomes[id] = { status: checked.stopped && step.stopIfDealBreakers ? 'stopped' : 'finished', result: checked.passed };
           if (checked.stopped && step.stopIfDealBreakers) return terminalize('stopped');
@@ -471,9 +486,6 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       }
       return interruption();
     } catch (error) {
-      if (runningStep === snapshot.definition.intakeCheckId && initial.pageCheck === null && read(url)?.description.state === 'Invalid') {
-        recordDescriptionCheck(db, url, 'page', null);
-      }
       if (!current()) return interruption();
       const reason = error instanceof Error ? error.message : String(error);
       return terminalize('error', reason);

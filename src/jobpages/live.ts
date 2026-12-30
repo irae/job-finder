@@ -9,7 +9,7 @@ import { refreshAfter, type FetchedJobPage } from './fetch.ts';
 import { hasMeaningfulDescriptionChange } from './meaningful-difference.ts';
 import { usablePageDescription } from './single.ts';
 
-export type PageCheck = { passed: boolean; stopped: boolean };
+export type PageCheck = { passed: boolean; stopped: boolean; intakeDue?: boolean };
 export type LiveFetchResult = {
   outcome: 'open' | 'updated' | 'reopened' | 'closed' | 'inconclusive' | 'deferred' | 'skipped-final' | 'interrupted' | 'unavailable';
   descriptionChanged: boolean;
@@ -150,7 +150,7 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
       if (hasDescription) return close('description-check-failed', checked);
       return open(false, () => {
         pages.save(url, page!, extracted);
-        recordDescriptionCheck(db, url, 'page', 'failed');
+        recordDescriptionCheck(db, url, 'page', checked.intakeDue && job.pageCheck !== 'failed' ? null : 'failed');
         recordIntake(intakeChecked);
       }, { checked, intakeChecked, ended: checked.stopped ? 'Stopped' : endedBy(intakeChecked, true) });
     }
