@@ -48,7 +48,7 @@ const posted: Record<string, string> = { top: '2026-01-02', mid: '2026-01-05', l
 await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: Object.keys(pages).map(name => ({ url: url(name), title: name, postedAt: posted[name] })) } });
 for (const [name, page] of Object.entries(pages)) {
   if (name === 'invalid') await setJobFlags(app, url(name), { starred: true });
-  if (page) { db.prepare(`INSERT INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), page[0], url(name), page[1]); checkPages(db); }
+  if (page) { db.prepare(`INSERT INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector', NULL)`).run(url(name), page[0], url(name), page[1]); checkPages(db); }
 }
 const write = (name: string, flags: object) => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url(name))}/flags`, payload: { ...flags } });
 for (const prompt of [fit, pay]) await inject(app.handler, { method: 'PUT', url: `/api/prompts/${prompt.id}`, payload: prompt });
@@ -101,7 +101,7 @@ t.test('a Final Score keeps only usable Ratings and is null without one', async 
   await inject(isolated.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: target, title: 'only' }] } });
   const local = new DatabaseSync(join(isolated.dataDir, 'jobs.sqlite'));
   t.teardown(() => local.close());
-  local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector')`).run(target, target); checkPages(local);
+  local.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', 'pay=3', 'selector', NULL)`).run(target, target); checkPages(local);
   const onlyOneLevel = { ...pay, questions: [rating(22, 1)] };
   await inject(isolated.handler, { method: 'PUT', url: '/api/prompts/2', payload: onlyOneLevel });
   await setPipeline(isolated, { scoring: [2] });
@@ -205,7 +205,7 @@ t.test('Rating sorts by the unrounded score and keeps the original scale when an
   const db = new DatabaseSync(join(isolated.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   for (const { name, value } of jobsToRank) {
-    db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
+    db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector', NULL)`)
       .run(url(name), url(name), `pay=${value}`); checkPages(db);
     await setJobFlags(isolated, url(name), { starred: true });
   }

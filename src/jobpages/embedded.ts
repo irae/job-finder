@@ -1,5 +1,6 @@
-import { escape } from './sites/site.ts';
 import { textLength } from './markdown.ts';
+import { facts, factsOrNone } from './metadata.ts';
+import { escape } from './sites/site.ts';
 
 type Node = Record<string, unknown>;
 
@@ -49,18 +50,37 @@ const before = ['introduction', 'jobdescriptionheader'];
 const main = ['jobdescription', 'descriptionhtml', 'description', 'content'];
 const after = ['responsibilities', 'requirements', 'qualifications', 'benefits', 'conclusion', 'jobdescriptionfooter'];
 
+const normalized = (node: Node) => new Map(Object.entries(node).map(([key, value]) => [key.toLowerCase().replace(/[^a-z]/g, ''), value]));
+
 function postingHtml(node: Node) {
   const details = (node.custom_fields as { details?: unknown } | undefined)?.details;
   if (Array.isArray(details)) {
     return details.filter(detail => typeof detail?.value === 'string' && detail.value.trim())
       .map(detail => `<h3>${escape(String(detail.name))}</h3>${detail.value}`).join('');
   }
-  const fields = new Map(Object.entries({ ...node, ...node.jobPostingContent as Node | undefined }).map(([key, value]) => [key.toLowerCase().replace(/[^a-z]/g, ''), value]));
-  const has = (keys: string[]) => keys.some(key => fields.get(key));
-  if (!has(['title', 'jobtitle', 'jobname', 'jobrolename']) || ![...fields.keys()].some(key => /location|office|workplace|department/.test(key))) return null;
+  const parts = node.description as { company?: unknown; role?: unknown } | undefined;
+  if (typeof parts?.role === 'string') return `${typeof parts.company === 'string' ? parts.company : ''}${parts.role}`;
+  const fields = normalized({ ...node, ...node.jobPostingContent as Node | undefined });
+  if (!['title', 'jobtitle', 'jobname', 'jobrolename'].some(key => fields.get(key))) return null;
+  if (![...fields.keys()].some(key => /location|office|workplace|department/.test(key))) return null;
   const html = (key: string) => typeof fields.get(key) === 'string' ? fields.get(key) as string : '';
   const body = main.map(html).find(text => text.trim());
   return body ? [...before.map(html), body, ...after.map(html)].join('') : null;
+}
+
+function postingFacts(node: Node) {
+  const fields = normalized(node);
+  const read = (...keys: string[]) => keys.flatMap(key => fields.get(key)).map(value => {
+    const names = value && typeof value === 'object' ? normalized(value as Node) : null;
+    return names ? ['name', 'localizedname', 'formattedaddress', 'label'].map(key => names.get(key)).find(Boolean) : value;
+  });
+  return facts({
+    location: read('location', 'locations', 'jobpostlocation', 'postinglocations', 'worklocations'),
+    workArrangement: read('workplacetype', 'workarrangement'),
+    employmentType: read('employmenttype', 'jobtype'),
+    salary: read('salary', 'salaryrange', 'compensation'),
+    department: read('department', 'departments'),
+  });
 }
 
 export function embeddedPosting(document: Document) {
@@ -70,10 +90,12 @@ export function embeddedPosting(document: Document) {
     ...scripts.filter(script => !script.includes('self.__next_f')),
     nextStream(scripts),
   ].filter(text => /description|content|details/i.test(text));
-  const found = new Set<string>();
+  const found = new Map<string, Node>();
   for (const text of texts) for (const root of jsonObjects(text)) for (const node of objects(root)) {
     const html = postingHtml(node);
-    if (html && textLength(html) >= 250) found.add(html);
+    if (html && textLength(html) >= 250 && !found.has(html)) found.set(html, node);
   }
-  return found.size === 1 ? [...found][0]! : null;
+  if (found.size !== 1) return null;
+  const [[html, node]] = [...found] as [[string, Node]];
+  return { html, facts: factsOrNone(() => postingFacts(node)) };
 }

@@ -1,7 +1,8 @@
 import { embeddedPosting } from './embedded.ts';
 import { parse, textLength, toMarkdown } from './markdown.ts';
+import { factsOrNone, jobPostingFacts, pageMetadata, type PageMetadata } from './metadata.ts';
 
-export interface Extracted { method: string; description: string }
+export interface Extracted { method: string; description: string; metadata: PageMetadata }
 
 function postings(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.flatMap(postings);
@@ -44,8 +45,10 @@ export function extractHtml(html: string): Extracted | null {
   }).filter(posting => typeof posting.description === 'string');
   const structured = postingsFound.length === 1 ? toMarkdown(postingsFound[0]!.description as string) : null;
   const appData = embeddedPosting(document);
-  const embedded = appData ? toMarkdown(appData) : null;
-  for (const element of document.querySelectorAll('script, style, noscript, template, nav, header, footer, aside, form, button, dialog, [role=navigation], [role=banner], [role=contentinfo], [aria-hidden=true]')) element.remove();
+  const embedded = appData ? toMarkdown(appData.html) : null;
+  for (const element of document.querySelectorAll('script, style, noscript, template')) element.remove();
+  const metadata = pageMetadata(document, postingsFound.length === 1 ? factsOrNone(() => jobPostingFacts(postingsFound[0])) : {}, appData?.facts ?? {});
+  for (const element of document.querySelectorAll('nav, header, footer, aside, form, button, dialog, [role=navigation], [role=banner], [role=contentinfo], [aria-hidden=true]')) element.remove();
   for (const link of document.querySelectorAll('a')) {
     if (/^(apply( now| for this job)?|view all (jobs|openings)|back to (all )?jobs|share( this job)?)$/i.test(link.textContent?.trim() ?? '')) link.remove();
   }
@@ -64,7 +67,7 @@ export function extractHtml(html: string): Extracted | null {
   const candidates: [string, string | null][] = [['json-ld', structured], ['selector', wholePosting(best?.element)], ['semantic', wholePosting(semantic)],
     ['embedded', embedded], ['core', readsLikePosting(core) ? markdownUnlessLinks(core) : null]];
   for (const [method, description] of candidates) {
-    if (description && textLength(description) >= 250) return { method, description };
+    if (description && textLength(description) >= 250) return { method, description, metadata };
   }
   return null;
 }

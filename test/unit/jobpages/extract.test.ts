@@ -86,6 +86,67 @@ describe('extractDescription', () => {
     for (const section of sections) expect(result?.description).toContain(section);
   });
 
+  it('returns the structured facts, sidebar facts and meta tags of a page next to its description', () => {
+    expect(extractDescription(page('json-ld.html'))!.metadata).toEqual({
+      posting: {
+        location: ['Toronto, ON, Canada', 'Remote - USA'], applicantLocation: ['Canada', 'United States'], workArrangement: ['TELECOMMUTE'],
+        employmentType: ['FULL_TIME'], salary: ['USD 190000 - 260000 YEAR'], datePosted: ['2026-01-05'], validThrough: ['2026-03-05'],
+      },
+      labels: { location: ['Canada only'], workArrangement: ['Remote'], employmentType: ['Full time'], salary: ['$190K – $260K'] },
+      meta: { title: ['Senior Software Engineer'], 'og:title': ['Senior Software Engineer @ Example Co'], description: ['Remote in Canada & the USA'] },
+    });
+  });
+
+  it('reads microdata and inline labels, and leaves unrendered templates out', () => {
+    expect(extractDescription(page('selector.html'))!.metadata).toEqual({
+      posting: { location: ['Lisbon, PT'], employmentType: ['Full-time'], datePosted: ['2026-11-06'] },
+      labels: { location: ['Lisbon, Portugal'], workArrangement: ['Hybrid'] },
+      meta: { title: ['Senior Software Engineer'] },
+    });
+  });
+
+  it.each([
+    ['greenhouse', { location: ['Remote - Canada'], office: ['Toronto'], workArrangement: ['Remote'], employmentType: ['Full-time'], department: ['Engineering'], datePosted: ['2026-10-15T13:38:29-04:00'] }],
+    ['lever', { location: ['Graz', 'Vienna'], country: ['AT'], workArrangement: ['hybrid'], employmentType: ['Full-time'], salary: ['EUR 100000 - 150000 per-year-salary'], department: ['Engineering', 'Platform'] }],
+    ['workday', { location: ['US-Remote', 'CA-Remote'], country: ['United States of America'], workArrangement: ['Remote'], employmentType: ['Full time'], datePosted: ['2026-11-20'], validThrough: ['2026-12-31'] }],
+    ['workable', { location: ['Austin, Texas, United States', 'Canada'], workArrangement: ['remote'], employmentType: ['full'], department: ['Engineering'], datePosted: ['2026-10-06T00:00:00.000Z'] }],
+    ['bamboohr', { location: ['Canada'], workArrangement: ['Remote'], employmentType: ['Full-Time'], salary: ['$125,000 - $150,000'], department: ['Engineering'], datePosted: ['2026-07-06'] }],
+    ['oracle', { location: ['LISBON, Portugal', 'PORTO, Portugal'], workArrangement: ['Remote'], employmentType: ['Full time'], datePosted: ['2026-06-26T17:02:19+00:00'] }],
+    ['smartrecruiters', { location: ['Arlington, VA, United States'], workArrangement: ['Remote'], employmentType: ['Full-time'], salary: ['USD 165000 - 200000 YEARLY'], department: ['Engineering'], datePosted: ['2026-10-12T18:12:44.170Z'] }],
+    ['dover', { location: ['United Kingdom', 'Ireland'], workArrangement: ['REMOTE'], employmentType: ['FULL_TIME'], salary: ['GBP 90000 - 120000 YEARLY'] }],
+  ])('returns the facts of a %s posting', (via, posting) => {
+    expect(extractDescription(page(`${via}.json`, via))!.metadata).toEqual({ posting, labels: {}, meta: {} });
+  });
+
+  it('keeps only the start of a meta tag that repeats the whole posting', () => {
+    const html = fixture('semantic.html').toString('utf8').replace('</title>', `</title><meta property="og:description" content="${'Deliver parcels. '.repeat(200)}">`);
+    const { metadata } = extractDescription({ via: 'http', status: 200, contentType: 'text/html', body: Buffer.from(html) })!;
+    expect(metadata.meta['og:description']![0]).toMatch(/^Deliver parcels\. Deliver/);
+    expect(metadata.meta['og:description']![0]!.length).toBeLessThanOrEqual(500);
+  });
+
+  it('keeps the description when a fact has an unexpected shape', () => {
+    const html = fixture('json-ld.html').toString('utf8').replace('"jobLocation": [', '"jobLocation": [null, ');
+    const broken = extractDescription({ via: 'http', status: 200, contentType: 'text/html', body: Buffer.from(html) })!;
+    expect(broken.description).toContain('## About the role');
+    expect(broken.metadata.posting).toEqual({});
+    expect(broken.metadata.labels.location).toEqual(['Canada only']);
+    const posting = { ...JSON.parse(fixture('greenhouse.json').toString('utf8')), offices: 'Toronto' };
+    const api = extractDescription({ via: 'greenhouse', status: 200, contentType: 'application/json', body: Buffer.from(JSON.stringify(posting)) })!;
+    expect(api.description).toContain('## About the role');
+    expect(api.metadata.posting).toEqual({});
+  });
+
+  it('returns the facts an app data posting carries', () => {
+    expect(extractDescription(page('embedded-data-page.html'))!.metadata.posting).toEqual({ location: ['Remote'], employmentType: ['Full-time'], salary: ['$150K - $180K'] });
+    expect(extractDescription(page('embedded-next-data.html'))!.metadata.posting).toEqual({ location: ['Remote'] });
+    expect(extractDescription(page('embedded-script.html'))!.metadata.posting).toEqual({ location: ['Springfield'], workArrangement: ['Remote'], employmentType: ['Full-time'], department: ['Engineering'] });
+    expect(extractDescription(page('embedded-stream.html'))!.metadata.posting).toEqual({ location: ['Remote'], department: ['Engineering'] });
+    const visible = extractDescription(page('embedded-parts.html'))!;
+    expect(visible.method).toBe('semantic');
+    expect(visible.metadata.posting).toEqual({ location: ['Remote (Canada)', 'Remote (Toronto, ON, CA)'], employmentType: ['SALARIED_FT'], department: ['Engineering'] });
+  });
+
   it('finds nothing when a site posting has unexpected shapes instead of throwing', () => {
     const body = Buffer.from(JSON.stringify({ jobAd: { sections: { jobDescription: { title: 5, text: '<p>Real text</p>' } } } }));
     expect(extractDescription({ via: 'smartrecruiters', status: 200, contentType: 'application/json', body })).toBeNull();

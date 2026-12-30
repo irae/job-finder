@@ -170,7 +170,7 @@ t.test('saves only answers, logs failures, and hides Answered and Stale deal bre
   for (const job of jobs) await setJobFlags(app, job.url, { starred: true });
   for (const job of [failure, below, equal, invalid]) {
     const content = job === invalid ? ' ' : job!.url.split('/').at(-1)!;
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(job!.url, 'http', 200, job!.url, 'text/plain', 'job-pages/x', '2026-01-01', content, 'selector'); checkPages(db);
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(job!.url, 'http', 200, job!.url, 'text/plain', 'job-pages/x', '2026-01-01', content, 'selector'); checkPages(db);
   }
   const save = async (payload: PromptDraft) => {
     const res = await inject(app.handler, { method: 'PUT', url: savedUrl, payload });
@@ -238,7 +238,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   t.teardown(() => db.close());
   for (const [url, status] of [[ok, 200], [other, 200]] as const) {
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/plain', 'job-pages/x', '2026-01-01', `${status} body`, 'selector'); checkPages(db);
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(url, 'http', status, url, 'text/plain', 'job-pages/x', '2026-01-01', `${status} body`, 'selector'); checkPages(db);
   }
   const star = (url: string, starred: boolean) => setJobFlags(app, url, { starred });
   const picker = async () => (await inject(app.handler, '/api/judgment/preview-jobs')).json() as { group: string; jobs: { url: string }[] };
@@ -253,7 +253,7 @@ t.test('previews only starred Jobs when any exist, otherwise the examples, and j
   t.equal((await preview(ok!)).statusCode, 404);
   await star(ok!, true);
   await star(errorPage!, true);
-  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(errorPage, 'http', 404, errorPage, 'text/plain', 'job-pages/x', '2026-01-01', '404 body', 'selector'); checkPages(db);
+  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(errorPage, 'http', 404, errorPage, 'text/plain', 'job-pages/x', '2026-01-01', '404 body', 'selector'); checkPages(db);
   await star(noPage!, true);
   const starred = await picker();
   t.equal(starred.group, 'starred');
@@ -286,7 +286,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
   for (const [i, label] of labels.entries()) {
     if (label === 'd-unfetched' || label === 'e-new') continue;
     const body = label.split('-')[1];
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[i], 'http', 200, urls[i], 'text/plain', 'job-pages/x', '2026-01-01', body!, 'selector'); checkPages(db);
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(urls[i], 'http', 200, urls[i], 'text/plain', 'job-pages/x', '2026-01-01', body!, 'selector'); checkPages(db);
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   await setPipeline(app, { scoring: [prompt.id] });
@@ -296,7 +296,7 @@ t.test('opens hidden Jobs directly, keeps filtered neighbors coherent, and reads
   for (const url of urls.slice(0, 4)) await setJobFlags(app, url, { starred: true });
   await inject(app.handler, { method: 'POST', url: '/api/judgment/starred-batch', payload: { promptId: 'all' } });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: urls[4], postedAt: '2026-01-02' }] } });
-  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(urls[4], 'http', 200, urls[4], 'text/plain', 'job-pages/x', '2026-01-01', 'new', 'selector'); checkPages(db);
+  db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(urls[4], 'http', 200, urls[4], 'text/plain', 'job-pages/x', '2026-01-01', 'new', 'selector'); checkPages(db);
   t.equal(calls.length, 3);
 
   const hidden = await detail(1);
@@ -343,7 +343,7 @@ t.test('reads descriptions only from successful Job Pages, never from Intake', a
   t.teardown(() => db.close());
   for (const url of [page!, intake!, errorPage!, blank!]) await setJobFlags(app, url, { starred: true });
   for (const [url, status, description] of [[page, 200, '## page markdown'], [errorPage, 404, '## error page'], [blank, 200, '  ']] as const) {
-    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(url, 'http', status, url, 'text/html', 'job-pages/x', '2026-01-01', description, 'selector'); checkPages(db);
+    db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)').run(url, 'http', status, url, 'text/html', 'job-pages/x', '2026-01-01', description, 'selector'); checkPages(db);
   }
   await inject(app.handler, { method: 'PUT', url: savedUrl, payload: prompt });
   await setPipeline(app, { scoring: [prompt.id] });

@@ -71,8 +71,8 @@ export class JobPageStore {
     writeRawFile(this.dataDir, rawFile, page.body);
     this.db.exec('BEGIN');
     try {
-      this.db.prepare('INSERT OR REPLACE INTO job_pages (url,via,status,final_url,content_type,raw_file,fetched_at,description,method) VALUES (?,?,?,?,?,?,?,?,?)')
-        .run(url, page.via, page.status, page.finalUrl, page.contentType, rawFile, page.fetchedAt, extracted?.description ?? null, extracted?.method ?? null);
+      this.db.prepare('INSERT OR REPLACE INTO job_pages (url,via,status,final_url,content_type,raw_file,fetched_at,description,method,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .run(url, page.via, page.status, page.finalUrl, page.contentType, rawFile, page.fetchedAt, extracted?.description ?? null, extracted?.method ?? null, extracted ? JSON.stringify(extracted.metadata) : null);
       this.db.prepare('DELETE FROM job_page_deferrals WHERE url = ?').run(url);
       refreshEvidenceDigests(this.db, url);
       this.db.exec('COMMIT');
@@ -82,7 +82,8 @@ export class JobPageStore {
   setDescription(url: string, extracted: Extracted | null) {
     this.db.exec('BEGIN');
     try {
-      this.db.prepare('UPDATE job_pages SET description = ?, method = ? WHERE url = ?').run(extracted?.description ?? null, extracted?.method ?? null, url);
+      this.db.prepare('UPDATE job_pages SET description = ?, method = ?, metadata = ? WHERE url = ?')
+        .run(extracted?.description ?? null, extracted?.method ?? null, extracted ? JSON.stringify(extracted.metadata) : null, url);
       refreshEvidenceDigests(this.db, url);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }

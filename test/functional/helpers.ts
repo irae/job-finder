@@ -35,7 +35,7 @@ export function fixture(name: 'jobs' | 'run-estimate-jobs' | 'run-queue-jobs'): 
 export function seedJobPage(app: Pick<ReturnType<typeof testApp>, 'dataDir'>, url: string, description: string) {
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   try {
-    db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
+    db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector', NULL)`)
       .run(url, url, description);
     checkPages(db);
   } finally { db.close(); }
