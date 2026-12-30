@@ -597,3 +597,27 @@ it('032 starts streaks from the recorded checks, makes nothing final, and drops 
     expect(migrated.prepare('PRAGMA table_info(jobs)').all().map(column => column.name)).not.toContain('closed_fetches');
   } finally { migrated.close(); }
 });
+
+it('033 dates the update of Jobs whose last check updated them and leaves Read alone', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = openDatabase(dataDir);
+  before.exec("ALTER TABLE jobs DROP COLUMN description_updated_at; DELETE FROM migrations WHERE name LIKE '033_%'");
+  const checked = '2026-01-05T00:00:00.000Z';
+  const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, read, last_checked_at, last_check_outcome)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?)`);
+  insert.run('updated-read', 1, checked, 'updated');
+  insert.run('updated-unread', 0, checked, 'updated');
+  for (const outcome of ['open', 'reopened', 'closed:http-404', 'inconclusive:http-5xx']) insert.run(outcome, 1, checked, outcome);
+  insert.run('never', 1, null, null);
+  before.close();
+
+  const migrated = openDatabase(dataDir);
+  try {
+    const rows = migrated.prepare('SELECT url, read, description_updated_at AS at FROM jobs').all();
+    expect(Object.fromEntries(rows.map(({ url, read, at }) => [url, [read, at]]))).toEqual({
+      'updated-read': [1, checked], 'updated-unread': [0, checked], open: [1, null], reopened: [1, null],
+      'closed:http-404': [1, null], 'inconclusive:http-5xx': [1, null], never: [1, null],
+    });
+  } finally { migrated.close(); }
+});

@@ -62,14 +62,14 @@ export class JobStore {
     return (this.db.prepare(
       `WITH submitted AS (
         SELECT url, title, company, first_seen, last_seen, starred, read, archived, applied, applied_at,
-          apply_blocker, apply_blocker_reason, apply_blocker_at, closed, closed_reason, closed_at, data,
+          apply_blocker, apply_blocker_reason, apply_blocker_at, closed, closed_reason, closed_at, description_updated_at, data,
           CASE WHEN json_type(data, '$.postedAt') = 'text'
             THEN json_extract(data, '$.postedAt') END AS posted
         FROM jobs ${where}
       )
       SELECT url, title, company, last_seen AS lastSeen, starred, read, archived, applied, applied_at AS appliedAt,
         apply_blocker AS applyBlocker, apply_blocker_reason AS applyBlockerReason, apply_blocker_at AS applyBlockerAt,
-        closed, closed_reason AS closedReason, closed_at AS closedAt, data,
+        closed, closed_reason AS closedReason, closed_at AS closedAt, description_updated_at AS descriptionUpdatedAt, data,
         CASE WHEN date(substr(posted, 1, 10)) = substr(posted, 1, 10)
           THEN strftime('%Y-%m-%dT%H:%M:%fZ', posted) END AS postedAt
       FROM submitted

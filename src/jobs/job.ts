@@ -24,6 +24,7 @@ export interface StoredJob extends Job, Flags {
   closed: boolean;
   closedReason: string | null;
   closedAt: string | null;
+  descriptionUpdatedAt: string | null;
   postedAt: string | null;
   locations: string[];
   remote: boolean | null;

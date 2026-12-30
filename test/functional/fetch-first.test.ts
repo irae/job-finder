@@ -333,7 +333,7 @@ t.test('an inconclusive check and a changed page rejected by JEV preserve the pr
 
 t.test('Intake runs the Pipeline on a meaningfully updated page, not the changed feed text', async t => {
   const job = await setup(t);
-  await setCandidateDocument(job.app, 'profile', 'Kubernetes');
+  await setCandidateDocument(job.app, 'preferences', 'Kubernetes');
   await job.submit('Old feed');
   const updated = `${body} Kubernetes.`;
   job.setResponse(page(updated));
@@ -341,6 +341,19 @@ t.test('Intake runs the Pipeline on a meaningfully updated page, not the changed
   t.same(job.checks, [body, updated]);
   t.ok(job.scored.includes(updated));
   t.match(await job.detail(), { job: { description: updated, closed: false }, debug: { lastCheck: { outcome: 'updated' } } });
+});
+
+t.test('a small edit is meaningful for a term in the Candidate Preferences, never for one in the Profile', async t => {
+  const job = await setup(t);
+  await setCandidateDocument(job.app, 'profile', 'Kubernetes');
+  await setCandidateDocument(job.app, 'preferences', 'Canada');
+  await job.submit();
+  job.setResponse(page(body + ' Kubernetes experience required.'));
+  await job.submit('Changed feed text');
+  t.match(await job.detail(), { job: { description: body }, debug: { lastCheck: { outcome: 'open' } } });
+  job.setResponse(page(body + ' Located in Canada.'));
+  await job.submit('Feed text changed again');
+  t.match(await job.detail(), { job: { description: body + ' Located in Canada.' }, debug: { lastCheck: { outcome: 'updated' } } });
 });
 
 t.test('a live 429 preserves the cache and a later check before Retry-After makes no request', async t => {

@@ -250,7 +250,7 @@ test('JudgmentDebugTable marks the last line of every Stale row and ends with on
 
 const listed = (extra: Partial<ListedJob> = {}): ListedJob => ({
   id: 'abc', url: 'https://www.jobs.example.com/p/1', title: 'Staff Engineer', company: 'Acme', lastSeen: '2026-01-01T00:00:00.000Z',
-  postedAt: '2026-03-05T00:00:00.000Z', starred: false, read: false, archived: false, applied: null, appliedAt: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, closed: false, closedReason: null, closedAt: null, locations: ['Berlin', 'Lisbon', 'Paris'], remote: false,
+  postedAt: '2026-03-05T00:00:00.000Z', starred: false, read: false, archived: false, applied: null, appliedAt: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, closed: false, closedReason: null, closedAt: null, descriptionUpdatedAt: null, locations: ['Berlin', 'Lisbon', 'Paris'], remote: false,
   hybrid: true, salary: { min: 90000, max: 120000, currency: 'EUR', period: 'year', estimated: false }, state: null, incomplete: false, stopped: false,
   finalScore: 84, finalScoreStale: false, lastJudged: null, ...extra,
 });
@@ -310,6 +310,15 @@ test('JobRow marks a Closed Job with its close reason next to any Apply Blocker,
   expect(wrapper.text()).not.toContain('Invalid');
   expect(wrapper.find('button.star').attributes('disabled')).toBeUndefined();
   expect((await row(listed(), [])).find('.closed-tag').exists()).toBe(false);
+});
+
+test('JobRow dates an updated Description, next to Closed when both apply', async () => {
+  const wrapper = await row(listed({ descriptionUpdatedAt: '2026-03-07T10:00:00.000Z' }), []);
+  expect(wrapper.get('.updated-tag').text()).toBe('Updated Mar 7');
+  expect(wrapper.get('.updated-tag time').attributes('datetime')).toBe('2026-03-07T10:00:00.000Z');
+  const both = await row(listed({ closed: true, closedReason: 'http-404', descriptionUpdatedAt: '2026-03-07T10:00:00.000Z' }), []);
+  expect(both.findAll('.closed-tag, .updated-tag').map(tag => tag.text())).toEqual(['Closed', 'Updated Mar 7']);
+  expect((await row(listed(), [])).find('.updated-tag').exists()).toBe(false);
 });
 
 test('JobRow shows deal breakers, no eligibility pill and four Rating gauges with a +N note', async () => {
