@@ -10,12 +10,26 @@ const stopwords = new Set(`about above across after again against all also am an
 ability able applicant applicants application apply approach based basic benefit benefits build building business career careers collaborate collaboration company compensation core day days deliver delivery description design development engineering engineer engineers excellent experience experienced find grow growth help hiring impact including industry job jobs join key knowledge learn learning level looking member members new opportunity opportunities people platform platforms position positions preferred process product products professional provide quality related relevant required requirement requirements responsibilities responsibility role roles senior service services skill skilled skills software solution solutions strong support team teams technologies technology time tools understand understanding work working works year years`.split(/\s+/));
 const shortTech = new Set(['go', 'ai', 'ml', 'ts', 'js', 'ui', 'ux', 'qa']);
 
+const markdownLink = /\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g;
+const quoteMarkers = /^\s*(?:>\s*)*/;
+const headingOrListMarker = /^\s*(?:#{1,6}\s+|[-*+•]\s+|\d+[.)]\s+)/;
+const emphasisAndCodeMarks = /[`*~]/g;
+const underscoreEmphasis = /(^|\s)_{1,3}|_{1,3}(?=\s|$)/g;
+const whitespaceRun = /\s+/g;
+const wordPattern = /[\p{L}\p{N}]+(?:[.\-][\p{L}\p{N}]+)*(?:\+\+?|#)?/gu;
+const numberOnly = /^\p{N}+$/u;
+
 function tokens(text: string) {
-  return text.replace(/\[([^\]\n]*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1').split(/\r?\n/).flatMap(line => {
-    const plain = line.replace(/^\s*(?:>\s*)*/, '').replace(/^\s*(?:#{1,6}\s+|[-*+•]\s+|\d+[.)]\s+)/, '')
-      .replace(/[`*~]/g, '').replace(/(^|\s)_{1,3}|_{1,3}(?=\s|$)/g, '').replace(/\s+/g, ' ').trim();
+  return text.replace(markdownLink, '$1').split(/\r?\n/).flatMap(line => {
+    const plain = line
+      .replace(quoteMarkers, '')
+      .replace(headingOrListMarker, '')
+      .replace(emphasisAndCodeMarks, '')
+      .replace(underscoreEmphasis, '')
+      .replace(whitespaceRun, ' ')
+      .trim();
     if (boilerplate.some(pattern => pattern.test(plain))) return [];
-    return plain.toLowerCase().match(/[\p{L}\p{N}]+(?:[.\-][\p{L}\p{N}]+)*(?:\+\+?|#)?/gu) ?? [];
+    return plain.toLowerCase().match(wordPattern) ?? [];
   });
 }
 
@@ -77,7 +91,7 @@ export function hasMeaningfulDescriptionChange(baseline: string, description: st
   if (!changed) return false;
 
   const candidateTerms = new Set(tokens(`${candidate.profile ?? ''}\n${candidate.preferences ?? ''}`).filter(word =>
-    (word.length >= 3 || /[+#]/.test(word) || shortTech.has(word)) && !/^\p{N}+$/u.test(word) && !stopwords.has(word),
+    (word.length >= 3 || /[+#]/.test(word) || shortTech.has(word)) && !numberOnly.test(word) && !stopwords.has(word),
   ));
   const isCandidateHit = (word: string) => candidateTerms.has(word) && beforeCounts.has(word) !== afterCounts.has(word);
   const isSubstantial = (count: number) => count >= 30 && count / (2 * baseLength) >= 0.08;
