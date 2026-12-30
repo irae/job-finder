@@ -44,7 +44,7 @@ Confirming Start shows the selection, worker count, matching Job count, and uppe
 
 The Queue panel stays on the SSE stream even when no Run is active. It shows the Description Check counts (also listed on `/pipeline`), Intake queue depth, deferred Job Pages with the earliest next retry, and in-flight Jobs from Intake, the active Run, and Preview, each linking to Job Debug. Both Run types share the Active Run panel, log, Stop button, sidebar live card, and JEV wait indicator. For a Pipeline Run the panel also shows scoring counters, tokens and estimated cost.
 
-A passing Run moves an Invalid or Stopped Job into the Inbox the same way Intake and a single-Job retry do. After a Threshold or Deal-breaker change, recover Jobs with a Pipeline Run. Do not use Job Page backfill for that.
+A passing Run moves an Invalid or Stopped Job into the Inbox the same way Intake and a single-Job retry do. After a Threshold or Deal-breaker change, recover Jobs with a Pipeline Run.
 
 ## Refresh Runs
 
@@ -81,15 +81,3 @@ Debug is a development tool for inspecting how the Pipeline handled a Job. It sh
 `GET /api/jobs/:id` returns the same data under `debug`; reading it makes no JEV calls, fetches or writes.
 
 `/pipeline` and Runs / Queue show how many Jobs are passed from Intake, passed from Job Page, Invalid and Unchecked. `GET /api/pipeline` returns them as `descriptionCounts`, read from the stored per-source results. A Threshold change does not move the counts until a later check records a new result. Archived and Applied Jobs count too. Closed Jobs without a Description are neither Invalid nor Unchecked and do not count.
-
-## Job Page backfill
-
-`GET /api/job-pages/backfill` is an emergency and diagnosis tool, used mostly on dev. It is a diagnostic/manual backfill, not Pipeline replay, and it is not how to recover Jobs after a Threshold or Deal-breaker change; use a Pipeline Run for that. It streams plain-text progress and refuses a second run while one is going (HTTP 409).
-
-With a Description Check Prompt selected, it selects Jobs whose Job Page has not passed and that either have no Intake description or have a current-digest Intake check Judgment that resolves no at the current Threshold. Accepted intakes and Stale intake checks (no Judgment for the current input digest) are skipped; it never asks JEV about an Intake description. For each selected Job it fetches the Job Page when none is cached or its deferral is due, runs the Job Page check with hash reuse, and records the result. An Intake result that still says passed but now resolves no is recorded as failed, so the Description follows the current Threshold.
-
-With **None**, it only fetches Job Pages for Unchecked Jobs and writes no results. In this mode it can also refresh a plain HTTP cache entry that now maps to a posting API. With a Prompt selected, it checks the cached page as-is unless a deferral is due.
-
-A selection change stops the current backfill, including any JEV retry wait. Before recording results, the backfill revalidates the Intake and page against the current Prompt and Threshold. It skips work superseded by Intake or by the worker. The worker and backfill can still send overlapping fetch requests, so run the backfill when the queue is quiet.
-
-The last lines report selected, fetched, checked, passed, Invalid, deferred and failed Jobs.
