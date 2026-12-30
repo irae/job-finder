@@ -57,8 +57,9 @@ describe('classifyFetchedPage', () => {
   const captchaGate = `<p>Please enable JS and disable any ad blocker</p>
     <script>var dd={'host':'geo.captcha-delivery.com'}</script><script src="https://ct.captcha-delivery.com/c.js"></script>`;
   const cloudFrontBlock = cloudFront(403, 'Request blocked. We can\'t connect to the server for this app or website at this time.');
+  const cloudFrontCountryBlock = cloudFront(403, 'The Amazon CloudFront distribution is configured to block access from your country. We can\'t connect to the server for this app or website at this time.');
 
-  it.each([['CloudFront block', cloudFrontBlock], ['CAPTCHA gate', captchaGate]])('recognizes a %s on HTTP 403 as a challenge', (_name, body) => {
+  it.each([['CloudFront block', cloudFrontBlock], ['CloudFront country block', cloudFrontCountryBlock], ['CAPTCHA gate', captchaGate]])('recognizes a %s on HTTP 403 as a challenge', (_name, body) => {
     expect(classifyFetchedPage(originalUrl, page({ status: 403, body: Buffer.from(body) }), 'Some text'))
       .toEqual({ kind: 'inconclusive', reason: 'bot-wall' });
   });
