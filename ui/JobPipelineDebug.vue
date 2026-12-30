@@ -57,7 +57,8 @@ const sections = () => [
             <dd v-if="debug.lastCheck.at">{{ debug.lastCheck.outcome }} · {{ fmtUtcTimestamp(debug.lastCheck.at) }}</dd>
             <dd v-else>No live check recorded</dd>
             <dt>Inconclusive checks</dt><dd>{{ debug.lastCheck.inconclusiveCount }}</dd>
-            <dt>Same result since</dt><dd>{{ debug.lastCheck.streakStartedAt ? fmtUtcTimestamp(debug.lastCheck.streakStartedAt) : '—' }}</dd>
+            <dt>Current streak</dt>
+            <dd>{{ debug.lastCheck.streakStartedAt ? `${debug.lastCheck.inconclusiveCount ? 'Inconclusive' : 'Closed'} since ${fmtUtcTimestamp(debug.lastCheck.streakStartedAt)}` : '—' }}</dd>
             <dt>Final</dt><dd>{{ debug.lastCheck.final ? 'yes' : 'no' }}</dd>
           </template>
         </dl>

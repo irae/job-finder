@@ -245,8 +245,22 @@ test('Debug shows the last live check even when there is no cached Job Page', as
   expect(facts).toContain('No fetch recorded');
   expect(facts).toContain('Last live checkclosed:http-410 · Jan 6, 2026 12:34:00 UTC');
   expect(facts).toContain('Inconclusive checks0');
-  expect(facts).toContain('Same result sinceJan 4, 2026 10:00:00 UTC');
+  expect(facts).toContain('Current streakClosed since Jan 4, 2026 10:00:00 UTC');
   expect(facts).toContain('Finalyes');
+});
+
+test('Debug shows an Inconclusive streak that is not final yet, and no streak once it is reset', async () => {
+  const lastCheck = { at: '2026-01-06T12:34:00.000Z', outcome: 'inconclusive:http-5xx', inconclusiveCount: 2, streakStartedAt: '2026-01-05T10:00:00.000Z', final: false };
+  stubFetch({ '/api/jobs/': detail({}, [], { debug: debug({ lastCheck }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const facts = wrapper.get('.pipeline-debug dl').text();
+  expect(facts).toContain('Inconclusive checks2');
+  expect(facts).toContain('Current streakInconclusive since Jan 5, 2026 10:00:00 UTC');
+  expect(facts).toContain('Finalno');
+  stubFetch({ '/api/jobs/': detail({}, [], { debug: debug({ lastCheck: { ...lastCheck, outcome: 'open', inconclusiveCount: 0, streakStartedAt: null } }) }) });
+  const reset = (await open()).wrapper;
+  expect(reset.get('.pipeline-debug dl').text()).toContain('Current streak—');
 });
 
 test('Debug renders saved Pipeline step and array-member outcomes directly', async () => {
