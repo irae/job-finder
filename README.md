@@ -143,6 +143,7 @@ I followed [Matt Pocock’s agent skills framework](https://github.com/mattpococ
 - [`docs/agents/workflow-adjustments.md`](docs/agents/workflow-adjustments.md) — Every repo tweak to Matt Pocock's skills framework
 - [`docs/agents/readme-writing.md`](docs/agents/readme-writing.md) — Rules keeping this README plain-English and separate from internal jargon
 - [`GLOSSARY.md`](GLOSSARY.md) & [`docs/adr/0001-runs-single-db-and-unique-prompt-resume.md`](docs/adr/0001-runs-single-db-and-unique-prompt-resume.md) — Domain vocabulary and architecture decisions
+- [`docs/job-ingestion.md`](docs/job-ingestion.md) — How a posting is fetched, checked, kept current and closed, with flow charts
 - [`docs/jev.md`](docs/jev.md) & [`docs/pipeline.md`](docs/pipeline.md) — JEV scoring, the grouping experiment, pipeline configuration and resumable batch scoring runs
 - [`research/`](research/) — Primary-source ATS, HTML parser, and extraction benchmarks
 - [`skills/job-finder-apply/SKILL.md`](skills/job-finder-apply/SKILL.md) — Portable WebSocket Browser Agent skill
