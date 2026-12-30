@@ -70,6 +70,16 @@ test('JobDetailPage shows Closed with its reason and date, keeps Apply enabled, 
   expect(wrapper.findAll('button').some(button => /re-?check/i.test(button.text()))).toBe(false);
 });
 
+test('JobDetailPage dates an updated Description', async () => {
+  stubFetch({ '/api/jobs/': detail({ descriptionUpdatedAt: '2026-03-07T10:00:00.000Z' }, []) });
+  const { wrapper } = await open();
+  expect(wrapper.get('.judgment-panel .updated-tag').text()).toBe('Updated Mar 7, 2026');
+  expect(wrapper.get('.judgment-panel .updated-tag time').attributes('datetime')).toBe('2026-03-07T10:00:00.000Z');
+  wrapper.unmount();
+  stubFetch({ '/api/jobs/': detail({ descriptionUpdatedAt: null }, []) });
+  expect((await open()).wrapper.find('.updated-tag').exists()).toBe(false);
+});
+
 test('JobDetailPage drops the Closed indicator after Apply, Mark applied and Restore', async () => {
   for (const button of ['button.btn-apply', 'button[aria-label="Mark applied Engineer"]', 'button[aria-label="Restore Engineer"]']) {
     let detailLoads = 0;

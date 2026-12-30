@@ -208,8 +208,9 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
       <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
-        <div v-if="state.job.closed || state.job.applyBlocker" class="tags">
+        <div v-if="state.job.closed || state.job.descriptionUpdatedAt || state.job.applyBlocker" class="tags">
           <span v-if="state.job.closed" class="tag closed-tag tone-neutral" :title="`Close reason: ${state.job.closedReason}`">Closed</span>
+          <span v-if="state.job.descriptionUpdatedAt" class="tag updated-tag tone-neutral-blue" :title="`Description updated ${fmtDate(state.job.descriptionUpdatedAt)}`">Updated <time :datetime="state.job.descriptionUpdatedAt">{{ fmtDate(state.job.descriptionUpdatedAt) }}</time></span>
           <ApplyBlockerPill :blocker="state.job.applyBlocker" :reason="state.job.applyBlockerReason" />
         </div>
         <div class="judgment-head">
