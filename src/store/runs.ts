@@ -23,7 +23,8 @@ export type StoredRun = Omit<RunSummary, 'endedAt' | 'promptId' | 'promptTitle' 
   jobsFinished: number; jobsStopped: number; jobsError: number; jobsDeferred: number; jobsSuperseded: number;
   label: 'Pipeline Run' | 'Prompt Run' | 'JEV batch' | 'Refresh Run' | null;
 };
-export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[] };
+export type RefreshCheckCounts = { closed: number; inconclusive: number; closedReasons: Record<string, number>; inconclusiveReasons: Record<string, number> };
+export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[]; refresh?: RefreshCheckCounts };
 export type RunSelection = 'not-judged' | 'stale' | 'all';
 export type RunStart = {
   promptId: number; promptTitle: string; promptDigest: string; promptSnapshot: string; model: string;
@@ -349,6 +350,21 @@ export class RunStore {
     });
   }
 
+  private refreshCheckCounts() {
+    const counts = new Map<number, RefreshCheckCounts>();
+    const rows = this.db.prepare(`SELECT runs.id, json_extract(run_events.meta_json, '$.outcome') AS outcome, run_jobs.reason, count(*) AS n
+      FROM runs JOIN run_events ON run_events.run_id = runs.id JOIN run_jobs ON run_jobs.run_id = runs.id AND run_jobs.url = run_events.url
+      WHERE runs.kind = 'refresh' AND run_events.kind = 'prog' AND outcome IN ('closed', 'inconclusive')
+      GROUP BY runs.id, outcome, run_jobs.reason`).all() as { id: number; outcome: 'closed' | 'inconclusive'; reason: string | null; n: number }[];
+    for (const { id, outcome, reason, n } of rows) {
+      const run = counts.get(id) ?? { closed: 0, inconclusive: 0, closedReasons: {}, inconclusiveReasons: {} };
+      counts.set(id, run);
+      run[outcome] += n;
+      if (reason) run[`${outcome}Reasons`][reason] = n;
+    }
+    return counts;
+  }
+
   list() {
     const calls = new Map<number, RecordedRun['calls']>();
     for (const row of this.db.prepare('SELECT * FROM run_calls ORDER BY run_id, id').all() as CallRow[]) {
@@ -361,8 +377,10 @@ export class RunStore {
         errorKind: row.error_kind, requestBytes: row.request_bytes, retryAfterMs: row.retry_after_ms,
       });
     }
+    const checks = this.refreshCheckCounts();
     const runs = (this.db.prepare('SELECT * FROM runs ORDER BY id DESC').all() as RunRow[]).map((row): RecordedRun => ({
       ...readRun(row), kind: row.kind === 'batch' ? 'run' : row.kind, calls: calls.get(row.id) ?? [],
+      ...(row.kind === 'refresh' ? { refresh: checks.get(row.id) ?? { closed: 0, inconclusive: 0, closedReasons: {}, inconclusiveReasons: {} } } : {}),
     }));
     const allCalls = runs.flatMap(run => run.calls);
     const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM judgments').get() as { count: number };

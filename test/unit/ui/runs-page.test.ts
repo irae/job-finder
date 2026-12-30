@@ -286,7 +286,7 @@ test('streams Refresh outcomes in the shared panel, locks both forms, and retain
   const feed = RunFeed.feeds[0]!;
   const refresh: ActiveRunSnapshot = { ...running, kind: 'refresh', id: 8, selection: 'closed', processed: 0, total: 13, sessionsCount: 1,
     refresh: { ...refreshEstimate, scope: 'closed', matchingJobs: 13, pipelineEnabled: false,
-      counters: { open: 0, updated: 0, enqueued: 0, closed: 0, reopened: 0, deferred: 0, inconclusive: 0, jevCalls: 0, skipped: 0 } } };
+      counters: { open: 0, updated: 0, enqueued: 0, closed: 0, reopened: 0, deferred: 0, inconclusive: 0, jevCalls: 0, skipped: 0, closedReasons: {}, inconclusiveReasons: {} } } };
   feed.send('state', { active: true, run: refresh });
   await flushPromises();
   expect(wrapper.get('a.sidebar-run').text()).toContain('Refresh Run · Closed Jobs');
@@ -295,7 +295,7 @@ test('streams Refresh outcomes in the shared panel, locks both forms, and retain
   expect(live.get('h2').text()).toBe('Refresh Run #8 · Closed Jobs');
   expect(live.text()).toContain('0 / 13 0%');
   const progress = { ...refresh, processed: 11, refresh: { ...refresh.refresh,
-    counters: { open: 1, updated: 3, enqueued: 0, closed: 2, reopened: 2, deferred: 1, inconclusive: 1, jevCalls: 4, skipped: 2 } } };
+    counters: { open: 1, updated: 3, enqueued: 0, closed: 2, reopened: 2, deferred: 1, inconclusive: 1, jevCalls: 4, skipped: 2, closedReasons: { 'http-404': 2 }, inconclusiveReasons: { 'http-5xx': 1 } } } };
   feed.send('log', { event: { at: '2026-12-29T10:20:30.000Z', kind: 'prog', message: 'Example Job: reopened and updated' }, run: progress });
   await flushPromises();
   const stats = () => Object.fromEntries(live.findAll('dl .stat').map(stat => [stat.get('dt').text(), stat.get('dd').text()]));
