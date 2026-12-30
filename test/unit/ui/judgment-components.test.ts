@@ -16,7 +16,7 @@ import YesNoResult from '../../../ui/YesNoResult.vue';
 import { createAppRouter } from '../../../ui/router.ts';
 
 beforeEach(() => localStorage.clear());
-afterEach(() => vi.resetModules());
+afterEach(() => { vi.useRealTimers(); vi.resetModules(); });
 
 const noul = { id: 1, kind: 'noul' as const, instructions: 'Is it remote?', displayName: 'Remote', yes: '', no: '', dealBreaker: false, threshold: 0.5, criteria: [] };
 const blocker = { ...noul, id: 2, instructions: 'Visa offered?', displayName: 'Visa', dealBreaker: true };
@@ -312,7 +312,23 @@ test('JobRow marks a Closed Job with its close reason next to any Apply Blocker,
   expect((await row(listed(), [])).find('.closed-tag').exists()).toBe(false);
 });
 
+test('JobRow shows the Updated tag only while the Job is Unread and the update is less than 7 days old', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const descriptionUpdatedAt = '2026-03-07T10:00:00.000Z';
+  vi.setSystemTime(new Date('2026-03-14T09:59:59.999Z'));
+  const recent = await row(listed({ descriptionUpdatedAt }), []);
+  expect(recent.find('.updated-tag').exists()).toBe(true);
+  await recent.setProps({ job: listed({ descriptionUpdatedAt, read: true }) });
+  expect(recent.find('.updated-tag').exists()).toBe(false);
+  await recent.setProps({ job: listed({ descriptionUpdatedAt }) });
+  expect(recent.find('.updated-tag').exists()).toBe(true);
+  vi.setSystemTime(new Date('2026-03-14T10:00:00.000Z'));
+  expect((await row(listed({ descriptionUpdatedAt }), [])).find('.updated-tag').exists()).toBe(false);
+});
+
 test('JobRow dates an updated Description, next to Closed when both apply', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-03-08T10:00:00.000Z'));
   const wrapper = await row(listed({ descriptionUpdatedAt: '2026-03-07T10:00:00.000Z' }), []);
   expect(wrapper.get('.updated-tag').text()).toBe('Updated Mar 7');
   expect(wrapper.get('.updated-tag time').attributes('datetime')).toBe('2026-03-07T10:00:00.000Z');

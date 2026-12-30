@@ -23,6 +23,10 @@ const salary = computed(() => props.job.salary ? salaryFact(props.job.salary) : 
 const gauges = computed(() => ratingGauges(props.lines));
 const where = computed(() => whereText(props.job));
 const hasStale = computed(() => props.job.finalScoreStale || props.lines.some(line => line.state === 'Stale'));
+const updatedAt = computed(() => {
+  const at = props.job.descriptionUpdatedAt;
+  return at && !props.job.read && Date.now() - Date.parse(at) < 7 * 86_400_000 ? at : null;
+});
 const canRefresh = computed(() => hasStale.value && interactive.value);
 </script>
 
@@ -55,9 +59,9 @@ const canRefresh = computed(() => hasStale.value && interactive.value);
         <span><a class="posting-link" :href="job.url" target="_blank" rel="noreferrer" @click="$emit('posting')">{{ hostOf(job.url) }} <AppIcon name="ext" /><span class="visually-hidden"> (opens in a new tab)</span></a></span>
       </div>
       <div class="salary-row"><small>Salary</small> <b v-if="salary">{{ salary }}</b><span v-else class="missing">Not recorded</span></div>
-      <div v-if="job.closed || job.descriptionUpdatedAt" class="tags">
+      <div v-if="job.closed || updatedAt" class="tags">
         <span v-if="job.closed" class="tag closed-tag tone-neutral" :title="`Close reason: ${job.closedReason}`">Closed</span>
-        <span v-if="job.descriptionUpdatedAt" class="tag updated-tag tone-neutral-blue" :title="`Description updated ${fmtDate(job.descriptionUpdatedAt)}`">Updated <time :datetime="job.descriptionUpdatedAt">{{ shortDate(job.descriptionUpdatedAt) }}</time></span>
+        <span v-if="updatedAt" class="tag updated-tag tone-neutral-blue" :title="`Description updated ${fmtDate(updatedAt)}`">Updated <time :datetime="updatedAt">{{ shortDate(updatedAt) }}</time></span>
       </div>
       <JudgmentTags :lines="lines" :state="job.state" :closed="job.closed" :final-score="job.finalScore" :apply-blocker="job.applyBlocker" :apply-blocker-reason="job.applyBlockerReason" :name="name"
         :interactive="interactive" :judging="judging" @judge="$emit('judge', 'missing')" />

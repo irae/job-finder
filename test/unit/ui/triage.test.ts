@@ -127,6 +127,24 @@ test('an unread Job is marked in the list, and Mark read and Mark unread write R
   expect(rows[1]!.find('button.read-toggle').text()).toBe('Mark unread');
 });
 
+test('marking a Job read, or opening its posting, removes the Updated tag at once, and marking it unread brings it back', async () => {
+  const updated = job({ descriptionUpdatedAt: new Date(Date.now() - 86_400_000).toISOString() });
+  let lists = 0;
+  stubFetch({
+    '/api/jobs/counts': counts,
+    '/api/jobs?view=inbox': () => (lists++ ? new Promise(() => {}) : { jobs: [updated] }),
+    [`/api/jobs/${id}/flags`]: (init?: RequestInit) => ({ id, starred: false, read: false, archived: false, ...JSON.parse(init!.body as string) }),
+  });
+  const { wrapper } = await mountApp('/inbox');
+  const tag = () => wrapper.find('.job-row .updated-tag').exists();
+  expect(tag()).toBe(true);
+  for (const [control, shown] of [['button[aria-label="Mark read: Engineer"]', false], ['button[aria-label="Mark unread: Engineer"]', true], ['a.posting-link', false]] as const) {
+    await wrapper.get(control).trigger('click');
+    await flushPromises();
+    expect(tag(), control).toBe(shown);
+  }
+});
+
 test('opening the posting from the list marks the Job Read', async () => {
   const calls = stubFetch({
     '/api/jobs/counts': counts,
