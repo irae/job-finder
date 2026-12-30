@@ -1,4 +1,7 @@
 import { strictEqual } from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setImmediate } from 'node:timers/promises';
 import { inject } from 'light-my-request';
 import t from 'tap';
@@ -192,6 +195,20 @@ for (const source of ['cache', 'intake'] as const) {
   });
 }
 
+t.test('after a Threshold change, a Run over Invalid Jobs re-checks the cached Job Page without fetching or asking JEV again', async t => {
+  const job = await setup(t, page('Unusable short shell. '.repeat(24)));
+  await job.submit();
+  t.match(await job.detail(), { job: { state: 'Invalid' } });
+  const saved = await inject(job.app.handler, { method: 'PUT', url: '/api/prompts/1', payload: { id: 1, title: 'Prompt 1', context: '<Job>', questions: [{ ...question, id: 10, threshold: 0.05 }], summary: '', enabled: false, archived: false } });
+  t.equal(saved.statusCode, 200, saved.body);
+  const run = await inject(job.app.handler, { method: 'POST', url: '/api/runs/start', payload: { selections: ['invalid'] } });
+  t.equal(run.statusCode, 202, run.body);
+  await job.app.runner.idle();
+  t.match(await job.detail(), { job: { state: null, description: /^Unusable short shell/ }, debug: { page: { result: 'passed' } } });
+  t.equal(job.fetches.length, 1);
+  t.equal(job.checks.length, 1);
+});
+
 t.test('Intake follows an in-flight Preview when a live fetch is still pending', async t => {
   const started = gate(), scoring = gate(), consume = gate();
   const queue = inProcessPipelineQueue();
@@ -338,4 +355,56 @@ t.test('a live 429 preserves the cache and a later check before Retry-After make
   t.same(job.checks, [body]);
   t.match(await job.detail(), { job: { description: body, closed: false },
     debug: { page: { result: 'passed' }, lastCheck: { outcome: 'deferred:http-429', at: '2026-12-29T00:00:00.000Z' } } });
+});
+
+const posting = (name: string) => readFileSync(new URL(`../fixtures/job-pages/${name}`, import.meta.url));
+const savedPages = (app: { dataDir: string }) => {
+  const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'), { readOnly: true });
+  try { return db.prepare('SELECT url, via, method, description, raw_file AS rawFile FROM job_pages ORDER BY url').all() as { url: string; via: string; method: string; description: string; rawFile: string }[]; }
+  finally { db.close(); }
+};
+
+t.test('a live check extracts the Description and keeps the raw Job Page', async t => {
+  const job = await setup(t, { ...page(), body: posting('json-ld.html') } as FetchedJobPage);
+  await job.submit('Submitted text');
+  const [saved] = savedPages(job.app);
+  t.match(saved, { via: 'http', method: 'json-ld', description: /^## About the role\n/ });
+  t.same(readFileSync(join(job.app.dataDir, saved!.rawFile)), posting('json-ld.html'));
+  t.match(await job.detail(), { job: { description: /^## About the role\n/ } });
+});
+
+t.test('a later live check passes on the cached final URL and keeps the old raw file when a posting API answers', async t => {
+  const finalUrls: (string | undefined)[] = [];
+  const cachedFinalUrl = 'https://apply.workable.com/acme/j/9A1B2C3D4E';
+  const job = await setup(t, page(), { fetchPage: async (_target, _signal, finalUrl) => {
+    finalUrls.push(finalUrl);
+    return finalUrl
+      ? { kind: 'page', via: 'workable', status: 200, finalUrl: 'https://apply.workable.com/api/v2/accounts/acme/jobs/9A1B2C3D4E', contentType: 'application/json', body: posting('workable.json') }
+      : { ...page(), finalUrl: cachedFinalUrl } as FetchedJobPage;
+  } });
+  await job.submit('First text');
+  const [first] = savedPages(job.app);
+  await job.submit('Second text');
+  t.same(finalUrls, [undefined, cachedFinalUrl]);
+  const [second] = savedPages(job.app);
+  t.match(second, { via: 'workable', method: 'workable' });
+  t.not(second!.rawFile, first!.rawFile);
+  t.match(readFileSync(join(job.app.dataDir, first!.rawFile), 'utf8'), body);
+});
+
+t.test('a malformed posting URL and an unexpected posting shape do not stop the queue', async t => {
+  const bad = 'https://acme.wd5.myworkdayjobs.com/External/job/%E0%A4%A/Dev_R9';
+  const unexpected = 'https://jobs.smartrecruiters.com/Acme/744000158320111-title';
+  const job = await setup(t, page(), { fetchPage: async target => target === url ? page() : {
+    kind: 'page', via: 'smartrecruiters', status: 200, finalUrl: unexpected, contentType: 'application/json',
+    body: Buffer.from(JSON.stringify({ jobAd: { sections: { jobDescription: { title: 5, text: '<p>Real text</p>' } } } })),
+  } });
+  const intake = await inject(job.app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: bad }, { url: unexpected }, { url }] } });
+  t.equal(intake.statusCode, 200, intake.body);
+  await job.app.pipeline.idle();
+  for (const target of [bad, unexpected]) {
+    const detail = (await inject(job.app.handler, `/api/jobs/${encodeJobId(target)}`)).json();
+    t.match(detail, { job: { description: null }, debug: { lastCheck: { outcome: /^inconclusive/ } } });
+  }
+  t.match(await job.detail(), { job: { description: body } });
 });

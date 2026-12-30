@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Extracted } from '../jobpages/html.ts';
-import { jobDescriptionChecksReader, recordDescriptionCheck, refreshEvidenceDigests, uncheckedJobUrls, type DescriptionCheck, type DescriptionSource } from './description.ts';
+import { refreshEvidenceDigests } from './description.ts';
 
 export interface FetchedPage {
   via: string;
@@ -42,18 +42,6 @@ export class JobPageStore {
 
   constructor(db: DatabaseSync, dataDir: string) { this.db = db; this.dataDir = dataDir; }
 
-  jobsWithoutPassedPage(): string[] {
-    return (this.db.prepare(`SELECT url FROM jobs WHERE page_check IS NOT 'passed' ORDER BY first_seen, url`).all() as { url: string }[]).map(row => row.url);
-  }
-
-  uncheckedJobUrls(): string[] {
-    return [...uncheckedJobUrls(this.db)];
-  }
-
-  descriptionChecks(url: string) {
-    return jobDescriptionChecksReader(this.db)(url);
-  }
-
   get(url: string): SavedJobPage | null {
     return (this.db.prepare(`SELECT ${columns} FROM job_pages WHERE url = ?`).get(url) as unknown as SavedJobPage) ?? null;
   }
@@ -91,10 +79,6 @@ export class JobPageStore {
       refreshEvidenceDigests(this.db, url);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
-
-  recordCheck(url: string, source: DescriptionSource, result: DescriptionCheck) {
-    recordDescriptionCheck(this.db, url, source, result);
   }
 
   refreshAfter(url: string): string | null {

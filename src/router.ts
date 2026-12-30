@@ -2,9 +2,7 @@ import Router from 'find-my-way';
 import { json } from './routes/http.ts';
 import { postJudgeJob } from './routes/judge-job.ts';
 import { postIntake } from './routes/intake.ts';
-import { getJobPageBackfill } from './routes/job-pages.ts';
 import { getJobCounts, getJobDetail, getJobs, putFlags } from './routes/jobs.ts';
-import type { PageFetcher } from './jobpages/fetch.ts';
 import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
 import type { JudgmentStore } from './store/judgments.ts';
@@ -26,7 +24,7 @@ import { getAgentSkill, getAgentSkillFile } from './routes/agent-skill.ts';
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
-  agent: AgentHub, files: CandidateFiles, worker: Pipeline, shutdown: AbortSignal, fetchPage: PageFetcher | undefined,
+  agent: AgentHub, files: CandidateFiles, worker: Pipeline,
   examples: (() => ExampleJob[]) | undefined, showAllInArchive: boolean, logJudgmentAction: ((message: string) => void) | undefined, answers: ApplyAnswersStore,
 ) {
   const router = Router({
@@ -101,6 +99,5 @@ export function createRouter(
   router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(candidates, files, agent));
   router.on('GET', '/api/agent/candidate-documents/:id', downloadAgentCandidateDocument(candidates, agent));
   router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));
-  router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, judgments, jev, shutdown, fetchPage));
   return router;
 }

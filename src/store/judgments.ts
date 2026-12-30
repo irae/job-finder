@@ -64,7 +64,6 @@ export class JudgmentStore {
   private runs: RunStore;
   private pipeline: PipelineStore;
   private pending = new Map<string, { evaluation: Promise<Recorded>; consumers: Set<AbortSignal | undefined> }>();
-  private descriptionCheckSelection = new AbortController();
   private pipelineWatchers = new Set<() => void>();
   readonly jevCooldown: JevCooldown;
 
@@ -110,10 +109,6 @@ export class JudgmentStore {
   savePipeline(yaml: string, bindings: unknown): { previous: PipelineSnapshot; current: PipelineSnapshot } {
     const previous = this.pipeline.read();
     const current = this.pipeline.save(yaml, bindings, this.prompts());
-    if (previous.descriptionCheckPromptId !== current.descriptionCheckPromptId) {
-      this.descriptionCheckSelection.abort();
-      this.descriptionCheckSelection = new AbortController();
-    }
     for (const watcher of this.pipelineWatchers) watcher();
     return { previous, current };
   }
@@ -130,8 +125,6 @@ export class JudgmentStore {
   finalScorePrompt() { return this.promptById(this.finalScorePromptId()); }
 
   descriptionCheckPromptId() { return this.pipeline.descriptionCheckPromptId(); }
-
-  descriptionCheckSelectionSignal() { return this.descriptionCheckSelection.signal; }
 
   descriptionCheckPrompt() { return this.promptById(this.descriptionCheckPromptId()); }
 
@@ -209,15 +202,6 @@ export class JudgmentStore {
     if ('status' in input) return empty;
     const digest = inputDigest(target.prompt, input);
     return { outcome: this.savedAnswer(target, input, digest), lastFailure: this.readFailure(target.url, target.prompt.id, digest) };
-  }
-
-  reuseDescriptionCheck(target: JudgmentTarget, intake: JobEvidence['intake'], text: string): Outcome | null {
-    const input = prepareDescriptionCheckInput(target.prompt, intake, text);
-    if ('status' in input) return null;
-    const digest = inputDigest(target.prompt, input);
-    const saved = this.savedAnswer(target, input, digest);
-    if (saved) this.noteReuse(target, digest);
-    return saved;
   }
 
   descriptionCheckJudgment(url: string, intake: JobEvidence['intake'], text: string | null): PromptJudgment | null {
