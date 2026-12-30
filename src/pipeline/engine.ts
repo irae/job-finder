@@ -331,8 +331,8 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       const { pageCheckId, intakeCheckId, byId } = snapshot.definition;
       const checked = await check(snapshot.descriptionCheckPromptId, text);
       const step = byId[pageCheckId]!;
-      const stops = checked.stopped && 'stopIfDealBreakers' in step && step.stopIfDealBreakers;
-      return { ...checked, intakeDue: !checked.passed && !stops && intakeText !== null && outcomes[intakeCheckId]?.status === 'queued' };
+      const stopped = checked.stopped && 'stopIfDealBreakers' in step && step.stopIfDealBreakers;
+      return { ...checked, stopped, intakeDue: !checked.passed && !stopped && intakeText !== null && outcomes[intakeCheckId]?.status === 'queued' };
     };
     let liveResult: LiveFetchResult | undefined;
     let pageFile: string | undefined;

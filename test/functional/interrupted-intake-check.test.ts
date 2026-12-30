@@ -28,14 +28,15 @@ async function waitUntil(ready: () => boolean) {
   throw new Error('The expected state was not reached.');
 }
 
-async function setup(t: Parameters<typeof testApp>[0]) {
+async function setup(t: Parameters<typeof testApp>[0], dealBreaker = false) {
   let held: Promise<void> | undefined;
   let release = () => {};
   let waiting = 0;
-  let response = page(unusable);
+  let response: FetchedJobPage | Promise<FetchedJobPage> = page(unusable);
+  let fetches = 0;
   const checks: string[] = [];
   const options: AppOptions = {
-    fetchPage: async () => response,
+    fetchPage: async () => { fetches++; return response; },
     jev: async (input: JevInput) => {
       const [id] = Object.keys(input.questions);
       if (id === '10') {
@@ -48,7 +49,7 @@ async function setup(t: Parameters<typeof testApp>[0]) {
     },
   };
   const app = testApp(t, options);
-  const noul = { kind: 'noul', instructions: 'Usable?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] };
+  const noul = { kind: 'noul', instructions: 'Usable?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker, criteria: [] };
   for (const [id, context, question] of [
     [1, '<Job>', { ...noul, id: 10 }], [2, '<Job>', { ...noul, id: 20 }],
     [3, '<Outlet>', { ...noul, id: 30, kind: 'score', criteria: [{ id: 1, name: 'Low', description: '' }, { id: 2, name: 'High', description: '' }] }],
@@ -60,7 +61,8 @@ async function setup(t: Parameters<typeof testApp>[0]) {
   const enable = () => setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   return {
     app, options, checks, enable,
-    respond(next: FetchedJobPage) { response = next; },
+    fetches: () => fetches,
+    respond(next: FetchedJobPage | Promise<FetchedJobPage>) { response = next; },
     hold() {
       waiting = 0;
       held = new Promise<void>(resolve => { release = () => { held = undefined; resolve(); }; });
@@ -160,4 +162,26 @@ t.test('a page that a Refresh Run accepts while the Intake check waits is not ov
   job.release();
   await job.app.pipeline.idle();
   t.match(await read(job.app), { job: { state: null, description: clear }, debug: { page: { result: 'passed' } } });
+});
+
+t.test('a Refresh Run that joins an Intake fetch does not stop the Job on a deal-breaker the Pipeline ignores', async t => {
+  const job = await setup(t, true);
+  await job.enable();
+  let answer = (_page: FetchedJobPage) => {};
+  job.respond(new Promise(resolve => { answer = resolve; }));
+  job.hold();
+  await job.submit('Clear feed text');
+  await waitUntil(() => job.fetches() === 1);
+  await post(job.app, '/api/runs/refresh/start', { scope: 'inconclusive', skipCheckedWithinDays: 0 });
+  for (let turn = 0; turn < 100; turn++) await setImmediate();
+  answer(page(unusable));
+  await job.waiting();
+  await job.app.runner.idle();
+  t.equal(job.fetches(), 1, 'the Refresh Run joined the Intake fetch');
+  t.match(await read(job.app), unchecked);
+  const estimate = (await inject(job.app.handler, '/api/runs/refresh/estimate?scope=inconclusive&skipCheckedWithinDays=0')).json();
+  t.equal(estimate.matchingJobs, 1, 'a Refresh Run still selects the Job');
+  job.release();
+  await job.app.pipeline.idle();
+  t.match(await read(job.app), { job: { state: null, description: 'Clear feed text' } });
 });
