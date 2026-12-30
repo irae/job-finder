@@ -9,7 +9,7 @@ import { createApp } from '../../src/app.ts';
 import { setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const app = testApp(t);
-const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, closed: false, closedReason: null, closedAt: null };
+const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, closed: false, closedReason: null, closedAt: null, descriptionUpdatedAt: null };
 const unchecked = { state: 'Unchecked', incomplete: false, stopped: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 

@@ -63,6 +63,13 @@ export function recordDescriptionCheck(db: DatabaseSync, url: string, source: De
   } catch (error) { db.exec('ROLLBACK TO description_check; RELEASE description_check'); throw error; }
 }
 
+export function recordDescriptionUpdate(db: DatabaseSync, url: string, at: string) {
+  db.prepare(`UPDATE jobs SET description_updated_at = ?,
+    read = CASE WHEN archived = 0 AND closed = 0 AND applied IS NULL
+      AND NOT EXISTS (SELECT 1 FROM pipeline_attempts attempt WHERE attempt.url = jobs.url AND attempt.stopped = 1)
+      THEN 0 ELSE read END WHERE url = ?`).run(at, url);
+}
+
 export function* pendingIntakeWithPassedPageUrls(db: DatabaseSync) {
   const rows = db.prepare(`SELECT url, data FROM jobs WHERE page_check = 'passed' AND intake_check IS NULL
     ORDER BY first_seen, url`).iterate() as Iterable<{ url: string; data: string }>;

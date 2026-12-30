@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { CandidateDocuments } from '../judgment/inputs.ts';
 import { clearClosed, clearStreaks, makeClosedFinal, markClosed, recordClosedFetch, recordInconclusiveFetch } from '../store/closed.ts';
-import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck } from '../store/description.ts';
+import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck, recordDescriptionUpdate } from '../store/description.ts';
 import { isSuccess, type JobPageStore } from '../store/job-pages.ts';
 import { classifyFetchedPage } from './classify.ts';
 import { extractDescription } from './extract.ts';
@@ -102,6 +102,9 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
         apply?.();
         if (reopened) clearClosed(db, url, true);
         else clearStreaks(db, url);
+        if (changed && job.description.text && hasMeaningfulDescriptionChange(job.description.text, extracted!.description, candidate.preferences)) {
+          recordDescriptionUpdate(db, url, fetchedAt);
+        }
       });
     };
     if (hasDescription && baseline && !hasMeaningfulDescriptionChange(baseline, extracted!.description, candidate.preferences)) {
