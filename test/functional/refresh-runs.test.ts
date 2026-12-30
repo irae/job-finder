@@ -145,6 +145,19 @@ t.test('a Refresh Run closes a Job and streams a completion snapshot even with t
   }
 });
 
+t.test('a Workday 403 closes the Job only with the error code S22', async t => {
+  const app = appFor(t, { fetchPage: async target => ({
+    kind: 'page', via: 'workday', status: 403, finalUrl: target, contentType: 'application/json',
+    body: Buffer.from(JSON.stringify({ errorCode: target.endsWith('/gone') ? 'S22' : 'S21' })),
+  }) });
+  await addJobs(app, 'gone', 'blocked');
+  for (const name of ['gone', 'blocked']) seedJobPage(app, url(name), pageText);
+  t.equal((await start(app, { scope: 'visible', skipCheckedWithinDays: 0 })).statusCode, 202);
+  await app.runner.idle();
+  t.match(await detail(app, 'gone'), { job: { closed: true, closedReason: 'ats-closed', description: pageText }, debug: { lastCheck: { outcome: 'closed:ats-closed' } } });
+  t.match(await detail(app, 'blocked'), { job: { closed: false, description: pageText }, debug: { lastCheck: { outcome: 'inconclusive:http-403' } } });
+});
+
 t.test('Refresh Runs reopen Closed Jobs, leave manual archives intact, and preserve cached pages on deferral and inconclusive fetches', async t => {
   const fetched: string[] = [];
   const app = appFor(t, { fetchPage: async target => {
