@@ -120,11 +120,11 @@ JSON
 
 Look for `created` in the response. Scoring runs in the background. Watch **Runs / Queue**, then reload **Inbox** with **Sort by** set to **Rating**. The demo Job should have a **Final Score** out of 100.
 
-If the Job is missing after the Queue drains, turn on **Filters → Show jobs with incomplete data**. Open the Job title and choose **Debug** to inspect the Description Check and Final Score. The sample URL has no live Job Page, so scoring depends on the submitted description passing the check. If it failed both checks, look in the **Invalid** Job group on **Judgment**.
+If the Job is missing after the Queue drains, turn on **Filters → Show jobs with incomplete data**. Open the Job title and choose **Debug** to inspect the Description Check and Final Score. The sample URL has no live Job Page, so scoring depends on the submitted description passing the check. If that check failed, the Job stays Unchecked.
 
 ### If Jobs already arrived
 
-Enabling the Pipeline doesn't replay earlier Jobs. Reposting the same URL with an unchanged description won't queue it again unless it is Closed and below the fetch cap, or it has neither a Description nor a cached Job Page.
+Enabling the Pipeline doesn't replay earlier Jobs. Reposting the same URL with an unchanged description won't queue it again unless it is Closed and that result is not final, or it is Unchecked and has no cached Job Page.
 
 Open **Runs / Queue**. **Not run**, **Incomplete** and **Stale** are checked by default. Clear the groups you don't want to score. Keep only **Not run** for Jobs that arrived before setup, or **Incomplete** to retry unfinished scoring. Check the Job count and estimated cost before clicking **Start Run** and confirming.
 
