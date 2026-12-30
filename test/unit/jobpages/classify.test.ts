@@ -34,6 +34,23 @@ describe('classifyFetchedPage', () => {
       .toEqual({ kind: 'inconclusive', reason });
   });
 
+  it.each([
+    [403, '<title>Just a moment...</title>'],
+    [503, '<p>Access Denied</p><p>Reference #123</p>'],
+    [401, '<noscript>Enable JavaScript and cookies to continue.</noscript>'],
+  ])('recognizes a challenge even on HTTP %s', (status, challenge) => {
+    expect(classifyFetchedPage(originalUrl, page({ status, body: Buffer.from(challenge) })))
+      .toEqual({ kind: 'inconclusive', reason: 'bot-wall' });
+  });
+
+  it.each([
+    [404, 'closed', 'http-404'], [410, 'closed', 'http-410'],
+    [429, 'deferred', 'http-429'], [202, 'inconclusive', 'http-202-challenge'],
+  ])('keeps the HTTP %s classification even if the body looks like a challenge', (status, kind, reason) => {
+    expect(classifyFetchedPage(originalUrl, page({ status, body: Buffer.from('<title>Just a moment...</title>') })))
+      .toMatchObject({ kind, reason });
+  });
+
   it('leaves a network failure or timeout inconclusive when there is no response', () => {
     expect(classifyFetchedPage(originalUrl, null)).toEqual({ kind: 'inconclusive', reason: 'network-error' });
   });
@@ -76,14 +93,30 @@ describe('classifyFetchedPage', () => {
     expect(classifyFetchedPage(originalUrl, atsPage(via, payload))).toEqual({ kind: 'closed', reason: 'ats-empty' });
   });
 
+  it('closes a Workday API response only for HTTP 403 with the exact JSON error code S22', () => {
+    expect(classifyFetchedPage(originalUrl, atsPage('workday', { errorCode: 'S22' }, 403)))
+      .toEqual({ kind: 'closed', reason: 'ats-closed' });
+  });
+
   it.each([
     ['smartrecruiters', { httpCode: 400, code: 'ILLEGAL_ARGUMENT', message: 'Company identifiers do not match' }, 400, 'http-400'],
-    ['workday', { errorCode: 'S22', httpStatus: 403, message: 'permission denied' }, 403, 'http-403'],
+    ['workday', { errorCode: 's22' }, 403, 'http-403'],
+    ['workday', { errorCode: 'S22 ' }, 403, 'http-403'],
+    ['workday', { errorCode: 'S22' }, 422, 'http-422'],
+    ['workday', { errorCode: 'S22' }, 200, 'unextractable'],
+    ['http', { errorCode: 'S22' }, 403, 'http-403'],
+    ['greenhouse', { errorCode: 'S22' }, 403, 'http-403'],
     ['workday', { widget: 'redirect', url: '/External/job/Remote/Senior-Engineer_R1' }, 200, 'unextractable'],
     ['workday', { error: 'Temporary backend failure' }, 200, 'unextractable'],
     ['greenhouse', { error: 'Temporary backend failure' }, 200, 'unextractable'],
   ])('does not close on inconclusive %s payloads', (via, payload, status, reason) => {
     expect(classifyFetchedPage(originalUrl, atsPage(via, payload, status))).toEqual({ kind: 'inconclusive', reason });
+  });
+
+  it('does not close on the string S22 in a non-JSON Workday 403 response', () => {
+    const body = Buffer.from('<p>Workday error S22</p>');
+    expect(classifyFetchedPage(originalUrl, page({ via: 'workday', status: 403, body })))
+      .toEqual({ kind: 'inconclusive', reason: 'http-403' });
   });
 
   it.each(['<html>Temporary proxy error</html>', 'null', '[]'])('leaves a malformed ATS posting inconclusive: %s', body => {
