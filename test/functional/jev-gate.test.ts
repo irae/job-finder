@@ -188,8 +188,10 @@ t.test('a non-429 failure is kept as diagnostics, shown for Description Check, a
 
   const passive = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload: { promptId: 1, jobUrl: url('broken'), group: 'invalid', input: 'page' } });
   t.match(passive.json(), { results: [{ outcome: null, lastFailure: { reason: 'JEV returned HTTP 500.', httpStatus: 500 } }] });
-  const backfill = await inject(app.handler, '/api/job-pages/backfill');
-  t.match(backfill.body, `${url('broken')}: Description Check could not run: JEV returned HTTP 500.`);
+  const fetched = [...fetches];
+  const failing = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('broken'))}/judge`, payload: { mode: 'missing' } });
+  t.match(failing.json(), { pipelineError: 'JEV returned HTTP 500.' });
+  t.same(fetches, fetched, 'a retry checks the cached Job Page without fetching it again');
 
   failPage = false;
   const retry = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('broken'))}/judge`, payload: { mode: 'missing' } });

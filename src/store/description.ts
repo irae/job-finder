@@ -63,14 +63,6 @@ export function recordDescriptionCheck(db: DatabaseSync, url: string, source: De
   } catch (error) { db.exec('ROLLBACK TO description_check; RELEASE description_check'); throw error; }
 }
 
-export function* uncheckedJobUrls(db: DatabaseSync) {
-  const rows = db.prepare(`SELECT jobs.url, ${currentDescriptionColumns} FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
-    WHERE jobs.page_check IS NOT 'failed' ORDER BY jobs.first_seen, jobs.url`).iterate() as Iterable<{ url: string } & DescriptionRow>;
-  for (const row of rows) {
-    if (readJobEvidence(row, 'page-first').description.state === 'Unchecked') yield row.url;
-  }
-}
-
 export function* pendingIntakeWithPassedPageUrls(db: DatabaseSync) {
   const rows = db.prepare(`SELECT url, data FROM jobs WHERE page_check = 'passed' AND intake_check IS NULL
     ORDER BY first_seen, url`).iterate() as Iterable<{ url: string; data: string }>;

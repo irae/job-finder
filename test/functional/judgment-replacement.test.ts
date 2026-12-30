@@ -857,15 +857,15 @@ for (const order of ['Run first', 'Example first']) {
   });
 }
 
-t.test('a Job Page backfill that relies on a saved Intake answer keeps it through a scoring replacement', async t => {
-  const pageText = 'The backfill role builds reliable software with a friendly team. '.repeat(6).trim();
-  const jobUrl = url('backfill-shared');
+t.test('a Pipeline retry that relies on a saved Intake answer keeps it through a scoring replacement', async t => {
+  const pageText = 'The retried role builds reliable software with a friendly team. '.repeat(6).trim();
+  const jobUrl = url('retry-shared');
   const checkStub: PromptDraft = { ...checkPrompt, id: 5, title: 'Other check', context: 'Check:\n<Job>',
     questions: [{ ...checkPrompt.questions[0]!, id: 50 }] };
-  let backfilling = false;
+  let pageAvailable = false;
   const app = testApp(t, {
     fetchPage: async () => ({
-      kind: 'page' as const, via: 'http', status: backfilling ? 200 : 403, finalUrl: jobUrl, contentType: 'text/html',
+      kind: 'page' as const, via: 'http', status: pageAvailable ? 200 : 403, finalUrl: jobUrl, contentType: 'text/html',
       body: Buffer.from(`<html><body><main>${pageText}</main></body></html>`),
     }),
     jev: async input => {
@@ -886,8 +886,10 @@ t.test('a Job Page backfill that relies on a saved Intake answer keeps it throug
   t.match(readFacts(app.dataDir, jobUrl, 1), { noul_probabilities: JSON.stringify({ 10: 0.1 }) });
 
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
-  backfilling = true;
-  t.equal((await inject(app.handler, '/api/job-pages/backfill')).statusCode, 200);
+  const retry = () => inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(jobUrl)}/judge`, payload: { mode: 'missing' } });
+  t.equal((await retry()).statusCode, 200);
+  pageAvailable = true;
+  t.equal((await retry()).statusCode, 200);
   t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, { intake: { result: 'failed' }, page: { result: 'passed' } });
 
   await setPipeline(app, { descriptionCheck: 5, scoring: [1], finalScore: 3 });
@@ -898,7 +900,7 @@ t.test('a Job Page backfill that relies on a saved Intake answer keeps it throug
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, {
     intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
-  }, 'the Intake answer the backfill relied on survives');
+  }, 'the Intake answer the retry relied on survives');
 });
 
 for (const first of ['Description Check', 'scoring'] as const) {

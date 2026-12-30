@@ -47,10 +47,9 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const pages = new JobPageStore(db, dataDir);
   const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage, options);
   const runner = new RunRunner(db, runs, judgments, pipeline, options);
-  const shutdown = new AbortController();
   const router = createRouter(
     new JobStore(db, dataDir, options.now, options.maxClosedFetches), pages, judgments, candidates, runs, runner,
-    jev, agent, files, pipeline, shutdown.signal, options.fetchPage, options.exampleJobs,
+    jev, agent, files, pipeline, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction, answers,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
@@ -69,7 +68,6 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
     const drained = server.listening ? new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     }) : undefined;
-    shutdown.abort();
     agent.close();
     const stopped = await Promise.allSettled([drained, runner.close()]);
     const pipelineClosed = await Promise.allSettled([pipeline.close()]);
