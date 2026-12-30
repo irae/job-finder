@@ -1,7 +1,7 @@
 import { strictEqual } from 'node:assert';
 import { inject } from 'light-my-request';
 import t from 'tap';
-import type { AppOptions } from '../../src/app.ts';
+import { createApp, type AppOptions } from '../../src/app.ts';
 import type { FetchedJobPage } from '../../src/jobpages/fetch.ts';
 import { encodeJobId } from '../../src/jobs/job-id.ts';
 import type { JevInput } from '../../src/judgment/jev.ts';
@@ -27,7 +27,7 @@ async function setup(t: Parameters<typeof testApp>[0], options: AppOptions = {})
   let now = time(0);
   let jevDown = false;
   let fetches = 0;
-  const app = testApp(t, {
+  const appOptions: AppOptions = {
     now: () => new Date(now),
     fetchPage: async () => { fetches++; if (response instanceof Error) throw response; return response; },
     jev: async (input: JevInput) => {
@@ -38,7 +38,8 @@ async function setup(t: Parameters<typeof testApp>[0], options: AppOptions = {})
         : { type: 'noul', noul: input.state.includes('Unusable') ? 0.1 : 0.9 } } };
     },
     ...options,
-  });
+  };
+  const app = testApp(t, appOptions);
   const noul = { kind: 'noul', instructions: 'Usable?', yes: 'Yes', no: 'No', threshold: 0.5, dealBreaker: false, criteria: [] };
   for (const [id, context, question] of [
     [1, '<Job>', { ...noul, id: 10 }], [2, '<Job>', { ...noul, id: 20 }],
@@ -57,7 +58,7 @@ async function setup(t: Parameters<typeof testApp>[0], options: AppOptions = {})
     strictEqual(result.statusCode, 200, result.body);
   };
   return {
-    app, post, agent,
+    app, appOptions, post, agent,
     get fetches() { return fetches; },
     at(when: string, next: FetchedJobPage | Error = response) { now = when; response = next; },
     jevDown(down: boolean) { jevDown = down; },
@@ -440,4 +441,60 @@ t.test('a Closed Job whose page is readable but cannot be checked stays Closed w
   job.at(time(49), page(404));
   await job.refresh('closed');
   t.match((await job.read()).check, { streakStartedAt: time(49), final: false });
+});
+
+t.test('a changed Intake description makes an Invalid Job Unchecked while its check cannot run', async t => {
+  const job = await setup(t);
+  job.at(time(0), unusable);
+  await job.submit('Unusable feed text');
+  t.match(await job.read(), { job: { state: 'Invalid' } });
+  job.jevDown(true);
+  job.at(time(1), page(503));
+  await job.submit('Clear feed text');
+  t.match(await job.read(), { job: { state: 'Unchecked' }, debug: { page: { result: null } }, check: { final: false } });
+  job.jevDown(false);
+  const run = await job.post('/api/runs/start', { selections: ['not-run', 'incomplete'] });
+  t.equal(run.statusCode, 202, run.body);
+  await job.app.runner.idle();
+  t.match(await job.read(), { job: { state: null, description: 'Clear feed text' } });
+});
+
+t.test('a changed Intake description deferred by a 429 is still checked after a restart', async t => {
+  const job = await setup(t);
+  job.at(time(0), unusable);
+  await job.submit('Unusable feed text');
+  job.at(time(1), limited);
+  await job.submit('Clear feed text');
+  t.match(await job.read(), { job: { state: 'Unchecked' }, check: { outcome: 'deferred:http-429', final: false } });
+  await job.app.close();
+  const reopened = createApp(job.app.dataDir, job.appOptions);
+  try {
+    job.at(time(2), unusable);
+    const started = await inject(reopened.handler, { method: 'POST', url: '/api/runs/refresh/start', payload: { scope: 'inconclusive', skipCheckedWithinDays: 0 } });
+    t.equal(started.statusCode, 202, started.body);
+    await reopened.runner.idle();
+    await reopened.pipeline.idle();
+    t.match((await inject(reopened.handler, `/api/jobs/${encodeJobId(url)}`)).json().job, { state: null, description: 'Clear feed text' });
+  } finally { await reopened.close(); }
+});
+
+t.test('a changed Intake description keeps the Description of a Job that has one, and the final result of a Closed Job', async t => {
+  const described = await setup(t);
+  described.at(time(0), unusable);
+  await described.submit('Clear feed text');
+  described.jevDown(true);
+  await described.submit('Clear, reworded feed text');
+  t.match(await described.read(), { job: { state: null, description: 'Clear feed text' }, debug: { page: { result: 'failed' } } });
+
+  const closed = await setup(t);
+  closed.at(time(0), unusable);
+  await closed.submit('Unusable feed text');
+  await closed.agent(`/api/agent/jobs/${encodeJobId(url)}/blocker`, { blocker: 'job-closed' });
+  for (const hours of [1, 50]) {
+    closed.at(time(hours), page(404));
+    await closed.submit('Unusable feed text');
+  }
+  t.match((await closed.read()).check, { final: true });
+  await closed.submit('Clear feed text');
+  t.match(await closed.read(), { job: { closed: true }, debug: { page: { result: 'failed' } }, check: { final: true } });
 });

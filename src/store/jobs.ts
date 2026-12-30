@@ -193,6 +193,7 @@ export class JobStore {
           this.db.prepare('DELETE FROM pipeline_progress WHERE url = ?').run(job.url);
           this.db.prepare(`UPDATE jobs SET intake_revision = intake_revision + 1,
             passed_intake_description = coalesce(passed_intake_description, ?),
+            page_check = CASE WHEN page_check = 'failed' AND intake_check IS NOT 'passed' THEN NULL ELSE page_check END,
             intake_check = CASE intake_check WHEN 'passed' THEN 'passed' END WHERE url = ?`)
             .run(previous?.intake_check === 'passed' ? previousText : null, job.url);
         }
