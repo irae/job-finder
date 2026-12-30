@@ -9,10 +9,8 @@ ${'Record conditions nightly and review charts before testing lenses and calibra
 
 - Keep records of past repairs.
 - Help visitors find the instrument gallery.`;
-const candidate = {
-  profile: '**TypeScript**, PostgreSQL, GraphQL, Rust, distributed systems, Kubernetes, C++, C#, Node.js, Go. Software engineer on a platform team.',
-  preferences: 'Remote from Canada, async culture, visa sponsorship, no travel.',
-};
+const preferences = `**TypeScript**, PostgreSQL, GraphQL, Rust, distributed systems, Kubernetes, C++, C#, Node.js, Go. Software engineer on a platform team.
+Remote from Canada, async culture, visa sponsorship, no travel.`;
 
 describe('hasMeaningfulDescriptionChange', () => {
   it.each([
@@ -21,23 +19,23 @@ describe('hasMeaningfulDescriptionChange', () => {
     ['small word-count delta', `${baseline}\n\nNight shifts alternate to accommodate seasonal weather and quarterly group visits across the valley.`],
     ['generic job terms', `${baseline}\n\nOur team has software experience building products for the company.`],
   ])('ignores %s', (_label, description) => {
-    expect(hasMeaningfulDescriptionChange(baseline, description, candidate)).toBe(false);
+    expect(hasMeaningfulDescriptionChange(baseline, description, preferences)).toBe(false);
   });
 
   it('ignores changing boilerplate, including Markdown and linked actions', () => {
     const old = `${baseline}\n\n- **Posted 2 days ago**\n12 applicants\nReq ID: R-100\n`;
     const next = `${baseline}\n\n> *Posted: yesterday*\n87 applicants\nReq ID: R-101\n- [Share this position](https://acme.example/share)\n3 people clicked apply\n`;
-    expect(hasMeaningfulDescriptionChange(old, next, { profile: 'yesterday applicants position clicked' })).toBe(false);
+    expect(hasMeaningfulDescriptionChange(old, next, 'yesterday applicants position clicked')).toBe(false);
   });
 
   it('ignores one-edit and two-edit spelling corrections before applying either trigger', () => {
     const misspelled = 'enviroment managment collaberate postgrsxl envionment '.repeat(20);
     const corrected = 'environment management collaborate postgresql environment '.repeat(20);
-    expect(hasMeaningfulDescriptionChange(baseline + '\n' + misspelled, baseline + '\n' + corrected, candidate)).toBe(false);
+    expect(hasMeaningfulDescriptionChange(baseline + '\n' + misspelled, baseline + '\n' + corrected, preferences)).toBe(false);
   });
 
   it('ignores rearranged text and small changes in repetition of Candidate terms', () => {
-    expect(hasMeaningfulDescriptionChange(baseline + '\nRemote from Canada.', 'Canada: remote.\n' + baseline + '\nCanada.', candidate)).toBe(false);
+    expect(hasMeaningfulDescriptionChange(baseline + '\nRemote from Canada.', 'Canada: remote.\n' + baseline + '\nCanada.', preferences)).toBe(false);
   });
 
   it.each([
@@ -49,14 +47,14 @@ describe('hasMeaningfulDescriptionChange', () => {
     [baseline + '\nWrite Go services.'],
     [baseline + '\nMaintain Node.js services.'],
   ])('recognizes a small edit introducing a significant Candidate term', description => {
-    expect(hasMeaningfulDescriptionChange(baseline, description, candidate)).toBe(true);
+    expect(hasMeaningfulDescriptionChange(baseline, description, preferences)).toBe(true);
   });
 
   it('recognizes a removed Candidate term', () => {
-    expect(hasMeaningfulDescriptionChange(baseline + '\nLocated in Canada.', baseline + '\nLocated in Chile.', candidate)).toBe(true);
+    expect(hasMeaningfulDescriptionChange(baseline + '\nLocated in Canada.', baseline + '\nLocated in Chile.', preferences)).toBe(true);
   });
 
-  it('recognizes a substantial rewrite and a substantial new section without Candidate documents', () => {
+  it('recognizes a substantial rewrite and a substantial new section without Candidate Preferences', () => {
     const rewrite = baseline.replaceAll('Record conditions nightly and review charts before testing lenses and calibration tools. ',
       'Preserve photographic plates with archivists, investigate darkroom faults, and inventory donated cameras. ');
     const section = 'Interview panels meet on Tuesdays. Review compensation bands before scheduling the initial walkthrough. '.repeat(6);

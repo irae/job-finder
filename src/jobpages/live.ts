@@ -104,7 +104,7 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
         else clearStreaks(db, url);
       });
     };
-    if (hasDescription && baseline && !hasMeaningfulDescriptionChange(baseline, extracted!.description, candidate)) {
+    if (hasDescription && baseline && !hasMeaningfulDescriptionChange(baseline, extracted!.description, candidate.preferences)) {
       return open(false, !cachedText ? () => {
         pages.save(url, page!, extracted);
         recordDescriptionCheck(db, url, 'page', null);

@@ -18,10 +18,10 @@ const boilerplate = [
   /^(?:job id|requisition id|req id|posting id|ref #?)\s*:?\s*[a-z0-9_-]+$/i,
 ];
 
-// Used only on the Candidate's Profile and Candidate Preferences, never on the Job's description. Those documents are
-// prose, and we want just the words that say something about this Candidate, such as "kubernetes" or "canada", because
-// one of them appearing in or disappearing from a description makes even a tiny edit meaningful. The first line of
-// words is everyday English. The second is vocabulary found in almost any job posting ("team", "experience").
+// Used only on the Candidate Preferences, never on the Job's description. That document is prose, and we want just the
+// words that say something about this Candidate, such as "kubernetes" or "canada", because one of them appearing in or
+// disappearing from a description makes even a tiny edit meaningful. The first line of words is everyday English. The
+// second is vocabulary found in almost any job posting ("team", "experience").
 const stopwords = new Set(`about above across after again against all also am an and any are as at back be because been before being below between both but by can could did do does doing down during each either else enough even every few for from further get had has have having her here hers him his how if in into is it its just least less let like may me more most much my near neither never next nor not now of off on once one only or other our ours out over own per same she should since so some such than that the their them then there these they this those through to too under until up upon use used using very via was we well were what when where whether which while who why will with within without would you your yours
 ability able applicant applicants application apply approach based basic benefit benefits build building business career careers collaborate collaboration company compensation core day days deliver delivery description design development engineering engineer engineers excellent experience experienced find grow growth help hiring impact including industry job jobs join key knowledge learn learning level looking member members new opportunity opportunities people platform platforms position positions preferred process product products professional provide quality related relevant required requirement requirements responsibilities responsibility role roles senior service services skill skilled skills software solution solutions strong support team teams technologies technology time tools understand understanding work working works year years`.split(/\s+/));
 // Candidate terms normally need 3 characters. These shorter ones are kept.
@@ -113,11 +113,9 @@ function isSpellingChange(a: string, b: string) {
 // Description Check. False means the page is treated as unchanged. The change is meaningful when any of these is true:
 //   - the description became much longer or shorter;
 //   - a large share of its words changed;
-//   - a term from the Candidate's Profile or Candidate Preferences appeared or disappeared.
+//   - a term from the Candidate Preferences appeared or disappeared.
 // Formatting, boilerplate, word order and spelling corrections do not count as changes.
-export function hasMeaningfulDescriptionChange(baseline: string, description: string,
-  candidate: { profile?: string | null; preferences?: string | null } = {},
-): boolean {
+export function hasMeaningfulDescriptionChange(baseline: string, description: string, preferences: string | null = null): boolean {
   // Step 1: reduce both descriptions to plain words. If the length changed by at least 40 words and by at least 12% of
   // the baseline, that alone is meaningful.
   const before = tokens(baseline), after = tokens(description);
@@ -143,7 +141,7 @@ export function hasMeaningfulDescriptionChange(baseline: string, description: st
   // Step 3: define the two remaining reasons to call the change meaningful.
   // Candidate hit: the word is specific to this Candidate and is present in only one of the two descriptions.
   // Mentioning "rust" three times instead of once is not a hit.
-  const candidateTerms = new Set(tokens(`${candidate.profile ?? ''}\n${candidate.preferences ?? ''}`).filter(word =>
+  const candidateTerms = new Set(tokens(preferences ?? '').filter(word =>
     (word.length >= 3 || /[+#]/.test(word) || shortTech.has(word)) && !numberOnly.test(word) && !stopwords.has(word),
   ));
   const isCandidateHit = (word: string) => candidateTerms.has(word) && beforeCounts.has(word) !== afterCounts.has(word);
