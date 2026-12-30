@@ -71,13 +71,11 @@ export class JevCooldown {
     };
   }
 
-  async wait(signal: AbortSignal, onWait?: (wait: JevWait) => void) {
+  async wait(signal: AbortSignal) {
     while (!signal.aborted && this.deadline !== null) {
       const deadline = this.deadline;
       const delay = deadline - this.now();
       if (!this.probing && delay <= 0) return;
-      onWait?.(this.state()!);
-      if (signal.aborted) return;
       const timer = new AbortController();
       let wake!: () => void;
       const changed = new Promise<void>(resolve => { wake = resolve; });
