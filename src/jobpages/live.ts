@@ -2,12 +2,11 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { CandidateDocuments } from '../judgment/inputs.ts';
 import { clearClosed, clearStreaks, makeClosedFinal, markClosed, recordClosedFetch, recordInconclusiveFetch } from '../store/closed.ts';
 import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck, recordDescriptionUpdate } from '../store/description.ts';
-import { isSuccess, type JobPageStore } from '../store/job-pages.ts';
+import { isSuccess, usablePageDescription, type JobPageStore } from '../store/job-pages.ts';
 import { classifyFetchedPage } from './classify.ts';
 import { extractDescription } from './extract.ts';
 import { refreshAfter, type FetchedJobPage } from './fetch.ts';
 import { hasMeaningfulDescriptionChange } from './meaningful-difference.ts';
-import { usablePageDescription } from './single.ts';
 
 export type PageCheck = { passed: boolean; stopped: boolean; intakeDue?: boolean };
 export type LiveFetchResult = {

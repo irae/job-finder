@@ -24,6 +24,10 @@ export interface SavedJobPage extends Omit<FetchedPage, 'body'> {
 export const isJson = (contentType: string | null) => /json/i.test(contentType ?? '');
 export const isSuccess = (status: number) => status >= 200 && status < 300;
 
+export function usablePageDescription(page: Pick<SavedJobPage, 'status' | 'description'>) {
+  return isSuccess(page.status) && page.description?.trim() ? page.description : null;
+}
+
 export function rawFileName(url: string, fetchedAt: string, contentType: string | null) {
   const hash = createHash('sha256').update(url).digest('hex');
   return `job-pages/${hash}-${fetchedAt.replace(/[:.]/g, '-')}.${isJson(contentType) ? 'json' : 'html'}`;

@@ -1,7 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { jobPageFetcher, resolvePostingApi, type PageFetcher } from '../jobpages/fetch.ts';
 import { createLivePageEvaluator, type LiveFetchResult, type PageCheck } from '../jobpages/live.ts';
-import { usablePageDescription } from '../jobpages/single.ts';
 import { decodeJobId } from '../jobs/job-id.ts';
 import { prepareDescriptionCheckInput, resolveDescriptionCheck } from '../judgment/description-check.ts';
 import { captureInputIdentities, prepareInput, type CandidateDocuments, type JobEvidence } from '../judgment/inputs.ts';
@@ -10,7 +9,7 @@ import { outletRecipe, renderOutlet, type OutletSource } from '../judgment/outle
 import { isDealBreaker } from '../judgment/prompt.ts';
 import type { JevWait } from '../judgment/cooldown.ts';
 import { intakeDescription, jobDescriptionChecksReader, recordDescriptionCheck, recordDescriptionChecks } from '../store/description.ts';
-import type { JobPageStore } from '../store/job-pages.ts';
+import { usablePageDescription, type JobPageStore } from '../store/job-pages.ts';
 import type { CommitCall, JudgmentStore, ScoringCapture } from '../store/judgments.ts';
 import { discardPipelineProgress, intakeRevision, startPipelineAttempt, updatePipelineAttempt, type PipelineAttemptOutcomes, type PipelineStepOutcome } from '../store/pipeline-attempts.ts';
 import type { PipelineSnapshot } from '../store/pipeline.ts';
