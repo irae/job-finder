@@ -39,7 +39,7 @@ type SuspendedAttempt = { revision: number; snapshot: PipelineSnapshot; promptBy
 type AttemptControl = { revision: number; url: string; superseded: AbortController; signal: AbortSignal; cancelled: AbortSignal; jevWaiters: number };
 type FetchSlot = { signal: AbortSignal; backend: string | null };
 type Lease = AttemptControl & { origin: PipelineOrigin; step: string | null; done: Promise<PipelineAttemptResult> };
-type LiveLease = AttemptControl & FetchSlot & { origin: PipelineOrigin | 'refresh'; step: 'fetch-page' | 'page-check'; done: Promise<LiveFetchResult> };
+type LiveLease = AttemptControl & FetchSlot & { origin: PipelineOrigin | 'refresh'; step: 'fetch-page' | 'page-check' | 'intake-check'; done: Promise<LiveFetchResult> };
 type Deferral = { attempt: SuspendedAttempt; origin: PipelineOrigin; refreshAfter: string; timer?: NodeJS.Timeout };
 
 function observe<T>(done: Promise<T>, interruptedResult: T, signal?: AbortSignal): Promise<T> {
@@ -189,6 +189,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
 
   async function runLive(jobId: string, url: string, revision: number, origin: LiveLease['origin'], stop: AbortSignal | undefined,
     candidate: CandidateDocuments, check: (lease: AttemptControl, text: string) => Promise<PageCheck>,
+    checkIntake?: (lease: AttemptControl, text: string | null) => Promise<PageCheck>,
   ): Promise<LiveFetchResult> {
     if (closed() || stop?.aborted || intakeRevision(db, url) !== revision) return liveInterrupted;
     const active = liveLeases.get(jobId);
@@ -196,7 +197,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       const shared = active.revision === revision && !active.signal.aborted;
       const result = await observe(active.done, liveInterrupted, stop);
       if (shared && !active.signal.aborted) return result;
-      return runLive(jobId, url, revision, origin, stop, candidate, check);
+      return runLive(jobId, url, revision, origin, stop, candidate, check, checkIntake);
     }
     const superseded = new AbortController();
     const cancelled = stop ? AbortSignal.any([stop, shutdown.signal]) : shutdown.signal;
@@ -212,7 +213,11 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       lease.step = 'page-check';
       if (origin === 'refresh') changed();
       return check(lease, text);
-    })).finally(() => {
+    }, checkIntake && (text => {
+      lease.step = 'intake-check';
+      changed();
+      return checkIntake(lease, text);
+    }))).finally(() => {
       liveLeases.delete(jobId);
       if (origin === 'refresh') changed();
     });
@@ -230,14 +235,30 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
     const prompt = judgments.descriptionCheckPrompt();
     const job = read(url)!;
     const candidate = await judgments.candidate();
-    const result = await runLive(jobId, url, revision, 'refresh', stop, candidate, async (lease, text) => {
+    const { enabled, definition } = judgments.pipelineConfig();
+    const check = (stepId: string) => async (lease: AttemptControl, text: string | null): Promise<PageCheck> => {
+      if (!text) return { passed: false, stopped: false };
       if (!prompt) throw new Error('Description Check Prompt is not bound.');
       const { answer } = await runJudgment(lease, { origin: 'refresh' }, prompt,
         prepareDescriptionCheckInput(prompt, job.intake, text), undefined, onJevCall);
-      return { passed: resolveDescriptionCheck(prompt, answer) === 'passed', stopped: false };
-    });
+      const step = definition.byId[stepId]!;
+      const question = prompt.questions[0]!;
+      return { passed: resolveDescriptionCheck(prompt, answer) === 'passed',
+        stopped: enabled && 'stopIfDealBreakers' in step && step.stopIfDealBreakers && isDealBreaker(question, answer.answers[question.id]) };
+    };
+    const result = await runLive(jobId, url, revision, 'refresh', stop, candidate, check(definition.pageCheckId), check(definition.intakeCheckId));
+    if (result.ended && intakeRevision(db, url) === revision) {
+      cancelDeferral(jobId, url);
+      if (result.ended === 'Stopped') {
+        const outcomes: PipelineAttemptOutcomes = Object.fromEntries(definition.order.map(id => [id, { status: 'skipped' }]));
+        outcomes[definition.fetchPageId] = { status: 'finished', result: !!result.checked };
+        if (result.checked) outcomes[definition.pageCheckId] = { status: result.checked.stopped ? 'stopped' : 'finished', result: false };
+        if (result.intakeChecked) outcomes[definition.intakeCheckId] = { status: 'stopped', result: false };
+        updatePipelineAttempt(db, url, revision, outcomes, true, false, now().toISOString(), [...definition.scoringStepIds, definition.finalScoreId]);
+      }
+    }
     const scoring = leases.get(jobId);
-    if ((result.descriptionChanged || result.needsIntakeCheck) && scoring?.origin === 'preview') scoring.superseded.abort();
+    if ((result.descriptionChanged || result.intakeChecked?.passed) && scoring?.origin === 'preview') scoring.superseded.abort();
     return result;
   };
 
@@ -450,6 +471,9 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
       }
       return interruption();
     } catch (error) {
+      if (runningStep === snapshot.definition.intakeCheckId && initial.pageCheck === null && read(url)?.description.state === 'Invalid') {
+        recordDescriptionCheck(db, url, 'page', null);
+      }
       if (!current()) return interruption();
       const reason = error instanceof Error ? error.message : String(error);
       return terminalize('error', reason);

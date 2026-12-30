@@ -16,6 +16,7 @@ import { canonicalSelection, projectSelection, selectionBuckets, type SelectionC
 export type RefreshCounters = {
   open: number; updated: number; enqueued: number; closed: number; reopened: number;
   deferred: number; inconclusive: number; jevCalls: number; skipped: number;
+  closedReasons: Record<string, number>; inconclusiveReasons: Record<string, number>;
 };
 
 export type ActiveRunSnapshot = {
@@ -159,7 +160,9 @@ export class RunRunner {
 
   private refreshProjection(input: RefreshInput) {
     const { scope = 'visible', skipCheckedWithinDays = 7 } = input;
-    if (scope !== 'visible' && scope !== 'closed' && scope !== 'all') throw new RequestError(400, 'Expected scope visible, closed, or all');
+    if (scope !== 'visible' && scope !== 'closed' && scope !== 'inconclusive' && scope !== 'all') {
+      throw new RequestError(400, 'Expected scope visible, closed, inconclusive, or all');
+    }
     if (typeof skipCheckedWithinDays !== 'number' || !Number.isSafeInteger(skipCheckedWithinDays) || skipCheckedWithinDays < 0) {
       throw new RequestError(400, 'Expected skipCheckedWithinDays to be a non-negative integer');
     }
@@ -185,7 +188,7 @@ export class RunRunner {
       answered: 0, reused: 0, failed: 0, inputTokens: 0, outputTokens: 0, elapsedMs: 0, workers: estimate.workers,
       waitingRetry: this.judgments.jevCooldown.state(), jobsFinished: 0, jobsStopped: 0, jobsError: 0, jobsDeferred: 0, jobsSuperseded: 0,
       stopReason: null, refresh: { ...estimate, counters: { open: 0, updated: 0, enqueued: 0, closed: 0, reopened: 0,
-        deferred: 0, inconclusive: 0, jevCalls: 0, skipped: 0 } },
+        deferred: 0, inconclusive: 0, jevCalls: 0, skipped: 0, closedReasons: {}, inconclusiveReasons: {} } },
     };
     const active: Active = {
       run, sessionId, started, elapsedBefore: 0, stop: new AbortController(), reason: null,
@@ -372,16 +375,17 @@ export class RunRunner {
     const run = active.run;
     if (run.kind !== 'refresh') return;
     active.claimed.delete(job.url);
-    const { outcome, descriptionChanged, needsIntakeCheck, reason, refreshAfter } = result;
+    const { outcome, descriptionChanged, intakeChecked, ended, reason, refreshAfter, checkError } = result;
+    const fromIntake = intakeChecked?.passed === true;
     if (outcome === 'interrupted' && active.stop.signal.aborted) return;
     const skipped = outcome === 'interrupted' || outcome === 'unavailable' || outcome === 'skipped-final';
     const status = skipped ? 'superseded' : outcome === 'deferred' ? 'deferred' : outcome === 'inconclusive' ? 'error' : 'finished';
-    const needsQueue = descriptionChanged || needsIntakeCheck === true;
-    const queued = needsQueue && this.pipeline.enqueue(job.jobId);
-    const enqueued = descriptionChanged && queued;
+    const needsQueue = descriptionChanged || fromIntake;
+    const enqueued = needsQueue && this.pipeline.enqueue(job.jobId);
     const at = new Date(this.now()).toISOString();
-    const queueDetail = queued ? (needsIntakeCheck ? 'enqueued for Intake check' : 'enqueued') : 'not enqueued (Pipeline disabled)';
-    const detail = [reason, refreshAfter && `until ${refreshAfter}`, needsQueue && queueDetail].filter(Boolean).join(' · ');
+    const detail = [reason, refreshAfter && `until ${refreshAfter}`, fromIntake && 'Description from Intake',
+      checkError && `Description Check failed: ${checkError}`,
+      ended && (ended === 'Invalid' ? 'became Invalid' : ended), needsQueue && (enqueued ? 'enqueued' : 'not enqueued (Pipeline disabled)')].filter(Boolean).join(' · ');
     const summary = descriptionChanged && outcome !== 'updated' ? `${outcome} and updated` : outcome;
     const event: RunEvent = { at, url: job.url, level: outcome === 'inconclusive' || outcome === 'deferred' ? 'warn' : 'info',
       kind: skipped ? 'skip' : 'prog', message: `${this.label(job)}: ${summary}${detail ? ` · ${detail}` : ''}`,
@@ -397,6 +401,10 @@ export class RunRunner {
     if (skipped) counters.skipped++;
     else if (outcome === 'open' && !descriptionChanged) counters.open++;
     else if (outcome === 'closed' || outcome === 'reopened' || outcome === 'deferred' || outcome === 'inconclusive') counters[outcome]++;
+    if (reason && (outcome === 'closed' || outcome === 'inconclusive')) {
+      const reasons = counters[`${outcome}Reasons`];
+      reasons[reason] = (reasons[reason] ?? 0) + 1;
+    }
     if (descriptionChanged) counters.updated++;
     if (enqueued) counters.enqueued++;
     this.log(active, event);

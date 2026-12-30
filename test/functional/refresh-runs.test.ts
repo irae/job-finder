@@ -111,7 +111,7 @@ t.test('estimates each Refresh Run scope, excluding recent checks before countin
   t.match((await estimate(app, '?scope=visible&skipCheckedWithinDays=0')).json(), { matchingJobs: 7, skippedFinal: 0 });
   t.match((await estimate(app, '?scope=closed&workers=8')).json(), { scope: 'closed', workers: 8, matchingJobs: 5, skippedFinal: 1 });
   t.match((await estimate(app, '?scope=closed&skipCheckedWithinDays=0')).json(), { matchingJobs: 5, skippedFinal: 2 });
-  t.match((await estimate(app, '?scope=all')).json(), { matchingJobs: 10, skippedFinal: 1 }, 'Visible Jobs plus Closed Jobs, even without a Description');
+  t.match((await estimate(app, '?scope=all')).json(), { matchingJobs: 11, skippedFinal: 1 }, 'Visible, Closed and Unchecked Jobs');
   for (const query of ['?scope=archived', '?skipCheckedWithinDays=-1', '?skipCheckedWithinDays=0.5', '?skipCheckedWithinDays=', '?workers=9']) {
     t.equal((await estimate(app, query)).statusCode, 400, query);
   }
@@ -263,7 +263,7 @@ t.test('a reopened Job with a rejected Job Page falls back to Intake without cou
   t.equal(started.statusCode, 202, started.body);
   if (started.statusCode !== 202) return;
   t.match(await nextRun(sse, frame => frame.active === false && !!frame.run), { run: { processed: 1, status: 'completed',
-    refresh: { counters: { reopened: 1, updated: 0, enqueued: 0, jevCalls: 1 } } } });
+    refresh: { counters: { reopened: 1, updated: 0, enqueued: 1, jevCalls: 2 } } } });
   await app.pipeline.idle();
   t.same(fetched, [url(name), url(name)]);
   t.same(checks, [pageText, submitted]);
@@ -409,8 +409,14 @@ t.test('a Refresh Run stored with the old Closed fetch cap still loads', async t
     const { lastInsertRowid: session } = db.prepare("INSERT INTO run_sessions (run_id, session_number, selection, started_at, workers) VALUES (?, 1, 'visible', ?, 4)").run(run, now);
     db.prepare("INSERT INTO run_events (run_id, session_id, at, level, kind, message, meta_json) VALUES (?, ?, ?, 'info', 'start', 'Started Refresh Run', ?)")
       .run(run, session, now, JSON.stringify({ skipCheckedWithinDays: 7, maxClosedFetches: 3, skippedAtMaxClosed: 2 }));
+    for (const [position, [name, status, outcome, reason]] of ([['gone', 'finished', 'closed', 'http-404'], ['down', 'error', 'inconclusive', null]] as const).entries()) {
+      db.prepare('INSERT INTO run_jobs (run_id, url, position, status, finished_at, reason) VALUES (?, ?, ?, ?, ?, ?)').run(run, url(name), position, status, now, reason);
+      db.prepare("INSERT INTO run_events (run_id, session_id, at, level, kind, url, message, meta_json) VALUES (?, ?, ?, 'info', 'prog', ?, 'Old', ?)")
+        .run(run, session, now, url(name), JSON.stringify({ outcome, updated: false, enqueued: false, jevCalls: 0 }));
+    }
   });
   const history = await inject(app.handler, '/api/runs');
   t.equal(history.statusCode, 200, history.body);
-  t.match(history.json().runs[0], { kind: 'refresh', label: 'Refresh Run', status: 'completed' });
+  t.match(history.json().runs[0], { kind: 'refresh', label: 'Refresh Run', status: 'completed',
+    refresh: { closed: 1, inconclusive: 1, closedReasons: { 'http-404': 1 }, inconclusiveReasons: {} } }, 'a reason that was never stored only counts in the total');
 });

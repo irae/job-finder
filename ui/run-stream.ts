@@ -13,7 +13,7 @@ export const selectionLabels: Record<SelectionBucket, string> = {
   'not-run': 'Not run', incomplete: 'Incomplete', stale: 'Stale', stopped: 'Stopped', invalid: 'Invalid',
 };
 export const selectionBuckets = Object.keys(selectionLabels) as SelectionBucket[];
-export const refreshScopeLabels: Record<RefreshScope, string> = { visible: 'Visible Jobs', closed: 'Closed Jobs', all: 'All' };
+export const refreshScopeLabels: Record<RefreshScope, string> = { visible: 'Visible Jobs', closed: 'Closed Jobs', inconclusive: 'Inconclusive', all: 'All' };
 
 export function selectionSummary(selection: string) {
   if (selection === 'all') return 'All';

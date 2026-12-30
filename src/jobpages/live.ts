@@ -13,8 +13,9 @@ export type PageCheck = { passed: boolean; stopped: boolean };
 export type LiveFetchResult = {
   outcome: 'open' | 'updated' | 'reopened' | 'closed' | 'inconclusive' | 'deferred' | 'skipped-final' | 'interrupted' | 'unavailable';
   descriptionChanged: boolean;
-  needsIntakeCheck?: boolean;
   gaveUp?: boolean;
+  intakeChecked?: PageCheck;
+  ended?: 'Invalid' | 'Stopped';
   reason?: string;
   refreshAfter?: string;
   checked?: PageCheck;
@@ -30,7 +31,7 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
   const clearDeferral = db.prepare('DELETE FROM job_page_deferrals WHERE url = ?');
 
   return async (url: string, fetch: (cachedFinalUrl?: string) => Promise<FetchedJobPage>, current: () => boolean,
-    candidate: CandidateDocuments, check: (text: string) => Promise<PageCheck>,
+    candidate: CandidateDocuments, check: (text: string) => Promise<PageCheck>, checkIntake?: (text: string | null) => Promise<PageCheck>,
   ): Promise<LiveFetchResult> => {
     const result = (outcome: LiveFetchResult['outcome'], extra: Partial<LiveFetchResult> = {}): LiveFetchResult =>
       ({ outcome, descriptionChanged: false, ...extra });
@@ -70,15 +71,32 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
     };
     const close = (reason: string, checked?: PageCheck) => finish(result('closed', { reason, ...(checked ? { checked } : {}) }),
       () => recordClosedFetch(db, url, reason, fetchedAt, giveUpBefore));
+    const recordIntake = (checked?: PageCheck) => { if (checked) recordDescriptionCheck(db, url, 'intake', checked.passed ? 'passed' : 'failed'); };
+    const endedBy = (checked: PageCheck | undefined, final: boolean) =>
+      checked?.stopped ? 'Stopped' : final && checked?.passed === false ? 'Invalid' : undefined;
     if (classification.kind === 'closed') return close(classification.reason);
     if (classification.kind === 'inconclusive') {
       const { reason } = classification;
-      if (reason === 'bot-wall' || reason === 'http-202-challenge') return finish(result('inconclusive', { reason }));
+      const challenge = reason === 'bot-wall' || reason === 'http-202-challenge';
       const state = closed();
-      const count = () => recordInconclusiveFetch(db, url, fetchedAt);
-      if (state.inconclusiveSince === null || state.inconclusiveSince >= giveUpBefore) return finish(result('inconclusive', { reason }), count);
+      const count = () => { if (!challenge) recordInconclusiveFetch(db, url, fetchedAt); };
+      const gaveUp = !challenge && state.inconclusiveSince !== null && state.inconclusiveSince < giveUpBefore;
+      if (state.closed === 0 && read(url)!.description.state !== null) {
+        let intakeChecked: PageCheck | undefined;
+        let checkError: string | undefined;
+        if (checkIntake) {
+          try { intakeChecked = await checkIntake(intakeDescription(job.intake)); }
+          catch (error) { checkError = error instanceof Error ? error.message : String(error); }
+          if (!stillCurrent() || closed().closed === 1) return result('interrupted');
+        }
+        return finish(result('inconclusive', { reason, gaveUp, intakeChecked, checkError, ended: endedBy(intakeChecked, gaveUp) }), () => {
+          count();
+          recordIntake(intakeChecked);
+          if (gaveUp && intakeChecked?.passed === false) recordDescriptionCheck(db, url, 'page', 'failed');
+        });
+      }
+      if (!gaveUp) return finish(result('inconclusive', { reason }), count);
       if (state.closed === 1) return finish(result('inconclusive', { reason }), () => { count(); makeClosedFinal(db, url); });
-      if (read(url)!.description.state !== null) return finish(result('inconclusive', { reason, gaveUp: true }), count);
       return finish(result('closed', { reason: 'unreachable' }), () => {
         count();
         markClosed(db, url, 'unreachable', fetchedAt);
@@ -93,11 +111,10 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
     const cachedText = cached ? usablePageDescription(cached) : null;
     const baseline = cachedText ?? job.description.text;
     const hasDescription = job.description.state === null;
-    const open = (changed: boolean, apply?: () => void, checked?: PageCheck) => {
+    const open = (changed: boolean, apply?: () => void, extra: Partial<LiveFetchResult> = {}) => {
       const reopened = closed().closed === 1;
       return finish(result(reopened ? 'reopened' : changed && hasDescription ? 'updated' : 'open', {
-        descriptionChanged: changed, ...(checked ? { checked } : {}),
-        ...(reopened && checked?.passed === false && intakeDescription(job.intake) ? { needsIntakeCheck: true } : {}),
+        descriptionChanged: changed, ...extra,
       }), () => {
         apply?.();
         if (reopened) clearClosed(db, url, true);
@@ -114,8 +131,13 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
       } : undefined);
     }
     let checked: PageCheck;
-    try { checked = await check(extracted!.description); }
-    catch (error) {
+    let intakeChecked: PageCheck | undefined;
+    try {
+      checked = await check(extracted!.description);
+      if (!hasDescription && !checked.passed && !checked.stopped && checkIntake && stillCurrent()) {
+        intakeChecked = await checkIntake(intakeDescription(job.intake));
+      }
+    } catch (error) {
       if (!stillCurrent()) return result('interrupted');
       return finish(result('inconclusive', { reason: 'description-check-error', checkError: error instanceof Error ? error.message : String(error) }),
         () => {
@@ -129,11 +151,12 @@ export function createLivePageEvaluator(db: DatabaseSync, pages: JobPageStore, g
       return open(false, () => {
         pages.save(url, page!, extracted);
         recordDescriptionCheck(db, url, 'page', 'failed');
-      }, checked);
+        recordIntake(intakeChecked);
+      }, { checked, intakeChecked, ended: checked.stopped ? 'Stopped' : endedBy(intakeChecked, true) });
     }
     return open(true, () => {
       pages.save(url, page!, extracted);
       recordDescriptionCheck(db, url, 'page', 'passed');
-    }, checked);
+    }, { checked });
   };
 }
