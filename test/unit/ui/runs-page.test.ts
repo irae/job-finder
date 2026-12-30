@@ -200,6 +200,7 @@ test('the days window does not apply to the Inconclusive scope, nor to the Incon
   await flushPromises();
   expect(daysInput().exists()).toBe(false);
   expect(form.text()).toContain('The days window does not apply to this scope.');
+  expect(form.get('#refresh-inconclusive').text()).toContain('Skips Jobs still waiting for a 429 retry');
   expect(form.text()).toContain('23 matching Jobs');
   await form.trigger('submit');
   expect(confirm).toHaveBeenLastCalledWith('Start a Refresh Run?\nInconclusive · days window does not apply · 4 workers · 23 Jobs\n1 Closed Job skipped: result is final');

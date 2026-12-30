@@ -273,7 +273,7 @@ watch(logs, async () => {
               </div>
               <div>
                 <label><input v-model="refreshScope" name="scope" type="radio" value="inconclusive" :disabled="locked" aria-describedby="refresh-inconclusive"> {{ refreshScopeLabels.inconclusive }}</label>
-                <p id="refresh-inconclusive" class="run-note">Jobs whose last check was Inconclusive, Jobs whose 429 retry time has passed, and Unchecked Jobs. Skips Stopped and Invalid Jobs, and Closed Jobs whose result is final.</p>
+                <p id="refresh-inconclusive" class="run-note">Jobs whose last check was Inconclusive, Jobs whose 429 retry time has passed, and Unchecked Jobs. Skips Jobs still waiting for a 429 retry, Stopped and Invalid Jobs, and Closed Jobs whose result is final.</p>
               </div>
               <div>
                 <label><input v-model="refreshScope" name="scope" type="radio" value="all" :disabled="locked" aria-describedby="refresh-all"> {{ refreshScopeLabels.all }}</label>
