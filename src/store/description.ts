@@ -131,12 +131,14 @@ export function descriptionResultsReader(db: DatabaseSync) {
   const query = db.prepare(`SELECT ${currentDescriptionColumns},
     coalesce(job_page_deferrals.status, job_pages.status) AS pageStatus,
     coalesce(job_page_deferrals.deferred_at, job_pages.fetched_at) AS fetchedAt,
-    jobs.last_checked_at AS lastCheckedAt, jobs.last_check_outcome AS lastCheckOutcome, jobs.closed_fetches AS closedFetches
+    jobs.last_checked_at AS lastCheckedAt, jobs.last_check_outcome AS lastCheckOutcome,
+    jobs.inconclusive_count AS inconclusiveCount, coalesce(jobs.inconclusive_since, jobs.closed_since) AS streakStartedAt, jobs.closed, jobs.closed_final AS closedFinal
     FROM jobs LEFT JOIN job_pages ON job_pages.url = jobs.url
     LEFT JOIN job_page_deferrals ON job_page_deferrals.url = jobs.url WHERE jobs.url = ?`);
   return (url: string) => {
     const row = query.get(url) as (DescriptionRow & { pageStatus: number | null; fetchedAt: string | null;
-      lastCheckedAt: string | null; lastCheckOutcome: string | null; closedFetches: number }) | undefined;
+      lastCheckedAt: string | null; lastCheckOutcome: string | null;
+      inconclusiveCount: number; streakStartedAt: string | null; closed: number; closedFinal: number }) | undefined;
     if (!row) return null;
     const intake = JSON.parse(row.data);
     const intakeText = row.passedIntake ?? intakeDescription(intake);
@@ -146,7 +148,9 @@ export function descriptionResultsReader(db: DatabaseSync) {
       intakeResult: { result: row.intakeCheck, text: intakeText },
       pageResult: { result: row.pageCheck, text: row.pageDescription?.trim() ? row.pageDescription : null },
       jobPage: row.pageStatus === null ? null : { status: row.pageStatus, fetchedAt: row.fetchedAt! },
-      lastCheck: { at: row.lastCheckedAt, outcome: row.lastCheckOutcome, closedFetches: row.closedFetches },
+      lastCheck: { at: row.lastCheckedAt, outcome: row.lastCheckOutcome,
+        inconclusiveCount: row.inconclusiveCount, streakStartedAt: row.streakStartedAt,
+        final: row.closed === 1 ? row.closedFinal === 1 : source === null && row.pageCheck === 'failed' },
     };
   };
 }

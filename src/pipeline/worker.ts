@@ -9,7 +9,7 @@ import { inProcessPipelineQueue, type PipelineQueue } from './queue.ts';
 
 export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: JudgmentStore, jev: Jev,
   queue: PipelineQueue = inProcessPipelineQueue(), fetchPage?: PageFetcher,
-  liveOptions?: { maxClosedFetches?: number; now?: () => Date },
+  liveOptions?: { giveUpAfterHours?: number; now?: () => Date },
 ) {
   let task: Promise<void> | undefined;
   let closed = false;

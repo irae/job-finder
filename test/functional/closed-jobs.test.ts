@@ -8,7 +8,7 @@ import { inboxAgreement, seedJobPage, setJobFlags, setPipeline, testApp } from '
 
 const closedAt = '2026-03-04T05:06:07.000Z';
 const app = testApp(t, {
-  now: () => new Date(closedAt), maxClosedFetches: 2,
+  now: () => new Date(closedAt),
   jev: async input => ({ model: 'jev-test', usage: { input_tokens: 1, output_tokens: 1 },
     answers: Object.fromEntries(Object.keys(input.questions).map(id => [id, { type: 'noul', noul: 0.9 }])) }),
 });
@@ -44,8 +44,8 @@ async function viewsOf(name: string) {
   }
   return found;
 }
-const tracking = (name: string) => ({ ...db.prepare('SELECT closed, closed_reason, closed_at, closed_fetches, closed_auto_archived, archived FROM jobs WHERE url = ?').get(jobUrl(name)) });
-const cleared = { closed: 0, closed_reason: null, closed_at: null, closed_fetches: 0, closed_auto_archived: 0 };
+const tracking = (name: string) => ({ ...db.prepare('SELECT closed, closed_reason, closed_at, closed_since, closed_final, inconclusive_count, inconclusive_since, closed_auto_archived, archived FROM jobs WHERE url = ?').get(jobUrl(name)) });
+const cleared = { closed: 0, closed_reason: null, closed_at: null, closed_since: null, closed_final: 0, inconclusive_count: 0, inconclusive_since: null, closed_auto_archived: 0 };
 
 t.test('each closing report keeps its own Apply Blocker and close reason and auto-archives an Inbox Job', async t => {
   for (const blocker of ['job-not-found', 'job-unavailable', 'job-closed']) {
@@ -57,7 +57,7 @@ t.test('each closing report keeps its own Apply Blocker and close reason and aut
       t.same(await report(name, blocker, 'Gone'), { id: encodeJobId(jobUrl(name)), ...expected });
       t.match(await job(name), { ...expected, closedAt, read, description: `Description of ${name}`, state: null });
       t.same(await viewsOf(name), ['archived']);
-      t.match(tracking(name), { closed_auto_archived: 1, closed_fetches: 0 });
+      t.match(tracking(name), { closed_auto_archived: 1, closed_since: null, closed_final: 0 });
     }
   }
 });
@@ -107,7 +107,7 @@ t.test('a repeated closing report keeps the auto-archive', async t => {
   t.match(tracking('repeated'), { archived: 1, closed_auto_archived: 1 });
 });
 
-t.test('Apply, Mark Applied, Apply Proof and Restore clear Closed and its counters', async t => {
+t.test('Apply, Mark Applied, Apply Proof and Restore clear Closed, its streaks and its final result', async t => {
   const proof = { submittedAt: closedAt, url: jobUrl('proof'), fields: { name: 'Candidate' } };
   const actions = {
     apply: { act: () => post(`${api('apply')}/apply`), archived: 0, views: ['started'] },
@@ -118,7 +118,7 @@ t.test('Apply, Mark Applied, Apply Proof and Restore clear Closed and its counte
   for (const [name, { act, archived, views }] of Object.entries(actions)) {
     await add(name);
     await report(name, 'job-closed');
-    db.prepare('UPDATE jobs SET closed_fetches = 2 WHERE url = ?').run(jobUrl(name));
+    db.prepare('UPDATE jobs SET closed_since = ?, closed_final = 1, inconclusive_count = 2, inconclusive_since = ? WHERE url = ?').run(closedAt, closedAt, jobUrl(name));
     const response = await act();
     t.equal(response.statusCode, 200, response.body);
     t.same(tracking(name), { ...cleared, archived }, name);

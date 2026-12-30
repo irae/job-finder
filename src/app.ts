@@ -30,7 +30,7 @@ export type AppOptions = {
   agentTiming?: AgentTiming;
   logJudgmentAction?: (message: string) => void;
   uiDir?: string;
-  maxClosedFetches?: number;
+  giveUpAfterHours?: number;
   now?: () => Date;
 };
 
@@ -49,7 +49,7 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const runner = new RunRunner(db, runs, judgments, pipeline, options);
   const shutdown = new AbortController();
   const router = createRouter(
-    new JobStore(db, dataDir, options.now, options.maxClosedFetches), pages, judgments, candidates, runs, runner,
+    new JobStore(db, dataDir, options.now), pages, judgments, candidates, runs, runner,
     jev, agent, files, pipeline, shutdown.signal, options.fetchPage, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction, answers,
   );

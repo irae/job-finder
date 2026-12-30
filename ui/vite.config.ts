@@ -6,14 +6,14 @@ import { localWatchIgnores } from '../scripts/watch-ignores.ts';
 import { createApp } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 
-const { dataDir, port, maxClosedFetches } = loadConfig();
+const { dataDir, port, giveUpAfterHours } = loadConfig();
 
 export default defineConfig(({ mode }) => ({
   publicDir: fileURLToPath(new URL('../public/', import.meta.url)),
   plugins: [vue(), {
     name: 'job-finder-http',
     configureServer(server) {
-      const app = createApp(dataDir, { maxClosedFetches, logJudgmentAction: console.info });
+      const app = createApp(dataDir, { giveUpAfterHours, logJudgmentAction: console.info });
       if (server.httpServer) app.attachWebSocket(server.httpServer);
       server.httpServer?.once('close', app.close);
       server.middlewares.use((req, res, next) => {

@@ -55,12 +55,12 @@ function observe<T>(done: Promise<T>, interruptedResult: T, signal?: AbortSignal
 
 export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judgments: JudgmentStore, jev: Jev,
   fetchPage: PageFetcher = jobPageFetcher(), resumeIntake?: (jobId: string) => void,
-  { maxClosedFetches = 3, now = () => new Date() }: { maxClosedFetches?: number; now?: () => Date } = {},
+  { giveUpAfterHours = 48, now = () => new Date() }: { giveUpAfterHours?: number; now?: () => Date } = {},
 ) {
   const read = jobDescriptionChecksReader(db);
   const leases = new Map<string, Lease>();
   const liveLeases = new Map<string, LiveLease>();
-  const evaluateLivePage = createLivePageEvaluator(db, pages, maxClosedFetches, now);
+  const evaluateLivePage = createLivePageEvaluator(db, pages, giveUpAfterHours, now);
   const liveInterrupted: LiveFetchResult = { outcome: 'interrupted', descriptionChanged: false };
   const deferred = new Map<string, Deferral>();
   const listeners = new Set<() => void>();
@@ -364,7 +364,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
               return { status: 'deferred', refreshAfter };
             }
             if (liveResult.checkError) return terminalize('error', liveResult.checkError);
-            if (liveResult.outcome === 'skipped-at-cap') return { status: 'finished' };
+            if (liveResult.outcome === 'skipped-final') return { status: 'finished' };
             if (liveResult.outcome === 'closed' || (evidence.description.state === null && !liveResult.descriptionChanged)) {
               if (liveResult.outcome === 'closed' && evidence.description.state !== null) {
                 outcomes[id] = { status: 'finished', reason: liveResult.reason };
@@ -385,7 +385,7 @@ export function createPipelineEngine(db: DatabaseSync, pages: JobPageStore, judg
           }
           if (step.source === 'intake') {
             if (!initial.passedIntake || !checked.passed) recordDescriptionCheck(db, url, 'intake', checked.passed ? 'passed' : 'failed');
-            if (!checked.passed && (liveResult?.reason === 'unextractable' || cached || text)) recordDescriptionCheck(db, url, 'page', 'failed');
+            if (!checked.passed && liveResult?.gaveUp) recordDescriptionCheck(db, url, 'page', 'failed');
           } else if (!liveResult) recordDescriptionCheck(db, url, 'page', checked.passed ? 'passed' : 'failed');
           evidence = { ...evidence, description: read(url)!.description };
           outcomes[id] = { status: checked.stopped && step.stopIfDealBreakers ? 'stopped' : 'finished', result: checked.passed };

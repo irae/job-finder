@@ -116,7 +116,7 @@ t.test('selects empty and rejected Intake descriptions, skipping accepted, Stale
   t.match(log, 'Selected 2, fetched 2, checked 2, passed 0, Invalid 2, deferred 0, failed 0');
   t.equal(requests.length, calls, 'unusable pages need no JEV call');
   t.match(await detail('accepted'), { job: { state: null, description: 'Strong accepted' } });
-  t.match(await detail('stale'), { job: { state: 'Invalid' } });
+  t.match(await detail('stale'), { job: { state: 'Unchecked' } });
 });
 
 t.test('a configured backfill checks an API-mappable Job from the HTTP cache without refetching', async t => {

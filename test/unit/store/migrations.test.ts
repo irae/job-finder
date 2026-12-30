@@ -520,7 +520,7 @@ it('030 closes Jobs a Browser Agent reported gone, keeps their Apply Blocker, ac
   before.close();
 
   const blocked = (url: string, blocker: string, reason: string | null) => ({ url: `https://example.com/${url}`, apply_blocker: blocker, apply_blocker_reason: reason, apply_blocker_at: at });
-  const open = { closed: 0, closed_reason: null, closed_at: null, closed_fetches: 0, closed_auto_archived: 0, last_checked_at: null, last_check_outcome: null };
+  const open = { closed: 0, closed_reason: null, closed_at: null, closed_auto_archived: 0, last_checked_at: null, last_check_outcome: null };
   const expected = [
     { ...blocked('ineligible', 'candidate-ineligible', 'Location'), archived: 1, ...open },
     { ...blocked('not-found', 'job-not-found', 'Gone'), archived: 1, ...open, closed: 1, closed_reason: 'agent:job-not-found', closed_at: at },
@@ -532,7 +532,7 @@ it('030 closes Jobs a Browser Agent reported gone, keeps their Apply Blocker, ac
     const db = openDatabase(dataDir);
     try {
       expect(db.prepare(`SELECT url, apply_blocker, apply_blocker_reason, apply_blocker_at, archived, closed, closed_reason, closed_at,
-        closed_fetches, closed_auto_archived, last_checked_at, last_check_outcome FROM jobs ORDER BY url`).all()).toEqual(expected);
+        closed_auto_archived, last_checked_at, last_check_outcome FROM jobs ORDER BY url`).all()).toEqual(expected);
       db.prepare("UPDATE jobs SET apply_blocker = 'job-closed' WHERE url = 'https://example.com/open'").run();
       db.prepare("UPDATE jobs SET apply_blocker = NULL WHERE url = 'https://example.com/open'").run();
       expect(() => db.prepare("UPDATE jobs SET apply_blocker = 'nonsense'").run()).toThrow(/CHECK/);
@@ -562,3 +562,38 @@ for (const customized of [false, true]) {
     } finally { migrated.close(); }
   });
 }
+
+it('032 starts streaks from the recorded checks, makes nothing final, and drops the Closed fetch count', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = openDatabase(dataDir);
+  before.exec(`ALTER TABLE jobs DROP COLUMN inconclusive_count; ALTER TABLE jobs DROP COLUMN inconclusive_since;
+    ALTER TABLE jobs DROP COLUMN closed_since; ALTER TABLE jobs DROP COLUMN closed_final; ALTER TABLE jobs DROP COLUMN last_conclusive_check_at;
+    ALTER TABLE jobs ADD COLUMN closed_fetches INTEGER NOT NULL DEFAULT 0; DELETE FROM migrations WHERE name LIKE '032_%'`);
+  const checked = '2026-01-05T00:00:00.000Z';
+  const closed = '2026-01-04T00:00:00.000Z';
+  const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, closed, closed_at, closed_fetches, last_checked_at, last_check_outcome)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?, ?, ?)`);
+  insert.run('agent-closed', 1, closed, 0, null, null);
+  insert.run('capped', 1, closed, 3, checked, 'closed:http-404');
+  insert.run('closed-then-inconclusive', 1, closed, 1, checked, 'inconclusive:http-5xx');
+  for (const outcome of ['open', 'updated', 'reopened', 'deferred:http-429', 'inconclusive:http-403', 'inconclusive:unextractable',
+    'inconclusive:bot-wall', 'inconclusive:http-202-challenge', 'inconclusive:description-check-error']) insert.run(outcome, 0, null, 0, checked, outcome);
+  insert.run('never', 0, null, 0, null, null);
+  before.close();
+
+  const none = { inconclusive_count: 0, inconclusive_since: null, closed_since: null, closed_final: 0, last_conclusive_check_at: null };
+  const counted = { ...none, last_conclusive_check_at: checked };
+  const streak = { ...none, inconclusive_count: 1, inconclusive_since: checked };
+  const migrated = openDatabase(dataDir);
+  try {
+    const rows = migrated.prepare(`SELECT url, inconclusive_count, inconclusive_since, closed_since, closed_final, last_conclusive_check_at FROM jobs`).all();
+    expect(Object.fromEntries(rows.map(({ url, ...row }) => [url, row]))).toEqual({
+      'agent-closed': none, capped: { ...counted, closed_since: closed }, 'closed-then-inconclusive': { ...streak, closed_since: closed },
+      open: counted, updated: counted, reopened: counted, never: none, 'deferred:http-429': none,
+      'inconclusive:http-403': streak, 'inconclusive:unextractable': streak,
+      'inconclusive:bot-wall': none, 'inconclusive:http-202-challenge': none, 'inconclusive:description-check-error': none,
+    });
+    expect(migrated.prepare('PRAGMA table_info(jobs)').all().map(column => column.name)).not.toContain('closed_fetches');
+  } finally { migrated.close(); }
+});

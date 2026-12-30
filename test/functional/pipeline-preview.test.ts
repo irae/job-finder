@@ -105,7 +105,8 @@ t.test('Not run is based on published outcomes, not staged progress', async t =>
 
 t.test('single-Job Pipeline Preview can retry Invalid Jobs and refuses a disabled Pipeline', async t => {
   let accept = false;
-  const app = testApp(t, { fetchPage: async url => ({ kind: 'page', via: 'generic', status: 403, finalUrl: url, contentType: 'text/plain', body: Buffer.from('') }), jev: async input => {
+  const app = testApp(t, { fetchPage: async url => ({ kind: 'page', via: 'generic', status: 200, finalUrl: url, contentType: 'text/html',
+    body: Buffer.from(`<main>${'Write reliable software with a friendly team. '.repeat(10)}</main>`) }), jev: async input => {
     const id = Number(Object.keys(input.questions)[0]);
     return id === 10 ? { model: 'test', answers: { 10: { type: 'noul', noul: accept ? 0.9 : 0.1 } } } : answer(input);
   } });

@@ -292,7 +292,7 @@ export class RunStore {
   }
 
   beginRefreshRun(start: {
-    scope: string; workers: number; skipCheckedWithinDays: number; skippedAtMaxClosed: number; startedAt: string; jobs: { url: string }[];
+    scope: string; workers: number; skipCheckedWithinDays: number; skippedFinal: number; startedAt: string; jobs: { url: string }[];
   }) {
     return this.transaction(() => {
       this.assertNoActiveRun();
@@ -306,7 +306,7 @@ export class RunStore {
         .run(runId, start.scope, start.startedAt, start.workers);
       const sessionId = Number(session.lastInsertRowid);
       const event: RunEvent = { at: start.startedAt, level: 'info', kind: 'start', message: 'Started Refresh Run',
-        meta: { skipCheckedWithinDays: start.skipCheckedWithinDays, skippedAtMaxClosed: start.skippedAtMaxClosed } };
+        meta: { skipCheckedWithinDays: start.skipCheckedWithinDays, skippedFinal: start.skippedFinal } };
       this.recordEvent(runId, sessionId, event);
       return { runId, sessionId, event };
     });

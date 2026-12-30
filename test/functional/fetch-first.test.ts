@@ -36,7 +36,7 @@ async function setup(t: Parameters<typeof testApp>[0], initial: FetchedJobPage |
   let response = initial;
   let now = '2026-12-29T00:00:00.000Z';
   const options: AppOptions = {
-    maxClosedFetches: 2, now: () => new Date(now),
+    now: () => new Date(now),
     fetchPage: async target => {
       fetches.push(target);
       if (response instanceof Error) throw response;
@@ -98,7 +98,7 @@ t.test('a new 404 becomes Closed and auto-archives without checking the submitte
   t.same(job.checks, []);
   t.same(job.scored, []);
   t.match(await job.detail('archived'), { job: { closed: true, closedReason: 'http-404', archived: true },
-    debug: { lastCheck: { outcome: 'closed:http-404', closedFetches: 1 } } });
+    debug: { lastCheck: { outcome: 'closed:http-404', streakStartedAt: '2026-12-29T00:00:00.000Z', final: false } } });
   t.equal((await inboxAgreement(job.app)).total, 0);
 });
 
@@ -226,18 +226,19 @@ t.test('Intake follows an in-flight Preview when a live fetch is still pending',
   t.match(await job.detail(), { debug: { lastCheck: { outcome: 'open' } } });
 });
 
-t.test('Closed resubmission retries unchanged Intake below the cap and otherwise only updates last seen', async t => {
+t.test('Closed resubmission retries unchanged Intake until the result is final, then only updates last seen', async t => {
   const job = await setup(t, page('', 410));
   await job.submit('Stale feed');
+  job.setNow('2026-12-31T00:00:00.001Z');
   await job.submit('Stale feed');
-  job.setNow('2026-12-30T00:00:00.000Z');
+  job.setNow('2027-01-01T00:00:00.000Z');
   job.setResponse(page());
   await job.submit('New feed');
   t.same(job.fetches, [url, url]);
   t.same(job.checks, []);
   t.match(await job.detail('archived'), {
-    job: { closed: true, lastSeen: '2026-12-30T00:00:00.000Z' },
-    debug: { lastCheck: { at: '2026-12-29T00:00:00.000Z', outcome: 'closed:http-410', closedFetches: 2 } },
+    job: { closed: true, lastSeen: '2027-01-01T00:00:00.000Z' },
+    debug: { lastCheck: { at: '2026-12-31T00:00:00.001Z', outcome: 'closed:http-410', final: true } },
   });
 });
 
@@ -253,7 +254,7 @@ for (const manual of [false, true]) {
     job.setResponse(page(`Posted 3 days ago\n${body}`));
     await job.submit('New feed');
     const reopened = await job.detail(manual ? 'archived' : 'inbox');
-    t.match(reopened, { job: { closed: false, description: body, archived: manual }, debug: { lastCheck: { outcome: 'reopened', closedFetches: 0 } } });
+    t.match(reopened, { job: { closed: false, description: body, archived: manual }, debug: { lastCheck: { outcome: 'reopened', streakStartedAt: null } } });
     t.same(reopened.judgments, closed.judgments);
     t.same(job.checks, [body]);
   });
@@ -303,7 +304,7 @@ t.test('an inconclusive check and a changed page rejected by JEV preserve the pr
   job.setResponse(page('', 503));
   await job.submit('New feed');
   const inconclusive = await job.detail();
-  t.match(inconclusive, { job: { closed: false, description: body }, debug: { lastCheck: { outcome: 'inconclusive:http-5xx', closedFetches: 0 } } });
+  t.match(inconclusive, { job: { closed: false, description: body }, debug: { lastCheck: { outcome: 'inconclusive:http-5xx', inconclusiveCount: 1 } } });
   t.same(inconclusive.judgments, before.judgments);
   job.setResponse(page('Unusable directory of contacts and terms for the applicant portal web service. '.repeat(12)));
   await job.submit('Another new feed');

@@ -101,7 +101,6 @@ export class RunRunner {
   private streams = new Set<ServerResponse>();
   private now: () => number;
   private checkClock: () => Date;
-  private maxClosedFetches: number;
   private db: DatabaseSync;
   private runs: RunStore;
   private judgments: JudgmentStore;
@@ -110,8 +109,8 @@ export class RunRunner {
   private unsubscribe: () => void;
 
   constructor(db: DatabaseSync, runs: RunStore, judgments: JudgmentStore, pipeline: Pipeline, {
-    runTiming, now = () => new Date(), maxClosedFetches = 3,
-  }: { runTiming?: RunTiming; now?: () => Date; maxClosedFetches?: number } = {}) {
+    runTiming, now = () => new Date(),
+  }: { runTiming?: RunTiming; now?: () => Date } = {}) {
     this.db = db;
     this.runs = runs;
     this.judgments = judgments;
@@ -119,7 +118,6 @@ export class RunRunner {
     this.engine = pipeline.engine;
     this.now = runTiming?.now ?? Date.now;
     this.checkClock = now;
-    this.maxClosedFetches = maxClosedFetches;
     const changed = () => {
       const active = this.active;
       if (active) {
@@ -166,9 +164,9 @@ export class RunRunner {
       throw new RequestError(400, 'Expected skipCheckedWithinDays to be a non-negative integer');
     }
     const options = { scope, skipCheckedWithinDays, workers: this.workersOf(input.workers) } as const;
-    const { jobs, skippedAtMaxClosed } = projectRefresh(this.db, options, this.maxClosedFetches, this.checkClock());
+    const { jobs, skippedFinal } = projectRefresh(this.db, options, this.checkClock());
     const estimate: RefreshRunEstimate = {
-      ...options, matchingJobs: jobs.length, skippedAtMaxClosed, maxClosedFetches: this.maxClosedFetches,
+      ...options, matchingJobs: jobs.length, skippedFinal,
       pipelineEnabled: this.judgments.pipelineEnabled(), descriptionCheckAvailable: !!this.judgments.descriptionCheckPrompt(),
     };
     return { jobs, estimate };
@@ -376,7 +374,7 @@ export class RunRunner {
     active.claimed.delete(job.url);
     const { outcome, descriptionChanged, needsIntakeCheck, reason, refreshAfter } = result;
     if (outcome === 'interrupted' && active.stop.signal.aborted) return;
-    const skipped = outcome === 'interrupted' || outcome === 'unavailable' || outcome === 'skipped-at-cap';
+    const skipped = outcome === 'interrupted' || outcome === 'unavailable' || outcome === 'skipped-final';
     const status = skipped ? 'superseded' : outcome === 'deferred' ? 'deferred' : outcome === 'inconclusive' ? 'error' : 'finished';
     const needsQueue = descriptionChanged || needsIntakeCheck === true;
     const queued = needsQueue && this.pipeline.enqueue(job.jobId);

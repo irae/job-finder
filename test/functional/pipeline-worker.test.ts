@@ -287,7 +287,7 @@ t.test('without Intake text the Job Page is the only input', async t => {
   t.match(await detail('page-only'), { job: { state: null, description: pageText } });
 });
 
-t.test('Closed pages skip JEV; two rejected sources make the Job Invalid', async t => {
+t.test('Closed pages skip JEV; two rejected sources make the Job Invalid, and a page without text leaves it Unchecked', async t => {
   const requests: string[] = [];
   const { app, save, select, intake, detail } = setup(t, {
     jev: async input => { requests.push(input.state); return answer(0.1); },
@@ -299,9 +299,8 @@ t.test('Closed pages skip JEV; two rejected sources make the Job Invalid', async
   await app.pipeline.idle();
   t.same(requests, ['Second', pageText, 'Third']);
   t.match(await detail('404'), { job: { closed: true, description: null } });
-  for (const name of ['empty', 'both-failed']) {
-    t.match(await detail(name), { job: { state: 'Invalid', description: null } });
-  }
+  t.match(await detail('empty'), { job: { state: 'Unchecked', description: null } });
+  t.match(await detail('both-failed'), { job: { state: 'Invalid', description: null } });
 });
 
 t.test('identical Intake and Job Page inputs reuse the saved Judgment at the current Threshold', async t => {

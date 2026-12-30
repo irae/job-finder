@@ -186,7 +186,7 @@ t.test('a non-429 failure is kept as diagnostics, shown for Description Check, a
     t.equal((judgments.prepare('SELECT COUNT(*) AS n FROM jev_failures').get() as { n: number }).n, 1);
   } finally { judgments.close(); }
 
-  const passive = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload: { promptId: 1, jobUrl: url('broken'), group: 'invalid', input: 'page' } });
+  const passive = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload: { promptId: 1, jobUrl: url('broken'), group: 'incomplete', input: 'page' } });
   t.match(passive.json(), { results: [{ outcome: null, lastFailure: { reason: 'JEV returned HTTP 500.', httpStatus: 500 } }] });
   const backfill = await inject(app.handler, '/api/job-pages/backfill');
   t.match(backfill.body, `${url('broken')}: Description Check could not run: JEV returned HTTP 500.`);

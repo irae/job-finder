@@ -46,7 +46,6 @@ const loadingRefresh = ref(false);
 const refreshError = ref('');
 const daysValid = computed(() => Number.isSafeInteger(skipCheckedWithinDays.value) && skipCheckedWithinDays.value >= 0);
 const refreshDisabled = computed(() => locked.value || !workersValid.value || !daysValid.value || loadingRefresh.value || !refreshEstimate.value?.matchingJobs);
-const closedLimit = computed(() => refreshEstimate.value ? ` (maxClosedFetches: ${number.format(refreshEstimate.value.maxClosedFetches)})` : '');
 
 async function get<T>(url: string, fallback: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal });
@@ -125,12 +124,12 @@ async function start() {
 async function startRefresh() {
   const plan = refreshEstimate.value;
   if (refreshDisabled.value || !plan) return;
-  const { scope, skipCheckedWithinDays: days, workers, matchingJobs, skippedAtMaxClosed, maxClosedFetches } = plan;
+  const { scope, skipCheckedWithinDays: days, workers, matchingJobs, skippedFinal } = plan;
   const details = [
     'Start a Refresh Run?',
     `${refreshScopeLabels[scope]} · not checked in ${days} days · ${workers} workers · ${matchingJobs} Jobs`,
   ];
-  if (skippedAtMaxClosed) details.push(`${skippedAtMaxClosed} Closed Jobs skipped at max limit (${maxClosedFetches})`);
+  if (skippedFinal) details.push(`${plural(skippedFinal, 'Closed Job')} skipped: result is final`);
   if (!window.confirm(details.join('\n'))) return;
   actionError.value = '';
   starting.value = 'refresh';
@@ -256,7 +255,7 @@ watch(logs, async () => {
               </div>
               <div>
                 <label><input v-model="refreshScope" name="scope" type="radio" value="closed" :disabled="locked" aria-describedby="refresh-closed"> {{ refreshScopeLabels.closed }}</label>
-                <p id="refresh-closed" class="run-note">Closed Jobs below the fetch cap{{ closedLimit }}, including auto-archived Jobs. Skips Stopped Jobs.</p>
+                <p id="refresh-closed" class="run-note">Closed Jobs whose result is not final, including auto-archived Jobs. Skips Stopped Jobs.</p>
               </div>
               <div>
                 <label><input v-model="refreshScope" name="scope" type="radio" value="all" :disabled="locked" aria-describedby="refresh-all"> {{ refreshScopeLabels.all }}</label>

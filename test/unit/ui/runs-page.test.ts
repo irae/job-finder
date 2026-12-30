@@ -15,7 +15,7 @@ const estimate = {
 };
 const defaultEstimate = '/api/runs/estimate?selections=not-run,incomplete,stale';
 const refreshEstimate = { scope: 'visible', skipCheckedWithinDays: 7, workers: 4, matchingJobs: 6,
-  skippedAtMaxClosed: 0, maxClosedFetches: 5, pipelineEnabled: true, descriptionCheckAvailable: true } as const;
+  skippedFinal: 0, pipelineEnabled: true, descriptionCheckAvailable: true } as const;
 const refreshQuery = (scope: string, days: number, workers: number) =>
   `/api/runs/refresh/estimate?scope=${scope}&skipCheckedWithinDays=${days}&workers=${workers}`;
 
@@ -129,7 +129,7 @@ test('Refresh Run defaults to Visible Jobs and explains its scopes and check lim
   expect(panel.get<HTMLInputElement>('input[value="visible"]').element.checked).toBe(true);
   expect(panel.text()).toContain('Inbox, Starred, Started, and Applied');
   expect(panel.text()).toContain('Skips Archived, Closed, Stopped, Invalid, and Unchecked');
-  expect(panel.text()).toContain('maxClosedFetches: 5');
+  expect(panel.text()).toContain('Closed Jobs whose result is not final');
   expect(panel.text()).toContain('Manually Archived Closed Jobs stay Archived if they reopen.');
   expect(panel.text()).toMatch(/Skip Jobs checked within the last\s+days/);
   const days = panel.get<HTMLInputElement>('input[name="skipCheckedWithinDays"]');
@@ -152,14 +152,14 @@ test('Refresh Run defaults to Visible Jobs and explains its scopes and check lim
   expect(panel.text()).toContain('Enter 0 or a whole number of days.');
 });
 
-test('confirms Refresh Run scope, recency, workers and the cap before starting over the shared stream', async () => {
+test('confirms Refresh Run scope, recency, workers and final Closed Jobs before starting over the shared stream', async () => {
   const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
   vi.stubGlobal('confirm', confirm);
   const calls = stubFetch({
     '/api/jobs': { jobs: [] }, [defaultEstimate]: estimate,
     [refreshQuery('visible', 7, 4)]: refreshEstimate,
     [refreshQuery('closed', 0, 8)]: { ...refreshEstimate, scope: 'closed', skipCheckedWithinDays: 0, workers: 8,
-      matchingJobs: 11, skippedAtMaxClosed: 2, pipelineEnabled: false },
+      matchingJobs: 11, skippedFinal: 2, pipelineEnabled: false },
     '/api/runs/refresh/start': { run: { ...running, kind: 'refresh' }, resumed: false },
   });
   const { wrapper } = await mountApp('/runs');
@@ -173,7 +173,7 @@ test('confirms Refresh Run scope, recency, workers and the cap before starting o
   await wrapper.get('input[name="workers"]').setValue('8');
   await flushPromises();
   await form.trigger('submit');
-  expect(confirm).toHaveBeenLastCalledWith('Start a Refresh Run?\nClosed Jobs · not checked in 0 days · 8 workers · 11 Jobs\n2 Closed Jobs skipped at max limit (5)');
+  expect(confirm).toHaveBeenLastCalledWith('Start a Refresh Run?\nClosed Jobs · not checked in 0 days · 8 workers · 11 Jobs\n2 Closed Jobs skipped: result is final');
   expect(starts()).toHaveLength(0);
   expect(wrapper.findAll('button[type="submit"]').every(button => button.attributes('disabled') !== undefined)).toBe(true);
   RunFeed.feeds[0]!.dispatchEvent(new Event('open'));

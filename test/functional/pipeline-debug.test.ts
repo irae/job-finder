@@ -99,7 +99,7 @@ t.test('Debug records the Closed check without a cached Job Page', async t => {
     intake: { result: null, judgment: null },
     page: { result: null, judgment: null },
     jobPage: null,
-    lastCheck: { outcome: 'closed:http-404', closedFetches: 1 },
+    lastCheck: { outcome: 'closed:http-404', inconclusiveCount: 0, streakStartedAt: String, final: false },
   });
 });
 
@@ -119,7 +119,7 @@ t.test('Debug shows the Final Score Prompt Judgment', async t => {
 
 t.test('descriptionCounts follow the flow and include Archived and Applied Jobs', async t => {
   const { app, put, enablePipeline, intake, counts } = setup(t, {
-    fetchPage: async target => target === url('invalid') ? page(200, '') : target === url('applied') ? page(403) : page(),
+    fetchPage: async target => target === url('invalid') ? page(200, 'A directory of contacts and terms for the applicant portal. '.repeat(8)) : target === url('applied') ? page(403) : page(),
   });
   t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
   await put('/api/prompts/1', check);
@@ -141,7 +141,7 @@ t.test('descriptionCounts follow the flow and include Archived and Applied Jobs'
 t.test('Closed Jobs count only if they have a Description', async t => {
   let closing = false;
   const { put, enablePipeline, intake, counts } = setup(t, { fetchPage: async target =>
-    closing ? page(404) : target === url('invalid') ? page(200, '') : page(),
+    closing ? page(404) : target === url('invalid') ? page(200, 'A directory of contacts and terms for the applicant portal. '.repeat(8)) : page(),
   });
   await put('/api/prompts/1', check);
   await enablePipeline(1);

@@ -16,7 +16,7 @@ const now = '2026-01-10T12:00:00.000Z';
 const url = (name: string) => `https://example.test/${name}`;
 const jobApi = (name: string) => `/api/jobs/${encodeJobId(url(name))}`;
 const appFor = (test: Pick<typeof t, 'teardown'>, options: Parameters<typeof testApp>[1] = {}) =>
-  testApp(test, { now: () => new Date(now), maxClosedFetches: 2, ...options });
+  testApp(test, { now: () => new Date(now), ...options });
 const post = (app: ReturnType<typeof testApp>, url: string, payload: object) => inject(app.handler, { method: 'POST', url, payload });
 const estimate = (app: ReturnType<typeof testApp>, query = '') => inject(app.handler, `/api/runs/refresh/estimate${query}`);
 const start = (app: ReturnType<typeof testApp>, options: object = {}) => post(app, '/api/runs/refresh/start', options);
@@ -80,38 +80,38 @@ function seed(app: ReturnType<typeof testApp>, setup: (db: DatabaseSync) => void
   try { setup(db); } finally { db.close(); }
 }
 
-t.test('estimates each Refresh Run scope, excluding recent checks before counting Closed Jobs at the cap', async t => {
+t.test('estimates each Refresh Run scope, excluding recent checks before counting final Closed Jobs', async t => {
   const app = appFor(t);
   await addJobs(app, 'inbox', 'starred', 'started', 'applied', 'at-cutoff', 'recent-check', 'recent-page', 'archived', 'stopped',
-    'unchecked', 'invalid', 'auto-closed', 'manual-closed', 'closed-applied', 'closed-starred', 'closed-without-description', 'capped', 'recent-capped');
+    'unchecked', 'invalid', 'auto-closed', 'manual-closed', 'closed-applied', 'closed-starred', 'closed-without-description', 'final', 'recent-final');
   for (const name of ['inbox', 'starred', 'started', 'applied', 'at-cutoff', 'recent-check', 'recent-page', 'archived', 'stopped',
-    'auto-closed', 'manual-closed', 'closed-applied', 'closed-starred', 'capped', 'recent-capped']) seedJobPage(app, url(name), 'A clear role');
+    'auto-closed', 'manual-closed', 'closed-applied', 'closed-starred', 'final', 'recent-final']) seedJobPage(app, url(name), 'A clear role');
   for (const [name, flags] of [
     ['starred', { starred: true }], ['applied', { applied: 'user-confirmed' }], ['closed-applied', { applied: 'user-confirmed' }],
     ['closed-starred', { starred: true }], ['archived', { archived: true }], ['manual-closed', { archived: true }],
   ] as const) await setJobFlags(app, url(name), flags);
   t.equal((await post(app, `${jobApi('started')}/apply`, {})).statusCode, 200);
   seed(app, db => {
-    const checkAt = db.prepare('UPDATE jobs SET last_checked_at = ? WHERE url = ?');
+    const checkAt = db.prepare('UPDATE jobs SET last_conclusive_check_at = ? WHERE url = ?');
     checkAt.run('2026-01-03T12:00:00.000Z', url('at-cutoff'));
-    for (const name of ['recent-check', 'recent-capped']) checkAt.run('2026-01-09T12:00:00.000Z', url(name));
+    for (const name of ['recent-check', 'recent-final']) checkAt.run('2026-01-09T12:00:00.000Z', url(name));
     db.prepare('UPDATE job_pages SET fetched_at = ? WHERE url = ?').run('2026-01-09', url('recent-page'));
     db.prepare("UPDATE jobs SET page_check = 'failed' WHERE url = ?").run(url('invalid'));
     db.prepare(`INSERT INTO pipeline_attempts (url, intake_revision, started_at, finished_at, required_steps, outcomes, stopped)
       VALUES (?, 1, ?, ?, '[]', '{}', 1)`).run(url('stopped'), now, now);
-    const close = db.prepare('UPDATE jobs SET closed = 1, closed_fetches = ? WHERE url = ?');
-    for (const name of ['auto-closed', 'manual-closed', 'closed-applied', 'closed-starred', 'closed-without-description']) close.run(1, url(name));
-    for (const name of ['capped', 'recent-capped']) close.run(2, url(name));
+    const close = db.prepare('UPDATE jobs SET closed = 1, closed_final = ? WHERE url = ?');
+    for (const name of ['auto-closed', 'manual-closed', 'closed-applied', 'closed-starred', 'closed-without-description']) close.run(0, url(name));
+    for (const name of ['final', 'recent-final']) close.run(1, url(name));
     db.prepare('UPDATE jobs SET archived = 1, closed_auto_archived = 1 WHERE url = ?').run(url('auto-closed'));
   });
 
   const defaults = await estimate(app);
   t.equal(defaults.statusCode, 200, defaults.body);
-  t.match(defaults.json(), { scope: 'visible', skipCheckedWithinDays: 7, workers: 4, maxClosedFetches: 2, matchingJobs: 5, skippedAtMaxClosed: 0 });
-  t.match((await estimate(app, '?scope=visible&skipCheckedWithinDays=0')).json(), { matchingJobs: 7, skippedAtMaxClosed: 0 });
-  t.match((await estimate(app, '?scope=closed&workers=8')).json(), { scope: 'closed', workers: 8, matchingJobs: 5, skippedAtMaxClosed: 1 });
-  t.match((await estimate(app, '?scope=closed&skipCheckedWithinDays=0')).json(), { matchingJobs: 5, skippedAtMaxClosed: 2 });
-  t.match((await estimate(app, '?scope=all')).json(), { matchingJobs: 10, skippedAtMaxClosed: 1 }, 'Visible Jobs plus Closed Jobs, even without a Description');
+  t.match(defaults.json(), { scope: 'visible', skipCheckedWithinDays: 7, workers: 4, matchingJobs: 5, skippedFinal: 0 });
+  t.match((await estimate(app, '?scope=visible&skipCheckedWithinDays=0')).json(), { matchingJobs: 7, skippedFinal: 0 });
+  t.match((await estimate(app, '?scope=closed&workers=8')).json(), { scope: 'closed', workers: 8, matchingJobs: 5, skippedFinal: 1 });
+  t.match((await estimate(app, '?scope=closed&skipCheckedWithinDays=0')).json(), { matchingJobs: 5, skippedFinal: 2 });
+  t.match((await estimate(app, '?scope=all')).json(), { matchingJobs: 10, skippedFinal: 1 }, 'Visible Jobs plus Closed Jobs, even without a Description');
   for (const query of ['?scope=archived', '?skipCheckedWithinDays=-1', '?skipCheckedWithinDays=0.5', '?skipCheckedWithinDays=', '?workers=9']) {
     t.equal((await estimate(app, query)).statusCode, 400, query);
   }
@@ -127,14 +127,14 @@ t.test('a Refresh Run closes a Job and streams a completion snapshot even with t
   if (started.statusCode !== 202) return;
   const { run } = started.json();
   t.match(run, { kind: 'refresh', sessionsCount: 1, status: 'running', total: 1, workers: 4,
-    refresh: { scope: 'visible', skipCheckedWithinDays: 7, maxClosedFetches: 2, matchingJobs: 1, skippedAtMaxClosed: 0,
+    refresh: { scope: 'visible', skipCheckedWithinDays: 7, matchingJobs: 1, skippedFinal: 0,
       pipelineEnabled: false, descriptionCheckAvailable: false } });
   t.match(await nextRun(sse, frame => frame.active === true), { run: { id: run.id, processed: 0 } });
   t.match(await nextRun(sse, frame => frame.active === false && !!frame.run), { run: { id: run.id, status: 'completed', processed: 1,
     refresh: { counters: { open: 0, updated: 0, enqueued: 0, closed: 1, reopened: 0, deferred: 0, inconclusive: 0, jevCalls: 0, skipped: 0 } } } });
   t.match(await detail(app, 'gone'), {
     job: { closed: true, closedReason: 'http-410', archived: true, description: pageText },
-    debug: { lastCheck: { at: now, outcome: 'closed:http-410', closedFetches: 1 }, jobPage: { status: 200 } },
+    debug: { lastCheck: { at: now, outcome: 'closed:http-410', streakStartedAt: now, final: false }, jobPage: { status: 200 } },
   });
   t.same((await inboxAgreement(app)).jobs, []);
   t.same((await inboxAgreement(app, 'view=archived&incomplete=true')).jobs.map(job => job.url), [url('gone')]);
@@ -152,33 +152,33 @@ t.test('Refresh Runs reopen Closed Jobs, leave manual archives intact, and prese
     if (target === url('defers')) return { kind: 'rate-limited', status: 429, retryAfter: '3600' };
     return page(target, target === url('inconclusive') ? 503 : 200);
   } });
-  await addJobs(app, 'auto', 'manual', 'capped', 'defers', 'inconclusive', 'open');
-  for (const name of ['auto', 'manual', 'capped', 'defers', 'inconclusive', 'open']) seedJobPage(app, url(name), pageText);
+  await addJobs(app, 'auto', 'manual', 'final', 'defers', 'inconclusive', 'open');
+  for (const name of ['auto', 'manual', 'final', 'defers', 'inconclusive', 'open']) seedJobPage(app, url(name), pageText);
   seed(app, db => {
-    const close = db.prepare('UPDATE jobs SET closed = 1, archived = 1, closed_fetches = ?, closed_auto_archived = ? WHERE url = ?');
-    close.run(1, 1, url('auto'));
-    close.run(1, 0, url('manual'));
-    close.run(2, 1, url('capped'));
+    const close = db.prepare('UPDATE jobs SET closed = 1, archived = 1, closed_final = ?, closed_auto_archived = ? WHERE url = ?');
+    close.run(0, 1, url('auto'));
+    close.run(0, 0, url('manual'));
+    close.run(1, 1, url('final'));
   });
   const sse = await stream(t, app);
   const closed = await start(app, { scope: 'closed', skipCheckedWithinDays: 0 });
   t.equal(closed.statusCode, 202, closed.body);
   if (closed.statusCode !== 202) return;
-  t.match(closed.json().run.refresh, { matchingJobs: 2, skippedAtMaxClosed: 1 });
+  t.match(closed.json().run.refresh, { matchingJobs: 2, skippedFinal: 1 });
   t.match(await nextRun(sse, frame => frame.active === false && !!frame.run), { run: { processed: 2, refresh: { counters: { reopened: 2, updated: 0 } } } });
   t.same(fetched.toSorted(), [url('auto'), url('manual')]);
   for (const name of ['auto', 'manual']) {
     t.match(await detail(app, name), { job: { closed: false, closedReason: null, archived: name === 'manual' },
-      debug: { lastCheck: { at: now, outcome: 'reopened', closedFetches: 0 } } });
+      debug: { lastCheck: { at: now, outcome: 'reopened', streakStartedAt: null, final: false } } });
   }
-  t.match(await detail(app, 'capped'), { job: { closed: true }, debug: { lastCheck: { at: null, closedFetches: 2 } } });
+  t.match(await detail(app, 'final'), { job: { closed: true }, debug: { lastCheck: { at: null, final: true } } });
 
   fetched.length = 0;
   const all = await start(app, { scope: 'all' });
   t.equal(all.statusCode, 202, all.body);
   if (all.statusCode !== 202) return;
   t.match(await nextRun(sse, frame => frame.active === false && !!frame.run), { run: { processed: 3, refresh: { counters: { open: 1, deferred: 1, inconclusive: 1, jevCalls: 0 } } } });
-  t.same(fetched.toSorted(), ['defers', 'inconclusive', 'open'].map(url), 'recently Reopened, manually Archived non-Closed and capped Jobs stay out');
+  t.same(fetched.toSorted(), ['defers', 'inconclusive', 'open'].map(url), 'recently Reopened, manually Archived non-Closed and final Closed Jobs stay out');
   for (const [name, outcome, status] of [['defers', 'deferred:http-429', 429], ['inconclusive', 'inconclusive:http-5xx', 200]] as const) {
     t.match(await detail(app, name), { job: { description: pageText, closed: false },
       debug: { lastCheck: { at: now, outcome }, jobPage: { status } } });
@@ -210,7 +210,7 @@ for (const enabled of [true, false]) {
     await configure(app);
     t.equal((await post(app, `${jobApi('changed')}/judge`, { mode: 'stale' })).statusCode, 200);
     t.match((await detail(app, 'changed')).judgments[0], { state: 'Answered' });
-    seed(app, db => db.prepare('UPDATE jobs SET closed = 1, archived = 1, closed_auto_archived = 1, closed_fetches = 1 WHERE url = ?').run(url('changed')));
+    seed(app, db => db.prepare('UPDATE jobs SET closed = 1, archived = 1, closed_auto_archived = 1 WHERE url = ?').run(url('changed')));
     if (!enabled) await setPipeline(app, { descriptionCheck: 1, scoring: [2] });
     refreshing = true;
     const sse = await stream(t, app);
@@ -230,7 +230,7 @@ for (const enabled of [true, false]) {
       t.match(await nextRun(sse, frame => frame.active === false && !!frame.run),
         { run: { processed: 1, status: 'completed', refresh: { counters: finalCounters } } });
       t.match(await detail(app, 'changed'), { job: { closed: false, archived: false, description: changedText },
-        debug: { lastCheck: { at: now, outcome: 'reopened', closedFetches: 0 } }, judgments: [{ state: 'Stale' }] });
+        debug: { lastCheck: { at: now, outcome: 'reopened', streakStartedAt: null, final: false } }, judgments: [{ state: 'Stale' }] });
     } finally { scoring.release(); }
     await app.pipeline.idle();
     t.equal(checks, 1, 'scoring reused the successful Description Check');
@@ -399,3 +399,18 @@ for (const shutdown of [false, true]) {
     } finally { check.release(); }
   });
 }
+
+t.test('a Refresh Run stored with the old Closed fetch cap still loads', async t => {
+  const app = appFor(t);
+  seed(app, db => {
+    const { lastInsertRowid: run } = db.prepare(`INSERT INTO runs (kind, scope, status, started_at, ended_at, jobs_count, prompts_count,
+      answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens, sessions_count, workers, stop_reason, elapsed_ms)
+      VALUES ('refresh', 'visible', 'completed', ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 4, 'completed', 0)`).run(now, now);
+    const { lastInsertRowid: session } = db.prepare("INSERT INTO run_sessions (run_id, session_number, selection, started_at, workers) VALUES (?, 1, 'visible', ?, 4)").run(run, now);
+    db.prepare("INSERT INTO run_events (run_id, session_id, at, level, kind, message, meta_json) VALUES (?, ?, ?, 'info', 'start', 'Started Refresh Run', ?)")
+      .run(run, session, now, JSON.stringify({ skipCheckedWithinDays: 7, maxClosedFetches: 3, skippedAtMaxClosed: 2 }));
+  });
+  const history = await inject(app.handler, '/api/runs');
+  t.equal(history.statusCode, 200, history.body);
+  t.match(history.json().runs[0], { kind: 'refresh', label: 'Refresh Run', status: 'completed' });
+});
