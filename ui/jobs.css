@@ -332,6 +332,9 @@ button.score-refresh:is(:hover, :focus-visible) .score-num { color: inherit; }
 .run-checks label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .run-queue { position: relative; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .run-queue .description-counts { padding: 0; }
+.run-reasons { margin-top: 8px; }
+.run-reasons h3 { margin: 0 0 2px; font-size: 12px; font-weight: 400; color: var(--quiet); }
+.run-reasons .description-counts { padding: 0; }
 .run-inflight { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .run-inflight li { padding: 3px 0; }
 .run-note, .run-error { font-size: 12px; margin: 6px 0 0; }

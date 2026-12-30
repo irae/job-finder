@@ -125,12 +125,13 @@ test('Refresh Run defaults to Visible Jobs and explains its scopes and check lim
   const { wrapper } = await mountApp('/runs');
   const panel = wrapper.get('section[aria-labelledby="refresh-run-title"]');
   expect(panel.get('h2').text()).toBe('Refresh Run');
-  expect(panel.findAll<HTMLInputElement>('input[type="radio"]').map(input => input.element.value)).toEqual(['visible', 'closed', 'all']);
+  expect(panel.findAll<HTMLInputElement>('input[type="radio"]').map(input => input.element.value)).toEqual(['visible', 'closed', 'inconclusive', 'all']);
   expect(panel.get<HTMLInputElement>('input[value="visible"]').element.checked).toBe(true);
   expect(panel.text()).toContain('Inbox, Starred, Started, and Applied');
   expect(panel.text()).toContain('Skips Archived, Closed, Stopped, Invalid, and Unchecked');
   expect(panel.text()).toContain('Closed Jobs whose result is not final');
   expect(panel.text()).toContain('Manually Archived Closed Jobs stay Archived if they reopen.');
+  expect(panel.text()).not.toContain('below the cap');
   expect(panel.text()).toMatch(/Skip Jobs checked within the last\s+days/);
   const days = panel.get<HTMLInputElement>('input[name="skipCheckedWithinDays"]');
   expect(days.element.value).toBe('7');
@@ -180,6 +181,35 @@ test('confirms Refresh Run scope, recency, workers and final Closed Jobs before 
   await flushPromises();
   expect(starts()).toHaveLength(1);
   expect(JSON.parse(starts()[0]!.init!.body as string)).toEqual({ scope: 'closed', skipCheckedWithinDays: 0, workers: 8 });
+});
+
+test('the days window does not apply to the Inconclusive scope, nor to the Inconclusive part of All', async () => {
+  const confirm = vi.fn().mockReturnValue(false);
+  vi.stubGlobal('confirm', confirm);
+  stubFetch({
+    '/api/jobs': { jobs: [] }, [defaultEstimate]: estimate,
+    [refreshQuery('visible', 7, 4)]: refreshEstimate,
+    [refreshQuery('inconclusive', 0, 4)]: { ...refreshEstimate, scope: 'inconclusive', skipCheckedWithinDays: 0, matchingJobs: 23, skippedFinal: 1 },
+    [refreshQuery('all', 7, 4)]: { ...refreshEstimate, scope: 'all', matchingJobs: 29 },
+  });
+  const { wrapper } = await mountApp('/runs');
+  const form = wrapper.get('section[aria-labelledby="refresh-run-title"] form');
+  const daysInput = () => form.find<HTMLInputElement>('input[name="skipCheckedWithinDays"]');
+  await daysInput().setValue('-1');
+  await form.get('input[value="inconclusive"]').setValue(true);
+  await flushPromises();
+  expect(daysInput().exists()).toBe(false);
+  expect(form.text()).toContain('The days window does not apply to this scope.');
+  expect(form.text()).toContain('23 matching Jobs');
+  await form.trigger('submit');
+  expect(confirm).toHaveBeenLastCalledWith('Start a Refresh Run?\nInconclusive · days window does not apply · 4 workers · 23 Jobs\n1 Closed Job skipped: result is final');
+  await form.get('input[value="all"]').setValue(true);
+  expect(daysInput().element.value).toBe('-1');
+  await daysInput().setValue('7');
+  await flushPromises();
+  expect(form.text()).toContain('The window does not apply to the Inconclusive part of All.');
+  await form.trigger('submit');
+  expect(confirm).toHaveBeenLastCalledWith('Start a Refresh Run?\nAll · Visible and Closed Jobs not checked in 7 days, plus Inconclusive whenever checked · 4 workers · 29 Jobs');
 });
 
 test('confirms the worker count and estimate, then shows the live Run and Queue', async () => {
@@ -296,6 +326,7 @@ test('streams Refresh outcomes in the shared panel, locks both forms, and retain
   expect(live.text()).toContain('0 / 13 0%');
   const progress = { ...refresh, processed: 11, refresh: { ...refresh.refresh,
     counters: { open: 1, updated: 3, enqueued: 0, closed: 2, reopened: 2, deferred: 1, inconclusive: 1, jevCalls: 4, skipped: 2, closedReasons: { 'http-404': 2 }, inconclusiveReasons: { 'http-5xx': 1 } } } };
+  expect(live.text()).not.toContain('by reason');
   feed.send('log', { event: { at: '2026-12-29T10:20:30.000Z', kind: 'prog', message: 'Example Job: reopened and updated' }, run: progress });
   await flushPromises();
   const stats = () => Object.fromEntries(live.findAll('dl .stat').map(stat => [stat.get('dt').text(), stat.get('dd').text()]));
@@ -303,6 +334,7 @@ test('streams Refresh outcomes in the shared panel, locks both forms, and retain
     Inconclusive: '1', 'Fallback JEV calls': '4', Skipped: '2' });
   expect(stats()).not.toHaveProperty('Answered');
   expect(live.text()).toContain('A Job can count as both Reopened and Updated.');
+  expect(live.text()).toContain('Enqueued also counts Jobs that got their Description from Intake, which are not Updated.');
   expect(live.get<HTMLTextAreaElement>('textarea').element.value).toContain('Example Job: reopened and updated');
   await live.get('.run-stop').trigger('click');
   expect(calls.find(call => call.url === '/api/runs/stop')?.init?.body).toBe('{"runId":8,"sessionsCount":1}');
@@ -313,6 +345,27 @@ test('streams Refresh outcomes in the shared panel, locks both forms, and retain
   expect(stats()['Updated (enqueued)']).toBe('3 (0)');
   expect(live.find('.run-stop').exists()).toBe(false);
   expect(wrapper.findAll('button[type="submit"]').every(button => button.attributes('disabled') === undefined)).toBe(true);
+});
+
+test('breaks Closed and Inconclusive down by reason, most frequent first, live and after the Run ends', async () => {
+  stubFetch({ '/api/jobs': { jobs: [] }, [defaultEstimate]: estimate, [refreshQuery('visible', 7, 4)]: refreshEstimate });
+  const { wrapper } = await mountApp('/runs');
+  const feed = RunFeed.feeds[0]!;
+  const run: ActiveRunSnapshot = { ...running, kind: 'refresh', id: 8, selection: 'all', refresh: { ...refreshEstimate, scope: 'all',
+    counters: { open: 1, updated: 0, enqueued: 0, closed: 46, reopened: 0, deferred: 0, inconclusive: 3, jevCalls: 0, skipped: 0,
+      closedReasons: { 'http-404': 2, 'ats-closed': 43, unreachable: 1 }, inconclusiveReasons: { 'bot-wall': 1, 'http-5xx': 2 } } } };
+  const reasons = (name: string) => wrapper.findAll(`.run-live ul[aria-label="${name} by reason"] li`).map(item => item.text());
+  const expectBreakdown = () => {
+    expect(reasons('Closed')).toEqual(['43 ats-closed', '2 http-404', '1 unreachable']);
+    expect(reasons('Inconclusive')).toEqual(['2 http-5xx', '1 bot-wall']);
+  };
+  feed.send('state', { active: true, run });
+  await flushPromises();
+  expectBreakdown();
+  feed.send('end', { active: false, run: { ...run, status: 'completed' } });
+  await flushPromises();
+  expect(wrapper.get('.run-status').text()).toBe('Completed');
+  expectBreakdown();
 });
 
 test('the sidebar card tracks Pipeline Runs, not background Intake', async () => {

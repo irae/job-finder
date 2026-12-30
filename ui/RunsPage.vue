@@ -44,7 +44,7 @@ const skipCheckedWithinDays = ref(7);
 const refreshEstimate = shallowRef<RefreshRunEstimate>();
 const loadingRefresh = ref(false);
 const refreshError = ref('');
-const daysValid = computed(() => Number.isSafeInteger(skipCheckedWithinDays.value) && skipCheckedWithinDays.value >= 0);
+const daysValid = computed(() => refreshScope.value === 'inconclusive' || (Number.isSafeInteger(skipCheckedWithinDays.value) && skipCheckedWithinDays.value >= 0));
 const refreshDisabled = computed(() => locked.value || !workersValid.value || !daysValid.value || loadingRefresh.value || !refreshEstimate.value?.matchingJobs);
 
 async function get<T>(url: string, fallback: string, signal?: AbortSignal): Promise<T> {
@@ -72,7 +72,7 @@ watch([selectionKey, finishedHere], async ([key], _, onCleanup) => {
   }
 }, { immediate: true });
 
-watch([refreshScope, skipCheckedWithinDays, workers, finishedHere], async ([scope, days, count], _, onCleanup) => {
+watch([refreshScope, () => refreshScope.value === 'inconclusive' ? 0 : skipCheckedWithinDays.value, workers, finishedHere], async ([scope, days, count], _, onCleanup) => {
   refreshEstimate.value = undefined;
   refreshError.value = '';
   loadingRefresh.value = false;
@@ -125,9 +125,15 @@ async function startRefresh() {
   const plan = refreshEstimate.value;
   if (refreshDisabled.value || !plan) return;
   const { scope, skipCheckedWithinDays: days, workers, matchingJobs, skippedFinal } = plan;
+  const recency = {
+    visible: `not checked in ${days} days`,
+    closed: `not checked in ${days} days`,
+    inconclusive: 'days window does not apply',
+    all: `Visible and Closed Jobs not checked in ${days} days, plus Inconclusive whenever checked`,
+  }[scope];
   const details = [
     'Start a Refresh Run?',
-    `${refreshScopeLabels[scope]} · not checked in ${days} days · ${workers} workers · ${matchingJobs} Jobs`,
+    `${refreshScopeLabels[scope]} · ${recency} · ${workers} workers · ${matchingJobs} Jobs`,
   ];
   if (skippedFinal) details.push(`${plural(skippedFinal, 'Closed Job')} skipped: result is final`);
   if (!window.confirm(details.join('\n'))) return;
@@ -191,6 +197,14 @@ const progress = computed(() => {
   const current = run.value;
   if (!current) return '';
   return `${number.format(current.processed)} / ${number.format(current.total)} ${current.total ? Math.round(current.processed / current.total * 100) : 0}%`;
+});
+
+const reasonGroups = computed(() => {
+  if (run.value?.kind !== 'refresh') return [];
+  const { closedReasons, inconclusiveReasons } = run.value.refresh.counters;
+  return ([['Closed', closedReasons], ['Inconclusive', inconclusiveReasons]] as const).map(([name, counts]) => ({
+    name, reasons: Object.entries(counts).sort(([a, x], [b, y]) => y - x || a.localeCompare(b)),
+  })).filter(group => group.reasons.length);
 });
 
 const logArea = ref<HTMLTextAreaElement>();
@@ -258,15 +272,22 @@ watch(logs, async () => {
                 <p id="refresh-closed" class="run-note">Closed Jobs whose result is not final, including auto-archived Jobs. Skips Stopped Jobs.</p>
               </div>
               <div>
+                <label><input v-model="refreshScope" name="scope" type="radio" value="inconclusive" :disabled="locked" aria-describedby="refresh-inconclusive"> {{ refreshScopeLabels.inconclusive }}</label>
+                <p id="refresh-inconclusive" class="run-note">Jobs whose last check was Inconclusive, Jobs whose 429 retry time has passed, and Unchecked Jobs. Skips Stopped and Invalid Jobs, and Closed Jobs whose result is final.</p>
+              </div>
+              <div>
                 <label><input v-model="refreshScope" name="scope" type="radio" value="all" :disabled="locked" aria-describedby="refresh-all"> {{ refreshScopeLabels.all }}</label>
-                <p id="refresh-all" class="run-note">Visible Jobs plus Closed Jobs below the cap. Manually Archived Closed Jobs stay Archived if they reopen.</p>
+                <p id="refresh-all" class="run-note">Visible Jobs, Closed Jobs, and Inconclusive together. Manually Archived Closed Jobs stay Archived if they reopen.</p>
               </div>
             </fieldset>
-            <label class="refresh-days">Skip Jobs checked within the last
+            <label v-if="refreshScope !== 'inconclusive'" class="refresh-days">Skip Jobs checked within the last
               <input v-model.number="skipCheckedWithinDays" name="skipCheckedWithinDays" class="input-sm" type="number" min="0" step="1"
                 :disabled="locked" aria-describedby="refresh-days-note"> days
             </label>
-            <p id="refresh-days-note" class="run-note">Use 0 to check all matching Jobs.</p>
+            <p id="refresh-days-note" class="run-note"><template v-if="refreshScope === 'inconclusive'">The days window does not apply to this scope.</template>
+              <template v-else>Only checks that read the page or closed the Job count. Use 0 to check all matching Jobs.</template>
+              <template v-if="refreshScope === 'all'"> The window does not apply to the Inconclusive part of All.</template>
+            </p>
             <button type="submit" class="btn-primary" :disabled="refreshDisabled">{{ starting === 'refresh' ? 'Starting…' : 'Start Refresh Run' }}</button>
             <span v-if="loadingRefresh" class="run-note" role="status">Counting Jobs…</span>
             <span v-else-if="refreshEstimate" class="run-note">{{ number.format(refreshEstimate.matchingJobs) }} matching {{ refreshEstimate.matchingJobs === 1 ? 'Job' : 'Jobs' }}</span>
@@ -341,7 +362,13 @@ watch(logs, async () => {
           <div class="stat"><dt class="k">Est. cost</dt><dd class="v">{{ dollars(run.inputTokens * 0.042 / 1_000_000) }}</dd></div>
           <div class="stat"><dt class="k">Run time</dt><dd class="v">{{ duration(elapsed) }} <small v-if="eta">{{ eta }}</small></dd></div>
         </dl>
-        <p v-if="run.kind === 'refresh'" class="run-note">Enqueued is included in Updated. A Job can count as both Reopened and Updated.</p>
+        <section v-for="{ name, reasons } in reasonGroups" :key="name" class="run-reasons">
+          <h3>{{ name }} by reason</h3>
+          <ul class="description-counts" :aria-label="`${name} by reason`">
+            <li v-for="[reason, count] in reasons" :key="reason"><span class="num">{{ number.format(count) }}</span> {{ reason }}</li>
+          </ul>
+        </section>
+        <p v-if="run.kind === 'refresh'" class="run-note">Enqueued also counts Jobs that got their Description from Intake, which are not Updated. A Job can count as both Reopened and Updated.</p>
         <textarea ref="logArea" aria-label="Run event and error log" wrap="off" readonly :value="logs.join('\n')" />
         <button v-if="run.status === 'running' || run.status === 'stopping'" :key="`${run.id}:${run.sessionsCount}`"
           class="btn-primary run-stop" type="button" :data-run-id="run.id" :data-sessions-count="run.sessionsCount"
