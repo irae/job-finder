@@ -66,6 +66,26 @@ describe('extractDescription', () => {
     expect(result?.description).not.toMatch(/All jobs|Submit application|Privacy|Related jobs|track|Apply|View All/i);
   });
 
+  it('returns the whole posting when only its pay section carries a description class', () => {
+    const { description } = extractDescription(page('nested-fragment.html'))!;
+    for (const part of ['Example Co delivers parcels', ...sections, 'How we take care of you', '$100,000 - $140,000 USD', 'welcomes applications']) expect(description).toContain(part);
+    expect(description).not.toMatch(/All jobs|Privacy|track/);
+  });
+
+  it.each(['embedded-data-page.html', 'embedded-next-data.html', 'embedded-script.html', 'embedded-stream.html'])('reads the posting that %s only carries as app data', name => {
+    const result = extractDescription(page(name));
+    expect(result?.method).toBe('embedded');
+    for (const section of sections) expect(result?.description).toContain(section);
+    expect(result?.description).not.toMatch(/All jobs|Privacy|track|delivers parcels|Another opening|cookies|error occurred|\{\{|&lt;/);
+  });
+
+  it('reads a JSON-LD posting with raw line breaks inside its strings', () => {
+    const body = Buffer.from(fixture('json-ld.html').toString('utf8').replace('&lt;h3&gt;Responsibilities', '\r\n\t&lt;h3&gt;Responsibilities'));
+    const result = extractDescription({ via: 'http', status: 200, contentType: 'text/html', body });
+    expect(result?.method).toBe('json-ld');
+    for (const section of sections) expect(result?.description).toContain(section);
+  });
+
   it('finds nothing when a site posting has unexpected shapes instead of throwing', () => {
     const body = Buffer.from(JSON.stringify({ jobAd: { sections: { jobDescription: { title: 5, text: '<p>Real text</p>' } } } }));
     expect(extractDescription({ via: 'smartrecruiters', status: 200, contentType: 'application/json', body })).toBeNull();
@@ -93,6 +113,7 @@ describe('extractDescription', () => {
   it('finds nothing in JavaScript shells, job lists, redirect envelopes, error pages and broken API bodies', () => {
     expect(extractDescription(page('shell.html'))).toBeNull();
     expect(extractDescription(page('job-list.html'))).toBeNull();
+    expect(extractDescription(page('landing.html'))).toBeNull();
     expect(extractDescription(page('workday-redirect.json'))).toBeNull();
     expect(extractDescription(page('json-ld.html', 'http', 404))).toBeNull();
     expect(extractDescription({ ...page('greenhouse.json', 'greenhouse'), body: Buffer.from('<html>oops') })).toBeNull();
