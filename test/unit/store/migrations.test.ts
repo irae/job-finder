@@ -45,7 +45,7 @@ it('005 moves cached bodies to files with matching bytes and keeps the metadata'
   const db = openDatabase(dataDir);
   try {
     const pages = db.prepare('SELECT * FROM job_pages ORDER BY url').all() as Record<string, any>[];
-    expect(pages.map(({ raw_file, ...rest }) => rest)).toEqual([
+    expect(pages.map(({ raw_file, metadata, ...rest }) => rest)).toEqual([
       { url: 'https://example.com/jobs/0', via: 'http', status: 200, final_url: 'https://example.com/jobs/0?final', content_type: 'text/html', fetched_at: '2026-01-01T00:00:00.000Z', description: null, method: null },
       { url: 'https://example.com/jobs/1', via: 'http', status: 404, final_url: 'https://example.com/jobs/1?final', content_type: null, fetched_at: '2026-01-02T00:00:00.000Z', description: null, method: null },
     ]);
@@ -563,13 +563,13 @@ for (const customized of [false, true]) {
   });
 }
 
-it('032 starts streaks from the recorded checks, makes nothing final, and drops the Closed fetch count', () => {
+it('032_check_streaks starts streaks from the recorded checks, makes nothing final, and drops the Closed fetch count', () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
   made.push(dataDir);
   const before = openDatabase(dataDir);
   before.exec(`ALTER TABLE jobs DROP COLUMN inconclusive_count; ALTER TABLE jobs DROP COLUMN inconclusive_since;
     ALTER TABLE jobs DROP COLUMN closed_since; ALTER TABLE jobs DROP COLUMN closed_final; ALTER TABLE jobs DROP COLUMN last_conclusive_check_at;
-    ALTER TABLE jobs ADD COLUMN closed_fetches INTEGER NOT NULL DEFAULT 0; DELETE FROM migrations WHERE name LIKE '032_%'`);
+    ALTER TABLE jobs ADD COLUMN closed_fetches INTEGER NOT NULL DEFAULT 0; DELETE FROM migrations WHERE name = '032_check_streaks.sql'`);
   const checked = '2026-01-05T00:00:00.000Z';
   const closed = '2026-01-04T00:00:00.000Z';
   const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, closed, closed_at, closed_fetches, last_checked_at, last_check_outcome)
@@ -595,6 +595,19 @@ it('032 starts streaks from the recorded checks, makes nothing final, and drops 
       'inconclusive:bot-wall': none, 'inconclusive:http-202-challenge': none, 'inconclusive:description-check-error': none,
     });
     expect(migrated.prepare('PRAGMA table_info(jobs)').all().map(column => column.name)).not.toContain('closed_fetches');
+  } finally { migrated.close(); }
+});
+
+it('032_job_page_metadata applies to a database that already ran the later 033', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = openDatabase(dataDir);
+  before.exec("ALTER TABLE job_pages DROP COLUMN metadata; DELETE FROM migrations WHERE name = '032_job_page_metadata.sql'");
+  before.close();
+
+  const migrated = openDatabase(dataDir);
+  try {
+    expect(migrated.prepare('PRAGMA table_info(job_pages)').all().map(column => column.name)).toContain('metadata');
   } finally { migrated.close(); }
 });
 

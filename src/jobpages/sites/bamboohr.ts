@@ -1,3 +1,4 @@
+import { facts, place } from '../metadata.ts';
 import { isPosting, type Site } from './site.ts';
 
 export const bamboohr: Site = {
@@ -13,4 +14,14 @@ export const bamboohr: Site = {
     return posting.result == null || (isPosting(posting.result) && posting.result.jobOpening == null) ? 'ats-empty' : null;
   },
   descriptionHtml: posting => typeof posting?.result?.jobOpening?.description === 'string' ? posting.result.jobOpening.description : null,
+  facts({ result: { jobOpening: job } }) {
+    return facts({
+      location: [place(job.location?.city, job.location?.state, job.location?.addressCountry), place(job.atsLocation?.city, job.atsLocation?.state, job.atsLocation?.country)],
+      workArrangement: job.locationType === '1' ? 'Remote' : null,
+      employmentType: job.employmentStatusLabel,
+      salary: job.compensation,
+      department: job.departmentLabel,
+      datePosted: job.datePosted,
+    });
+  },
 };

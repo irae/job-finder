@@ -1,3 +1,4 @@
+import { facts, salary } from '../metadata.ts';
 import { escape, isPosting, type Site } from './site.ts';
 
 export const smartrecruiters: Site = {
@@ -23,4 +24,12 @@ export const smartrecruiters: Site = {
       .join('');
     return html || null;
   },
+  facts: posting => facts({
+    location: posting.location?.fullLocation,
+    workArrangement: [posting.location?.remote && 'Remote', posting.location?.hybrid && 'Hybrid'],
+    employmentType: posting.typeOfEmployment?.label,
+    salary: salary(posting.compensation ?? {}),
+    department: posting.department?.label,
+    datePosted: posting.releasedDate,
+  }),
 };

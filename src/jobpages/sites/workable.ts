@@ -1,3 +1,4 @@
+import { facts, list, place } from '../metadata.ts';
 import { isBlank, type Site } from './site.ts';
 
 export const workable: Site = {
@@ -20,4 +21,11 @@ export const workable: Site = {
       typeof posting.benefits === 'string' && posting.benefits.trim() ? `<h3>Benefits</h3>${posting.benefits}` : '',
     ].join('');
   },
+  facts: posting => facts({
+    location: list(posting.locations).map(location => place(location.city, location.region, location.country)),
+    workArrangement: posting.workplace,
+    employmentType: posting.type,
+    department: posting.department,
+    datePosted: posting.published,
+  }),
 };

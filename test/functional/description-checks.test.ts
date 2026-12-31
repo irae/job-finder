@@ -27,7 +27,7 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
     strictEqual(response.statusCode, 200, response.body);
   };
   const page = (name: string, description: string, status = 200) => db.prepare(`INSERT OR REPLACE INTO job_pages
-    VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(url(name), status, url(name), description);
+    VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector', NULL)`).run(url(name), status, url(name), description);
   const checks = (name: string, intakeCheck: string | null, pageCheck: string | null) => {
     db.prepare('UPDATE jobs SET intake_check = ?, page_check = ? WHERE url = ?').run(intakeCheck, pageCheck, url(name));
     refreshEvidenceDigests(db, url(name));

@@ -160,7 +160,7 @@ t.test('Debug and descriptionCounts after the migration keep results without mig
     { url: url('kept'), description: 'Old intake' }, { url: url('broken') }, { url: url('never') },
   ] } });
   strictEqual(response.statusCode, 200, response.body);
-  const insertPage = db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01T00:00:00.000Z', ?, 'selector')`);
+  const insertPage = db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', ?, ?, 'text/plain', 'job-pages/x', '2026-01-01T00:00:00.000Z', ?, 'selector', NULL)`);
   insertPage.run(url('kept'), 200, url('kept'), 'Kept page');
   insertPage.run(url('broken'), 500, url('broken'), '');
   await app.close();

@@ -373,7 +373,7 @@ t.test('a live 429 preserves the cache and a later check before Retry-After make
 const posting = (name: string) => readFileSync(new URL(`../fixtures/job-pages/${name}`, import.meta.url));
 const savedPages = (app: { dataDir: string }) => {
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'), { readOnly: true });
-  try { return db.prepare('SELECT url, via, method, description, raw_file AS rawFile FROM job_pages ORDER BY url').all() as { url: string; via: string; method: string; description: string; rawFile: string }[]; }
+  try { return db.prepare('SELECT url, via, method, description, metadata, raw_file AS rawFile FROM job_pages ORDER BY url').all() as { url: string; via: string; method: string; description: string; metadata: string; rawFile: string }[]; }
   finally { db.close(); }
 };
 
@@ -382,6 +382,7 @@ t.test('a live check extracts the Description and keeps the raw Job Page', async
   await job.submit('Submitted text');
   const [saved] = savedPages(job.app);
   t.match(saved, { via: 'http', method: 'json-ld', description: /^## About the role\n/ });
+  t.match(JSON.parse(saved!.metadata), { posting: { applicantLocation: ['Canada', 'United States'] }, labels: { location: ['Canada only'] }, meta: { title: ['Senior Software Engineer'] } });
   t.same(readFileSync(join(job.app.dataDir, saved!.rawFile)), posting('json-ld.html'));
   t.match(await job.detail(), { job: { description: /^## About the role\n/ } });
 });

@@ -117,7 +117,7 @@ t.test('Inconclusive and All select by Job state, and only the visible and close
       db.prepare(`INSERT INTO pipeline_attempts (url, intake_revision, started_at, finished_at, required_steps, outcomes, stopped)
         VALUES (?, 1, ?, ?, '[]', '{}', 1)`).run(url(name), now, now);
     }
-    db.prepare("INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/html', 'job-pages/x', '2026-11-01', NULL, NULL)").run(url('unchecked-textless'), url('unchecked-textless'));
+    db.prepare("INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/html', 'job-pages/x', '2026-11-01', NULL, NULL, NULL)").run(url('unchecked-textless'), url('unchecked-textless'));
     const defer = db.prepare('INSERT INTO job_page_deferrals (url, status, refresh_after, deferred_at) VALUES (?, 429, ?, ?)');
     for (const name of ['deferral-expired', 'unchecked-expired']) defer.run(url(name), now, time(0));
     for (const name of ['deferral-pending', 'unchecked-pending']) defer.run(url(name), new Date(Date.parse(now) + 1).toISOString(), time(0));

@@ -133,7 +133,7 @@ t.test('a migrated Job follows the same resubmission rules', async t => {
   await intake({ url: url('migrated'), description: 'Strong old' });
   const db = new DatabaseSync(join(app.dataDir, 'jobs.sqlite'));
   try {
-    db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`)
+    db.prepare(`INSERT INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector', NULL)`)
       .run(url('migrated'), url('migrated'), pageText);
     db.prepare(`UPDATE jobs SET intake_check = 'failed', page_check = 'passed' WHERE url = ?`)
       .run(url('migrated'));

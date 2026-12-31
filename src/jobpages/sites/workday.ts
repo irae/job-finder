@@ -1,3 +1,4 @@
+import { facts } from '../metadata.ts';
 import type { Site } from './site.ts';
 
 export const workday: Site = {
@@ -21,4 +22,12 @@ export const workday: Site = {
     return posting.jobPostingInfo == null ? 'ats-empty' : null;
   },
   descriptionHtml: posting => typeof posting?.jobPostingInfo?.jobDescription === 'string' ? posting.jobPostingInfo.jobDescription : null,
+  facts: ({ jobPostingInfo: job }) => facts({
+    location: [job.location, job.additionalLocations],
+    country: job.country?.descriptor,
+    workArrangement: job.remoteType,
+    employmentType: job.timeType,
+    datePosted: job.startDate,
+    validThrough: job.endDate,
+  }),
 };

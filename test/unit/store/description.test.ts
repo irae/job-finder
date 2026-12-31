@@ -59,19 +59,20 @@ it('Job Page writes update the Description identity only when they change the se
     insert.run('https://example.com/other', '{}', null);
     const page = (fetchedAt: string) => ({ via: 'http', status: 200, finalUrl: 'https://example.com/final', contentType: 'text/html',
       body: Buffer.from('<html></html>'), fetchedAt });
+    const metadata = { posting: { location: ['Canada'] }, labels: {}, meta: {} };
     const digests = () => db.prepare('SELECT url, description_digest AS description FROM jobs ORDER BY url').all();
 
-    pages.save('https://example.com/page', page('2026-01-01T00:00:00.000Z'), { description: 'First text', method: 'selector' });
-    pages.save('https://example.com/intake', page('2026-01-01T00:00:00.000Z'), { description: 'Page text', method: 'selector' });
+    pages.save('https://example.com/page', page('2026-01-01T00:00:00.000Z'), { description: 'First text', method: 'selector', metadata });
+    pages.save('https://example.com/intake', page('2026-01-01T00:00:00.000Z'), { description: 'Page text', method: 'selector', metadata });
     expect(digests()).toEqual([
       { url: 'https://example.com/intake', description: sha('Page text') },
       { url: 'https://example.com/other', description: null },
       { url: 'https://example.com/page', description: sha('First text') },
     ]);
 
-    pages.setDescription('https://example.com/page', { description: 'Second text', method: 'readability' });
-    pages.setDescription('https://example.com/intake', { description: 'Other page text', method: 'readability' });
-    pages.save('https://example.com/page', page('2026-01-02T00:00:00.000Z'), { description: 'Second text', method: 'selector' });
+    pages.setDescription('https://example.com/page', { description: 'Second text', method: 'readability', metadata });
+    pages.setDescription('https://example.com/intake', { description: 'Other page text', method: 'readability', metadata });
+    pages.save('https://example.com/page', page('2026-01-02T00:00:00.000Z'), { description: 'Second text', method: 'selector', metadata });
     expect(digests()).toEqual([
       { url: 'https://example.com/intake', description: sha('Other page text') },
       { url: 'https://example.com/other', description: null },

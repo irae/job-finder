@@ -1,3 +1,4 @@
+import { facts, salary } from '../metadata.ts';
 import { escape, isBlank, type Site } from './site.ts';
 
 export const lever: Site = {
@@ -24,4 +25,12 @@ export const lever: Site = {
       typeof posting.additional === 'string' ? posting.additional : '',
     ].join('');
   },
+  facts: posting => facts({
+    location: [posting.categories?.allLocations, posting.categories?.location],
+    country: posting.country,
+    workArrangement: posting.workplaceType,
+    employmentType: posting.categories?.commitment,
+    salary: salary({ ...posting.salaryRange, period: posting.salaryRange?.interval }),
+    department: [posting.categories?.department, posting.categories?.team],
+  }),
 };

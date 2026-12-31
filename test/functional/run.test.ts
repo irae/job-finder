@@ -33,7 +33,7 @@ function setup(t: Parameters<typeof testApp>[0], jev: Parameters<typeof testApp>
       if (pages[label] === 404) await flag(label, 'starred');
       const status = pages[label] === undefined ? 200 : pages[label];
       if (status === null) continue;
-      db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      db.prepare('INSERT INTO job_pages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)')
         .run(url(label), 'http', status, url(label), 'text/plain', 'job-pages/x', '2026-01-01', status === 200 ? label : ' ', 'selector'); checkPages(db);
     }
   };
