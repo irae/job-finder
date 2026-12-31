@@ -23,10 +23,11 @@ function* jsonObjects(text: string) {
 
 function nextStream(scripts: string[]) {
   const stream = Buffer.from(scripts.flatMap(script => script.split('self.__next_f.push(').slice(1)).map(call => {
-    try {
-      const [kind, text] = JSON.parse(call.slice(0, call.lastIndexOf(')')));
-      return kind === 1 && typeof text === 'string' ? text : '';
-    } catch { return ''; }
+    const start = /^\s*\[\s*1\s*,\s*(?=")/.exec(call)?.[0].length;
+    if (start === undefined) return '';
+    let end = start + 1;
+    while (end < call.length && call[end] !== '"') end += call[end] === '\\' ? 2 : 1;
+    try { return JSON.parse(call.slice(start, end + 1)) as string; } catch { return ''; }
   }).join(''));
   const bytes = stream.toString('latin1');
   const texts = new Map<string, string>();

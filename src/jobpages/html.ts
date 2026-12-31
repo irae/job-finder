@@ -36,6 +36,7 @@ function hasSections(markdown: string) {
   const headings = markdown.match(/^(?:#{1,6} .+|\*\*.{1,80}\*\*:?)$/gm) ?? [];
   return headings.length >= 3 || headings.some(heading => postingWords.some(word => word.test(heading)));
 }
+const isUnrendered = (markdown: string) => /^#+ .*\{\{/m.test(markdown) || (markdown.includes('{{') && !hasSections(markdown));
 const contains = (whole: string, part: string) => plain(whole).includes(plain(part).slice(0, 200));
 
 export function extractHtml(html: string): Extracted | null {
@@ -68,14 +69,16 @@ export function extractHtml(html: string): Extracted | null {
   const corePosting = readPosting(core, 3);
   const semanticPosting = readPosting(semantic, 2);
   const isFragment = (part: string, of: string | null | undefined) =>
-    of && textLength(part) < Math.min(1000, 0.4 * textLength(of)) && !hasSections(part) && contains(of, part);
+    of && textLength(part) < Math.min(1000, 0.4 * textLength(of)) && !hasSections(part);
   const visible = [
     { method: 'selector', description: read(best?.element), element: best?.element },
     { method: 'semantic', description: read(semantic), element: semantic },
     { method: 'core', description: corePosting, element: core },
   ].flatMap(({ method, description, element }) =>
-    description && textLength(description) >= 250 && !isFragment(description, corePosting) && !isFragment(description, semanticPosting) && !(appData && description.includes('{{')) ? [{ method, description, element }] : []);
-  const structuredIsWhole = structured && textLength(structured) >= 250 && !isFragment(structured, visible[0]?.description);
+    description && textLength(description) >= 250 && ![corePosting, semanticPosting].some(posting => isFragment(description, posting) && contains(posting!, description))
+      && !(appData && isUnrendered(description)) ? [{ method, description, element }] : []);
+  const structuredIsWhole = structured && textLength(structured) >= 250 && !(isFragment(structured, visible[0]?.description)
+    && (hasSections(visible[0]!.description) || contains(visible[0]!.description, structured)));
   const chosen = structuredIsWhole ? { method: 'json-ld', description: structured, element: null }
     : visible[0] ?? (appData && { method: 'embedded', description: appData.description, element: null });
   if (!chosen) return null;

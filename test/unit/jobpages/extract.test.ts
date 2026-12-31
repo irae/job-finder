@@ -173,6 +173,34 @@ describe('extractDescription', () => {
     expect(result?.description).toMatch(/Route Planner[\s\S]*one van[\s\S]*final offer/);
   });
 
+  it('prefers a visible posting with sections over a short JSON-LD text that the page does not show', () => {
+    const posting = { '@type': 'JobPosting', description: `<p>${'Benefits include a learning budget and flexible hours. '.repeat(6)}</p>`, jobLocationType: 'TELECOMMUTE' };
+    const long = '<p>The delivery team plans routes, answers depots and looks after what it ships, one short step at a time.</p>'.repeat(12);
+    const html = fixture('semantic.html').toString('utf8').replace('<h3>Responsibilities', `${long}<h3>Responsibilities`);
+    const result = extractHtmlText(html.replace('</title>', `</title><script type="application/ld+json">${JSON.stringify(posting)}</script>`));
+    expect(result?.method).toBe('semantic');
+    expect(result?.metadata.posting.workArrangement).toEqual(['TELECOMMUTE']);
+  });
+
+  it('keeps a visible posting that mentions template braces when app data holds another job', () => {
+    const other = { title: 'Depot Manager', location: 'Germany', description: `<p>${'Sell parcels in Germany. '.repeat(20)}</p>` };
+    const html = after('selector.html', '</section>', `<script>var DATA = ${JSON.stringify(other)};</script>`).replace('Mentor engineers', 'Mentor engineers in {{title}} templates');
+    const result = extractHtmlText(html);
+    expect(result?.method).toBe('selector');
+    expect(result?.metadata.posting.location).toEqual(['Lisbon, PT']);
+  });
+
+  it('reads the rendered label after an unrendered one', () => {
+    const side = '<aside><p>Location: {{location}}</p><p>Location: Lisbon, Portugal</p></aside>';
+    expect(extractHtmlText(after('semantic.html', '</main>', side))!.metadata.labels).toEqual({ location: ['Lisbon, Portugal'] });
+  });
+
+  it('reads stream chunks followed by other code in the same script', () => {
+    const html = fixture('embedded-stream.html').toString('utf8').replace(/\]\)(;?)<\/script>/g, '])$1;window.track("a)")</script>');
+    expect(html).toContain('window.track');
+    expect(extractHtmlText(html)?.method).toBe('embedded');
+  });
+
   it('keeps a JSON-LD posting with its own sections when the page adds much more around it', () => {
     const posting = `<p><strong>Requirements:</strong></p><ul>${'<li>Experience with routes, depots and parcels in a small team.</li>'.repeat(8)}</ul>`;
     const html = `<script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', description: posting })}</script><main>${posting}<h2>Responsibilities at similar jobs</h2>${aboutCompany}</main>`;

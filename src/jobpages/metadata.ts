@@ -90,7 +90,7 @@ function labelledFacts(document: Document) {
     const header = element.closest('header, [role=banner]');
     if (header && !header.closest('main, article')) continue;
     const value = inlineValue ?? valueAfter(element);
-    if (value.length <= 120 && !labelled(value) && (name !== 'salary' || /\d/.test(value))) found[name] = value;
+    if (value.length <= 120 && usable(value) && !labelled(value) && (name !== 'salary' || /\d/.test(value))) found[name] = value;
   }
   return facts(found);
 }
