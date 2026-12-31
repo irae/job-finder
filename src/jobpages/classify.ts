@@ -103,7 +103,7 @@ export function classifyFetchedPage(originalUrl: string, response: FetchedJobPag
   const noscript = document ? [...document.querySelectorAll('noscript')].map(node => node.textContent).join(' ') : '';
   for (const element of document?.querySelectorAll('script, style, noscript, template, title, [hidden], [aria-hidden=true]') ?? []) element.remove();
   const visible = document?.body.innerText.replace(/[^\S\n]+/g, ' ').replace(/[‘’]/g, "'").replace(/ *\n+ */g, '\n').trim() ?? '';
-  if (document && (unsuccessful || (short && visible.length <= 2500)) && challengeText.test(`${title} ${visible.replace(/\n/g, ' ')} ${noscript}`)) {
+  if (document && (unsuccessful || (short && visible.length <= 2500)) && challengeText.test(`${title} ${visible.replace(/\n/g, ' ')} ${textLength(extracted ?? null) > visible.length ? '' : noscript}`)) {
     return { kind: 'inconclusive', reason: 'bot-wall' };
   }
   if (unsuccessful && markup && (dataDomeGate.test(body) || (status === 403 && cloudFrontBlock.test(body)))) {

@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { classifyFetchedPage } from '../../../src/jobpages/classify.ts';
+import { extractDescription } from '../../../src/jobpages/extract.ts';
 import type { FetchedJobPage } from '../../../src/jobpages/fetch.ts';
 
 type Page = Extract<FetchedJobPage, { kind: 'page' }>;
@@ -90,6 +92,22 @@ describe('classifyFetchedPage', () => {
       const body = Buffer.from(`<main>${text}</main><form><script src="https://ct.captcha-delivery.com/c.js"></script></form>`);
       expect(classifyFetchedPage(originalUrl, page({ body }), text)).toEqual({ kind: 'open' });
     }
+  });
+
+  it('keeps a posting open when its text is only in app data beside an enable JavaScript notice', () => {
+    const html = readFileSync(new URL('../../fixtures/job-pages/embedded-next-data.html', import.meta.url), 'utf8')
+      .replace('<div id="__next">', '<noscript>You need to enable JavaScript to run this app.</noscript>$&');
+    const response = page({ body: Buffer.from(html) });
+    expect(classifyFetchedPage(originalUrl, response)).toEqual({ kind: 'inconclusive', reason: 'bot-wall' });
+    const extracted = extractDescription(response);
+    expect(extracted?.method).toBe('embedded');
+    expect(classifyFetchedPage(originalUrl, response, extracted?.description)).toEqual({ kind: 'open' });
+  });
+
+  it('keeps a short block page a challenge when its visible text was extracted beside an enable JavaScript notice', () => {
+    const text = 'Your request could not be completed from this network. '.repeat(6).trim();
+    const body = Buffer.from(`<noscript>Enable JavaScript and cookies to continue.</noscript><main>${text}</main>`);
+    expect(classifyFetchedPage(originalUrl, page({ body }), text)).toEqual({ kind: 'inconclusive', reason: 'bot-wall' });
   });
 
   it('closes a Workday S22 response that mentions a CAPTCHA host', () => {
