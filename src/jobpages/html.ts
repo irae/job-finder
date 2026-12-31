@@ -1,6 +1,6 @@
 import { embeddedPosting } from './embedded.ts';
 import { parse, textLength, toMarkdown } from './markdown.ts';
-import { factsOrNone, jobPostingFacts, pageMetadata, type PageMetadata } from './metadata.ts';
+import { facts, factsOrNone, jobPostingFacts, pageMetadata, type PageMetadata } from './metadata.ts';
 
 export interface Extracted { method: string; description: string; metadata: PageMetadata }
 
@@ -12,21 +12,16 @@ function postings(value: unknown): Record<string, unknown>[] {
   return [...(types.includes('JobPosting') ? [node] : []), ...postings(node['@graph'])];
 }
 
-function proseLength(element: Element) {
-  const links = [...element.querySelectorAll('a')].reduce((sum, link) => sum + textLength(link.textContent), 0);
-  return textLength(element.textContent) - links;
-}
-
-function markdownUnlessLinks(element: Element) {
-  return proseLength(element) > 0.6 * textLength(element.textContent) ? toMarkdown(element) : null;
-}
-
-function contentCore(body: Element) {
+function proseLengths(body: Element) {
   const prose = new Map<Node, number>();
   for (const element of [body, ...body.querySelectorAll('*')].reverse()) {
     prose.set(element, element.tagName === 'A' ? 0 : [...element.childNodes].reduce((sum, node) =>
       sum + (node.nodeType === 3 ? textLength(node.textContent) : prose.get(node) ?? 0), 0));
   }
+  return prose;
+}
+
+function contentCore(body: Element, prose: Map<Node, number>) {
   let core = body;
   for (;;) {
     const largest = [...core.children].reduce<Element | null>((best, child) => !best || prose.get(child)! > prose.get(best)! ? child : best, null);
@@ -36,7 +31,12 @@ function contentCore(body: Element) {
 }
 
 const postingWords = [/responsib|responsab/i, /requir|requis/i, /qualif/i, /experi[eê]n/i];
-const readsLikePosting = (element: Element) => proseLength(element) < 40_000 && postingWords.filter(word => word.test(element.textContent ?? '')).length >= 3;
+const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function hasSections(markdown: string) {
+  const headings = markdown.match(/^(?:#{1,6} .+|\*\*.{1,80}\*\*:?)$/gm) ?? [];
+  return headings.length >= 3 || headings.some(heading => postingWords.some(word => word.test(heading)));
+}
+const contains = (whole: string, part: string) => plain(whole).includes(plain(part).slice(0, 200));
 
 export function extractHtml(html: string): Extracted | null {
   const document = parse(html);
@@ -45,9 +45,8 @@ export function extractHtml(html: string): Extracted | null {
   }).filter(posting => typeof posting.description === 'string');
   const structured = postingsFound.length === 1 ? toMarkdown(postingsFound[0]!.description as string) : null;
   const appData = embeddedPosting(document);
-  const embedded = appData ? toMarkdown(appData.html) : null;
   for (const element of document.querySelectorAll('script, style, noscript, template')) element.remove();
-  const metadata = pageMetadata(document, postingsFound.length === 1 ? factsOrNone(() => jobPostingFacts(postingsFound[0])) : {}, appData?.facts ?? {});
+  const { labels, meta, microdata } = pageMetadata(document);
   for (const element of document.querySelectorAll('nav, header, footer, aside, form, button, dialog, [role=navigation], [role=banner], [role=contentinfo], [aria-hidden=true]')) element.remove();
   for (const link of document.querySelectorAll('a')) {
     if (/^(apply( now| for this job)?|view all (jobs|openings)|back to (all )?jobs|share( this job)?)$/i.test(link.textContent?.trim() ?? '')) link.remove();
@@ -60,14 +59,31 @@ export function extractHtml(html: string): Extracted | null {
     const regions = document.body.querySelectorAll(selector);
     if (regions.length === 1) { semantic = regions[0]!; break; }
   }
-  const core = contentCore(document.body);
-  const wholeLength = Math.max(proseLength(core), textLength(embedded));
-  const wholePosting = (element: Element | null | undefined) =>
-    element && proseLength(element) >= 0.4 * wholeLength ? markdownUnlessLinks(element) : null;
-  const candidates: [string, string | null][] = [['json-ld', structured], ['selector', wholePosting(best?.element)], ['semantic', wholePosting(semantic)],
-    ['embedded', embedded], ['core', readsLikePosting(core) ? markdownUnlessLinks(core) : null]];
-  for (const [method, description] of candidates) {
-    if (description && textLength(description) >= 250) return { method, description, metadata };
-  }
-  return null;
+  const prose = proseLengths(document.body);
+  const read = (element: Element | null | undefined) =>
+    element && prose.get(element)! > 0.6 * textLength(element.textContent) ? toMarkdown(element) : null;
+  const core = contentCore(document.body, prose);
+  const readPosting = (element: Element | null, words: number) => element && prose.get(element)! < 40_000
+    && postingWords.filter(word => word.test(element.textContent ?? '')).length >= words ? read(element) : null;
+  const corePosting = readPosting(core, 3);
+  const semanticPosting = readPosting(semantic, 2);
+  const isFragment = (part: string, of: string | null | undefined) =>
+    of && textLength(part) < Math.min(1000, 0.4 * textLength(of)) && !hasSections(part) && contains(of, part);
+  const visible = [
+    { method: 'selector', description: read(best?.element), element: best?.element },
+    { method: 'semantic', description: read(semantic), element: semantic },
+    { method: 'core', description: corePosting, element: core },
+  ].flatMap(({ method, description, element }) =>
+    description && textLength(description) >= 250 && !isFragment(description, corePosting) && !isFragment(description, semanticPosting) && !(appData && description.includes('{{')) ? [{ method, description, element }] : []);
+  const structuredIsWhole = structured && textLength(structured) >= 250 && !isFragment(structured, visible[0]?.description);
+  const chosen = structuredIsWhole ? { method: 'json-ld', description: structured, element: null }
+    : visible[0] ?? (appData && { method: 'embedded', description: appData.description, element: null });
+  if (!chosen) return null;
+  const { method, description, element } = chosen;
+  const scopes = element ? microdata.filter(({ scope }) => scope.contains(element) || element.contains(scope)) : microdata;
+  return { method, description, metadata: { posting: facts(
+    postingsFound.length === 1 ? factsOrNone(() => jobPostingFacts(postingsFound[0])) : {},
+    appData && contains(description, appData.description) ? appData.facts : {},
+    scopes.length === 1 ? scopes[0]!.facts : {},
+  ), labels, meta } };
 }

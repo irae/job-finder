@@ -10,6 +10,10 @@ const page = (name: string, via = 'http', status = 200) => ({
 
 const sections = ['## About the role', '**Senior Software Engineer**', '### Responsibilities', '-   Mentor engineers\n    -   Run code reviews', '### Requirements', '2.  Experience with SQL & queues', 'learning budget'];
 
+const extractHtmlText = (html: string) => extractDescription({ via: 'http', status: 200, contentType: 'text/html', body: Buffer.from(html) });
+const after = (name: string, tag: string, html: string) => fixture(name).toString('utf8').replace(tag, tag + html);
+const aboutCompany = '<p>Example Co started with one van and a map. People here like quiet mornings, long routes and good coffee.</p>'.repeat(30);
+
 describe('toMarkdown', () => {
   it('keeps structure, decodes escaped HTML and drops scripts, media and forms', () => {
     expect(toMarkdown('<p>A <em>b</em> &amp; <a href="https://e.example/?a=1&amp;b=2">c</a></p><ul><li>One<ul><li>Two</li></ul></li></ul><script>x()</script><img src=x onerror=alert(1)><form><button>Apply</button></form>'))
@@ -125,16 +129,16 @@ describe('extractDescription', () => {
     expect(metadata.meta['og:description']![0]!.length).toBeLessThanOrEqual(500);
   });
 
-  it('keeps the description when a fact has an unexpected shape', () => {
+  it('skips a malformed fact and keeps the others', () => {
     const html = fixture('json-ld.html').toString('utf8').replace('"jobLocation": [', '"jobLocation": [null, ');
-    const broken = extractDescription({ via: 'http', status: 200, contentType: 'text/html', body: Buffer.from(html) })!;
+    const broken = extractHtmlText(html)!;
     expect(broken.description).toContain('## About the role');
-    expect(broken.metadata.posting).toEqual({});
-    expect(broken.metadata.labels.location).toEqual(['Canada only']);
-    const posting = { ...JSON.parse(fixture('greenhouse.json').toString('utf8')), offices: 'Toronto' };
-    const api = extractDescription({ via: 'greenhouse', status: 200, contentType: 'application/json', body: Buffer.from(JSON.stringify(posting)) })!;
-    expect(api.description).toContain('## About the role');
-    expect(api.metadata.posting).toEqual({});
+    expect(broken.metadata.posting).toMatchObject({ location: ['Toronto, ON, Canada', 'Remote - USA'], applicantLocation: ['Canada', 'United States'] });
+    const api = (via: string, change: object) => extractDescription({ via, status: 200, contentType: 'application/json',
+      body: Buffer.from(JSON.stringify({ ...JSON.parse(fixture(`${via}.json`).toString('utf8')), ...change })) })!;
+    expect(api('greenhouse', { offices: 5 }).metadata.posting).toMatchObject({ location: ['Remote - Canada'], department: ['Engineering'] });
+    expect(api('smartrecruiters', { compensation: { min: true, max: 90000, currency: { code: 'USD' }, period: 'YEARLY' } }).metadata.posting.salary).toEqual(['90000 YEARLY']);
+    expect(api('lever', { categories: { allLocations: [], location: 'Vienna' } }).metadata.posting.location).toEqual(['Vienna']);
   });
 
   it('returns the facts an app data posting carries', () => {
@@ -145,6 +149,93 @@ describe('extractDescription', () => {
     const visible = extractDescription(page('embedded-parts.html'))!;
     expect(visible.method).toBe('semantic');
     expect(visible.metadata.posting).toEqual({ location: ['Remote (Canada)', 'Remote (Toronto, ON, CA)'], employmentType: ['SALARIED_FT'], department: ['Engineering'] });
+  });
+
+  it.each([
+    ['company text', aboutCompany],
+    ['company text that uses posting words', aboutCompany + '<p>Our responsibilities, requirements, qualifications and experience shape every route.</p>'],
+    ['a long list of related jobs', Array.from({ length: 40 }, (_, i) => `<div><a href="/jobs/${i}">Another opening in delivery ${i}</a><p>Engineering, remote</p></div>`).join('')],
+    ['a very long page', aboutCompany.repeat(20)],
+  ])('keeps the marked posting when %s stands beside it', (_, beside) => {
+    for (const [name, tag, method] of [['selector.html', '</section>', 'selector'], ['semantic.html', '</main>', 'semantic']] as const) {
+      const result = extractHtmlText(after(name, tag, `<div>${beside}</div>`));
+      expect(result?.method).toBe(method);
+      for (const section of sections) expect(result?.description).toContain(section);
+      expect(result?.description).not.toMatch(/one van|Another opening/);
+    }
+  });
+
+  it('returns the whole marked posting when a pay note inside it carries the description class', () => {
+    const note = `<div class="description"><p>${'The final offer depends on skills, experience and other requirements. '.repeat(6)}</p></div>`;
+    const html = `<main><h1>Route Planner</h1>${aboutCompany.slice(0, 2200)}</p>${note}</main>`;
+    const result = extractHtmlText(html);
+    expect(result?.method).toBe('semantic');
+    expect(result?.description).toMatch(/Route Planner[\s\S]*one van[\s\S]*final offer/);
+  });
+
+  it('keeps a JSON-LD posting with its own sections when the page adds much more around it', () => {
+    const posting = `<p><strong>Requirements:</strong></p><ul>${'<li>Experience with routes, depots and parcels in a small team.</li>'.repeat(8)}</ul>`;
+    const html = `<script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', description: posting })}</script><main>${posting}<h2>Responsibilities at similar jobs</h2>${aboutCompany}</main>`;
+    expect(extractHtmlText(html)?.method).toBe('json-ld');
+    expect(extractHtmlText(html)?.description).not.toContain('one van');
+  });
+
+  it('prefers the visible posting over a JSON-LD fragment of it', () => {
+    const fragment = 'We offer remote work across the region and a learning budget. ' + 'The benefits guide lists every allowance in detail for each region. '.repeat(4);
+    const long = '<p>The delivery team plans routes, answers depots and looks after what it ships, one short step at a time.</p>'.repeat(12);
+    const html = fixture('semantic.html').toString('utf8').replace('<h3>Responsibilities', `${long}<h3>Responsibilities`)
+      .replace('<p>We offer remote work across the region and a learning budget.</p>', `<p>${fragment}</p>`)
+      .replace('</title>', `</title><script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', description: `<p>${fragment}</p>`, jobLocationType: 'TELECOMMUTE' })}</script>`);
+    const result = extractHtmlText(html);
+    expect(result?.method).toBe('semantic');
+    for (const section of sections) expect(result?.description).toContain(section);
+    expect(result?.metadata.posting.workArrangement).toEqual(['TELECOMMUTE']);
+  });
+
+  it('ignores app data about another job when the posting is visible', () => {
+    const other = { title: 'Depot Manager', location: 'Germany', description: `<p>${'Sell parcels in Germany. '.repeat(120)}</p>` };
+    const culture = { custom_fields: { details: [{ name: 'Culture', value: other.description }] } };
+    for (const data of [other, culture]) {
+      const result = extractHtmlText(after('selector.html', '</section>', `<script>var DATA = ${JSON.stringify(data)};</script>`));
+      expect(result?.method).toBe('selector');
+      expect(result?.metadata.posting.location).toEqual(['Lisbon, PT']);
+    }
+    expect(extractHtmlText(`<main></main><script>var DATA = ${JSON.stringify(culture)};</script>`)).toBeNull();
+  });
+
+  it('leaves out facts of other jobs and of the site header', () => {
+    const cards = ['Germany', 'United Kingdom'].map(place => `<div><h3>Location</h3><p>${place}</p><h3>Salary</h3><p>$1</p></div>`).join('');
+    const html = after('json-ld.html', '</aside>', `<section>${cards}</section>`)
+      .replace('<nav>', '<h2>Location</h2><p>Berlin office selector</p><nav>');
+    expect(extractHtmlText(html)!.metadata.labels).toMatchObject({ location: ['Canada only'], salary: ['$190K – $260K'] });
+    const microdata = '<div itemscope itemtype="https://schema.org/JobPosting"><span itemprop="employmentType">Contract</span></div>';
+    expect(extractHtmlText(fixture('semantic.html').toString('utf8').replace('<main>', `${microdata}<main>`))!.metadata.posting).toEqual({});
+  });
+
+  it('skips framework comments and values without an amount between a label and its fact', () => {
+    const side = '<aside><h2>Location</h2><!--v-if--><p>Remote, Canada</p><h2>Pay range</h2><p>See the benefits guide</p><h2>Schedule</h2><p>Social on Thursdays</p></aside>';
+    expect(extractHtmlText(after('semantic.html', '</main>', side))!.metadata.labels).toEqual({ location: ['Remote, Canada'] });
+  });
+
+  it('reads a page whose stream scripts are malformed, repeated or look like chunk headers', () => {
+    for (const script of ['self.__next_f.push([1, window.DATA])', 'self.__next_f.push([1,"a"]);self.__next_f.push([1,"b"]);', `self.__next_f.push([1,"x"])${' '.repeat(100_000)}!`]) {
+      expect(extractHtmlText(after('semantic.html', '</main>', `<script>${script}</script>`))?.method).toBe('semantic');
+    }
+    const decoy = `<script>self.__next_f.push(${JSON.stringify([1, '2:"foo a:Tffff, bar"\n'])})</script>`;
+    expect(extractHtmlText(fixture('embedded-stream.html').toString('utf8').replace('<script>self.__next_f.push([1', `${decoy}<script>self.__next_f.push([1`))?.method).toBe('embedded');
+  });
+
+  it('bounds the work of stream references that repeat a long text', () => {
+    const stream = `0:T186a0,${'description '.repeat(8334).slice(0, 100_000)}\n1:[${'"$0",'.repeat(6000)}0]`;
+    const started = performance.now();
+    expect(extractHtmlText(after('semantic.html', '</main>', `<script>self.__next_f.push(${JSON.stringify([1, stream])})</script>`))?.method).toBe('semantic');
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
+
+  it('ignores short app data entries padded with markup and unnamed sections', () => {
+    const decoy = { title: 'Other', location: 'NY', description: `<div class="${'x'.repeat(300)}">Short</div>` };
+    expect(extractHtmlText(after('embedded-data-page.html', '<div data-page', '').replace('<footer>', `<script>var DECOY = ${JSON.stringify(decoy)};</script><footer>`))?.method).toBe('embedded');
+    expect(extractHtmlText(fixture('embedded-script.html').toString('utf8').replace('"name": "Description", ', ''))?.description).toMatch(/^## About the role/);
   });
 
   it('finds nothing when a site posting has unexpected shapes instead of throwing', () => {

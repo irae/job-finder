@@ -1,4 +1,4 @@
-import { facts } from '../metadata.ts';
+import { facts, list, named } from '../metadata.ts';
 import type { Site } from './site.ts';
 
 export const greenhouse: Site = {
@@ -9,13 +9,13 @@ export const greenhouse: Site = {
   },
   descriptionHtml: posting => typeof posting?.content === 'string' ? posting.content : null,
   facts(posting) {
-    const custom = (name: RegExp) => (posting.metadata ?? []).filter((field: any) => name.test(field.name)).map((field: any) => field.value);
+    const custom = (name: RegExp) => list(posting.metadata).filter(field => name.test(field.name)).map(field => field.value);
     return facts({
       location: posting.location?.name,
-      office: posting.offices?.map((office: any) => office.name),
+      office: list(posting.offices).map(named),
       workArrangement: custom(/^(?:(?:location|workplace) type|work arrangement)$/i),
       employmentType: custom(/^(?:employment|time) type$/i),
-      department: posting.departments?.map((department: any) => department.name),
+      department: list(posting.departments).map(named),
       datePosted: posting.first_published,
       validThrough: posting.application_deadline,
     });

@@ -19,7 +19,7 @@ export const lever: Site = {
     ].join('');
   },
   facts: posting => facts({
-    location: posting.categories?.allLocations ?? posting.categories?.location,
+    location: [posting.categories?.allLocations, posting.categories?.location],
     country: posting.country,
     workArrangement: posting.workplaceType,
     employmentType: posting.categories?.commitment,

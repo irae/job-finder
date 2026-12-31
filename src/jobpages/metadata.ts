@@ -6,9 +6,9 @@ export interface PageMetadata { posting: Facts; labels: Facts; meta: Facts }
 const clean = (text: string) => text.replace(/\s+/g, ' ').trim();
 const usable = (text: string) => textLength(text) > 0 && text !== 'UNAVAILABLE' && !/\{\{|\[\[/.test(text);
 
-export function facts(values: Record<string, unknown>): Facts {
-  return Object.fromEntries(Object.entries(values).map(([name, value]): [string, string[]] =>
-    [name, [...new Set([value].flat(2).filter(item => typeof item === 'string').map(clean).filter(usable))]],
+export function facts(...sources: Record<string, unknown>[]): Facts {
+  return Object.fromEntries([...new Set(sources.flatMap(Object.keys))].map((name): [string, string[]] =>
+    [name, [...new Set(sources.flatMap(source => [source[name]].flat(2)).filter(item => typeof item === 'string').map(clean).filter(usable))]],
   ).filter(([, found]) => found.length));
 }
 
@@ -16,19 +16,15 @@ export function factsOrNone(read: () => Facts): Facts {
   try { return read(); } catch { return {}; }
 }
 
-export function mergeFacts(...sources: Facts[]): Facts {
-  return facts(Object.fromEntries([...new Set(sources.flatMap(Object.keys))].map(name => [name, sources.map(source => source[name] ?? [])])));
-}
-
 export const place = (...parts: unknown[]) => parts.filter(part => typeof part === 'string' && usable(part)).join(', ');
 
 export function salary({ currency, min, max, period }: { currency?: unknown; min?: unknown; max?: unknown; period?: unknown }) {
-  const amounts = [...new Set([min, max].filter(amount => Number(amount) > 0).map(String))].join(' - ');
-  return amounts && [currency, amounts, period].filter(Boolean).join(' ');
+  const amounts = [...new Set([min, max].filter(amount => ['number', 'string'].includes(typeof amount) && Number(amount) > 0).map(String))].join(' - ');
+  return amounts && [currency, amounts, period].filter(part => typeof part === 'string' && part).join(' ');
 }
 
-const list = (value: any): any[] => value === undefined || value === null ? [] : [value].flat();
-const named = (value: any) => typeof value === 'string' ? value : value?.name;
+export const list = (value: any): any[] => [value].flat().filter(item => item !== undefined && item !== null);
+export const named = (value: any) => typeof value === 'string' ? value : value?.name;
 
 export function jobPostingFacts(posting: any) {
   return facts({
@@ -45,12 +41,10 @@ export function jobPostingFacts(posting: any) {
   });
 }
 
-function microdataFacts(document: Document) {
-  const scope = document.querySelector('[itemtype$="/JobPosting"]');
-  if (!scope) return {};
-  const read = (name: string, within: Element = scope) =>
+function microdataFacts(scope: Element) {
+  const read = (name: string, within = scope) =>
     [...within.querySelectorAll(`[itemprop~="${name}"]`)].map(element => element.getAttribute('content') ?? element.textContent ?? '');
-  const locations = [...scope.querySelectorAll('[itemprop~="jobLocation"]')];
+  const locations = [...scope.querySelectorAll('[itemprop~="jobLocation"]')].slice(0, 20);
   return facts({
     location: locations.map(location => place(read('addressLocality', location)[0], read('addressRegion', location)[0], read('addressCountry', location)[0])
       || (location.getAttribute('content') ?? location.textContent)),
@@ -64,8 +58,8 @@ function microdataFacts(document: Document) {
 const labels: [string, RegExp][] = [
   ['location', /^(?:(?:job|office|work|primary) )?locations?$/i],
   ['workArrangement', /^(?:(?:work|working|workplace|location|remote) (?:arrangement|model|type|setting|status|policy)|workplace)$/i],
-  ['employmentType', /^(?:(?:employment|job|position|contract|time) type|commitment|schedule)$/i],
-  ['salary', /^(?:(?:base |annual )?(?:salary|pay|compensation)(?: range)?)$/i],
+  ['employmentType', /^(?:(?:employment|job|position|contract|time) type|commitment)$/i],
+  ['salary', /^(?:base |annual )?(?:(?:salary|compensation)(?: range)?|pay range)$/i],
 ];
 const labelled = (text: string) => labels.find(([, pattern]) => pattern.test(text.replace(/\s*:$/, '')))?.[0];
 
@@ -73,6 +67,7 @@ function valueAfter(label: Element) {
   const text = clean(label.textContent ?? '');
   for (let element: Element | null = label; element && clean(element.textContent ?? '') === text; element = element.parentElement) {
     for (let node = element.nextSibling; node; node = node.nextSibling) {
+      if (node.nodeType !== 1 && node.nodeType !== 3) continue;
       const value = clean(node.textContent ?? '').replace(/^:\s*/, '');
       if (value) return value;
     }
@@ -81,7 +76,7 @@ function valueAfter(label: Element) {
 }
 
 function labelledFacts(document: Document) {
-  const found: Record<string, string[]> = {};
+  const found: Record<string, string> = {};
   let candidates = 0;
   for (const element of document.body.querySelectorAll('h2, h3, h4, h5, h6, dt, th, td, strong, b, span, p, div, label, li')) {
     if (element.children.length) continue;
@@ -91,9 +86,11 @@ function labelledFacts(document: Document) {
     const name = labelled(inlineLabel ?? text);
     if (!name || (!inlineLabel && element.tagName === 'LI')) continue;
     if (++candidates > 200) break;
-    if (element.closest('nav, footer, select, form, [role=navigation]')) continue;
+    if (found[name] || element.closest('nav, footer, select, form, a, [role=navigation]')) continue;
+    const header = element.closest('header, [role=banner]');
+    if (header && !header.closest('main, article')) continue;
     const value = inlineValue ?? valueAfter(element);
-    if (value.length <= 120 && !labelled(value)) (found[name] ??= []).push(value);
+    if (value.length <= 120 && !labelled(value) && (name !== 'salary' || /\d/.test(value))) found[name] = value;
   }
   return facts(found);
 }
@@ -108,6 +105,11 @@ function metaFacts(document: Document) {
   });
 }
 
-export function pageMetadata(document: Document, ...posting: Facts[]): PageMetadata {
-  return { posting: mergeFacts(...posting, factsOrNone(() => microdataFacts(document))), labels: labelledFacts(document), meta: metaFacts(document) };
+export function pageMetadata(document: Document) {
+  const scopes = [...document.querySelectorAll('[itemtype$="/JobPosting"]')];
+  return {
+    labels: labelledFacts(document),
+    meta: metaFacts(document),
+    microdata: scopes.length > 20 ? [] : scopes.map(scope => ({ scope, facts: microdataFacts(scope) })),
+  };
 }

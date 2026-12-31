@@ -1,4 +1,4 @@
-import { facts } from '../metadata.ts';
+import { facts, list } from '../metadata.ts';
 import type { Site } from './site.ts';
 
 export const oracle: Site = {
@@ -16,7 +16,7 @@ export const oracle: Site = {
   },
   facts({ items: [item] }) {
     return facts({
-      location: [item.PrimaryLocation, item.secondaryLocations?.map((location: any) => location.Name)],
+      location: [item.PrimaryLocation, list(item.secondaryLocations).map(location => location.Name)],
       workArrangement: item.WorkplaceType,
       employmentType: item.JobSchedule,
       datePosted: item.ExternalPostedStartDate,

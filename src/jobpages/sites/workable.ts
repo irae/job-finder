@@ -1,4 +1,4 @@
-import { facts, place } from '../metadata.ts';
+import { facts, list, place } from '../metadata.ts';
 import type { Site } from './site.ts';
 
 export const workable: Site = {
@@ -16,7 +16,7 @@ export const workable: Site = {
     ].join('');
   },
   facts: posting => facts({
-    location: posting.locations?.map((location: any) => place(location.city, location.region, location.country)),
+    location: list(posting.locations).map(location => place(location.city, location.region, location.country)),
     workArrangement: posting.workplace,
     employmentType: posting.type,
     department: posting.department,
