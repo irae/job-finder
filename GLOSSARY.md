@@ -27,7 +27,7 @@ A cached copy of a **Job**'s own description page. It is the preferred source fo
 _Avoid_: Snapshot, cache
 
 **Description**:
-The text a **Judgment** reads about a **Job**: its **Job Page**'s description if that passed the **Description Check**, otherwise its **Intake description** if that passed. A Job has at most one Description.
+The text a **Judgment** reads about a **Job**: its **Job Page**'s description if that passed the **Description Check**, otherwise its **Intake description** if that passed. A Job has at most one Description. When a check replaces it with a meaningfully different one, the Job is marked Updated with the date.
 _Avoid_: Job text, body
 
 **Description Check**:
@@ -35,12 +35,24 @@ The **Pipeline** step that decides whether a candidate **Description** is a usab
 _Avoid_: Preflight, quality check
 
 **Unchecked**:
-A **Job** that came in through **Intake** and is neither **Invalid**, **Closed**, nor has a **Description** yet, because its **Description Check** has not finished. It cannot be judged until it has a Description.
+A **Job** that is not **Closed** and has no **Description** yet, with a check or retry still due. It cannot be judged. It ends with a Description, Closed or **Invalid**, except while its checks are **Deferred**, meet a bot or JavaScript challenge ([#107](https://github.com/irae/job-finder/issues/107)), or cannot run the **Description Check**.
 _Avoid_: Not fetched, pending, new
 
 **Invalid**:
-A **Job** that is not **Closed** and has no **Description** because neither source passed: the **Job Page** failed the **Description Check** or had no usable text, and the **Intake description** is missing or failed. It is never judged or **Starred**, and stays out of every list except Starred and **Archived** when it has an **Apply Blocker**.
+A **Job** that is not **Closed** and has no **Description**, either because its **Job Page** was read and neither that text nor the **Intake description** passed the **Description Check**, or because the page could not be read within the **Give-up rule** and the Intake description is missing or failed. It is final for automatic checks: only a changed Intake description, or a person's retry, **Preview** or **Run**, can still give it a Description. It is never judged or **Starred**, and stays out of every list except Starred and **Archived** when it has an **Apply Blocker**.
 _Avoid_: Skipped (it sounds like a choice), broken, failed
+
+**Inconclusive**:
+The outcome of a check that could not tell whether a **Job**'s posting is open: the page was unreachable, blocked or had no text, or its **Description Check** could not run. It says what one check found, not what the Job is, and changes nothing by itself.
+_Avoid_: Failed, unknown
+
+**Deferred**:
+The outcome of a check the posting site refused with a rate limit, with a time to retry. Like **Inconclusive**, it does not change the **Job**.
+_Avoid_: Postponed, skipped
+
+**Give-up rule**:
+The first check that finds the same result, **Closed** or **Inconclusive**, more than 48 hours (configurable) after that result was first seen makes it final, and automatic checks stop. A Closed **Job** stays Closed. Any other Job becomes Closed as `unreachable` if it has a **Description**, or **Invalid** if it has none. Reading the page without closing the Job starts over. **Deferred** checks and detected bot or JavaScript challenges neither count nor start over.
+_Avoid_: Timeout, retry limit
 
 ### Reviewing jobs
 
@@ -49,11 +61,11 @@ Every **Job** that is neither **Archived**, **Stopped**, **Closed**, **Started**
 _Avoid_: Feed, list, queue
 
 **Unread**:
-A Job in the Inbox whose full description the person has not opened and has not marked Read.
+A Job in the Inbox whose full description the person has not opened and has not marked Read, or whose **Description** was updated since.
 _Avoid_: New, unseen
 
 **Read**:
-A Job whose detail page or posting the person opened, or that they marked Read. Only the person changes it: starring, archiving, restoring and new Judgments leave it as it was.
+A Job whose detail page or posting the person opened, or that they marked Read. Starring, archiving, restoring and new Judgments leave it as it was; an updated **Description** makes an **Inbox** Job **Unread** again.
 
 **Starred**:
 A Job the person flagged to come back to. Non-Archived Starred Jobs appear in the Starred Preview Job group and may also appear in other groups; a JEV batch judges the selected Preview Job group. Archiving keeps the star, so restoring brings the Job back as Starred. An Invalid Job cannot be Starred.
@@ -88,7 +100,7 @@ A Job the person took out of the Inbox with one click, a Job a Browser Agent cou
 _Avoid_: Deleted, dismissed, hidden
 
 **Closed**:
-A **Job** whose posting is no longer open, detected by a **Refresh Run**, an **Intake** fetch, or a **Browser Agent**, with a recorded close reason. It keeps its **Description** and **Judgments** intact, leaves the **Inbox** and **Unread**, stays visible in **Starred** and **Applied** with a Closed indicator, and clears **Started** and auto-archives otherwise.
+A **Job** whose posting is no longer open, detected by a **Refresh Run**, an **Intake** fetch, or a **Browser Agent**, or could not be reached within the **Give-up rule** (`unreachable`), with a recorded close reason. It keeps any **Description** and **Judgments** intact, leaves the **Inbox** and **Unread**, stays visible in **Starred** and **Applied** with a Closed indicator, and clears **Started** and auto-archives otherwise. A readable page can reopen it until the result is final; Apply, marking Applied, an **Apply Proof** and restoring always clear it.
 _Avoid_: Invalid, expired, gone, dead
 
 **Stopped**:
@@ -208,7 +220,7 @@ Running the current Pipeline from step 1 over a chosen selection of active Jobs 
 _Avoid_: Bulk run, batch run, dry run, test run
 
 **Refresh Run**:
-Re-fetching **Job** URLs on Runs / Queue to detect **Closed** openings and updated **Job Pages**, enqueueing meaningfully changed Jobs on the **Pipeline**.
+Re-fetching the URLs of Visible, Closed or Inconclusive **Jobs**, or all three, on Runs / Queue. It finds **Closed** openings and updated **Descriptions**, settles **Unchecked** Jobs, and enqueues Jobs with a new Description on the **Pipeline**.
 _Avoid_: Batch, liveness check, availability run
 
 **Pipeline**:
@@ -216,7 +228,7 @@ The dependent steps a single **Job** goes through from **Intake** to the **Inbox
 _Avoid_: Workflow, chain, flow, automated run
 
 **Description Check Prompt**:
-The saved, non-archived Prompt (not in use on its own) assigned to the Pipeline's Description Check, with exactly one Yes / No Question whose yes means the description under check passes. When none is assigned, the Pipeline does not run: Jobs that already have a Description keep it, and new Jobs stay Unchecked.
+The saved, non-archived Prompt (not in use on its own) assigned to the Pipeline's Description Check, with exactly one Yes / No Question whose yes means the description under check passes. When none is assigned, the Pipeline does not run: Jobs that already have a Description keep it, and other Jobs cannot get one.
 _Avoid_: Preflight Prompt, quality check Prompt
 
 **Final Score Prompt**:

@@ -9,12 +9,13 @@ import { inProcessPipelineQueue, type PipelineQueue } from './queue.ts';
 
 export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: JudgmentStore, jev: Jev,
   queue: PipelineQueue = inProcessPipelineQueue(), fetchPage?: PageFetcher,
+  liveOptions?: { giveUpAfterHours?: number; now?: () => Date },
 ) {
   let task: Promise<void> | undefined;
   let closed = false;
   const listeners = new Set<() => void>();
   const changed = () => { for (const listener of listeners) listener(); };
-  const engine = createPipelineEngine(db, pages, judgments, jev, fetchPage, dispatch);
+  const engine = createPipelineEngine(db, pages, judgments, jev, fetchPage, dispatch, liveOptions);
   const unsubscribe = engine.subscribe(changed);
 
   async function drain() {
@@ -48,10 +49,11 @@ export function startPipeline(db: DatabaseSync, pages: JobPageStore, judgments: 
   return {
     engine,
     enqueue(jobId: string) {
-      if (closed) return;
+      if (closed) return false;
       engine.supersede(jobId);
-      if (engine.isEnabled()) dispatch(jobId);
-      else changed();
+      if (engine.isEnabled()) { dispatch(jobId); return true; }
+      changed();
+      return false;
     },
     async runOne(jobId: string): Promise<
       | false

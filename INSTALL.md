@@ -19,7 +19,8 @@ For a local Node installation, you can override the defaults in `~/.config/job-f
 ```json
 {
   "dataDir": "/path/to/job-finder-data",
-  "port": 3000
+  "port": 3000,
+  "giveUpAfterHours": 48
 }
 ```
 
@@ -29,6 +30,7 @@ Environment variables take precedence over the config file.
 | --- | --- | --- |
 | `JOB_FINDER_DATA_DIR` | `data` | Directory for `jobs.sqlite`, cached pages, `candidate-files/`, and `apply-proofs/` |
 | `JOB_FINDER_PORT` | `3000` | HTTP server port |
+| `JOB_FINDER_GIVE_UP_AFTER_HOURS` | `48` | Hours after which a repeated Closed or Inconclusive check result becomes final |
 | `JOB_FINDER_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` in Docker) |
 | `JOB_FINDER_ENV` | `local` | Environment label shown in the sidebar |
 | `TYPESAFE_API_KEY` | — | Bearer token for JEV System 1 scoring (the Node server reads the repo-root `.env` if the key isn't set) |
@@ -46,6 +48,10 @@ npm start
 Open `http://127.0.0.1:3000` (or your configured port). Database migrations apply automatically on startup.
 
 For development with hot reload, run `npm run dev` **instead of** `npm start`. Vite serves both the UI and the API.
+
+When upgrading from an Intake-first Pipeline, the old default YAML is replaced automatically. If you customized an Intake-first graph, the app keeps your YAML and disables the Pipeline until you update the graph on **Pipeline**. Make `fetch-page` the entry step, run `page-check` on a usable Job Page, and make `intake-check` the fallback. See the [fetch-first order](docs/pipeline.md#from-intake-to-a-description).
+
+After this upgrade, run **Refresh Run** on **Runs / Queue** once with scope **All** and **Skip Jobs checked within the last** set to `0`. This populates missing Job Page baselines for matching legacy Jobs. It fetches live postings and can call JEV for meaningful changes.
 
 ## Run with Docker
 
@@ -114,11 +120,11 @@ JSON
 
 Look for `created` in the response. Scoring runs in the background. Watch **Runs / Queue**, then reload **Inbox** with **Sort by** set to **Rating**. The demo Job should have a **Final Score** out of 100.
 
-If the Job is missing after the Queue drains, turn on **Filters → Show jobs with incomplete data**. Open the Job title and choose **Debug** to inspect the Description Check and Final Score. The sample URL has no live Job Page, so scoring depends on the submitted description passing the check. If it failed both checks, look in the **Invalid** Job group on **Judgment**.
+If the Job is missing after the Queue drains, turn on **Filters → Show jobs with incomplete data**. Open the Job title and choose **Debug** to inspect the Description Check and Final Score. The sample URL has no live Job Page, so scoring depends on the submitted description passing the check. If that check failed, the Job stays Unchecked.
 
 ### If Jobs already arrived
 
-Enabling the Pipeline doesn't replay earlier Jobs. Reposting the same URL with an unchanged description won't queue it again.
+Enabling the Pipeline doesn't replay earlier Jobs. Reposting the same URL with an unchanged description won't queue it again unless it is Closed and that result is not final, or it is Unchecked and has no cached Job Page.
 
 Open **Runs / Queue**. **Not run**, **Incomplete** and **Stale** are checked by default. Clear the groups you don't want to score. Keep only **Not run** for Jobs that arrived before setup, or **Incomplete** to retry unfinished scoring. Check the Job count and estimated cost before clicking **Start Run** and confirming.
 

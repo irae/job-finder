@@ -3,7 +3,7 @@ import { computed } from 'vue';
 import type { ListedJob } from '../src/jobs/job.ts';
 import { ratingGauges, type judgmentLines } from './answers.ts';
 import AppIcon from './AppIcon.vue';
-import { hostOf, jobName, salaryFact, shortDate, whereText } from './format.ts';
+import { fmtDate, hostOf, jobName, salaryFact, shortDate, whereText } from './format.ts';
 import JudgmentTags from './JudgmentTags.vue';
 import RatingGauges from './RatingGauges.vue';
 
@@ -23,6 +23,10 @@ const salary = computed(() => props.job.salary ? salaryFact(props.job.salary) : 
 const gauges = computed(() => ratingGauges(props.lines));
 const where = computed(() => whereText(props.job));
 const hasStale = computed(() => props.job.finalScoreStale || props.lines.some(line => line.state === 'Stale'));
+const updatedAt = computed(() => {
+  const at = props.job.descriptionUpdatedAt;
+  return at && !props.job.read && Date.now() - Date.parse(at) < 7 * 86_400_000 ? at : null;
+});
 const canRefresh = computed(() => hasStale.value && interactive.value);
 </script>
 
@@ -55,15 +59,19 @@ const canRefresh = computed(() => hasStale.value && interactive.value);
         <span><a class="posting-link" :href="job.url" target="_blank" rel="noreferrer" @click="$emit('posting')">{{ hostOf(job.url) }} <AppIcon name="ext" /><span class="visually-hidden"> (opens in a new tab)</span></a></span>
       </div>
       <div class="salary-row"><small>Salary</small> <b v-if="salary">{{ salary }}</b><span v-else class="missing">Not recorded</span></div>
-      <JudgmentTags :lines="lines" :state="job.state" :final-score="job.finalScore" :apply-blocker="job.applyBlocker" :apply-blocker-reason="job.applyBlockerReason" :name="name"
+      <div v-if="job.closed || updatedAt" class="tags">
+        <span v-if="job.closed" class="tag closed-tag tone-neutral" :title="`Close reason: ${job.closedReason}`">Closed</span>
+        <span v-if="updatedAt" class="tag updated-tag tone-neutral-blue" :title="`Description updated ${fmtDate(updatedAt)}`">Updated <time :datetime="updatedAt">{{ shortDate(updatedAt) }}</time></span>
+      </div>
+      <JudgmentTags :lines="lines" :state="job.state" :closed="job.closed" :final-score="job.finalScore" :apply-blocker="job.applyBlocker" :apply-blocker-reason="job.applyBlockerReason" :name="name"
         :interactive="interactive" :judging="judging" @judge="$emit('judge', 'missing')" />
       <slot />
     </div>
 
     <div class="job-rail">
       <div v-if="!static" class="job-actions">
-        <button type="button" class="act star" :aria-pressed="job.starred" :disabled="job.state === 'Invalid'"
-          :title="job.state === 'Invalid' ? 'An Invalid Job cannot be Starred' : undefined" :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${name}`" @click="$emit('star')">
+        <button type="button" class="act star" :aria-pressed="job.starred" :disabled="job.state === 'Invalid' && !job.closed"
+          :title="job.state === 'Invalid' && !job.closed ? 'An Invalid Job cannot be Starred' : undefined" :aria-label="`${job.starred ? 'Unstar' : 'Star'} ${name}`" @click="$emit('star')">
           <AppIcon name="star" :fill="job.starred" /><span>{{ job.starred ? 'Starred' : 'Star' }}</span>
         </button>
         <button type="button" class="act read-toggle" :aria-label="`${job.read ? 'Mark unread' : 'Mark read'}: ${name}`" @click="$emit('read')">

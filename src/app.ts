@@ -30,6 +30,8 @@ export type AppOptions = {
   agentTiming?: AgentTiming;
   logJudgmentAction?: (message: string) => void;
   uiDir?: string;
+  giveUpAfterHours?: number;
+  now?: () => Date;
 };
 
 export function createApp(dataDir: string, options: AppOptions = {}) {
@@ -43,12 +45,11 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
   const files = new CandidateFiles(dataDir);
   const agent = new AgentHub(db, options.agentTiming, () => listCandidateEntries(candidates, files));
   const pages = new JobPageStore(db, dataDir);
-  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage);
-  const runner = new RunRunner(db, runs, judgments, pipeline, options.runTiming);
-  const shutdown = new AbortController();
+  const pipeline = startPipeline(db, pages, judgments, jev, options.pipelineQueue, options.fetchPage, options);
+  const runner = new RunRunner(db, runs, judgments, pipeline, options);
   const router = createRouter(
-    new JobStore(db, dataDir), pages, judgments, candidates, runs, runner,
-    jev, agent, files, pipeline, shutdown.signal, options.fetchPage, options.exampleJobs,
+    new JobStore(db, dataDir, options.now), pages, judgments, candidates, runs, runner,
+    jev, agent, files, pipeline, options.exampleJobs,
     options.showAllJobsInArchive ?? process.env.SHOW_ALL_JOBS_IN_ARCHIVE === '1', options.logJudgmentAction, answers,
   );
   const handler = (req: IncomingMessage, res: ServerResponse) => {
@@ -67,7 +68,6 @@ export function createApp(dataDir: string, options: AppOptions = {}) {
     const drained = server.listening ? new Promise<void>((resolve, reject) => {
       server.close(error => error ? reject(error) : resolve());
     }) : undefined;
-    shutdown.abort();
     agent.close();
     const stopped = await Promise.allSettled([drained, runner.close()]);
     const pipelineClosed = await Promise.allSettled([pipeline.close()]);

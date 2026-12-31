@@ -267,6 +267,13 @@ t.test('skill CLI pairs, recovers, acknowledges, saves answers, and posts proof 
   t.equal((JSON.parse(blocker.stdout) as { applyBlocker: string; applyBlockerReason: string }).applyBlocker, 'job-unavailable');
   const archived = await fetch(`${url}/api/jobs/${jobId}?view=archived&incomplete=true`);
   t.equal(((await archived.json()) as { job: { applyBlockerReason: string } }).job.applyBlockerReason, 'Applications are closed');
+  const closed = await runCli(['blocker', jobId, 'job-closed'], env);
+  t.equal(closed.code, 0, closed.stderr);
+  t.match(JSON.parse(closed.stdout), { applyBlocker: 'job-closed', closed: true, closedReason: 'agent:job-closed' });
+  const reference = await runCli(['rest'], env);
+  t.match(reference.stdout, 'job-unavailable, job-closed, candidate-ineligible');
+  const skill = await (await fetch(`${url}/api/agent/skill/files/SKILL.md`)).text();
+  t.match(skill, '`job-unavailable`, `job-closed`, `candidate-ineligible`');
   await fetch(`${url}/api/jobs/${jobId}/apply`, { method: 'POST' });
   const restarted = await fetch(`${url}/api/jobs/${jobId}?view=started&incomplete=true`);
   t.equal(((await restarted.json()) as { job: { applyBlocker: string | null; archived: boolean } }).job.applyBlocker, null);

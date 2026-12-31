@@ -11,20 +11,21 @@ import {
 } from '../../../src/pipeline/definition.ts';
 
 const prefix = `
-  intake-check:
-    type: description-check
-    source: intake
-    input: prompt
   fetch-page:
     type: fetch-page
-    requires:
-      - { step: intake-check, result: false }
   page-check:
     type: description-check
     source: job-page
     input: prompt
     requires:
       - { step: fetch-page, result: true }
+  intake-check:
+    type: description-check
+    source: intake
+    input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
 `;
 
 const yesNo: Question = { id: 1, kind: 'noul', instructions: 'Remote?', yes: '', no: '', dealBreaker: false, threshold: 0.7, criteria: [] };
@@ -54,7 +55,7 @@ describe('parsePipelineYaml', () => {
     expect(parsed.definition.pageCheckId).toBe('page-check');
     expect(parsed.definition.scoringStepIds).toEqual(['scoring']);
     expect(parsed.definition.finalScoreId).toBe('final-score');
-    expect(parsed.definition.order).toEqual(['intake-check', 'fetch-page', 'page-check', 'scoring', 'final-score']);
+    expect(parsed.definition.order).toEqual(['fetch-page', 'page-check', 'intake-check', 'scoring', 'final-score']);
     expect(parsed.definition.byId['scoring']).toEqual({
       id: 'scoring', type: 'prompt-array', input: 'prompt-list', stopIfDealBreakers: false,
       requires: [], requiresOneOf: [{ step: 'intake-check', result: true }, { step: 'page-check', result: true }],
@@ -74,6 +75,13 @@ steps:
     requires-one-of:
       - { step: page-check, result: true }
       - { step: intake-check, result: true }
+  intake-check:
+    type: description-check
+    source: intake
+    input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
   page-check:
     type: description-check
     source: job-page
@@ -82,17 +90,11 @@ steps:
       - { step: fetch-page, result: true }
   fetch-page:
     type: fetch-page
-    requires:
-      - { step: intake-check, result: false }
-  intake-check:
-    type: description-check
-    source: intake
-    input: prompt
 `;
     const parsed = parsePipelineYaml(reordered);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.definition.order).toEqual(['intake-check', 'fetch-page', 'page-check', 'scoring', 'final-score']);
+    expect(parsed.definition.order).toEqual(['fetch-page', 'page-check', 'intake-check', 'scoring', 'final-score']);
   });
 
   test('supports multiple scoring branches, prompt and prompt-array steps, and stop-if-deal-breakers', () => {
@@ -286,7 +288,8 @@ steps:
     const res = parsePipelineYaml(wrongFetch);
     expect(res.ok).toBe(false);
     if (!res.ok) {
-      expect(res.errors.join('\n')).toContain('Fetch step "fetch-page" must require only { step: "intake-check", result: false }');
+      expect(res.errors.join('\n')).toContain('Fetch step "fetch-page" is the entry step');
+      expect(res.errors.join('\n')).toContain('Intake Description Check "intake-check" must fall back');
       expect(res.errors.join('\n')).toContain('Job Page Description Check "page-check" must require only { step: "fetch-page", result: true }');
     }
   });

@@ -57,7 +57,7 @@ Use Authorization: Bearer <token> on every protected endpoint. JSON request bodi
 - GET /api/agent/pending[?includeAcknowledged=1] → { jobs: JobDetail[], candidate: CandidateEntry[] }; default includes apply-clicked, option also includes agent-acknowledged.
 - WebSocket authentication prints one JSON line {"type":"connected","expiresAt":"…","url":"…"} before any apply lines.
 - POST /api/agent/jobs/:id/ack → { id, applied: agent-acknowledged }.
-- POST /api/agent/jobs/:id/blocker body { blocker, reason? } → archived Job with applyBlocker state. Values: job-not-found, job-unavailable, candidate-ineligible, other (other requires reason).
+- POST /api/agent/jobs/:id/blocker body { blocker, reason? } → Job with applyBlocker, archived and closed state. Values: job-not-found, job-unavailable, job-closed, candidate-ineligible, other (other requires reason). The first three also mark the Job Closed; Starred and Applied Closed Jobs stay un-archived.
 - GET /api/agent/answers?limit=50&skip=0 → { answers, total, hasMore } (limit 1–200, skip ≥0).
 - POST /api/agent/jobs/:id/answers body { host?, answers: [{ question, answer, field? }] } → { id, saved, capturedAt }.
 - GET /api/agent/candidate-files[?archived=1] → { files: CandidateEntry[] }.

@@ -105,7 +105,8 @@ t.test('Not run is based on published outcomes, not staged progress', async t =>
 
 t.test('single-Job Pipeline Preview can retry Invalid Jobs and refuses a disabled Pipeline', async t => {
   let accept = false;
-  const app = testApp(t, { fetchPage: async url => ({ kind: 'page', via: 'generic', status: 404, finalUrl: url, contentType: 'text/plain', body: Buffer.from('') }), jev: async input => {
+  const app = testApp(t, { fetchPage: async url => ({ kind: 'page', via: 'generic', status: 200, finalUrl: url, contentType: 'text/html',
+    body: Buffer.from(`<main>${'Write reliable software with a friendly team. '.repeat(10)}</main>`) }), jev: async input => {
     const id = Number(Object.keys(input.questions)[0]);
     return id === 10 ? { model: 'test', answers: { 10: { type: 'noul', noul: accept ? 0.9 : 0.1 } } } : answer(input);
   } });
@@ -160,6 +161,39 @@ t.test('Pipeline preview runs every Job in the group and still previews one Job 
   t.match(single.json(), { job: { finalScore: 100 } });
 });
 
+t.test('Starred Pipeline Preview skips Closed Jobs, and individual attempts explain why they cannot run', async t => {
+  const closedUrl = `${jobUrl}-closed`;
+  const calls: string[] = [];
+  const app = testApp(t, {
+    fetchPage: async target => ({ kind: 'page', via: 'http', status: target === closedUrl ? 404 : 403,
+      finalUrl: target, contentType: 'text/plain', body: Buffer.from('') }),
+    jev: async input => { calls.push(input.state); return answer(input); },
+  });
+  const submit = (url: string, description: string) => inject(app.handler, { method: 'POST', url: '/api/intake',
+    payload: { source: 'synthetic', jobs: [{ url, description }] } });
+  await submit(closedUrl, 'Closed role');
+  await submit(jobUrl, 'Open role');
+  await setJobFlags(app, closedUrl, { starred: true });
+  await setJobFlags(app, jobUrl, { starred: true });
+  await setup(app);
+  await submit(closedUrl, 'Closed role, resubmitted');
+  await app.pipeline.idle();
+  t.same((await urls(app, 'starred')).sort(), [jobUrl, closedUrl].sort());
+
+  const group = await groupPreview(app, 'starred', [closedUrl, jobUrl]);
+  t.equal(group.statusCode, 200, group.body);
+  t.same(group.json().results?.map((row: { url: string }) => row.url), [jobUrl]);
+  t.match(group.json().results?.[0], { job: { finalScore: 100 } });
+  t.equal(calls.some(text => text.includes('Closed role')), false);
+
+  const single = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview-pipeline', payload: { group: 'starred', jobUrl: closedUrl } });
+  const retry = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(closedUrl)}/judge`, payload: { mode: 'missing' } });
+  for (const result of [single, retry]) {
+    t.equal(result.statusCode, 409);
+    t.match(result.json(), { error: /Job is Closed/ });
+  }
+});
+
 t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral', async t => {
   const stoppedUrl = `${jobUrl}-stop`;
   const deferredUrl = `${jobUrl}-defer`;
@@ -168,6 +202,7 @@ t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral
   const app = testApp(t, {
     fetchPage: async target => {
       fetches.push(target);
+      if (target !== deferredUrl) throw new Error('Posting site unavailable');
       return { kind: 'rate-limited', status: 429, retryAfter: '60' };
     },
     jev: async input => {
@@ -192,9 +227,9 @@ t.test('a group Pipeline preview keeps going after a Stop or a Job Page deferral
   t.equal(body.rateLimit, undefined);
   t.equal(body.results.length, 3);
   t.match(body.results[0], { url: stoppedUrl, pipelineError: null, job: { stopped: true } });
-  t.same(body.results[1], { url: deferredUrl, pending: true });
+  t.match(body.results[1], { url: deferredUrl, pending: true });
   t.match(body.results[2], { url: doneUrl, pipelineError: null, job: { stopped: false, incomplete: false, finalScore: 100 } });
-  t.same(fetches, [deferredUrl]);
+  t.same(fetches, [stoppedUrl, deferredUrl, doneUrl]);
   t.same(await urls(app, 'stopped'), [stoppedUrl]);
   t.same(await urls(app, 'best'), [doneUrl]);
 });

@@ -2,21 +2,6 @@ import type { SavedAnswer } from './evaluate.ts';
 import { prepareInput, type JobEvidence } from './inputs.ts';
 import { resolveAnswer, type PromptDraft } from './prompt.ts';
 import type { DescriptionCheck } from '../store/description.ts';
-import type { JudgmentStore } from '../store/judgments.ts';
-import type { Jev } from './jev.ts';
-import type { JevWait } from './cooldown.ts';
-
-export async function checkInPipelineOrder(
-  { intakeText, intakeCheck, pageCheck }: { intakeText: string | null; intakeCheck: DescriptionCheck | null; pageCheck: DescriptionCheck | null },
-  steps: { intake: (text: string) => Promise<DescriptionCheck | null>; page: () => Promise<void> },
-) {
-  let intake = intakeCheck;
-  if (intakeText && intake === null) {
-    intake = await steps.intake(intakeText);
-    if (intake === null) return;
-  }
-  if (intake !== 'passed' && pageCheck === null) await steps.page();
-}
 
 export function descriptionCheckEvidence(intake: JobEvidence['intake'], text: string): JobEvidence {
   return { intake, description: { state: null, text } };
@@ -30,20 +15,4 @@ export function resolveDescriptionCheck(prompt: PromptDraft, { answers }: SavedA
   const question = prompt.questions[0]!;
   const result = resolveAnswer(answers[question.id]!, question);
   return result.kind === 'noul' && result.yes ? 'passed' : 'failed';
-}
-
-export async function checkDescription(judgments: JudgmentStore, jev: Jev,
-  { url, prompt, intake, text }: { url: string; prompt: PromptDraft; intake: JobEvidence['intake']; text: string },
-  signal: AbortSignal, canContinue: () => boolean, onWait: (wait: JevWait) => void,
-) {
-  const input = prepareDescriptionCheckInput(prompt, intake, text);
-  while (!signal.aborted && canContinue()) {
-    const { outcome } = await judgments.record({ url, prompt }, input, jev,
-      { stop: signal, discardOnAbort: signal, throttleScope: 'Job Page backfill' });
-    if (signal.aborted) return null;
-    if (outcome.status !== 'Rate limited') return outcome;
-    onWait(outcome);
-    await judgments.jevCooldown.wait(signal, onWait);
-  }
-  return null;
 }

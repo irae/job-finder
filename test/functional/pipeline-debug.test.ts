@@ -61,7 +61,7 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
 }
 
 t.test('Debug shows a Description passed from Intake with its Judgment and no Job Page', async t => {
-  const { put, enablePipeline, intake, debug } = setup(t);
+  const { put, enablePipeline, intake, debug } = setup(t, { fetchPage: async () => page(403) });
   await put('/api/prompts/1', check);
   await enablePipeline(1);
   await intake([{ url: url('intake'), description: 'Strong role' }]);
@@ -74,7 +74,7 @@ t.test('Debug shows a Description passed from Intake with its Judgment and no Jo
   });
 });
 
-t.test('Debug shows a Description passed from the Job Page, both checks, and the Job Page fetch', async t => {
+t.test('Debug shows a Description passed from the Job Page without an Intake check', async t => {
   const { put, enablePipeline, intake, debug } = setup(t);
   await put('/api/prompts/1', check);
   await enablePipeline(1);
@@ -82,23 +82,24 @@ t.test('Debug shows a Description passed from the Job Page, both checks, and the
   const result = await debug('page');
   t.match(result, {
     description: 'page',
-    intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
+    intake: { result: null, judgment: null },
     page: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
     jobPage: { status: 200, fetchedAt: String },
   });
   t.ok(!Number.isNaN(Date.parse(result.jobPage.fetchedAt)));
 });
 
-t.test('Debug shows an Invalid Job with an unusable Job Page', async t => {
+t.test('Debug records the Closed check without a cached Job Page', async t => {
   const { put, enablePipeline, intake, debug } = setup(t, { fetchPage: async () => page(404) });
   await put('/api/prompts/1', check);
   await enablePipeline(1);
   await intake([{ url: url('invalid'), description: 'Weak' }]);
   t.match(await debug('invalid'), {
     description: null,
-    intake: { result: 'failed', judgment: { state: 'Answered' } },
-    page: { result: 'failed', judgment: null },
-    jobPage: { status: 404 },
+    intake: { result: null, judgment: null },
+    page: { result: null, judgment: null },
+    jobPage: null,
+    lastCheck: { outcome: 'closed:http-404', inconclusiveCount: 0, streakStartedAt: String, final: false },
   });
 });
 
@@ -118,7 +119,7 @@ t.test('Debug shows the Final Score Prompt Judgment', async t => {
 
 t.test('descriptionCounts follow the flow and include Archived and Applied Jobs', async t => {
   const { app, put, enablePipeline, intake, counts } = setup(t, {
-    fetchPage: async target => target === url('invalid') ? page(404) : page(),
+    fetchPage: async target => target === url('invalid') ? page(200, 'A directory of contacts and terms for the applicant portal. '.repeat(8)) : target === url('applied') ? page(403) : page(),
   });
   t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 0, invalid: 0, unchecked: 0 });
   await put('/api/prompts/1', check);
@@ -135,6 +136,20 @@ t.test('descriptionCounts follow the flow and include Archived and Applied Jobs'
   await setJobFlags(app, url('waiting'), { archived: true });
   await setJobFlags(app, url('applied'), { applied: 'user-confirmed' });
   t.same(await counts(), { passedFromIntake: 1, passedFromJobPage: 1, invalid: 1, unchecked: 1 }, 'enabling Pipeline does not catch up the earlier Job');
+});
+
+t.test('Closed Jobs count only if they have a Description', async t => {
+  let closing = false;
+  const { put, enablePipeline, intake, counts } = setup(t, { fetchPage: async target =>
+    closing ? page(404) : target === url('invalid') ? page(200, 'A directory of contacts and terms for the applicant portal. '.repeat(8)) : page(),
+  });
+  await put('/api/prompts/1', check);
+  await enablePipeline(1);
+  await intake([{ url: url('invalid') }, { url: url('passed') }]);
+  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 1, unchecked: 0 });
+  closing = true;
+  await intake([{ url: url('unchecked') }, { url: url('invalid'), description: 'New feed' }, { url: url('passed'), description: 'New feed' }]);
+  t.same(await counts(), { passedFromIntake: 0, passedFromJobPage: 1, invalid: 0, unchecked: 0 });
 });
 
 t.test('Debug and descriptionCounts after the migration keep results without migration flags', async t => {

@@ -1,7 +1,7 @@
 export const views = ['inbox', 'unread', 'starred', 'started', 'applied', 'archived'] as const;
 export type View = typeof views[number];
 export type AppliedState = 'apply-clicked' | 'agent-acknowledged' | 'user-confirmed' | 'agent-confirmed' | null;
-export const applyBlockers = ['job-not-found', 'job-unavailable', 'candidate-ineligible', 'other'] as const;
+export const applyBlockers = ['job-not-found', 'job-unavailable', 'job-closed', 'candidate-ineligible', 'other'] as const;
 export type ApplyBlocker = typeof applyBlockers[number];
 export type Flags = { starred: boolean; read: boolean; archived: boolean; applied: AppliedState };
 
@@ -21,6 +21,10 @@ export interface StoredJob extends Job, Flags {
   applyBlocker: ApplyBlocker | null;
   applyBlockerReason: string | null;
   applyBlockerAt: string | null;
+  closed: boolean;
+  closedReason: string | null;
+  closedAt: string | null;
+  descriptionUpdatedAt: string | null;
   postedAt: string | null;
   locations: string[];
   remote: boolean | null;

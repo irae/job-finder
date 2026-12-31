@@ -3,16 +3,8 @@ import { descriptionCheckIssues, finalScoreIssues, isId, isObject, promptIssues,
 import { usesPill } from '../judgment/pills.ts';
 
 export const DEFAULT_PIPELINE_YAML = `steps:
-  intake-check:
-    type: description-check
-    source: intake
-    input: prompt
-
   fetch-page:
     type: fetch-page
-    requires:
-      - step: intake-check
-        result: false
 
   page-check:
     type: description-check
@@ -21,6 +13,16 @@ export const DEFAULT_PIPELINE_YAML = `steps:
     requires:
       - step: fetch-page
         result: true
+
+  intake-check:
+    type: description-check
+    source: intake
+    input: prompt
+    requires-one-of:
+      - step: fetch-page
+        result: false
+      - step: page-check
+        result: false
 
   scoring:
     type: prompt-array
@@ -263,7 +265,7 @@ function simulateGraph(
   return outcomes;
 }
 
-export function parsePipelineYaml(yaml: string): ParseResult {
+export function parsePipelineYaml(yaml: string, allowStoredLegacyGraph = false): ParseResult {
   if (typeof yaml !== 'string' || !yaml.trim()) {
     return { ok: false, errors: ['Pipeline YAML must not be empty.'] };
   }
@@ -426,11 +428,17 @@ export function parsePipelineYaml(yaml: string): ParseResult {
   const pageCheck = pageChecks[0]!;
   const finalScore = finalScores[0]!;
 
-  if (intakeCheck.requires.length || intakeCheck.requiresOneOf.length) {
-    errors.push(`Intake Description Check "${intakeCheck.id}" is the entry step and must not declare dependencies.`);
-  }
-  if (fetchPage.requiresOneOf.length || fetchPage.requires.length !== 1 || !sameCondition(fetchPage.requires[0]!, { step: intakeCheck.id, result: false })) {
-    errors.push(`Fetch step "${fetchPage.id}" must require only { step: "${intakeCheck.id}", result: false }.`);
+  const legacy = allowStoredLegacyGraph && !intakeCheck.requires.length && !intakeCheck.requiresOneOf.length
+    && !fetchPage.requiresOneOf.length && fetchPage.requires.length === 1
+    && sameCondition(fetchPage.requires[0]!, { step: intakeCheck.id, result: false });
+  if (!legacy) {
+    if (fetchPage.requires.length || fetchPage.requiresOneOf.length) {
+      errors.push(`Fetch step "${fetchPage.id}" is the entry step and must not declare dependencies.`);
+    }
+    if (intakeCheck.requires.length || intakeCheck.requiresOneOf.length !== 2
+      || ![fetchPage.id, pageCheck.id].every(id => intakeCheck.requiresOneOf.some(ref => sameCondition(ref, { step: id, result: false })))) {
+      errors.push(`Intake Description Check "${intakeCheck.id}" must fall back with requires-one-of: { step: "${fetchPage.id}", result: false } or { step: "${pageCheck.id}", result: false }.`);
+    }
   }
   if (pageCheck.requiresOneOf.length || pageCheck.requires.length !== 1 || !sameCondition(pageCheck.requires[0]!, { step: fetchPage.id, result: true })) {
     errors.push(`Job Page Description Check "${pageCheck.id}" must require only { step: "${fetchPage.id}", result: true }.`);
@@ -444,26 +452,30 @@ export function parsePipelineYaml(yaml: string): ParseResult {
 
   if (errors.length) return { ok: false, errors };
 
-  const intakePassFixed: Record<string, SimOutcome> = {
-    [intakeCheck.id]: { status: 'finished', result: true },
-    [fetchPage.id]: { status: 'skipped' },
-    [pageCheck.id]: { status: 'skipped' },
+  const finished = (result: boolean): SimOutcome => ({ status: 'finished', result });
+  const skipped: SimOutcome = { status: 'skipped' };
+  const pagePassFixed = {
+    [intakeCheck.id]: legacy ? finished(false) : skipped,
+    [fetchPage.id]: finished(true),
+    [pageCheck.id]: finished(true),
   };
-  const pagePassFixed: Record<string, SimOutcome> = {
-    [intakeCheck.id]: { status: 'finished', result: false },
-    [fetchPage.id]: { status: 'finished', result: true },
-    [pageCheck.id]: { status: 'finished', result: true },
+  const bothFailedFixed = {
+    [intakeCheck.id]: finished(false),
+    [fetchPage.id]: finished(true),
+    [pageCheck.id]: finished(false),
   };
-  const bothFailedFixed: Record<string, SimOutcome> = {
-    [intakeCheck.id]: { status: 'finished', result: false },
-    [fetchPage.id]: { status: 'finished', result: true },
-    [pageCheck.id]: { status: 'finished', result: false },
+  const fetchFailedFixed = {
+    [intakeCheck.id]: finished(false),
+    [fetchPage.id]: finished(false),
+    [pageCheck.id]: skipped,
   };
-  const fetchFailedFixed: Record<string, SimOutcome> = {
-    [intakeCheck.id]: { status: 'finished', result: false },
-    [fetchPage.id]: { status: 'finished', result: false },
-    [pageCheck.id]: { status: 'skipped' },
-  };
+  const intakePassCases = legacy
+    ? [{ [intakeCheck.id]: finished(true), [fetchPage.id]: skipped, [pageCheck.id]: skipped }]
+    : [bothFailedFixed, fetchFailedFixed].map(fixed => ({ ...fixed, [intakeCheck.id]: finished(true) }));
+  const passCases = [
+    ...intakePassCases.map(fixed => ['when Intake Description Check passes', fixed] as const),
+    ['when Job Page Description Check passes', pagePassFixed] as const,
+  ];
 
   const gatedSteps = [...scoringSteps, finalScore];
   for (const [label, fixed] of [['when both Description Checks fail', bothFailedFixed], ['when Fetch Page fails', fetchFailedFixed]] as const) {
@@ -475,7 +487,7 @@ export function parsePipelineYaml(yaml: string): ParseResult {
     }
   }
 
-  for (const [label, fixed] of [['when Intake Description Check passes', intakePassFixed], ['when Job Page Description Check passes', pagePassFixed]] as const) {
+  for (const [label, fixed] of passCases) {
     const sim = simulateGraph(order, byId, fixed);
     for (const step of gatedSteps) {
       if (sim[step.id]?.status !== 'finished') {
@@ -486,7 +498,7 @@ export function parsePipelineYaml(yaml: string): ParseResult {
 
   if (!errors.length) {
     for (const scoring of scoringSteps) {
-      for (const fixed of [intakePassFixed, pagePassFixed]) {
+      for (const [, fixed] of passCases) {
         const sim = simulateGraph(order, byId, { ...fixed, [scoring.id]: { status: 'skipped' } });
         if (sim[finalScore.id]?.status === 'finished') {
           errors.push(`Final Score "${finalScore.id}" must wait for successful completion of every ordinary scoring step ("${scoring.id}" can be bypassed).`);

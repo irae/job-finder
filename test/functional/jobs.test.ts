@@ -9,7 +9,7 @@ import { createApp } from '../../src/app.ts';
 import { setCandidateDocument, setJobFlags, setPipeline, testApp } from './helpers.ts';
 
 const app = testApp(t);
-const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null };
+const noMetadata = { locations: [], remote: null, hybrid: null, salary: null, applyBlocker: null, applyBlockerReason: null, applyBlockerAt: null, closed: false, closedReason: null, closedAt: null, descriptionUpdatedAt: null };
 const unchecked = { state: 'Unchecked', incomplete: false, stopped: false, finalScore: null, finalScoreStale: false, lastJudged: null, judgments: [] };
 const getJobs = (query = '') => inject(app.handler, { method: 'GET', url: `/api/jobs${query}` });
 
@@ -104,10 +104,10 @@ t.test('GET /api/jobs/:id projects stored fields and follows list order', async 
   const first = await lookup(urls[0]!);
   t.equal(first.statusCode, 200);
   t.equal(first.headers['cache-control'], 'no-store');
-  t.same(first.json(), { job: { ...list[0], description: null, state: 'Unchecked', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: encodeJobId(urls[1]!), hidden: false, position: 1, total: 4, judgments: [], debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, finalScore: null } });
+  t.same(first.json(), { job: { ...list[0], description: null, state: 'Unchecked', locations: ['Region'], remote: true, hybrid: true, salary: { min: 100, max: 200, currency: 'USD', period: 'year', estimated: true }, minYearsExp: 0, maxYearsExp: 5 }, previous: null, next: encodeJobId(urls[1]!), hidden: false, position: 1, total: 4, judgments: [], debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, lastCheck: { at: null, outcome: null, inconclusiveCount: 0, streakStartedAt: null, final: false }, finalScore: null } });
   for (let i = 1; i < urls.length; i++) {
     const result = (await lookup(urls[i]!)).json();
-    t.same(result, { job: { ...list[i], description: null, state: 'Unchecked', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: encodeJobId(urls[i - 1]!), next: urls[i + 1] ? encodeJobId(urls[i + 1]!) : null, hidden: false, position: i + 1, total: 4, judgments: [], debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, finalScore: null } });
+    t.same(result, { job: { ...list[i], description: null, state: 'Unchecked', locations: [], remote: null, hybrid: null, salary: null, minYearsExp: null, maxYearsExp: null }, previous: encodeJobId(urls[i - 1]!), next: urls[i + 1] ? encodeJobId(urls[i + 1]!) : null, hidden: false, position: i + 1, total: 4, judgments: [], debug: { description: null, intake: { result: null, judgment: null }, page: { result: null, judgment: null }, jobPage: null, lastCheck: { at: null, outcome: null, inconclusiveCount: 0, streakStartedAt: null, final: false }, finalScore: null } });
   }
   const hidden = await inject(isolated.handler, `/api/jobs/${encodeJobId(urls[0]!)}?view=starred&incomplete=true`);
   t.match(hidden.json(), { hidden: true, position: null, total: 0, previous: null, next: null });
@@ -181,7 +181,7 @@ t.test('stars default to false after migration, persist across restarts, and sur
     inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(url)}/flags`, payload: { starred } });
   const list = async (app: typeof first) => (await inject(app.handler, '/api/jobs?incomplete=true')).json().jobs as { url: string; starred: boolean }[];
   t.same((await list(first)).map(job => job.starred), [false]);
-  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false, applied: null });
+  t.same((await star(first, 'https://example.com/old', true)).json(), { id: encodeJobId('https://example.com/old'), starred: true, read: false, archived: false, applied: null, closed: false });
   t.equal((await star(first, 'https://example.com/missing', true)).statusCode, 404);
   t.equal((await star(first, 'https://example.com/old', 'yes')).statusCode, 400);
   await inject(first.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/old', title: 'Changed' }] } });

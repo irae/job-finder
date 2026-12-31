@@ -355,7 +355,13 @@ t.test('out-of-order completions never let a late older result displace a newer 
 t.test('superseded Intake Pipeline scoring call never displaces newer revision answer', async t => {
   const scoringAStarted = gate();
   const scoringARelease = gate();
+  const jobUrl = url('intake-race');
+  const first = 'Description A: backend systems and event processing. '.repeat(10).trim();
+  const second = 'Description B: graphic design with branding, illustration and typography. '.repeat(10).trim();
+  let posting = first;
   const app = testApp(t, {
+    fetchPage: async () => ({ kind: 'page', via: 'http', status: 200, finalUrl: jobUrl, contentType: 'text/html',
+      body: Buffer.from(`<html><body><main>${posting}</main></body></html>`) }),
     jev: async input => {
       if (input.questions[10]) return answersFor(input, { noul: 0.9 });
       if (input.questions[20] && input.state.includes('Description A')) {
@@ -367,7 +373,6 @@ t.test('superseded Intake Pipeline scoring call never displaces newer revision a
       return answersFor(input, { score: 3 });
     },
   });
-  const jobUrl = url('intake-race');
   await setCandidateDocument(app, 'profile', 'Profile');
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/1', payload: checkPrompt });
   await inject(app.handler, { method: 'PUT', url: '/api/prompts/2', payload: fitPrompt });
@@ -376,23 +381,24 @@ t.test('superseded Intake Pipeline scoring call never displaces newer revision a
 
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Description A' }] } });
   await scoringAStarted.promise;
+  posting = second;
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Description B' }] } });
   scoringARelease.resolve();
   await app.pipeline.idle();
 
   const detail = (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json();
-  t.equal(detail.job.description, 'Description B');
+  t.equal(detail.job.description, second);
   t.match(detail.judgments.find((j: { prompt: { id: number } }) => j.prompt.id === 2), {
     state: 'Answered', answer: { answers: { 20: { noul: 0.91 } } },
   });
   t.equal(countJudgments(app.dataDir, jobUrl, 2), 1);
-  t.match(readFacts(app.dataDir, jobUrl, 2), { description_digest: sha('Description B') });
+  t.match(readFacts(app.dataDir, jobUrl, 2), { description_digest: sha(second) });
 });
 
 t.test('Description Checks keep both sources distinct and Example Jobs keep history without judgment_facts', async t => {
   const exampleUrl = url('example-keep');
   let exampleCalls = 0;
-  const pageText = 'Write reliable software and work with teammates to improve it. '.repeat(5).trim();
+  const pageText = 'Weak page. Write reliable software and work with teammates to improve it. '.repeat(5).trim();
   const app = testApp(t, {
     exampleJobs: () => [{ url: exampleUrl, title: 'Example', company: 'Co', page: 'Example body' }],
     fetchPage: async () => ({
@@ -412,16 +418,16 @@ t.test('Description Checks keep both sources distinct and Example Jobs keep hist
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
 
   const jobUrl = url('two-sources');
-  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Weak intake' }] } });
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Intake text' }] } });
   await app.pipeline.idle();
 
   t.equal(countJudgments(app.dataDir, jobUrl, 1), 2, 'both Intake and Job Page Description Checks stay stored');
   t.equal(readFacts(app.dataDir, jobUrl, 1), undefined, 'Description Check does not write judgment_facts');
   const detail = (await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json();
   t.match(detail.debug, {
-    description: 'page',
-    intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
-    page: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
+    description: 'intake',
+    intake: { result: 'passed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.9 } } } } },
+    page: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
   });
 
   const p1 = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview', payload: { jobUrl: exampleUrl, promptId: 2, group: 'examples' } });
@@ -851,14 +857,15 @@ for (const order of ['Run first', 'Example first']) {
   });
 }
 
-t.test('a Job Page backfill that relies on a saved Intake answer keeps it through a scoring replacement', async t => {
-  const pageText = 'The backfill role builds reliable software with a friendly team. '.repeat(6).trim();
-  const jobUrl = url('backfill-shared');
+t.test('a Pipeline retry that relies on a saved Intake answer keeps it through a scoring replacement', async t => {
+  const pageText = 'The retried role builds reliable software with a friendly team. '.repeat(6).trim();
+  const jobUrl = url('retry-shared');
   const checkStub: PromptDraft = { ...checkPrompt, id: 5, title: 'Other check', context: 'Check:\n<Job>',
     questions: [{ ...checkPrompt.questions[0]!, id: 50 }] };
+  let pageAvailable = false;
   const app = testApp(t, {
     fetchPage: async () => ({
-      kind: 'page' as const, via: 'http', status: 200, finalUrl: jobUrl, contentType: 'text/html',
+      kind: 'page' as const, via: 'http', status: pageAvailable ? 200 : 403, finalUrl: jobUrl, contentType: 'text/html',
       body: Buffer.from(`<html><body><main>${pageText}</main></body></html>`),
     }),
     jev: async input => {
@@ -879,7 +886,10 @@ t.test('a Job Page backfill that relies on a saved Intake answer keeps it throug
   t.match(readFacts(app.dataDir, jobUrl, 1), { noul_probabilities: JSON.stringify({ 10: 0.1 }) });
 
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
-  t.equal((await inject(app.handler, '/api/job-pages/backfill')).statusCode, 200);
+  const retry = () => inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(jobUrl)}/judge`, payload: { mode: 'missing' } });
+  t.equal((await retry()).statusCode, 200);
+  pageAvailable = true;
+  t.equal((await retry()).statusCode, 200);
   t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, { intake: { result: 'failed' }, page: { result: 'passed' } });
 
   await setPipeline(app, { descriptionCheck: 5, scoring: [1], finalScore: 3 });
@@ -890,7 +900,7 @@ t.test('a Job Page backfill that relies on a saved Intake answer keeps it throug
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   t.match((await inject(app.handler, `/api/jobs/${encodeJobId(jobUrl)}`)).json().debug, {
     intake: { result: 'failed', judgment: { state: 'Answered', answer: { answers: { 10: { noul: 0.1 } } } } },
-  }, 'the Intake answer the backfill relied on survives');
+  }, 'the Intake answer the retry relied on survives');
 });
 
 for (const first of ['Description Check', 'scoring'] as const) {
@@ -902,7 +912,7 @@ for (const first of ['Description Check', 'scoring'] as const) {
     const release = [gate(), gate()];
     let checkCalls = 0;
     const app = testApp(t, {
-      fetchPage: async () => ({ kind: 'page' as const, via: 'http', status: 404, finalUrl: jobUrl, contentType: 'text/html', body: Buffer.from('') }),
+      fetchPage: async () => ({ kind: 'page' as const, via: 'http', status: 403, finalUrl: jobUrl, contentType: 'text/html', body: Buffer.from('') }),
       jev: async input => {
         if (input.questions[50]) return answersFor(input, { noul: 0.9 });
         if (input.questions[10]) {

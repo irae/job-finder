@@ -11,6 +11,7 @@ type Line = ReturnType<typeof judgmentLines>[number];
 const props = defineProps<{
   lines: Line[];
   state?: 'Unchecked' | 'Invalid' | null;
+  closed?: boolean;
   finalScore: number | null;
   applyBlocker?: ApplyBlocker | null;
   applyBlockerReason?: string | null;
@@ -34,11 +35,11 @@ const probability = (line: Line) => line.detail ? `${line.result!.kind === 'noul
 <template>
   <template v-if="state === 'Unchecked'">
     <ApplyBlockerPill :blocker="applyBlocker" :reason="applyBlockerReason" />
-    <span class="state-chip">Unchecked · no description yet</span>
+    <span v-if="!closed" class="state-chip">Unchecked · no description yet</span>
   </template>
   <template v-else-if="state === 'Invalid'">
     <ApplyBlockerPill :blocker="applyBlocker" :reason="applyBlockerReason" />
-    <span class="state-chip">Invalid · its Job Page has no usable description</span>
+    <span v-if="!closed" class="state-chip">Invalid · its Job Page has no usable description</span>
   </template>
   <template v-else>
     <div v-if="blocked.length" class="deal-strip">

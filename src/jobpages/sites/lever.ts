@@ -1,5 +1,5 @@
 import { facts, salary } from '../metadata.ts';
-import { escape, type Site } from './site.ts';
+import { escape, isBlank, type Site } from './site.ts';
 
 export const lever: Site = {
   via: 'lever',
@@ -7,6 +7,13 @@ export const lever: Site = {
     if (!['jobs.lever.co', 'jobs.eu.lever.co'].includes(url.hostname) || parts.length < 2 || !/^[0-9a-f-]{36}$/i.test(parts[1]!)) return null;
     const api = url.hostname === 'jobs.lever.co' ? 'api.lever.co' : 'api.eu.lever.co';
     return `https://${api}/v0/postings/${encodeURIComponent(parts[0]!)}/${parts[1]}`;
+  },
+  classifyClosed(posting) {
+    if (!posting) return null;
+    if (typeof posting.state === 'string' && ['closed', 'archived'].includes(posting.state.toLowerCase())) return 'ats-closed';
+    if (posting.ok === false) return posting.error == null || posting.error === 'Document not found' ? 'ats-closed' : null;
+    const noLists = posting.lists == null || (Array.isArray(posting.lists) && posting.lists.length === 0);
+    return posting.error == null && noLists && [posting.description, posting.salaryDescription, posting.additional].every(isBlank) ? 'ats-empty' : null;
   },
   descriptionHtml(posting) {
     if (typeof posting?.description !== 'string') return null;

@@ -37,7 +37,7 @@ export function eligibility(finalScore: number | null, hasDealBreaker: boolean):
 export function applyBlockerPill(blocker: ApplyBlocker | null, reason: string | null) {
   if (!blocker) return null;
   const labels: Record<ApplyBlocker, string> = {
-    'job-not-found': 'Not found', 'job-unavailable': 'Unavailable', 'candidate-ineligible': 'Ineligible', other: 'Other',
+    'job-not-found': 'Not found', 'job-unavailable': 'Unavailable', 'job-closed': 'Reported closed', 'candidate-ineligible': 'Ineligible', other: 'Other',
   };
   return { label: labels[blocker], tone: 'negative' as const, why: reason ?? '' };
 }

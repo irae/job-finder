@@ -6,7 +6,7 @@ import { plural } from './format.ts';
 import { agentStatus, connectAgentStream, disconnectAgent } from './agent-stream.ts';
 import AppIcon from './AppIcon.vue';
 import type { IconName } from './icons.ts';
-import { connectIfRunning, selectionSummary, sidebarRun } from './run-stream.ts';
+import { connectIfRunning, refreshScopeLabels, selectionSummary, sidebarRun } from './run-stream.ts';
 import { appStatus, counts, refreshCounts, refreshStatus, showToast } from './triage.ts';
 
 const route = useRoute();
@@ -64,7 +64,7 @@ onMounted(() => { void refreshCounts(); void refreshStatus(); connectIfRunning()
       <strong>{{ sidebarRun.status === 'finalization-failed' ? 'Finalization failed' : sidebarRun.status === 'stopping' ? 'Stopping…' : sidebarRun.waitingRetry?.probing ? 'checking JEV availability' : sidebarRun.waitingRetry ? '429 wait' : 'Running' }}</strong>
       · {{ sidebarRun.processed.toLocaleString() }} / {{ sidebarRun.total.toLocaleString() }}
       ({{ sidebarRun.total ? Math.round(sidebarRun.processed / sidebarRun.total * 100) : 0 }}%)
-      <br>{{ selectionSummary(sidebarRun.selection) }} · {{ plural(sidebarRun.workers, 'worker') }}<template v-if="sidebarRun.jobsError"> · {{ plural(sidebarRun.jobsError, 'error') }}</template>
+      <br>{{ sidebarRun.kind === 'refresh' ? `Refresh Run · ${refreshScopeLabels[sidebarRun.refresh.scope]}` : selectionSummary(sidebarRun.selection) }} · {{ plural(sidebarRun.workers, 'worker') }}<template v-if="sidebarRun.kind !== 'refresh' && sidebarRun.jobsError"> · {{ plural(sidebarRun.jobsError, 'error') }}</template>
     </RouterLink>
     <div v-if="agentStatus.status === 'connected'" class="sidebar-agent is-connected" role="status">
       <div class="sidebar-agent-head">

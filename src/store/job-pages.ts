@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Extracted } from '../jobpages/html.ts';
-import { jobDescriptionChecksReader, recordDescriptionCheck, refreshEvidenceDigests, uncheckedJobUrls, type DescriptionCheck, type DescriptionSource } from './description.ts';
+import { refreshEvidenceDigests } from './description.ts';
 
 export interface FetchedPage {
   via: string;
@@ -24,6 +24,10 @@ export interface SavedJobPage extends Omit<FetchedPage, 'body'> {
 export const isJson = (contentType: string | null) => /json/i.test(contentType ?? '');
 export const isSuccess = (status: number) => status >= 200 && status < 300;
 
+export function usablePageDescription(page: Pick<SavedJobPage, 'status' | 'description'>) {
+  return isSuccess(page.status) && page.description?.trim() ? page.description : null;
+}
+
 export function rawFileName(url: string, fetchedAt: string, contentType: string | null) {
   const hash = createHash('sha256').update(url).digest('hex');
   return `job-pages/${hash}-${fetchedAt.replace(/[:.]/g, '-')}.${isJson(contentType) ? 'json' : 'html'}`;
@@ -42,18 +46,6 @@ export class JobPageStore {
 
   constructor(db: DatabaseSync, dataDir: string) { this.db = db; this.dataDir = dataDir; }
 
-  jobsWithoutPassedPage(): string[] {
-    return (this.db.prepare(`SELECT url FROM jobs WHERE page_check IS NOT 'passed' ORDER BY first_seen, url`).all() as { url: string }[]).map(row => row.url);
-  }
-
-  uncheckedJobUrls(): string[] {
-    return [...uncheckedJobUrls(this.db)];
-  }
-
-  descriptionChecks(url: string) {
-    return jobDescriptionChecksReader(this.db)(url);
-  }
-
   get(url: string): SavedJobPage | null {
     return (this.db.prepare(`SELECT ${columns} FROM job_pages WHERE url = ?`).get(url) as unknown as SavedJobPage) ?? null;
   }
@@ -67,16 +59,21 @@ export class JobPageStore {
   }
 
   save(url: string, page: FetchedPage, extracted: Extracted | null) {
-    const rawFile = rawFileName(url, page.fetchedAt, page.contentType);
-    writeRawFile(this.dataDir, rawFile, page.body);
-    this.db.exec('BEGIN');
+    let rawFile = rawFileName(url, page.fetchedAt, page.contentType);
+    try { writeRawFile(this.dataDir, rawFile, page.body); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      rawFile = rawFile.replace(/\.[^.]+$/, ext => `-${randomUUID()}${ext}`);
+      writeRawFile(this.dataDir, rawFile, page.body);
+    }
+    this.db.exec('SAVEPOINT save_job_page');
     try {
       this.db.prepare('INSERT OR REPLACE INTO job_pages (url,via,status,final_url,content_type,raw_file,fetched_at,description,method,metadata) VALUES (?,?,?,?,?,?,?,?,?,?)')
         .run(url, page.via, page.status, page.finalUrl, page.contentType, rawFile, page.fetchedAt, extracted?.description ?? null, extracted?.method ?? null, extracted ? JSON.stringify(extracted.metadata) : null);
       this.db.prepare('DELETE FROM job_page_deferrals WHERE url = ?').run(url);
       refreshEvidenceDigests(this.db, url);
-      this.db.exec('COMMIT');
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+      this.db.exec('RELEASE save_job_page');
+    } catch (error) { this.db.exec('ROLLBACK TO save_job_page; RELEASE save_job_page'); throw error; }
   }
 
   setDescription(url: string, extracted: Extracted | null) {
@@ -87,10 +84,6 @@ export class JobPageStore {
       refreshEvidenceDigests(this.db, url);
       this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
-  }
-
-  recordCheck(url: string, source: DescriptionSource, result: DescriptionCheck) {
-    recordDescriptionCheck(this.db, url, source, result);
   }
 
   refreshAfter(url: string): string | null {

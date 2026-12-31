@@ -70,7 +70,8 @@ export function postApplyBlocker(store: JobStore, agent: AgentHub) {
       if (!url) throw new RequestError(404, 'Job not found');
       const saved = store.setApplyBlocker(url, body.blocker as ApplyBlocker, reason || null);
       if (saved === 'not-found') throw new RequestError(404, 'Job not found');
-      respond(res, 200, { id, applied: null, archived: true, applyBlocker: saved.blocker, applyBlockerReason: saved.reason, applyBlockerAt: saved.blockedAt });
+      respond(res, 200, { id, applied: saved.applied, archived: saved.archived, applyBlocker: saved.applyBlocker, applyBlockerReason: saved.applyBlockerReason,
+        applyBlockerAt: saved.applyBlockerAt, closed: saved.closed, closedReason: saved.closedReason });
     } catch (error) {
       if (error instanceof RequestError) respond(res, error.status, { ...error.details, error: error.message });
       else respond(res, 500, { error: 'Could not save Apply Blocker' });

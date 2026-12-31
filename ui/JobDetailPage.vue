@@ -113,11 +113,11 @@ async function applyJob() {
       return;
     }
     const result = await response.json() as { dispatched: boolean; applied: 'apply-clicked' };
-    const hadBlocker = !!job.applyBlocker;
+    const reload = !!job.applyBlocker || job.closed;
     job.read = true;
     job.applied = result.applied;
     void refreshCounts();
-    if (hadBlocker) await loadJob(true);
+    if (reload) await loadJob(true);
     if (!result.dispatched) {
       showPairingPanel.value = true;
       pairingRequestId.value += 1;
@@ -185,8 +185,8 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
           :disabled="applyState === 'sending' || applyState === 'sent' || isConfirmedApplied(state.job.applied)"
           @click="applyJob">{{ applyState === 'sent' ? 'Sent' : 'Apply' }}</button>
         <span v-if="applyState === 'error'" class="apply-feedback is-error" role="alert">Error</span>
-        <button class="act star" type="button" :aria-pressed="state.job.starred" :disabled="state.job.state === 'Invalid'"
-          :title="state.job.state === 'Invalid' ? 'An Invalid Job cannot be Starred' : undefined"
+        <button class="act star" type="button" :aria-pressed="state.job.starred" :disabled="state.job.state === 'Invalid' && !state.job.closed"
+          :title="state.job.state === 'Invalid' && !state.job.closed ? 'An Invalid Job cannot be Starred' : undefined"
           :aria-label="`${state.job.starred ? 'Unstar' : 'Star'} ${jobName(state.job)}`"
           @click="setJobFlags({ starred: !readyJob()!.starred })"><AppIcon name="star" :fill="state.job.starred" /><span>{{ state.job.starred ? 'Starred' : 'Star' }}</span></button>
         <button class="act read-toggle" type="button" @click="setJobFlags({ read: !readyJob()!.read })"><AppIcon :name="state.job.read ? 'unread' : 'read'" /><span>{{ state.job.read ? 'Mark unread' : 'Mark read' }}</span></button>
@@ -208,7 +208,11 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
       <p v-if="state.hidden" role="status" class="hidden-note">Not in this view’s list with its current filters. Opened directly.</p>
       <section class="panel judgment-panel" aria-labelledby="judgment-title">
         <h2 id="judgment-title" class="panel-title">judgment</h2>
-        <div v-if="state.job.applyBlocker" class="tags"><ApplyBlockerPill :blocker="state.job.applyBlocker" :reason="state.job.applyBlockerReason" /></div>
+        <div v-if="state.job.closed || state.job.descriptionUpdatedAt || state.job.applyBlocker" class="tags">
+          <span v-if="state.job.closed" class="tag closed-tag tone-neutral" :title="`Close reason: ${state.job.closedReason}`">Closed</span>
+          <span v-if="state.job.descriptionUpdatedAt" class="tag updated-tag tone-neutral-blue" :title="`Description updated ${fmtDate(state.job.descriptionUpdatedAt)}`">Updated <time :datetime="state.job.descriptionUpdatedAt">{{ fmtDate(state.job.descriptionUpdatedAt) }}</time></span>
+          <ApplyBlockerPill :blocker="state.job.applyBlocker" :reason="state.job.applyBlockerReason" />
+        </div>
         <div class="judgment-head">
           <span v-if="judging === 'stale'" class="score-judging" role="status"><span class="judge-loader" aria-hidden="true"></span> Refreshing…</span>
           <component v-else-if="hasStale || state.job.finalScore !== null" :is="hasStale ? 'button' : 'span'" class="final"
@@ -226,7 +230,8 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
           <JudgmentModeSwitch debug />
         </div>
         <JobPipelineDebug v-if="judgmentMode === 'debug'" :debug="state.debug" :state="state.job.state" />
-        <p v-if="state.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
+        <p v-if="state.job.closed && state.job.state" class="judgment-unusable">Closed · This Job has no checked description, so it cannot be judged.</p>
+        <p v-else-if="state.job.state === 'Unchecked'" class="judgment-unusable">Unchecked · This Job has no checked description yet, so it cannot be judged.</p>
         <p v-else-if="state.job.state === 'Invalid'" class="judgment-unusable">Invalid · Its Job Page has no usable description, so it is never judged.</p>
         <p v-else-if="!state.judgments.length" class="judgment-unusable missing">No Prompts are in use. Bind an ordinary Prompt on the Pipeline screen.</p>
         <JudgmentDebugTable v-else-if="judgmentMode === 'detailed' || judgmentMode === 'debug'" :judgments="inUseJudgments" />
@@ -245,6 +250,7 @@ onUnmounted(() => { request++; clearCooldownTimer(); });
             <template v-if="locationFact(state.job)"><dt>Location</dt><dd>{{ locationFact(state.job) }}</dd></template>
             <template v-if="state.job.salary && salaryFact(state.job.salary)"><dt>Salary</dt><dd>{{ salaryFact(state.job.salary) }}</dd></template>
             <template v-if="experienceFact(state.job)"><dt>Experience</dt><dd>{{ experienceFact(state.job) }}</dd></template>
+            <template v-if="state.job.closed"><dt>Closed</dt><dd>{{ [state.job.closedAt && fmtDate(state.job.closedAt), state.job.closedReason].filter(Boolean).join(' · ') }}</dd></template>
             <dt>Triage</dt><dd>{{ triageFact(state.job) }}</dd>
             <dt>Posting</dt><dd><a class="posting-link" :href="state.job.url" target="_blank" rel="noreferrer" @click="setJobFlags({ read: true })">{{ hostOf(state.job.url) }} <AppIcon name="ext" /><span class="visually-hidden"> (opens in a new tab)</span></a></dd>
           </dl>

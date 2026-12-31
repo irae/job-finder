@@ -156,9 +156,10 @@ t.test('Intake, Pipeline Preview, and per-Job retry wait together while a Job Pa
 
 t.test('a non-429 failure is kept as diagnostics, shown for Description Check, and cleared by the next answer', async t => {
   let failPage = true;
+  let livePage = false;
   const fetches: string[] = [];
   const app = testApp(t, {
-    fetchPage: async target => { fetches.push(target); return page(target); },
+    fetchPage: async target => { fetches.push(target); return livePage ? page(target) : { ...page(target), status: 403 }; },
     jev: async input => {
       if (input.state === 'Short intake') return answer(input, 0.1);
       if (failPage) throw new JevError('JEV returned HTTP 500.', { httpStatus: 500, errorKind: 'http' });
@@ -171,6 +172,9 @@ t.test('a non-429 failure is kept as diagnostics, shown for Description Check, a
   await setPipeline(app, { descriptionCheck: 1, scoring: [2], finalScore: 3 });
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: url('broken'), description: 'Short intake' }] } });
   await app.pipeline.idle();
+  livePage = true;
+  await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: url('broken') }] } });
+  await app.pipeline.idle();
   const detail = (await inject(app.handler, `/api/jobs/${encodeJobId(url('broken'))}`)).json();
   t.match(detail.debug.pipelineAttempt.outcomes['page-check'], { status: 'error', reason: 'JEV returned HTTP 500.' });
   t.match(detail.debug.page.failure, { errorKind: 'http', httpStatus: 500, reason: 'JEV returned HTTP 500.', failedAt: String });
@@ -182,11 +186,12 @@ t.test('a non-429 failure is kept as diagnostics, shown for Description Check, a
     t.equal((judgments.prepare('SELECT COUNT(*) AS n FROM jev_failures').get() as { n: number }).n, 1);
   } finally { judgments.close(); }
 
-  await setJobFlags(app, url('broken'), { starred: true });
-  const passive = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload: { promptId: 1, jobUrl: url('broken'), group: 'starred', input: 'page' } });
+  const passive = await inject(app.handler, { method: 'POST', url: '/api/judgment/preview/answer', payload: { promptId: 1, jobUrl: url('broken'), group: 'incomplete', input: 'page' } });
   t.match(passive.json(), { results: [{ outcome: null, lastFailure: { reason: 'JEV returned HTTP 500.', httpStatus: 500 } }] });
-  const backfill = await inject(app.handler, '/api/job-pages/backfill');
-  t.match(backfill.body, `${url('broken')}: Description Check could not run: JEV returned HTTP 500.`);
+  const fetched = [...fetches];
+  const failing = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('broken'))}/judge`, payload: { mode: 'missing' } });
+  t.match(failing.json(), { pipelineError: 'JEV returned HTTP 500.' });
+  t.same(fetches, fetched, 'a retry checks the cached Job Page without fetching it again');
 
   failPage = false;
   const retry = await inject(app.handler, { method: 'POST', url: `/api/jobs/${encodeJobId(url('broken'))}/judge`, payload: { mode: 'missing' } });

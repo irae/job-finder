@@ -131,12 +131,13 @@ t.test('guards bound Description Check, ordinary scoring, and Final Score Prompt
       - { step: fetch-page, result: true }
   fetch-page:
     type: fetch-page
-    requires:
-      - { step: intake-check, result: false }
   intake-check:
     type: description-check
     source: intake
     input: prompt
+    requires-one-of:
+      - { step: fetch-page, result: false }
+      - { step: page-check, result: false }
 `;
   const saved = await putPipeline(customYaml, { descriptionCheck: 30, finalScore: 10, steps: { gate: 40, details: [41] } });
   t.equal(saved.statusCode, 200);

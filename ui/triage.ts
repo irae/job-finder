@@ -5,7 +5,7 @@ import { jobName, rateLimitNotice } from './format.ts';
 import { loadSetting, saveSetting } from './local-settings.ts';
 import type { IconName } from './icons.ts';
 
-export type TriageJob = Flags & { id: string; url: string; title: string | null };
+export type TriageJob = Flags & { closed: boolean; id: string; url: string; title: string | null };
 
 export const counts = ref<Record<string, number> | null>(null);
 export const changes = ref(0);
@@ -90,8 +90,8 @@ export async function setFlags(job: TriageJob, flags: Partial<Flags>) {
     const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new Error(body?.error ?? 'Could not update Job');
   }
-  const { starred, read, archived, applied } = await response.json() as Flags;
-  Object.assign(job, { starred, read, archived, applied });
+  const { starred, read, archived, applied, closed } = await response.json() as Flags & { closed: boolean };
+  Object.assign(job, { starred, read, archived, applied, closed });
   changes.value++;
   void refreshCounts();
 }
@@ -147,12 +147,14 @@ const name = (job: TriageJob) => job.title?.trim() || job.url;
 
 export async function archive(job: TriageJob) {
   const before = { archived: job.archived };
+  const wasClosed = job.closed;
   await setFlags(job, { archived: true });
-  showToast('archive', `Archived ${name(job)}`, () => setFlags(job, before));
+  showToast('archive', `Archived ${name(job)}`, wasClosed ? undefined : () => setFlags(job, before));
 }
 
 export async function restore(job: TriageJob) {
   const before = { archived: job.archived };
+  const wasClosed = job.closed;
   await setFlags(job, { archived: false });
-  showToast('restore', `Restored ${name(job)}`, () => setFlags(job, before));
+  showToast('restore', `Restored ${name(job)}`, wasClosed ? undefined : () => setFlags(job, before));
 }

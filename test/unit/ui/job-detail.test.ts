@@ -59,6 +59,47 @@ test('JobDetailPage shows an Apply Blocker pill with its reason even when the Jo
   expect(wrapper.find('.judgment-panel .elig').attributes('title')).toBe('Work authorization');
 });
 
+test('JobDetailPage shows Closed with its reason and date, keeps Apply enabled, and has no re-check action', async () => {
+  stubFetch({ '/api/jobs/': detail({ starred: true, closed: true, closedReason: 'agent:job-closed', closedAt: '2026-01-05T00:00:00.000Z', state: 'Unchecked' }, []) });
+  const { wrapper } = await open(`/starred/${id}`);
+  expect(wrapper.get('.judgment-panel .closed-tag').text()).toBe('Closed');
+  expect(wrapper.get('.judgment-panel .closed-tag').attributes('title')).toBe('Close reason: agent:job-closed');
+  expect(wrapper.get('.detail-facts').text()).toContain('ClosedJan 5, 2026 · agent:job-closed');
+  expect(wrapper.text()).not.toContain('Unchecked');
+  expect(wrapper.get('button.btn-apply').attributes('disabled')).toBeUndefined();
+  expect(wrapper.findAll('button').some(button => /re-?check/i.test(button.text()))).toBe(false);
+});
+
+test('JobDetailPage dates an updated Description', async () => {
+  stubFetch({ '/api/jobs/': detail({ descriptionUpdatedAt: '2026-03-07T10:00:00.000Z' }, []) });
+  const { wrapper } = await open();
+  expect(wrapper.get('.judgment-panel .updated-tag').text()).toBe('Updated Mar 7, 2026');
+  expect(wrapper.get('.judgment-panel .updated-tag time').attributes('datetime')).toBe('2026-03-07T10:00:00.000Z');
+  wrapper.unmount();
+  stubFetch({ '/api/jobs/': detail({ descriptionUpdatedAt: null }, []) });
+  expect((await open()).wrapper.find('.updated-tag').exists()).toBe(false);
+});
+
+test('JobDetailPage drops the Closed indicator after Apply, Mark applied and Restore', async () => {
+  for (const button of ['button.btn-apply', 'button[aria-label="Mark applied Engineer"]', 'button[aria-label="Restore Engineer"]']) {
+    let detailLoads = 0;
+    stubFetch({
+      '/api/jobs/': () => detail(detailLoads++ === 0 ? { archived: true, closed: true, closedReason: 'http-404' } : { closed: false }, []),
+      [`/api/jobs/${id}/apply`]: { dispatched: true, applied: 'apply-clicked' },
+      [`/api/jobs/${id}/flags`]: { starred: false, read: true, archived: false, applied: null, closed: false },
+      '/api/jobs/counts': {},
+    });
+    const { wrapper } = await open(`/archived/${id}`);
+    expect(wrapper.find('.closed-tag').exists()).toBe(true);
+    await wrapper.get(button).trigger('click');
+    await flushPromises();
+    expect(wrapper.find('.closed-tag').exists()).toBe(false);
+    wrapper.unmount();
+    localStorage.clear();
+    resetAgentStream();
+  }
+});
+
 test('JobDetailPage reflects server-cleared Apply Blockers after Apply and Mark applied', async () => {
   for (const action of ['apply', 'mark-applied'] as const) {
     let detailLoads = 0;
@@ -201,6 +242,35 @@ test('Debug mode shows the per-source results, the Description source, the Job P
   expect(sections[2]!.findAll('tbody tr').map(row => row.get('.prompt').text())).toEqual(['Synthesis · Rating', 'Synthesis · Rating']);
   expect(wrapper.find('.judgment-summary').exists()).toBe(false);
   expect(wrapper.findAll('table.debug tbody tr')).toHaveLength(11);
+});
+
+test('Debug shows the last live check even when there is no cached Job Page', async () => {
+  stubFetch({ '/api/jobs/': detail({ closed: true, state: 'Unchecked', archived: true }, [], { debug: debug({
+    description: null, jobPage: null, lastCheck: { at: '2026-01-06T12:34:00.000Z', outcome: 'closed:http-410',
+      inconclusiveCount: 0, streakStartedAt: '2026-01-04T10:00:00.000Z', final: true },
+  }) }) });
+  const { wrapper } = await open(`/archived/${id}`);
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const facts = wrapper.get('.pipeline-debug dl').text();
+  expect(facts).toContain('No fetch recorded');
+  expect(facts).toContain('Last live checkclosed:http-410 · Jan 6, 2026 12:34:00 UTC');
+  expect(facts).toContain('Inconclusive checks0');
+  expect(facts).toContain('Current streakClosed since Jan 4, 2026 10:00:00 UTC');
+  expect(facts).toContain('Finalyes');
+});
+
+test('Debug shows an Inconclusive streak that is not final yet, and no streak once it is reset', async () => {
+  const lastCheck = { at: '2026-01-06T12:34:00.000Z', outcome: 'inconclusive:http-5xx', inconclusiveCount: 2, streakStartedAt: '2026-01-05T10:00:00.000Z', final: false };
+  stubFetch({ '/api/jobs/': detail({}, [], { debug: debug({ lastCheck }) }) });
+  const { wrapper } = await open();
+  await wrapper.get('.seg [data-mode=debug]').trigger('click');
+  const facts = wrapper.get('.pipeline-debug dl').text();
+  expect(facts).toContain('Inconclusive checks2');
+  expect(facts).toContain('Current streakInconclusive since Jan 5, 2026 10:00:00 UTC');
+  expect(facts).toContain('Finalno');
+  stubFetch({ '/api/jobs/': detail({}, [], { debug: debug({ lastCheck: { ...lastCheck, outcome: 'open', inconclusiveCount: 0, streakStartedAt: null } }) }) });
+  const reset = (await open()).wrapper;
+  expect(reset.get('.pipeline-debug dl').text()).toContain('Current streak—');
 });
 
 test('Debug renders saved Pipeline step and array-member outcomes directly', async () => {

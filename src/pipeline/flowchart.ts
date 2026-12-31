@@ -50,8 +50,8 @@ const LANE_SPACING = 26;
 
 function subtitleFor(step: PipelineStep): string {
   switch (step.type) {
-    case 'description-check': return step.source === 'intake' ? 'check · intake' : 'check · job page';
-    case 'fetch-page': return 'fetch · HTTP 200–299';
+    case 'description-check': return step.source === 'intake' ? 'fallback · intake' : 'check · job page';
+    case 'fetch-page': return 'fetch · job page';
     case 'prompt': return 'prompt';
     case 'prompt-array': return 'prompt array · parallel';
     case 'final-score': return 'final score';
@@ -81,7 +81,7 @@ function itemsFor(
     return { items: [item], missingBinding: Boolean(item.missing) };
   }
   if (step.type === 'fetch-page') {
-    return { items: [{ id: null, label: 'Cached or fetched page' }], missingBinding: false };
+    return { items: [{ id: null, label: 'Live or cached page' }, { id: null, label: 'Closed ends the Pipeline' }], missingBinding: false };
   }
   if (step.type === 'final-score') {
     const item = resolve(bindings.finalScore);

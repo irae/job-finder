@@ -14,8 +14,15 @@ export function postJudgeJob(jobs: JobStore, judgments: JudgmentStore, pipeline:
     const url = decodeJobId(id);
     const evidence = url ? judgments.evidence(url) : null;
     if (!evidence) throw new RequestError(404, 'Job not found');
-    const outcome = await pipeline.runOne(encodeJobId(url)!);
-    if (outcome === false) throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+    const rejectClosed = () => {
+      if (jobs.list(url)[0]?.closed) throw new RequestError(409, 'This Job is Closed.');
+    };
+    rejectClosed();
+    const outcome = await pipeline.runOne(encodeJobId(url));
+    if (outcome === false) {
+      rejectClosed();
+      throw new RequestError(409, 'The Pipeline is disabled or unavailable. Configure it on /pipeline before retrying this Job.');
+    }
     if (!('pipelineError' in outcome)) return outcome;
     const [stored] = jobs.list(url);
     const [{ triage, judgments: projected }] = (await judgments.inbox(true)).rows([url]);

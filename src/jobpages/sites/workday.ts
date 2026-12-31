@@ -16,6 +16,11 @@ export const workday: Site = {
     }
     return null;
   },
+  classifyClosed(posting) {
+    if (!posting || posting.errorCode != null || posting.error != null || posting.widget != null) return null;
+    if (posting.jobPostingInfo?.canApply === false) return 'ats-closed';
+    return posting.jobPostingInfo == null ? 'ats-empty' : null;
+  },
   descriptionHtml: posting => typeof posting?.jobPostingInfo?.jobDescription === 'string' ? posting.jobPostingInfo.jobDescription : null,
   facts: ({ jobPostingInfo: job }) => facts({
     location: [job.location, job.additionalLocations],

@@ -8,7 +8,7 @@ export type RunCall = {
   requestBytes?: number | null; retryAfterMs?: number | null;
 };
 export type RunSummary = {
-  kind: 'run' | 'batch' | 'preview' | 'single' | 'pipeline'; scope: string; startedAt: string; endedAt: string;
+  kind: 'run' | 'batch' | 'preview' | 'single' | 'pipeline' | 'refresh'; scope: string; startedAt: string; endedAt: string;
   jobs: number; prompts: number; answered: number; reused: number; failed: number; unchecked: number; invalid: number;
   promptId?: number; promptTitle?: string; model?: string;
 };
@@ -21,9 +21,10 @@ export type StoredRun = Omit<RunSummary, 'endedAt' | 'promptId' | 'promptTitle' 
   profilePath: string | null; model: string | null; inputTokens: number; outputTokens: number;
   pipelineDigest: string | null; workers: number | null;
   jobsFinished: number; jobsStopped: number; jobsError: number; jobsDeferred: number; jobsSuperseded: number;
-  label: 'Pipeline Run' | 'Prompt Run' | 'JEV batch' | null;
+  label: 'Pipeline Run' | 'Prompt Run' | 'JEV batch' | 'Refresh Run' | null;
 };
-export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[] };
+export type RefreshCheckCounts = { closed: number; inconclusive: number; closedReasons: Record<string, number>; inconclusiveReasons: Record<string, number> };
+export type RecordedRun = StoredRun & { calls: (RunCall & { id: number; sessionId: number | null })[]; refresh?: RefreshCheckCounts };
 export type RunSelection = 'not-judged' | 'stale' | 'all';
 export type RunStart = {
   promptId: number; promptTitle: string; promptDigest: string; promptSnapshot: string; model: string;
@@ -61,7 +62,8 @@ function readRun(row: RunRow): StoredRun {
     model: row.model, pipelineDigest: row.pipeline_digest, workers: row.workers,
     jobsFinished: row.jobs_finished, jobsStopped: row.jobs_stopped, jobsError: row.jobs_error,
     jobsDeferred: row.jobs_deferred, jobsSuperseded: row.jobs_superseded,
-    label: row.kind === 'pipeline' ? 'Pipeline Run' : row.kind === 'run' ? 'Prompt Run' : row.kind === 'batch' ? 'JEV batch' : null,
+    label: row.kind === 'pipeline' ? 'Pipeline Run' : row.kind === 'refresh' ? 'Refresh Run'
+      : row.kind === 'run' ? 'Prompt Run' : row.kind === 'batch' ? 'JEV batch' : null,
   };
 }
 
@@ -90,9 +92,19 @@ export class RunStore {
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }
 
+  private assertNoActiveRun() {
+    const active = this.db.prepare(`SELECT 1 FROM runs WHERE status = 'running' AND kind IN ('run', 'pipeline', 'refresh')`).get();
+    if (active) throw new Error('A Run is already active');
+  }
+
+  private insertJobs(runId: number, jobs: { url: string }[]) {
+    const insert = this.db.prepare(`INSERT INTO run_jobs (run_id, url, position, status) VALUES (?, ?, ?, 'pending')`);
+    jobs.forEach((job, position) => insert.run(runId, job.url, position));
+  }
+
   private recover(at: string) {
     this.transaction(() => {
-      const running = this.db.prepare("SELECT id FROM runs WHERE kind IN ('run', 'pipeline') AND status = 'running'").all() as { id: number }[];
+      const running = this.db.prepare("SELECT id FROM runs WHERE kind IN ('run', 'pipeline', 'refresh') AND status = 'running'").all() as { id: number }[];
       for (const { id } of running) {
         const sessions = this.db.prepare('SELECT id, run_id, started_at FROM run_sessions WHERE run_id = ? AND ended_at IS NULL')
           .all(id) as Session[];
@@ -245,8 +257,7 @@ export class RunStore {
     digest: string; selection: string; snapshot: string; workers: number; prompts: number; startedAt: string; jobs: { url: string }[];
   }) {
     return this.transaction(() => {
-      const active = this.db.prepare(`SELECT id FROM runs WHERE status = 'running' AND kind IN ('run', 'pipeline')`).get() as { id: number } | undefined;
-      if (active) throw new Error('A Run is already active');
+      this.assertNoActiveRun();
       const previous = this.findResumablePipeline(start.digest, start.selection);
       this.db.prepare(`UPDATE runs SET status = 'abandoned', ended_at = ?, stop_reason = 'abandoned'
         WHERE kind = 'pipeline' AND status = 'stopped' AND id != ?`).run(start.startedAt, previous?.id ?? 0);
@@ -265,8 +276,7 @@ export class RunStore {
           .run(start.selection, start.startedAt, start.jobs.length, start.prompts, start.digest, start.snapshot, start.workers);
         runId = Number(inserted.lastInsertRowid);
         sessionNumber = 1;
-        const insertJob = this.db.prepare(`INSERT INTO run_jobs (run_id, url, position, status) VALUES (?, ?, ?, 'pending')`);
-        start.jobs.forEach((job, position) => insertJob.run(runId, job.url, position));
+        this.insertJobs(runId, start.jobs);
       }
       const session = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at,
         pipeline_digest, pipeline_snapshot, workers) VALUES (?, ?, ?, ?, ?, ?, ?)`)
@@ -282,6 +292,27 @@ export class RunStore {
     });
   }
 
+  beginRefreshRun(start: {
+    scope: string; workers: number; skipCheckedWithinDays: number; skippedFinal: number; startedAt: string; jobs: { url: string }[];
+  }) {
+    return this.transaction(() => {
+      this.assertNoActiveRun();
+      const inserted = this.db.prepare(`INSERT INTO runs (kind, scope, status, started_at, jobs_count, prompts_count,
+        answered, reused, failed, not_fetched, invalid, input_tokens, output_tokens, sessions_count, workers)
+        VALUES ('refresh', ?, 'running', ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 1, ?)`)
+        .run(start.scope, start.startedAt, start.jobs.length, start.workers);
+      const runId = Number(inserted.lastInsertRowid);
+      this.insertJobs(runId, start.jobs);
+      const session = this.db.prepare(`INSERT INTO run_sessions (run_id, session_number, selection, started_at, workers) VALUES (?, 1, ?, ?, ?)`)
+        .run(runId, start.scope, start.startedAt, start.workers);
+      const sessionId = Number(session.lastInsertRowid);
+      const event: RunEvent = { at: start.startedAt, level: 'info', kind: 'start', message: 'Started Refresh Run',
+        meta: { skipCheckedWithinDays: start.skipCheckedWithinDays, skippedFinal: start.skippedFinal } };
+      this.recordEvent(runId, sessionId, event);
+      return { runId, sessionId, event };
+    });
+  }
+
   pendingPipelineJobs(runId: number) {
     return this.db.prepare(`SELECT run_jobs.url, run_jobs.position, jobs.title AS title, jobs.company AS company
       FROM run_jobs LEFT JOIN jobs ON jobs.url = run_jobs.url
@@ -289,13 +320,14 @@ export class RunStore {
       .all(runId) as { url: string; position: number; title: string | null; company: string | null }[];
   }
 
-  completePipelineJob(sessionId: number, url: string, status: Exclude<RunJobStatus, 'pending'>, at: string, reason?: string) {
+  completeJob(sessionId: number, url: string, status: Exclude<RunJobStatus, 'pending'>, at: string, reason?: string, event?: RunEvent) {
     const column = { finished: 'jobs_finished', stopped: 'jobs_stopped', error: 'jobs_error', deferred: 'jobs_deferred', superseded: 'jobs_superseded' }[status];
     return this.transaction(() => {
       const session = this.openSession(sessionId);
       const updated = this.db.prepare(`UPDATE run_jobs SET status = ?, finished_at = ?, reason = ?
         WHERE run_id = ? AND url = ? AND status = 'pending'`).run(status, at, reason ?? null, session.run_id, url);
       if (!updated.changes) return false;
+      if (event) this.recordEvent(session.run_id, sessionId, event);
       for (const [table, id] of [['runs', session.run_id], ['run_sessions', session.id]] as const) {
         this.db.prepare(`UPDATE ${table} SET ${column} = ${column} + 1 WHERE id = ?`).run(id);
       }
@@ -318,6 +350,21 @@ export class RunStore {
     });
   }
 
+  private refreshCheckCounts() {
+    const counts = new Map<number, RefreshCheckCounts>();
+    const rows = this.db.prepare(`SELECT runs.id, json_extract(run_events.meta_json, '$.outcome') AS outcome, run_jobs.reason, count(*) AS n
+      FROM runs JOIN run_events ON run_events.run_id = runs.id JOIN run_jobs ON run_jobs.run_id = runs.id AND run_jobs.url = run_events.url
+      WHERE runs.kind = 'refresh' AND run_events.kind = 'prog' AND outcome IN ('closed', 'inconclusive')
+      GROUP BY runs.id, outcome, run_jobs.reason`).all() as { id: number; outcome: 'closed' | 'inconclusive'; reason: string | null; n: number }[];
+    for (const { id, outcome, reason, n } of rows) {
+      const run = counts.get(id) ?? { closed: 0, inconclusive: 0, closedReasons: {}, inconclusiveReasons: {} };
+      counts.set(id, run);
+      run[outcome] += n;
+      if (reason) run[`${outcome}Reasons`][reason] = n;
+    }
+    return counts;
+  }
+
   list() {
     const calls = new Map<number, RecordedRun['calls']>();
     for (const row of this.db.prepare('SELECT * FROM run_calls ORDER BY run_id, id').all() as CallRow[]) {
@@ -330,13 +377,15 @@ export class RunStore {
         errorKind: row.error_kind, requestBytes: row.request_bytes, retryAfterMs: row.retry_after_ms,
       });
     }
+    const checks = this.refreshCheckCounts();
     const runs = (this.db.prepare('SELECT * FROM runs ORDER BY id DESC').all() as RunRow[]).map((row): RecordedRun => ({
       ...readRun(row), kind: row.kind === 'batch' ? 'run' : row.kind, calls: calls.get(row.id) ?? [],
+      ...(row.kind === 'refresh' ? { refresh: checks.get(row.id) ?? { closed: 0, inconclusive: 0, closedReasons: {}, inconclusiveReasons: {} } } : {}),
     }));
     const allCalls = runs.flatMap(run => run.calls);
     const { count } = this.db.prepare('SELECT COUNT(*) AS count FROM judgments').get() as { count: number };
     const totals = {
-      runs: runs.filter(run => run.kind === 'run' || run.kind === 'pipeline').length, previews: runs.filter(run => run.kind === 'preview').length,
+      runs: runs.filter(run => run.kind === 'run' || run.kind === 'pipeline' || run.kind === 'refresh').length, previews: runs.filter(run => run.kind === 'preview').length,
       singles: runs.filter(run => run.kind === 'single').length,
       calls: allCalls.length, failedCalls: allCalls.filter(call => call.outcome !== 'Answered' && call.httpStatus !== 429).length, judgmentRows: count,
       inputTokens: runs.reduce((total, run) => total + run.inputTokens, 0),

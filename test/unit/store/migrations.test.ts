@@ -11,6 +11,8 @@ import { up as descriptionChecks } from '../../../migrations/015_description_che
 import { up as appliedLifecycle } from '../../../migrations/016_applied_lifecycle.ts';
 import { up as yamlPipeline } from '../../../migrations/019_yaml_pipeline.ts';
 import { up as jobEvidenceDigests } from '../../../migrations/024_job_evidence_digests.ts';
+import { up as retainOneJudgment } from '../../../migrations/029_retain_one_judgment.ts';
+import { PipelineStore } from '../../../src/store/pipeline.ts';
 
 const made: string[] = [];
 afterEach(() => { for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true }); });
@@ -430,12 +432,15 @@ it('024 backfills Description and Job Metadata identities for every Job, and a s
   job.run('https://example.com/unchecked', JSON.stringify({ title: 'Unchecked', description: 'Intake text' }), null, null);
   job.run('https://example.com/invalid', '{}', 'failed', 'failed');
   for (let i = 0; i < 1100; i++) job.run(`https://example.com/bulk/${i}`, JSON.stringify({ title: `Bulk ${i}` }), null, null);
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+  jobEvidenceDigests(before);
+  expect(before.prepare(`SELECT description_digest FROM jobs WHERE url = 'https://example.com/intake'`).get())
+    .toEqual({ description_digest: sha('Intake text') });
+  before.prepare("INSERT INTO migrations VALUES ('024_job_evidence_digests.ts')").run();
   before.exec('COMMIT');
   before.close();
-
-  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
   const expected = [
-    { url: 'https://example.com/intake', description: sha('Intake text'), metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote') },
+    { url: 'https://example.com/intake', description: sha('Page text'), metadata: sha('Job title: Engineer\nCompany: Acme\nWork arrangement: Remote') },
     { url: 'https://example.com/invalid', description: null, metadata: sha('missing') },
     { url: 'https://example.com/page', description: sha('Page text'), metadata: sha('missing') },
     { url: 'https://example.com/unchecked', description: null, metadata: sha('Job title: Unchecked') },
@@ -485,4 +490,147 @@ it('025 creates judgment_facts keyed by Job and Prompt without touching existing
       expect(db.prepare('SELECT count(*) AS n FROM judgments').get()).toEqual({ n: 1 });
     } finally { db.close(); }
   }
+});
+
+it('030 closes Jobs a Browser Agent reported gone, keeps their Apply Blocker, accepts job-closed, and survives a restart', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = new DatabaseSync(join(dataDir, 'jobs.sqlite'));
+  before.exec('BEGIN');
+  before.exec('CREATE TABLE migrations (name TEXT PRIMARY KEY)');
+  for (const name of readdirSync(new URL('../../../migrations/', import.meta.url)).filter(name => name < '030').sort()) {
+    if (name.endsWith('.sql')) before.exec(migration(name));
+    else if (name === '005_job_page_files.ts') jobPageFiles(before, dataDir);
+    else if (name === '015_description_checks.ts') descriptionChecks(before);
+    else if (name === '016_applied_lifecycle.ts') appliedLifecycle(before);
+    else if (name === '019_yaml_pipeline.ts') yamlPipeline(before);
+    else if (name === '024_job_evidence_digests.ts') jobEvidenceDigests(before);
+    else if (name === '029_retain_one_judgment.ts') retainOneJudgment(before);
+    before.prepare('INSERT INTO migrations VALUES (?)').run(name);
+  }
+  const at = '2026-01-02T03:04:05.000Z';
+  const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, starred, archived, apply_blocker, apply_blocker_reason, apply_blocker_at)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?, ?, ?)`);
+  insert.run('https://example.com/not-found', 0, 1, 'job-not-found', 'Gone', at);
+  insert.run('https://example.com/restored', 0, 0, 'job-unavailable', null, at);
+  insert.run('https://example.com/starred', 1, 0, 'job-unavailable', null, at);
+  insert.run('https://example.com/ineligible', 0, 1, 'candidate-ineligible', 'Location', at);
+  insert.run('https://example.com/open', 0, 0, null, null, null);
+  before.exec('COMMIT');
+  before.close();
+
+  const blocked = (url: string, blocker: string, reason: string | null) => ({ url: `https://example.com/${url}`, apply_blocker: blocker, apply_blocker_reason: reason, apply_blocker_at: at });
+  const open = { closed: 0, closed_reason: null, closed_at: null, closed_auto_archived: 0, last_checked_at: null, last_check_outcome: null };
+  const expected = [
+    { ...blocked('ineligible', 'candidate-ineligible', 'Location'), archived: 1, ...open },
+    { ...blocked('not-found', 'job-not-found', 'Gone'), archived: 1, ...open, closed: 1, closed_reason: 'agent:job-not-found', closed_at: at },
+    { url: 'https://example.com/open', apply_blocker: null, apply_blocker_reason: null, apply_blocker_at: null, archived: 0, ...open },
+    { ...blocked('restored', 'job-unavailable', null), archived: 1, ...open, closed: 1, closed_reason: 'agent:job-unavailable', closed_at: at, closed_auto_archived: 1 },
+    { ...blocked('starred', 'job-unavailable', null), archived: 0, ...open, closed: 1, closed_reason: 'agent:job-unavailable', closed_at: at },
+  ];
+  for (let startup = 0; startup < 2; startup++) {
+    const db = openDatabase(dataDir);
+    try {
+      expect(db.prepare(`SELECT url, apply_blocker, apply_blocker_reason, apply_blocker_at, archived, closed, closed_reason, closed_at,
+        closed_auto_archived, last_checked_at, last_check_outcome FROM jobs ORDER BY url`).all()).toEqual(expected);
+      db.prepare("UPDATE jobs SET apply_blocker = 'job-closed' WHERE url = 'https://example.com/open'").run();
+      db.prepare("UPDATE jobs SET apply_blocker = NULL WHERE url = 'https://example.com/open'").run();
+      expect(() => db.prepare("UPDATE jobs SET apply_blocker = 'nonsense'").run()).toThrow(/CHECK/);
+    } finally { db.close(); }
+  }
+});
+
+for (const customized of [false, true]) {
+  it(`031 ${customized ? 'keeps the customized graph editable but disabled' : 'upgrades the old default graph without changing bindings'}`, () => {
+    const dir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+    made.push(dir);
+    const defaultYaml = readFileSync(new URL('../../fixtures/intake-first-pipeline.yaml', import.meta.url), 'utf8');
+    const yaml = customized ? defaultYaml.replaceAll('scoring', 'fit') : defaultYaml;
+    const bindings = { descriptionCheck: 1, finalScore: 2, steps: { [customized ? 'fit' : 'scoring']: [3] } };
+    const db = openDatabase(dir);
+    db.prepare('UPDATE pipeline_config SET yaml = ?, bindings = ? WHERE id = 1').run(yaml, JSON.stringify(bindings));
+    db.exec("ALTER TABLE jobs DROP COLUMN passed_intake_description; ALTER TABLE jobs DROP COLUMN intake_fetch_pending; DELETE FROM migrations WHERE name LIKE '031_%'");
+    db.close();
+
+    const migrated = openDatabase(dir);
+    try {
+      const snapshot = new PipelineStore(migrated).read();
+      expect(snapshot.bindings).toEqual(bindings);
+      expect(snapshot.definition.order[0]).toBe(customized ? 'intake-check' : 'fetch-page');
+      expect(snapshot.enabled).toBe(!customized);
+      if (customized) expect(snapshot.yaml).toBe(yaml);
+    } finally { migrated.close(); }
+  });
+}
+
+it('032_check_streaks starts streaks from the recorded checks, makes nothing final, and drops the Closed fetch count', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = openDatabase(dataDir);
+  before.exec(`ALTER TABLE jobs DROP COLUMN inconclusive_count; ALTER TABLE jobs DROP COLUMN inconclusive_since;
+    ALTER TABLE jobs DROP COLUMN closed_since; ALTER TABLE jobs DROP COLUMN closed_final; ALTER TABLE jobs DROP COLUMN last_conclusive_check_at;
+    ALTER TABLE jobs ADD COLUMN closed_fetches INTEGER NOT NULL DEFAULT 0; DELETE FROM migrations WHERE name = '032_check_streaks.sql'`);
+  const checked = '2026-01-05T00:00:00.000Z';
+  const closed = '2026-01-04T00:00:00.000Z';
+  const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, closed, closed_at, closed_fetches, last_checked_at, last_check_outcome)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?, ?, ?)`);
+  insert.run('agent-closed', 1, closed, 0, null, null);
+  insert.run('capped', 1, closed, 3, checked, 'closed:http-404');
+  insert.run('closed-then-inconclusive', 1, closed, 1, checked, 'inconclusive:http-5xx');
+  for (const outcome of ['open', 'updated', 'reopened', 'deferred:http-429', 'inconclusive:http-403', 'inconclusive:unextractable',
+    'inconclusive:bot-wall', 'inconclusive:http-202-challenge', 'inconclusive:description-check-error']) insert.run(outcome, 0, null, 0, checked, outcome);
+  insert.run('never', 0, null, 0, null, null);
+  before.close();
+
+  const none = { inconclusive_count: 0, inconclusive_since: null, closed_since: null, closed_final: 0, last_conclusive_check_at: null };
+  const counted = { ...none, last_conclusive_check_at: checked };
+  const streak = { ...none, inconclusive_count: 1, inconclusive_since: checked };
+  const migrated = openDatabase(dataDir);
+  try {
+    const rows = migrated.prepare(`SELECT url, inconclusive_count, inconclusive_since, closed_since, closed_final, last_conclusive_check_at FROM jobs`).all();
+    expect(Object.fromEntries(rows.map(({ url, ...row }) => [url, row]))).toEqual({
+      'agent-closed': none, capped: { ...counted, closed_since: closed }, 'closed-then-inconclusive': { ...streak, closed_since: closed },
+      open: counted, updated: counted, reopened: counted, never: none, 'deferred:http-429': none,
+      'inconclusive:http-403': streak, 'inconclusive:unextractable': streak,
+      'inconclusive:bot-wall': none, 'inconclusive:http-202-challenge': none, 'inconclusive:description-check-error': none,
+    });
+    expect(migrated.prepare('PRAGMA table_info(jobs)').all().map(column => column.name)).not.toContain('closed_fetches');
+  } finally { migrated.close(); }
+});
+
+it('032_job_page_metadata applies to a database that already ran the later 033', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = openDatabase(dataDir);
+  before.exec("ALTER TABLE job_pages DROP COLUMN metadata; DELETE FROM migrations WHERE name = '032_job_page_metadata.sql'");
+  before.close();
+
+  const migrated = openDatabase(dataDir);
+  try {
+    expect(migrated.prepare('PRAGMA table_info(job_pages)').all().map(column => column.name)).toContain('metadata');
+  } finally { migrated.close(); }
+});
+
+it('033 dates the update of Jobs whose last check updated them and leaves Read alone', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'job-finder-'));
+  made.push(dataDir);
+  const before = openDatabase(dataDir);
+  before.exec("ALTER TABLE jobs DROP COLUMN description_updated_at; DELETE FROM migrations WHERE name LIKE '033_%'");
+  const checked = '2026-01-05T00:00:00.000Z';
+  const insert = before.prepare(`INSERT INTO jobs (url, data, first_seen, last_seen, read, last_checked_at, last_check_outcome)
+    VALUES (?, '{}', 'x', 'x', ?, ?, ?)`);
+  insert.run('updated-read', 1, checked, 'updated');
+  insert.run('updated-unread', 0, checked, 'updated');
+  for (const outcome of ['open', 'reopened', 'closed:http-404', 'inconclusive:http-5xx']) insert.run(outcome, 1, checked, outcome);
+  insert.run('never', 1, null, null);
+  before.close();
+
+  const migrated = openDatabase(dataDir);
+  try {
+    const rows = migrated.prepare('SELECT url, read, description_updated_at AS at FROM jobs').all();
+    expect(Object.fromEntries(rows.map(({ url, read, at }) => [url, [read, at]]))).toEqual({
+      'updated-read': [1, checked], 'updated-unread': [0, checked], open: [1, null], reopened: [1, null],
+      'closed:http-404': [1, null], 'inconclusive:http-5xx': [1, null], never: [1, null],
+    });
+  } finally { migrated.close(); }
 });

@@ -21,6 +21,12 @@ function proseLengths(body: Element) {
   return prose;
 }
 
+export function findJobPostings(document: Document) {
+  return [...document.querySelectorAll('script[type="application/ld+json"]')].flatMap(script => {
+    try { return postings(JSON.parse((script.textContent ?? '').replace(/[\x00-\x1f]/g, ' '))); } catch { return []; }
+  });
+}
+
 function contentCore(body: Element, prose: Map<Node, number>) {
   let core = body;
   for (;;) {
@@ -40,9 +46,7 @@ const contains = (whole: string, part: string) => plain(whole).includes(plain(pa
 
 export function extractHtml(html: string): Extracted | null {
   const document = parse(html);
-  const postingsFound = [...document.querySelectorAll('script[type="application/ld+json"]')].flatMap(script => {
-    try { return postings(JSON.parse((script.textContent ?? '').replace(/[\x00-\x1f]/g, ' '))); } catch { return []; }
-  }).filter(posting => typeof posting.description === 'string');
+  const postingsFound = findJobPostings(document).filter(posting => typeof posting.description === 'string');
   const structured = postingsFound.length === 1 ? toMarkdown(postingsFound[0]!.description as string) : null;
   const appData = embeddedPosting(document);
   for (const element of document.querySelectorAll('script, style, noscript, template')) element.remove();

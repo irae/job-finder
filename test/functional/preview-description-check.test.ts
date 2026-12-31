@@ -43,8 +43,9 @@ function setup(t: Parameters<typeof testApp>[0], options: Parameters<typeof test
 }
 
 t.test('the Description Check Prompt previews either input without changing per-source results', async t => {
-  const { inputs, fetches, save, select, intake, checks, stored, preview } = setup(t);
+  const { app, inputs, fetches, save, select, intake, checks, stored, preview } = setup(t);
   await intake([{ url: url('page'), description: '  Weak intake text\n' }, { url: url('blank') }]);
+  seedJobPage(app, url('page'), pageText);
   checks('page', 'failed', 'failed');
   checks('blank', null, 'failed');
   await save(check);
@@ -55,10 +56,10 @@ t.test('the Description Check Prompt previews either input without changing per-
   t.same(inputs, ['Posting: Weak intake text']);
 
   t.match((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'page' })).json(), { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
-  t.same(fetches, [url('page')]);
+  t.same(fetches, []);
   t.same(inputs, ['Posting: Weak intake text', `Posting: ${pageText}`]);
   t.match((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'page' })).json(), { results: [{ outcome: { status: 'Answered' } }] });
-  t.same(fetches, [url('page')], 'a cached Job Page is not fetched again');
+  t.same(fetches, [], 'a cached Job Page is not fetched again');
   t.equal(inputs.length, 2, 'a matching digest reuses the saved Judgment');
   t.match((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'page' }, '/api/judgment/preview/answer')).json(),
     { results: [{ promptId: 1, outcome: { status: 'Answered' } }] });
@@ -72,19 +73,21 @@ t.test('the Description Check Prompt previews either input without changing per-
   t.equal((await preview({ promptId: 1, jobUrl: url('page'), group: 'invalid', input: 'other' })).statusCode, 400);
 });
 
-t.test('Auto checks Intake first, falls through to Job Page on no, and leaves per-source results untouched', async t => {
+t.test('Auto checks the cached Job Page first, falls through to Intake on no, and leaves per-source results untouched', async t => {
   const jevInputs: string[] = [];
-  const { app, inputs, fetches, save, select, intake, checks, stored, preview } = setup(t, {
+  const { app, fetches, save, select, intake, checks, stored, preview } = setup(t, {
     jev: async (input: JevInput) => {
       jevInputs.push(input.state);
-      const noul = input.state.includes('Weak intake') ? 0.1 : 0.9;
+      const noul = input.state.includes('Weak page') ? 0.1 : 0.9;
       return { model: 'jev-test', answers: { 10: { type: 'noul', noul }, 20: { type: 'noul', noul } } };
     },
   });
-  await intake([{ url: url('auto-pass'), description: 'Accepted intake' }, { url: url('auto-page'), description: 'Weak intake' }, { url: url('auto-missing') }]);
+  await intake([{ url: url('auto-pass'), description: 'Accepted intake' }, { url: url('auto-page'), description: 'Fallback intake' }, { url: url('auto-missing') }]);
   await setJobFlags(app, url('auto-pass'), { starred: true });
   await setJobFlags(app, url('auto-page'), { starred: true });
   await setJobFlags(app, url('auto-missing'), { starred: true });
+  seedJobPage(app, url('auto-page'), 'Weak page');
+  seedJobPage(app, url('auto-missing'), pageText);
   checks('auto-pass', 'passed', null);
   checks('auto-page', 'failed', 'failed');
   checks('auto-missing', null, 'failed');
@@ -96,7 +99,7 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
   const acceptedRun = (await inject(app.handler, '/api/runs')).json().runs[0];
   t.match(acceptedRun, { kind: 'preview', answered: 1, reused: 0 });
   t.equal(acceptedRun.calls.length, 1, 'the Auto Intake call is in Preview telemetry');
-  t.same(fetches, [], 'a passing Intake description avoids the Job Page fetch');
+  t.same(fetches, [], 'a missing Job Page is not fetched');
   t.same(jevInputs, ['Posting: Accepted intake']);
 
   const fallback = await preview({ promptId: 1, jobUrl: url('auto-page'), group: 'starred', input: 'auto' });
@@ -104,14 +107,14 @@ t.test('Auto checks Intake first, falls through to Job Page on no, and leaves pe
   const fallbackRun = (await inject(app.handler, '/api/runs')).json().runs[0];
   t.match(fallbackRun, { kind: 'preview', answered: 1, reused: 0 });
   t.equal(fallbackRun.calls.length, 2, 'both Auto checks are in Preview telemetry');
-  t.same(fetches, [url('auto-page')]);
-  t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak intake', `Posting: ${pageText}`]);
-  t.same(fetches, [url('auto-page')]);
+  t.same(fetches, []);
+  t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak page', 'Posting: Fallback intake']);
+  t.same(fetches, []);
 
   const missingIntake = await preview({ promptId: 1, jobUrl: url('auto-missing'), group: 'starred', input: 'auto' });
   t.match(missingIntake.json(), { results: [{ outcome: { status: 'Answered' } }] });
-  t.same(fetches, [url('auto-page'), url('auto-missing')], 'missing Intake goes directly to the Job Page');
-  t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak intake', `Posting: ${pageText}`, `Posting: ${pageText}`]);
+  t.same(fetches, [], 'missing Intake goes directly to the Job Page');
+  t.same(jevInputs, ['Posting: Accepted intake', 'Posting: Weak page', 'Posting: Fallback intake', `Posting: ${pageText}`]);
   t.same(stored('auto-pass'), { intake: 'passed', page: null });
   t.same(stored('auto-page'), { intake: 'failed', page: 'failed' });
   t.same(stored('auto-missing'), { intake: null, page: 'failed' });
@@ -135,7 +138,7 @@ t.test('Auto batch records its Description Check call as answered', async t => {
   t.equal(run.calls.length, 1);
 });
 
-t.test('Auto on a real Job fetches its Job Page even when the URL matches an Example Job', async t => {
+t.test('Auto on a real Job uses its cached Job Page even when the URL matches an Example Job', async t => {
   const { app, inputs, fetches, save, select, intake, preview } = setup(t, {
     jev: async (input: JevInput) => {
       inputs.push(input.state);
@@ -145,17 +148,18 @@ t.test('Auto on a real Job fetches its Job Page even when the URL matches an Exa
     pipelineQueue: { enqueue: () => {}, consume: async () => undefined, depth: () => 0 },
   });
   await intake([{ url: url('overlap'), description: 'Weak intake' }]);
+  seedJobPage(app, url('overlap'), pageText);
   await setJobFlags(app, url('overlap'), { starred: true });
   await save(check);
   await select();
 
   const response = await preview({ promptId: 1, jobUrl: url('overlap'), group: 'starred', input: 'auto' });
   t.match(response.json(), { results: [{ outcome: { status: 'Answered' } }] });
-  t.same(fetches, [url('overlap')]);
-  t.same(inputs, ['Posting: Weak intake', `Posting: ${pageText}`]);
+  t.same(fetches, []);
+  t.same(inputs, [`Posting: ${pageText}`]);
 });
 
-t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t => {
+t.test('Auto keeps Intake call telemetry when no Job Page is cached', async t => {
   const { app, save, select, intake, preview } = setup(t, {
     jev: async () => ({ model: 'jev-test', answers: { 10: { type: 'noul', noul: 0.1 } } }),
     fetchPage: async () => { throw new Error('network timeout'); },
@@ -169,13 +173,13 @@ t.test('Auto keeps Intake call telemetry when the Job Page fetch fails', async t
 
   const single = await preview({ promptId: 1, jobUrl: url('preview-fetch-error'), group: 'starred', input: 'auto' });
   t.equal(single.statusCode, 200);
-  t.match(single.json(), { results: [{ outcome: { status: 'Not judged', reason: /could not be fetched/ } }] });
+  t.match(single.json(), { results: [{ outcome: { status: 'Answered' } }] });
   const previewRun = (await inject(app.handler, '/api/runs')).json().runs.find((run: { kind: string }) => run.kind === 'preview');
   t.equal(previewRun.calls.length, 1, 'single Preview retains the paid Intake check call');
 
   const batch = await preview({ promptId: 1, group: 'starred', urls: [url('batch-fetch-error')], input: 'auto' }, '/api/judgment/starred-batch');
   t.equal(batch.statusCode, 200);
-  t.match(batch.json(), { skipped: 1, results: [{ outcome: { status: 'Not judged', reason: /could not be fetched/ } }] });
+  t.match(batch.json(), { answered: 1, results: [{ outcome: { status: 'Answered' } }] });
   const runs = (await inject(app.handler, '/api/runs')).json().runs;
   const batchRun = runs.find((run: { kind: string; scope: string }) => run.kind === 'run' && run.scope === 'Starred');
   t.equal(batchRun.calls.length, 1, 'batch retains the paid Intake check call');
@@ -295,12 +299,13 @@ t.test('a Job Page batch uses only page text and its passive lookup never fetche
   const lookup = () => preview(payload, '/api/judgment/starred-batch/answer');
   t.match((await lookup()).json(), { results: [{ url: url('uncached'), outcome: null }] });
   t.same(fetches, []);
+  seedJobPage(app, url('uncached'), pageText);
   const run = await preview(payload, '/api/judgment/starred-batch');
   t.match(run.json(), { answered: 1, skipped: 0, results: [{ outcome: { status: 'Answered' } }] });
-  t.same(fetches, [url('uncached')]);
+  t.same(fetches, []);
   t.same(inputs, [`Posting: ${pageText}`]);
   t.match((await lookup()).json(), { results: [{ outcome: { status: 'Answered' } }] });
-  t.same(fetches, [url('uncached')]);
+  t.same(fetches, []);
 });
 
 t.test('Preview all Prompts in use excludes the Description Check Prompt', async t => {
@@ -337,5 +342,5 @@ t.test('an Auto batch resolves Intake with the Prompt it is judging when the Pip
   t.equal(response.statusCode, 200);
   t.match(response.json(), { answered: 2, results: [{ url: url('first'), outcome: { status: 'Answered' } }, { url: url('second'), outcome: { status: 'Answered' } }] });
   const run = (await inject(app.handler, '/api/runs')).json().runs[0];
-  t.equal(run.calls.length, 3);
+  t.equal(run.calls.length, 2);
 });

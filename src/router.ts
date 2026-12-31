@@ -2,9 +2,7 @@ import Router from 'find-my-way';
 import { json } from './routes/http.ts';
 import { postJudgeJob } from './routes/judge-job.ts';
 import { postIntake } from './routes/intake.ts';
-import { getJobPageBackfill } from './routes/job-pages.ts';
 import { getJobCounts, getJobDetail, getJobs, putFlags } from './routes/jobs.ts';
-import type { PageFetcher } from './jobpages/fetch.ts';
 import type { JobPageStore } from './store/job-pages.ts';
 import type { JobStore } from './store/jobs.ts';
 import type { JudgmentStore } from './store/judgments.ts';
@@ -12,7 +10,7 @@ import type { Jev } from './judgment/jev.ts';
 import { candidateRoutes } from './routes/candidate.ts';
 import type { CandidateStore } from './store/candidate.ts';
 import type { RunRunner } from './runs/runner.ts';
-import { estimateRun, getRuns, startRun, stopRun, streamRuns } from './routes/runs.ts';
+import { estimateRefreshRun, estimateRun, getRuns, startRefreshRun, startRun, stopRun, streamRuns } from './routes/runs.ts';
 import type { RunStore } from './store/runs.ts';
 import { pipelineRoutes } from './routes/pipeline.ts';
 import type { Pipeline } from './pipeline/worker.ts';
@@ -26,7 +24,7 @@ import { getAgentSkill, getAgentSkillFile } from './routes/agent-skill.ts';
 
 export function createRouter(
   store: JobStore, pages: JobPageStore, judgments: JudgmentStore, candidates: CandidateStore, runs: RunStore, runner: RunRunner, jev: Jev,
-  agent: AgentHub, files: CandidateFiles, worker: Pipeline, shutdown: AbortSignal, fetchPage: PageFetcher | undefined,
+  agent: AgentHub, files: CandidateFiles, worker: Pipeline,
   examples: (() => ExampleJob[]) | undefined, showAllInArchive: boolean, logJudgmentAction: ((message: string) => void) | undefined, answers: ApplyAnswersStore,
 ) {
   const router = Router({
@@ -37,7 +35,7 @@ export function createRouter(
     },
   });
   router.on('POST', '/api/intake', postIntake(store, worker));
-  const judgment = judgmentRoutes(judgments, store, pages, jev, examples, logJudgmentAction, fetchPage, worker);
+  const judgment = judgmentRoutes(judgments, store, pages, jev, examples, logJudgmentAction, worker);
   router.on('GET', '/api/jobs', getJobs(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/:id', getJobDetail(store, judgments, showAllInArchive));
   router.on('GET', '/api/jobs/counts', getJobCounts(judgments, showAllInArchive));
@@ -82,7 +80,9 @@ export function createRouter(
   router.on('POST', '/api/judgment/starred-batch/answer', judgment.starredBatchAnswer);
   router.on('GET', '/api/runs', getRuns(runs));
   router.on('GET', '/api/runs/estimate', estimateRun(runner));
+  router.on('GET', '/api/runs/refresh/estimate', estimateRefreshRun(runner));
   router.on('POST', '/api/runs/start', startRun(runner));
+  router.on('POST', '/api/runs/refresh/start', startRefreshRun(runner));
   router.on('POST', '/api/runs/stop', stopRun(runner));
   router.on('GET', '/api/runs/stream', streamRuns(runner));
   router.on('GET', '/api/agent/skill', getAgentSkill);
@@ -99,6 +99,5 @@ export function createRouter(
   router.on('GET', '/api/agent/candidate-files', getAgentCandidateFiles(candidates, files, agent));
   router.on('GET', '/api/agent/candidate-documents/:id', downloadAgentCandidateDocument(candidates, agent));
   router.on('GET', '/api/agent/candidate-files/download', downloadAgentCandidateFile(files, agent));
-  router.on('GET', '/api/job-pages/backfill', getJobPageBackfill(pages, judgments, jev, shutdown, fetchPage));
   return router;
 }

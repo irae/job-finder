@@ -60,6 +60,7 @@ test('every view shows the same tags, with Not judged as a quiet judge button an
 test('Apply Blocker pill labels map only explicit negative states and retain their reason', () => {
   expect(applyBlockerPill('job-not-found', null)).toMatchObject({ label: 'Not found', tone: 'negative' });
   expect(applyBlockerPill('job-unavailable', 'Closed')).toMatchObject({ label: 'Unavailable', tone: 'negative', why: 'Closed' });
+  expect(applyBlockerPill('job-closed', 'Filled')).toMatchObject({ label: 'Reported closed', tone: 'negative', why: 'Filled' });
   expect(applyBlockerPill('candidate-ineligible', 'Location')).toMatchObject({ label: 'Ineligible', tone: 'negative', why: 'Location' });
   expect(applyBlockerPill('other', 'Site error')).toMatchObject({ label: 'Other', tone: 'negative', why: 'Site error' });
   expect(applyBlockerPill(null, null)).toBeNull();

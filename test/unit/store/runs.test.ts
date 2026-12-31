@@ -82,8 +82,8 @@ it('resumes a matching Pipeline Run, abandons a different selection, and keeps p
   const first = store.beginPipelineRun(start);
   expect(first.resumed).toBe(false);
   expect(() => store.beginPipelineRun(start)).toThrow(/already active/);
-  expect(store.completePipelineJob(first.sessionId, 'https://example.com/a', 'finished', '2026-01-01T00:00:01.000Z')).toBe(true);
-  expect(store.completePipelineJob(first.sessionId, 'https://example.com/a', 'error', '2026-01-01T00:00:01.000Z')).toBe(false);
+  expect(store.completeJob(first.sessionId, 'https://example.com/a', 'finished', '2026-01-01T00:00:01.000Z')).toBe(true);
+  expect(store.completeJob(first.sessionId, 'https://example.com/a', 'error', '2026-01-01T00:00:01.000Z')).toBe(false);
   store.finishSession(first.sessionId, '2026-01-01T00:00:02.000Z', 'user_stopped', 'Stopped by user.');
   expect(store.findResumablePipeline('pipeline', 'not-run,incomplete,stale')).toMatchObject({ id: first.runId, workers: 4 });
   const resumed = store.beginPipelineRun({ ...start, workers: 2, startedAt: '2026-01-01T00:10:00.000Z' });
@@ -93,7 +93,7 @@ it('resumes a matching Pipeline Run, abandons a different selection, and keeps p
   const replaced = store.beginPipelineRun({ ...start, selection: 'all', startedAt: '2026-01-01T00:20:00.000Z' });
   expect(replaced.resumed).toBe(false);
   expect(db.prepare('SELECT status, stop_reason FROM runs WHERE id = ?').get(first.runId)).toEqual({ status: 'abandoned', stop_reason: 'abandoned' });
-  store.completePipelineJob(replaced.sessionId, 'https://example.com/a', 'error', '2026-01-01T00:20:01.000Z', 'boom');
+  store.completeJob(replaced.sessionId, 'https://example.com/a', 'error', '2026-01-01T00:20:01.000Z', 'boom');
   store.finishSession(replaced.sessionId, '2026-01-01T00:20:02.000Z', 'completed');
   expect(store.findResumablePipeline('pipeline', 'all')).toBeNull();
   expect(store.list().runs.map(run => run.label)).toContain('Pipeline Run');

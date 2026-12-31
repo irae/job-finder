@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { openDatabase } from '../../../src/store/database.ts';
-import { eligibleForJudgment, jobDescriptionReader } from '../../../src/store/description.ts';
+import { descriptionCounts, descriptionResultsReader, eligibleForJudgment, jobDescriptionReader } from '../../../src/store/description.ts';
 import { JobPageStore } from '../../../src/store/job-pages.ts';
 
 type Check = 'passed' | 'failed' | null;
@@ -32,14 +32,16 @@ it('reads the Description from per-source results and counts only Inbox exclusio
         VALUES (?, 'http', 200, ?, 'x', 'x', ?)`).run(url, url, page);
     }
     const read = jobDescriptionReader(db);
-    expect(read('https://example.com/intake')).toEqual({ state: null, text: 'Intake text' });
+    expect(read('https://example.com/intake')).toEqual({ state: null, text: 'Page' });
+    expect(descriptionResultsReader(db)('https://example.com/intake')?.source).toBe('page');
+    expect(descriptionCounts(db).passedFromIntake).toBe(0);
     expect(read('https://example.com/page')).toEqual({ state: null, text: 'Page' });
     expect(read('https://example.com/unchecked')).toEqual({ state: 'Unchecked', text: null });
     expect(read('https://example.com/both-failed')).toEqual({ state: 'Invalid', text: null });
     expect(read('https://example.com/page-failed')).toEqual({ state: 'Invalid', text: null });
     const { jobs, unchecked, invalid } = eligibleForJudgment(db);
     expect(jobs.map(job => [job.url, job.description.text])).toEqual([
-      ['https://example.com/intake', 'Intake text'], ['https://example.com/page', 'Page'], ['https://example.com/page-without-intake', 'Page'],
+      ['https://example.com/intake', 'Page'], ['https://example.com/page', 'Page'], ['https://example.com/page-without-intake', 'Page'],
     ]);
     expect({ unchecked, invalid }).toEqual({ unchecked: 2, invalid: 2 });
   } finally { db.close(); rmSync(dir, { recursive: true, force: true }); }
@@ -63,7 +65,7 @@ it('Job Page writes update the Description identity only when they change the se
     pages.save('https://example.com/page', page('2026-01-01T00:00:00.000Z'), { description: 'First text', method: 'selector', metadata });
     pages.save('https://example.com/intake', page('2026-01-01T00:00:00.000Z'), { description: 'Page text', method: 'selector', metadata });
     expect(digests()).toEqual([
-      { url: 'https://example.com/intake', description: sha('Intake text') },
+      { url: 'https://example.com/intake', description: sha('Page text') },
       { url: 'https://example.com/other', description: null },
       { url: 'https://example.com/page', description: sha('First text') },
     ]);
@@ -72,7 +74,7 @@ it('Job Page writes update the Description identity only when they change the se
     pages.setDescription('https://example.com/intake', { description: 'Other page text', method: 'readability', metadata });
     pages.save('https://example.com/page', page('2026-01-02T00:00:00.000Z'), { description: 'Second text', method: 'selector', metadata });
     expect(digests()).toEqual([
-      { url: 'https://example.com/intake', description: sha('Intake text') },
+      { url: 'https://example.com/intake', description: sha('Other page text') },
       { url: 'https://example.com/other', description: null },
       { url: 'https://example.com/page', description: sha('Second text') },
     ]);

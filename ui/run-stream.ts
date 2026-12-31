@@ -1,6 +1,7 @@
 import { shallowRef } from 'vue';
 import { refreshCounts, showToast } from './triage.ts';
 
+import type { RefreshOptions, RefreshScope } from '../src/runs/refresh.ts';
 import type { ActiveRunSnapshot, QueueSnapshot } from '../src/runs/runner.ts';
 import type { SelectionBucket } from '../src/runs/selection.ts';
 
@@ -12,6 +13,7 @@ export const selectionLabels: Record<SelectionBucket, string> = {
   'not-run': 'Not run', incomplete: 'Incomplete', stale: 'Stale', stopped: 'Stopped', invalid: 'Invalid',
 };
 export const selectionBuckets = Object.keys(selectionLabels) as SelectionBucket[];
+export const refreshScopeLabels: Record<RefreshScope, string> = { visible: 'Visible Jobs', closed: 'Closed Jobs', inconclusive: 'Inconclusive', all: 'All' };
 
 export function selectionSummary(selection: string) {
   if (selection === 'all') return 'All';
@@ -130,24 +132,28 @@ async function ensureStream() {
   if (source !== feed) throw new Error('Could not open the Run stream');
 }
 
-export async function startRunWithStream(start: PipelineRunStart) {
-  if (activeRun.value || starting) throw new Error('A Pipeline Run is already active');
+export const startRunWithStream = (options: PipelineRunStart) => startWithStream('start', options);
+export const startRefreshRunWithStream = (options: RefreshOptions) => startWithStream('refresh/start', options);
+
+async function startWithStream(action: 'start' | 'refresh/start', options: PipelineRunStart | RefreshOptions) {
+  if (activeRun.value) throw new Error(activeRun.value.kind === 'refresh' ? 'A Refresh Run is already active' : 'A Pipeline Run is already active');
+  if (starting) throw new Error('A Run is already starting');
   starting = true;
   try {
     await ensureStream();
-    await postRun('start', start);
+    await postRun(action, options);
   } finally {
     starting = false;
   }
 }
 
-async function postRun(action: 'start' | 'stop', body: PipelineRunStart | { runId: number; sessionsCount: number }) {
+async function postRun(action: 'start' | 'refresh/start' | 'stop', body: PipelineRunStart | RefreshOptions | { runId: number; sessionsCount: number }) {
   const response = await fetch(`/api/runs/${action}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!response.ok) {
     const result = await response.json().catch(() => null) as { error?: string } | null;
-    throw new Error(result?.error ?? `Could not ${action} the Run`);
+    throw new Error(result?.error ?? (action === 'refresh/start' ? 'Could not start the Refresh Run' : `Could not ${action} the Run`));
   }
 }
 

@@ -79,7 +79,7 @@ describe('Intake and Job persistence', () => {
     expect(store.list(url)[0]).toMatchObject({ applied: null, appliedAt: null });
 
     const first = store.setFlags(url, { applied: 'user-confirmed' });
-    expect(first).toEqual({ starred: false, read: false, archived: false, applied: 'user-confirmed' });
+    expect(first).toEqual({ starred: false, read: false, archived: false, applied: 'user-confirmed', closed: false });
     const afterOn = store.list(url)[0]!;
     expect(afterOn.applied).toBe('user-confirmed');
     expect(afterOn.appliedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -96,7 +96,7 @@ describe('Intake and Job persistence', () => {
     store.setFlags(url, { applied: 'user-confirmed' });
     expect(store.list(url)[0]!.appliedAt).toBe(savedAt);
 
-    expect(store.setFlags(url, { applied: null })).toEqual({ starred: false, read: false, archived: false, applied: null });
+    expect(store.setFlags(url, { applied: null })).toEqual({ starred: false, read: false, archived: false, applied: null, closed: false });
     expect(store.list(url)[0]).toMatchObject({ applied: null, appliedAt: null });
     expect(JSON.parse(readFileSync(diskPath, 'utf8'))).toMatchObject({ url });
   });
