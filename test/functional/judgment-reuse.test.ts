@@ -30,7 +30,7 @@ function setup(t: Parameters<typeof testApp>[0], jev: NonNullable<AppOptions['je
   };
   const intake = async (description = 'Synthetic evidence') => {
     await post('/api/intake', { source: 'synthetic', jobs: [{ url: jobUrl, description: 'Intake text is never read' }] });
-    db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector')`).run(jobUrl, jobUrl, description); checkPages(db);
+    db.prepare(`INSERT OR REPLACE INTO job_pages VALUES (?, 'http', 200, ?, 'text/plain', 'job-pages/x', '2026-01-01', ?, 'selector', NULL)`).run(jobUrl, jobUrl, description); checkPages(db);
   };
   const star = () => inject(app.handler, { method: 'PUT', url: `/api/jobs/${encodeJobId(jobUrl)}/flags`, payload: { starred: true } });
   const run = () => post('/api/judgment/starred-batch', { promptId: 'all' });

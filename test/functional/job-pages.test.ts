@@ -169,8 +169,9 @@ t.test('extracts the description when saving; with None the Job stays Unchecked'
   await inject(app.handler, { method: 'POST', url: '/api/intake', payload: { source: 'synthetic', jobs: [{ url: 'https://example.com/jobs/1', description: 'Submitted text' }] } });
   t.match((await inject(app.handler, { method: 'GET', url: '/api/jobs/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' })).json().job, { description: null, state: 'Unchecked' });
   await inject(app.handler, { method: 'GET', url: '/api/job-pages/backfill' });
-  const [saved] = rows<{ method: string; description: string; raw_file: string }>(app.dataDir, 'SELECT * FROM job_pages');
+  const [saved] = rows<{ method: string; description: string; raw_file: string; metadata: string }>(app.dataDir, 'SELECT * FROM job_pages');
   t.equal(saved!.method, 'json-ld');
+  t.match(JSON.parse(saved!.metadata), { posting: { applicantLocation: ['Canada', 'United States'] }, labels: { location: ['Canada only'] }, meta: { title: ['Senior Software Engineer'] } });
   t.match(saved!.description, /^## About the role\n/);
   t.same(readFileSync(join(app.dataDir, saved!.raw_file)), posting('json-ld.html'));
   const detail = await inject(app.handler, { method: 'GET', url: '/api/jobs/aHR0cHM6Ly9leGFtcGxlLmNvbS9qb2JzLzE' });

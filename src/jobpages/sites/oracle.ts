@@ -1,3 +1,4 @@
+import { facts, list } from '../metadata.ts';
 import type { Site } from './site.ts';
 
 export const oracle: Site = {
@@ -12,5 +13,14 @@ export const oracle: Site = {
     const html = ['ExternalDescriptionStr', 'ExternalResponsibilitiesStr', 'ExternalQualificationsStr', 'CorporateDescriptionStr', 'OrganizationDescriptionStr']
       .map(key => item?.[key]).filter(value => typeof value === 'string' && value.trim()).join('');
     return html || null;
+  },
+  facts({ items: [item] }) {
+    return facts({
+      location: [item.PrimaryLocation, list(item.secondaryLocations).map(location => location.Name)],
+      workArrangement: item.WorkplaceType,
+      employmentType: item.JobSchedule,
+      datePosted: item.ExternalPostedStartDate,
+      validThrough: item.ExternalPostedEndDate,
+    });
   },
 };

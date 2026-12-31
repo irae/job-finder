@@ -43,7 +43,7 @@ it('005 moves cached bodies to files with matching bytes and keeps the metadata'
   const db = openDatabase(dataDir);
   try {
     const pages = db.prepare('SELECT * FROM job_pages ORDER BY url').all() as Record<string, any>[];
-    expect(pages.map(({ raw_file, ...rest }) => rest)).toEqual([
+    expect(pages.map(({ raw_file, metadata, ...rest }) => rest)).toEqual([
       { url: 'https://example.com/jobs/0', via: 'http', status: 200, final_url: 'https://example.com/jobs/0?final', content_type: 'text/html', fetched_at: '2026-01-01T00:00:00.000Z', description: null, method: null },
       { url: 'https://example.com/jobs/1', via: 'http', status: 404, final_url: 'https://example.com/jobs/1?final', content_type: null, fetched_at: '2026-01-02T00:00:00.000Z', description: null, method: null },
     ]);
