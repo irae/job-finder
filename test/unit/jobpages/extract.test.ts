@@ -173,13 +173,14 @@ describe('extractDescription', () => {
     expect(result?.description).toMatch(/Route Planner[\s\S]*one van[\s\S]*final offer/);
   });
 
-  it('prefers a visible posting with sections over a short JSON-LD text that the page does not show', () => {
-    const posting = { '@type': 'JobPosting', description: `<p>${'Benefits include a learning budget and flexible hours. '.repeat(6)}</p>`, jobLocationType: 'TELECOMMUTE' };
-    const long = '<p>The delivery team plans routes, answers depots and looks after what it ships, one short step at a time.</p>'.repeat(12);
-    const html = fixture('semantic.html').toString('utf8').replace('<h3>Responsibilities', `${long}<h3>Responsibilities`);
-    const result = extractHtmlText(html.replace('</title>', `</title><script type="application/ld+json">${JSON.stringify(posting)}</script>`));
+  it('prefers a visible posting with a posting heading over a short JSON-LD text that the page does not show', () => {
+    const description = `<p>${'Benefits include a learning budget and flexible hours. '.repeat(6)}</p>`;
+    const script = `</title><script type="application/ld+json">${JSON.stringify({ '@type': 'JobPosting', description, jobLocationType: 'TELECOMMUTE' })}</script>`;
+    const result = extractHtmlText(fixture('semantic.html').toString('utf8').replace('</title>', script));
     expect(result?.method).toBe('semantic');
     expect(result?.metadata.posting.workArrangement).toEqual(['TELECOMMUTE']);
+    const values = `<title>Job</title><article>${['Our values', 'Teams', 'Offices'].map(name => `<h2>${name}</h2>${aboutCompany.slice(0, 1090)}</p>`).join('')}</article>`;
+    expect(extractHtmlText(values.replace('</title>', script))?.method).toBe('json-ld');
   });
 
   it('keeps a visible posting that mentions template braces when app data holds another job', () => {
